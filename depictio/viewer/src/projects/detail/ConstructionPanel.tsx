@@ -241,7 +241,7 @@ const Chain: React.FC<ChainProps> = ({ steps, selected, onSelect }) => {
                 const callSel: Selection = { kind: 'call', step: i, call: j };
                 const isCallSel = sameSelection(selected, callSel);
                 const ckey = `c${i}:${j}`;
-                const label = `${c.agent} · ${c.role}`;
+                const label = `${c.agent} · ${shortRole(c.role)}`;
                 return (
                   <g key={ckey}>
                     <path
@@ -768,6 +768,16 @@ const FicheSection: React.FC<{
 // ---------------------------------------------------------------------------
 // The panel
 // ---------------------------------------------------------------------------
+
+
+/** A call's role, short enough for its node: "measure of overview.key_figures.1" -> "key fig. 1". */
+function shortRole(role: string): string {
+  return role
+    .replace(/^measure of /, '')
+    .replace(/^overview\./, '')
+    .replace(/key_figures?\.(\d+)/, 'key fig. $1')
+    .replace(/^texts of /, 'texts: ');
+}
 
 function readTrace(templateOrigin: unknown): RunTrace | null {
   if (!templateOrigin || typeof templateOrigin !== 'object') return null;
