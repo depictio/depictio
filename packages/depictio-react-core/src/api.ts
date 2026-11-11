@@ -14,6 +14,7 @@ import {
   parseSharedColumns,
 } from './sessionAnnotations';
 import type { BrandTheme } from './brandTheme';
+import type { ComponentFiche } from './decisions';
 import { enqueueFetch } from './fetchQueue';
 import type { GroupStatusEntry } from './groupStatus';
 import type { GroupingDisplay, GroupRenderDef } from './selectionGroups';
@@ -482,7 +483,14 @@ export interface StoredMetadata {
    *  `tag` is set only by whole-dashboard generation: it is the handle the
    *  plan gave this tile, and the one the review / regenerate routes
    *  address it by. */
-  ai_source?: { flow: string; prompt?: string; tag?: string } | null;
+  ai_source?: {
+    flow: string;
+    prompt?: string;
+    tag?: string;
+    /** Set by the automatic flow (`flow: 'compose'`): the tile's provenance
+     *  sheet, without its decisions (those stay in the project's run trace). */
+    fiche?: ComponentFiche;
+  } | null;
   /** Authoring handle from the dashboard YAML / a generated plan. Unique
    *  within a dashboard; `index` (a UUID) stays the runtime identity. */
   tag?: string;

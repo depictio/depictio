@@ -292,3 +292,80 @@ def test_an_empty_answer_is_asked_once_more():
 
     out = run(flaky, only=["tab.qc.subtitle"])
     assert out.doc["tabs"][0]["subtitle"] == "How contiguous is each assembly?"
+
+
+# ---------------------------------------------------------------------------
+# The run trace's fill step: every agent call, what it wrote, what changed
+# ---------------------------------------------------------------------------
+
+
+def test_the_fill_step_records_each_llm_call_and_what_it_wrote():
+    fake = FakeLLM(
+        cards={"overview.key_figures.1": {"choice": 1, "caption": "c", "description": "d"}},
+        texts={
+            "Tab: nf-core/bacass": {
+                "overview.findings": "- **{{n50}}** is the median N50 [Quality control](tab:Quality control)"
+            },
+            "Tab: Quality control": {"tab.qc.subtitle": "How contiguous is each assembly?"},
+        },
+    )
+    step = run(fake).step
+    assert step.step == "fill" and step.status == "ok"
+    roles = [c.role for c in step.calls]
+    assert roles[0] == "key figures" and "texts of Quality control" in roles
+    cards = step.calls[0]
+    assert cards.agent == "llm" and cards.outcome == "kept"
+    assert cards.filled == ["overview.key_figures.1"]
+    assert "[user]" in cards.prompt and cards.tokens_in == 10 and cards.cost_usd == 0.001
+    diffs = {a.subject: a for a in step.artefacts}
+    assert diffs["tab.qc.subtitle"].before == "Quality control"
+    assert diffs["tab.qc.subtitle"].after == "How contiguous is each assembly?"
+    assert step.outputs["filled"] == 3 and step.cost_usd() == pytest.approx(0.003)
+
+
+def test_a_refused_text_marks_its_call_rejected_and_the_step_warns():
+    fake = FakeLLM(cards={}, texts={"Tab: Quality control": {"tab.qc.subtitle": "x" * 200}})
+    step = run(fake, only=["tab.qc.subtitle"]).step
+    (call,) = step.calls
+    assert call.outcome == "rejected" and "tab.qc.subtitle" in call.reason
+    assert step.status == "warn" and not step.artefacts
+
+
+def test_a_failed_call_is_traced_twice_with_its_error():
+    def broken(messages, model):
+        raise RuntimeError("gateway down")
+
+    step = run(broken, only=["tab.qc.subtitle"]).step
+    assert [(c.attempt, c.outcome) for c in step.calls] == [(1, "failed"), (2, "failed")]
+    assert "gateway down" in step.calls[0].reason
+    assert not next(c for c in step.checks if c.name == "every agent call answered").passed
+
+
+def test_a_jev_call_is_traced_with_its_confidence(monkeypatch):
+    monkeypatch.setattr(decide, "jev_enabled", lambda: True)
+    monkeypatch.setattr(
+        decide,
+        "_ask_jev",
+        lambda state, question: {
+            "answers": [{"type": "choice", "probabilities": {"0": 0.2, "1": 0.8}}]
+        },
+    )
+
+    def parse(payload, kind, options):
+        return decide.Decision(
+            value=options[1], confidence=0.8, source="jev", probabilities={options[1]: 0.8}
+        )
+
+    monkeypatch.setattr(decide, "parse_answer", parse)
+    fake = FakeLLM(cards={"overview.key_figures.1": {"caption": "c", "description": "d"}}, texts={})
+    step = run(fake, only=["overview.key_figures.1"]).step
+    jev = next(c for c in step.calls if c.agent == "jev")
+    assert jev.outcome == "kept" and jev.confidence == 0.8
+    assert jev.role == "measure of overview.key_figures.1" and jev.filled == [jev.role[11:]]
+    assert "Options:" in jev.prompt and "probabilities" in jev.response
+
+
+def test_nothing_is_recorded_outside_a_recording():
+    from depictio.api.v1.endpoints.ai_endpoints import agent_trace
+
+    assert agent_trace.record(agent="llm", role="x") is None

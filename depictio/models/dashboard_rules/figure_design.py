@@ -1,0 +1,734 @@
+"""Design a tab's figures from the question it answers (RULES.md 14, 17 and 21).
+
+The composer finds every render the catalog offers for a tab's collections, often
+a dozen bars and histograms. Shown as they come, they answer no question. This
+step picks, per tab:
+
+1. the *form* of each candidate (what kind of question it answers: a per-sample
+   QC verdict, a distribution, a composition, agreement between tools...), from
+   its component type and kind, and drops the ones whose data cannot draw them;
+2. the forms the tab's stage asks for, in order (``STAGE_FORMS``), and the best
+   candidate of each, at most ``MAX_OPEN_SECTIONS`` open sections of at most two
+   tiles, the rest in one collapsed section or left out, each with its reason;
+3. how each kept figure reads: a per-sample bar becomes a sorted code figure
+   coloured by the group with the cohort median dashed (a reference the data
+   defines, RULES 17), a scatter of two readings of one measure gets its
+   diagonal, a volcano draws only the cut-off that has a source;
+4. the description, in the order RULES 14 asks: a question, what each mark is,
+   ``How to read:``, ``Lines and annotations:`` (saying when nothing is drawn),
+   ``Source:``.
+
+Pure functions over the lite component dicts and a profile of each collection's
+columns (``CollectionProfile``), so the CLI composer and the API can both call it.
+Every choice comes back as a :class:`FigureChoice`, the stuff a component's
+provenance sheet (fiche) and the run trace are made of.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+MAX_OPEN_SECTIONS = 3
+MAX_TILES_PER_SECTION = 2
+MAX_FOLDED = 4
+
+#: Forms, in the words of RULES 21, with the section a tab shows them in.
+FORM_SECTIONS: dict[str, str] = {
+    "qc_pass": "Per-sample QC",
+    "distribution": "Distributions",
+    "composition": "Composition",
+    "similarity": "Sample similarity",
+    "differential": "Differential results",
+    "concordance": "Agreement",
+    "ranking": "Top items",
+    "relation": "Relationships",
+    "record": "Records",
+    "attrition": "What survives each step",
+    "group_compare": "Groups",
+    "genome": "Along the genome",
+    "depth": "Coverage",
+    "profile": "Profiles",
+    "detail": "Details",
+}
+
+FORM_ICONS: dict[str, str] = {
+    "qc_pass": "mdi:check-decagram",
+    "distribution": "mdi:chart-bell-curve",
+    "composition": "mdi:chart-bar-stacked",
+    "similarity": "mdi:chart-scatter-plot",
+    "differential": "mdi:chart-scatter-plot",
+    "concordance": "mdi:set-merge",
+    "ranking": "mdi:chart-bar",
+    "relation": "mdi:chart-scatter-plot",
+    "record": "mdi:file-document-outline",
+    "attrition": "mdi:relation-many-to-many",
+    "group_compare": "mdi:scale-balance",
+    "genome": "mdi:dna",
+    "depth": "mdi:chart-areaspline",
+    "profile": "mdi:chart-line",
+    "detail": "mdi:chart-box-outline",
+}
+
+_VIZ_FORMS: dict[str, str] = {
+    "embedding": "similarity",
+    "complex_heatmap": "similarity",
+    "volcano": "differential",
+    "ma": "differential",
+    "qq": "differential",
+    "da_barplot": "differential",
+    "enrichment": "differential",
+    "upset_plot": "concordance",
+    "dot_plot": "concordance",
+    "confusion_matrix": "concordance",
+    "ranked_table": "ranking",
+    "ranked_distribution": "ranking",
+    "scatter_xy": "relation",
+    "pr_benchmark": "relation",
+    "record_card": "record",
+    "sankey": "attrition",
+    "group_compare": "group_compare",
+    "genome_view": "genome",
+    "manhattan": "genome",
+    "lollipop": "genome",
+    "ideogram": "genome",
+    "cnv_profile": "genome",
+    "genome_chord": "genome",
+    "oncoplot": "genome",
+    "coverage_track": "depth",
+    "stacked_bar": "composition",
+    "stacked_taxonomy": "composition",
+    "sunburst": "composition",
+    "class_composition": "composition",
+    "profile": "profile",
+    "rarefaction": "profile",
+    "damage_profile": "profile",
+    "knee_plot": "profile",
+    "parallel_coordinates": "qc_pass",
+}
+
+#: The forms a tab of each stage answers with, most telling first (RULES 21).
+STAGE_FORMS: dict[str, tuple[str, ...]] = {
+    "qc": ("qc_pass", "distribution", "composition", "relation", "profile"),
+    "alignment": ("qc_pass", "depth", "distribution", "composition", "profile"),
+    "quantification": ("similarity", "distribution", "ranking", "composition"),
+    "peaks": ("genome", "distribution", "concordance", "composition", "profile"),
+    "variants": ("composition", "genome", "concordance", "ranking", "distribution"),
+    "fusions": ("ranking", "concordance", "genome", "record"),
+    "taxonomy": ("composition", "similarity", "ranking", "concordance"),
+    "annotation": ("composition", "ranking", "distribution"),
+    "immune": ("composition", "distribution", "profile", "ranking"),
+    "differential": ("differential", "ranking", "similarity"),
+    "benchmarking": ("relation", "ranking", "qc_pass"),
+    "other": ("distribution", "composition", "relation", "ranking", "qc_pass"),
+}
+
+#: Tiles that need the whole row (RULES 8, 10).
+WIDE_KINDS = frozenset(
+    {"complex_heatmap", "genome_view", "upset_plot", "coverage_track", "manhattan", "oncoplot"}
+)
+
+_SAMPLE_WORDS = frozenset({"sample", "samples", "sample_id", "library", "run", "id", "name"})
+
+#: The questions a figure of each form answers, lead of its description (RULES 14).
+_FORM_QUESTIONS: dict[str, str] = {
+    "qc_pass": "Does every sample reach the level of the others on {y}?",
+    "distribution": "How does {y} spread across the samples?",
+    "composition": "What is each sample made of?",
+    "similarity": "Which samples are alike?",
+    "differential": "What changes between the conditions?",
+    "concordance": "Do the tools agree?",
+    "ranking": "Which items lead on {y}?",
+    "relation": "How do {x} and {y} go together?",
+    "record": "What does one record hold?",
+    "attrition": "How much survives each step?",
+    "group_compare": "Do the groups differ on {y}?",
+    "genome": "Where on the genome do the calls fall?",
+    "depth": "How deep is the coverage along the genome?",
+    "profile": "How does each sample's curve run?",
+    "detail": "What does {title} show?",
+}
+
+_FORM_HOW_TO_READ: dict[str, str] = {
+    "qc_pass": "bars well below the dashed median are the samples to check first; "
+    "click one to filter the tab to it.",
+    "distribution": "a long tail or a second peak marks samples that behave apart; "
+    "compare the spread before trusting a median.",
+    "composition": "parts that change size from one sample to the next are the ones to "
+    "explain; switch to shares to compare samples of different depth.",
+    "similarity": "replicates should sit together and groups apart; a sample far from its "
+    "group is the one to check.",
+    "differential": "points far from the centre and high up are the strong, significant "
+    "changes; hover one for its name.",
+    "concordance": "a large shared intersection means the tools agree; a large set of one "
+    "tool alone is where they differ.",
+    "ranking": "the first bars carry most of the total; a long flat tail means no item dominates.",
+    "relation": "points off the trend of the others are the entities to open; click one "
+    "for its record.",
+    "record": "pick a row or a point to fill the card.",
+    "attrition": "the widest drop is the step that removes most; compare it with the "
+    "pipeline's expected loss.",
+    "group_compare": "boxes that do not overlap differ; the test result says how sure.",
+    "genome": "clusters of calls mark regions worth opening in the browser.",
+    "depth": "dips mark regions too thin to call; compare samples at the same position.",
+    "profile": "curves that leave the bundle are the samples that behave apart.",
+    "detail": "hover a mark for its values.",
+}
+
+
+@dataclass(frozen=True)
+class ColumnProfile:
+    dtype: str
+    n_unique: int | None = None
+    n_null: int = 0
+
+
+@dataclass(frozen=True)
+class CollectionProfile:
+    """What the design needs of a collection: its rows, its columns, its group column."""
+
+    tag: str
+    n_rows: int | None = None
+    columns: Mapping[str, ColumnProfile] = field(default_factory=dict)
+    group_column: str | None = None
+    sample_column: str | None = None
+
+
+@dataclass(frozen=True)
+class Annotation:
+    """A mark drawn on a figure, with its value and where the value comes from."""
+
+    kind: str  # "line", "band", "diagonal", "threshold"
+    value: str
+    source: str  # "data" (the run defines it), or a citation
+
+
+@dataclass
+class FigureChoice:
+    """One candidate figure and what the design did with it."""
+
+    tag: str
+    title: str
+    form: str
+    collection: str | None
+    status: str  # "lead", "kept", "folded", "dropped"
+    section: str | None = None
+    reason: str = ""
+    annotations: list[Annotation] = field(default_factory=list)
+    alternatives: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TabDesign:
+    question: str
+    choices: list[FigureChoice] = field(default_factory=list)
+
+    @property
+    def kept(self) -> list[FigureChoice]:
+        return [c for c in self.choices if c.status in ("lead", "kept")]
+
+    @property
+    def dropped(self) -> list[FigureChoice]:
+        return [c for c in self.choices if c.status == "dropped"]
+
+
+# ---------------------------------------------------------------------------
+# Forms
+# ---------------------------------------------------------------------------
+
+
+def _kwargs(component: Mapping[str, Any]) -> dict[str, Any]:
+    return dict(component.get("dict_kwargs") or {})
+
+
+def _is_sample_axis(column: Any, profile: CollectionProfile | None) -> bool:
+    """A column naming the unit of the run: the sample, or any id one row each holds.
+
+    Where the unit is not a sample (an assembly, a library, a target), its id column
+    still names one bar per entity, which is what a per-sample QC bar reads.
+    """
+    if not isinstance(column, str):
+        return False
+    if profile is not None and profile.sample_column == column:
+        return True
+    lowered = column.lower()
+    if lowered in _SAMPLE_WORDS or lowered.endswith(("_sample", "_id", "_name")):
+        return True
+    if profile is not None and profile.n_rows:
+        col = profile.columns.get(column)
+        return bool(col and col.n_unique == profile.n_rows and col.dtype in _TEXT_DTYPES)
+    return False
+
+
+_TEXT_DTYPES = frozenset({"String", "Utf8", "Categorical", "Enum"})
+
+
+def form_of(component: Mapping[str, Any], profile: CollectionProfile | None = None) -> str | None:
+    """The question a chart tile answers, or None for a card, a table, a filter, a text."""
+    ctype = component.get("component_type")
+    if ctype == "advanced_viz":
+        return _VIZ_FORMS.get(str(component.get("viz_kind") or ""), "detail")
+    if ctype != "figure":
+        return None
+    if component.get("mode") == "code":
+        return "detail"
+    visu = str(component.get("visu_type") or "")
+    kw = _kwargs(component)
+    x = kw.get("x")
+    if visu == "bar":
+        return "qc_pass" if _is_sample_axis(x, profile) else "ranking"
+    if visu in ("box", "violin", "strip"):
+        if profile is not None and profile.group_column and x == profile.group_column:
+            return "group_compare"
+        return "distribution"
+    if visu in ("histogram", "ecdf"):
+        return "distribution"
+    if visu == "scatter":
+        return "relation"
+    if visu in ("line", "area"):
+        return "profile"
+    if visu in ("pie", "sunburst", "treemap"):
+        return "composition"
+    if visu in ("heatmap", "density_heatmap", "imshow"):
+        return "similarity"
+    return "detail"
+
+
+# ---------------------------------------------------------------------------
+# Substance: can the data draw it at all
+# ---------------------------------------------------------------------------
+
+_ROLE_KEYS = ("x", "y", "color", "names", "values", "path")
+
+
+def _bound_columns(component: Mapping[str, Any]) -> list[str]:
+    if component.get("component_type") == "figure":
+        kw = _kwargs(component)
+        out: list[str] = []
+        for key in _ROLE_KEYS:
+            value = kw.get(key)
+            if isinstance(value, str):
+                out.append(value)
+            elif isinstance(value, list):
+                out += [v for v in value if isinstance(v, str)]
+        return out
+    config = component.get("config") or {}
+    return [
+        v for k, v in config.items() if isinstance(v, str) and k.endswith("_col") and v != "auto"
+    ]
+
+
+def substance_problem(
+    component: Mapping[str, Any], profile: CollectionProfile | None
+) -> str | None:
+    """Why the collection cannot draw this tile, or None when it can (or we cannot tell)."""
+    if profile is None or not profile.columns:
+        return None
+    if profile.n_rows == 0:
+        return f"{profile.tag} has no rows"
+    for column in _bound_columns(component):
+        col = profile.columns.get(column)
+        if col is None:
+            return f"binds {column}, which {profile.tag} does not have"
+        if profile.n_rows is not None and col.n_null >= profile.n_rows:
+            return f"{column} is empty in {profile.tag}"
+    kw = _kwargs(component)
+    y = kw.get("y") or kw.get("x")
+    if isinstance(y, str) and y in profile.columns:
+        n_unique = profile.columns[y].n_unique
+        if n_unique is not None and n_unique <= 1 and form_of(component, profile) != "composition":
+            return f"{y} holds a single value in {profile.tag}: the figure would be flat"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Annotations and descriptions
+# ---------------------------------------------------------------------------
+
+
+def _label(column: Any) -> str:
+    return re.sub(r"[_\s]+", " ", str(column or "the value")).strip()
+
+
+def _unit(column: Any) -> str:
+    """The entity an id column names: ``assembly_id`` -> assembly."""
+    text = re.sub(r"(_id|_name|_sample)$", "", str(column or "")).strip("_")
+    return _label(text) or "sample"
+
+
+def axes(component: Mapping[str, Any]) -> tuple[Any, Any]:
+    """The x and y columns a chart tile binds, before any rewrite of it."""
+    kw = _kwargs(component)
+    config = component.get("config") or {}
+    x = kw.get("x") or config.get("x_col")
+    y = kw.get("y") or config.get("y_col") or config.get("value_col")
+    if y is None and kw.get("x") is not None and component.get("visu_type") == "histogram":
+        y, x = kw.get("x"), None
+    return x, y
+
+
+def _sorted_bar_code(x: str, y: str, group: str | None) -> str:
+    """A bar per entity, sorted, coloured by the group, the cohort median dashed (RULES 17)."""
+    grp = repr(group) if group else "None"
+    return "\n".join(
+        [
+            f"# One bar per {_unit(x)}, sorted by {_label(y)}, coloured by the group; the dashed",
+            "# line is the cohort median, a reference the run defines (no published cut-off).",
+            f"d = df.filter(pl.col({y!r}).is_not_null()).sort({y!r})",
+            f"by = depictio_group_by[0] if depictio_group_by else {grp}",
+            "if by is not None and by not in d.columns:",
+            "    by = None",
+            "colors = depictio_group_kwargs.get('color_discrete_map') or (depictio_category_colors.get(by) if by else None) or {}",
+            f"fig = px.bar(d.to_pandas(), x={x!r}, y={y!r}, color=by, color_discrete_map=colors, "
+            f"category_orders={{{x!r}: d[{x!r}].to_list()}}, labels={{{x!r}: '', {y!r}: {_label(y).capitalize()!r}}}, text_auto='.3s')",
+            "if not d.is_empty():",
+            f"    fig.add_hline(y=d[{y!r}].median(), line_dash='dash', line_color='gray', "
+            "annotation_text='cohort median', annotation_position='top left')",
+            "fig.update_layout(margin=dict(t=10))",
+            "fig.update_xaxes(tickangle=-45, automargin=True)",
+        ]
+    )
+
+
+def _same_measure(x: Any, y: Any) -> bool:
+    """Two readings of one measure (``reads_before``/``reads_after``, ``caller_a_vaf``/...)."""
+    if not isinstance(x, str) or not isinstance(y, str) or x == y:
+        return False
+    words = lambda s: set(re.split(r"[_\W]+", s.lower())) - {"", "a", "b", "x", "y", "1", "2"}  # noqa: E731
+    shared = words(x) & words(y)
+    return bool(shared) and len(shared) >= max(1, min(len(words(x)), len(words(y))) - 1)
+
+
+def annotate(
+    component: dict[str, Any], form: str, profile: CollectionProfile | None
+) -> list[Annotation]:
+    """Draw the reference marks the rules allow, in place; return what was drawn."""
+    marks: list[Annotation] = []
+    ctype = component.get("component_type")
+    if ctype == "figure" and form == "qc_pass" and component.get("visu_type") == "bar":
+        kw = _kwargs(component)
+        x, y = kw.get("x"), kw.get("y")
+        if isinstance(x, str) and isinstance(y, str):
+            group = profile.group_column if profile is not None else None
+            component.pop("visu_type", None)
+            component.pop("dict_kwargs", None)
+            component["mode"] = "code"
+            component["code_content"] = _sorted_bar_code(x, y, group)
+            component["selection_enabled"] = True
+            component["selection_column"] = x
+            marks.append(Annotation("line", f"the cohort median of {_label(y)}", "data"))
+    elif ctype == "advanced_viz":
+        kind = component.get("viz_kind")
+        config = component.setdefault("config", {})
+        if kind == "scatter_xy" and _same_measure(config.get("x_col"), config.get("y_col")):
+            config["reference_line"] = "diagonal"
+            marks.append(Annotation("diagonal", "x = y, where both readings agree", "data"))
+        elif kind == "volcano":
+            config.setdefault("significance_threshold", 0.05)
+            config["effect_threshold"] = 0.0
+            marks.append(
+                Annotation(
+                    "threshold",
+                    "adjusted p 0.05",
+                    "a 5% false discovery rate (Benjamini and Hochberg, "
+                    "doi:10.1111/j.2517-6161.1995.tb02031.x)",
+                )
+            )
+    return marks
+
+
+def describe(
+    component: Mapping[str, Any],
+    form: str,
+    marks: Sequence[Annotation],
+    tools: Sequence[str],
+    profile: CollectionProfile | None,
+    xy: tuple[Any, Any] | None = None,
+) -> str:
+    """The chart description in the order of RULES 14.
+
+    ``xy``: the tile's axes, read before :func:`annotate` rewrote it (a bar turned into
+    code no longer names them).
+    """
+    x, y = xy if xy is not None else axes(component)
+    title = str(component.get("title") or "this figure")
+    question = _FORM_QUESTIONS.get(form, _FORM_QUESTIONS["detail"]).format(
+        x=_label(x), y=_label(y), title=title.lower()
+    )
+    question = (
+        question.replace("every sample", f"every {_unit(x)}")
+        if _is_sample_axis(x, profile)
+        else question
+    )
+    unit = _unit(x) if _is_sample_axis(x, profile) else "row of the table"
+    each = f"Each mark is one {unit}" + (
+        f", coloured by {_label(profile.group_column)}."
+        if profile is not None and profile.group_column
+        else "."
+    )
+    if marks:
+        lines = "; ".join(
+            f"the {m.kind} is {m.value}"
+            + ("" if m.source == "data" else f", from {m.source}")
+            + (" (the run defines it, not a published cut-off)" if m.source == "data" else "")
+            for m in marks
+        )
+        lines = lines[0].upper() + lines[1:] + "."
+    else:
+        lines = "No line or cut-off is drawn, so the figure places each mark against the others, not against a verdict."
+    cited = [m.source for m in marks if m.source != "data"]
+    source = "; ".join(cited) if cited else (", ".join(tools) or "the run's files")
+    return (
+        f"{question} {each}\n\n"
+        f"How to read: {_FORM_HOW_TO_READ.get(form, _FORM_HOW_TO_READ['detail'])}\n\n"
+        f"Lines and annotations: {lines}\n\n"
+        f"Source: {source}."
+    )
+
+
+# ---------------------------------------------------------------------------
+# The tab
+# ---------------------------------------------------------------------------
+
+Chooser = Callable[[str, list[dict[str, Any]]], int | None]
+"""``(question, candidates) -> index``: a model that may override the rule's lead pick."""
+
+
+def _score(choice_form: str, wanted: Sequence[str], component: Mapping[str, Any]) -> tuple:
+    rank = wanted.index(choice_form) if choice_form in wanted else len(wanted)
+    is_viz = component.get("component_type") == "advanced_viz"
+    catalog = bool(component.get("use"))
+    return (rank, not catalog, not is_viz)
+
+
+def design_tab(
+    components: list[dict[str, Any]],
+    *,
+    stage: str,
+    question: str,
+    profiles: Mapping[str, CollectionProfile],
+    tools: Sequence[str] = (),
+    chooser: Chooser | None = None,
+) -> TabDesign:
+    """Pick, annotate, describe and place the chart tiles of one tab, in place.
+
+    ``components``: the tab's component dicts. Chart tiles (figures, advanced viz)
+    are re-sectioned by form: kept tiles go to at most ``MAX_OPEN_SECTIONS``
+    open sections named after their form, a few more to a collapsed section,
+    the rest are removed. Cards, tables, filters and texts are left as they are.
+    Returns every choice, for the run's decisions and the components' fiches.
+    """
+    design = TabDesign(question=question)
+    wanted = STAGE_FORMS.get(stage, STAGE_FORMS["other"])
+    candidates: list[tuple[dict[str, Any], str]] = []
+    seen_keys: set[tuple[Any, ...]] = set()
+    for c in components:
+        form = form_of(c, profiles.get(str(c.get("data_collection_tag"))))
+        if form is None or c.get("viz_kind") == "record_card":
+            continue
+        profile = profiles.get(str(c.get("data_collection_tag")))
+        problem = substance_problem(c, profile)
+        if problem:
+            design.choices.append(
+                FigureChoice(
+                    str(c.get("tag")),
+                    str(c.get("title") or ""),
+                    form,
+                    c.get("data_collection_tag"),
+                    "dropped",
+                    reason=problem,
+                )
+            )
+            continue
+        key = (
+            c.get("component_type"),
+            c.get("viz_kind") or c.get("visu_type") or c.get("mode"),
+            c.get("data_collection_tag"),
+            c.get("title"),
+        )
+        if key in seen_keys:
+            design.choices.append(
+                FigureChoice(
+                    str(c.get("tag")),
+                    str(c.get("title") or ""),
+                    form,
+                    c.get("data_collection_tag"),
+                    "dropped",
+                    reason="the same chart of the same data as another tile",
+                )
+            )
+            continue
+        seen_keys.add(key)
+        candidates.append((c, form))
+    candidates.sort(key=lambda cf: _score(cf[1], wanted, cf[0]))
+
+    if chooser is not None and candidates:
+        picked = chooser(question, [c for c, _ in candidates])
+        if picked is not None and 0 < picked < len(candidates):
+            candidates.insert(0, candidates.pop(picked))
+
+    by_form: dict[str, list[tuple[dict[str, Any], str]]] = {}
+    for c, form in candidates:
+        by_form.setdefault(form, []).append((c, form))
+    # The lead form first, then the stage's other forms, then whatever is left.
+    lead_form = candidates[0][1] if candidates else None
+    order = list(dict.fromkeys(f for f in [lead_form, *wanted, *by_form] if f in by_form))
+
+    sections_open: list[str] = []
+    kept_ids: set[int] = set()
+    folded: list[tuple[dict[str, Any], str]] = []
+    first = True
+    for form in order:
+        members = by_form[form]
+        room = MAX_TILES_PER_SECTION if len(sections_open) < MAX_OPEN_SECTIONS else 0
+        shown = []
+        for c, _ in members:
+            if room and len(shown) < room:
+                wide = c.get("viz_kind") in WIDE_KINDS
+                if wide and shown:
+                    folded.append((c, form))
+                    continue
+                shown.append(c)
+                if wide:
+                    room = len(shown)
+            else:
+                folded.append((c, form))
+        if not shown:
+            continue
+        name = FORM_SECTIONS[form]
+        sections_open.append(name)
+        for c in shown:
+            kept_ids.add(id(c))
+            c["section"] = name
+            profile = profiles.get(str(c.get("data_collection_tag")))
+            xy = axes(c)
+            marks = annotate(c, form, profile)
+            c["description"] = describe(c, form, marks, tools, profile, xy)
+            design.choices.append(
+                FigureChoice(
+                    str(c.get("tag")),
+                    str(c.get("title") or ""),
+                    form,
+                    c.get("data_collection_tag"),
+                    "lead" if first else "kept",
+                    section=name,
+                    reason=(
+                        f"answers '{question}' as {name.lower()}"
+                        if first
+                        else f"the tab's {name.lower()}, a reading the lead does not give"
+                    ),
+                    annotations=marks,
+                )
+            )
+            first = False
+
+    folded_name = "More figures"
+    keep_folded = folded[:MAX_FOLDED]
+    for c, form in keep_folded:
+        kept_ids.add(id(c))
+        c["section"] = folded_name
+        profile = profiles.get(str(c.get("data_collection_tag")))
+        xy = axes(c)
+        c["description"] = describe(c, form, annotate(c, form, profile), tools, profile, xy)
+        design.choices.append(
+            FigureChoice(
+                str(c.get("tag")),
+                str(c.get("title") or ""),
+                form,
+                c.get("data_collection_tag"),
+                "folded",
+                section=folded_name,
+                reason="another reading of a question an open section already answers",
+            )
+        )
+    for c, form in folded[MAX_FOLDED:]:
+        design.choices.append(
+            FigureChoice(
+                str(c.get("tag")),
+                str(c.get("title") or ""),
+                form,
+                c.get("data_collection_tag"),
+                "dropped",
+                reason=f"the tab already shows {FORM_SECTIONS[form].lower()} with another tile",
+            )
+        )
+
+    chart_tags = {
+        str(c.get("tag"))
+        for c in components
+        if form_of(c, profiles.get(str(c.get("data_collection_tag")))) is not None
+        and c.get("viz_kind") != "record_card"
+    }
+    components[:] = [
+        c for c in components if str(c.get("tag")) not in chart_tags or id(c) in kept_ids
+    ]
+    titles = {c.tag: c.title for c in design.kept}
+    for choice in design.kept:
+        choice.alternatives = [
+            f"{d.title} ({FORM_SECTIONS[d.form].lower()}): {d.reason}"
+            for d in design.choices
+            if d.form == choice.form and d.tag not in titles
+        ]
+    return design
+
+
+def design_sections(design: TabDesign, hue: str) -> list[dict[str, Any]]:
+    """The grid sections the design asks for: open ones by form, then the folded one."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for choice in design.choices:
+        if choice.section is None or choice.section in seen:
+            continue
+        seen.add(choice.section)
+        if choice.status == "folded":
+            out.append(
+                {
+                    "name": choice.section,
+                    "icon": "mdi:chart-box-multiple-outline",
+                    "color": hue,
+                    "collapsed": True,
+                    "description": "Other readings of this tab's questions",
+                }
+            )
+            continue
+        out.append(
+            {
+                "name": choice.section,
+                "icon": FORM_ICONS[choice.form],
+                "color": hue,
+                "description": _section_description(choice.form, design),
+            }
+        )
+    # Folded last.
+    out.sort(key=lambda s: bool(s.get("collapsed")))
+    return out
+
+
+def _section_description(form: str, design: TabDesign) -> str:
+    n = sum(1 for c in design.kept if c.form == form)
+    text = {
+        "qc_pass": "Each sample against the cohort, the ones to check first",
+        "distribution": "How the measures spread across the samples",
+        "composition": "What each sample is made of",
+        "similarity": "Which samples are alike",
+        "differential": "What changes between the conditions",
+        "concordance": "Where the tools agree and where they differ",
+        "ranking": "The items that lead",
+        "relation": "How two measures go together",
+        "record": "One record at a time",
+        "attrition": "What each step keeps",
+        "group_compare": "The groups side by side",
+        "genome": "Where the calls fall on the genome",
+        "depth": "How deep the coverage runs",
+        "profile": "Each sample's curve",
+        "detail": f"{n} more view{'s' if n > 1 else ''} of the data",
+    }[form]
+    return text[:90]
+
+
+def clone(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A deep copy, for a caller that wants to compare before and after."""
+    return copy.deepcopy(list(components))

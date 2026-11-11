@@ -208,7 +208,12 @@ def test_update_adds_a_collection_with_its_tiles_and_keeps_the_rest(tmp_path):
         "teal-telomere-length-figure",
         "teal-telomere-length-card",
     }
-    assert "TEAL" in {s["name"] for s in tab["grid_sections"]}
+    # Each new tile sits in a section the tab declares (named by the reading it
+    # gives, RULES 21, or by its tool when it is a key figure).
+    declared = {s["name"] for s in tab["grid_sections"]}
+    for c in tab["components"]:
+        if c["tag"].startswith("teal-") and c.get("section"):
+            assert c["section"] in declared, c["tag"]
     assert len({c["tag"] for c in tab["components"]}) == len(tab["components"])
     # The link of the Samples filter to the new collection came with it.
     assert any(link["target_dc_tag"] == "teal_telomere_length" for link in doc["links"])

@@ -1373,7 +1373,24 @@ export {
 export type { RevealComponentDetail } from './reveal';
 export { brandColors } from './brandColors';
 export { DECISION_STEPS, DECISION_REVIEW_BELOW, decisionNeedsReview } from './decisions';
-export type { Decision, DecisionBy, DecisionStep } from './decisions';
+export type {
+  AgentCall,
+  AgentCallOutcome,
+  AgentKind,
+  ComponentFiche,
+  Decision,
+  DecisionBy,
+  DecisionStep,
+  FicheCheck,
+  FicheMark,
+  FicheStatus,
+  RunStepName,
+  RunStepStatus,
+  RunTrace,
+  StepRecord,
+  TraceArtefact,
+  TraceCheck,
+} from './decisions';
 export { catalogToolUrl } from './catalogLinks';
 
 // Shareable listing views: the /dashboards and /projects pages encode their

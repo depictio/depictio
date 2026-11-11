@@ -3,8 +3,14 @@ import { ActionIcon, Group, ScrollArea, Stack, Tabs, Text, Tooltip } from '@mant
 import { Icon } from '@iconify/react';
 
 import { DataGridBody, MetadataBody, VizControlsGrid } from 'depictio-react-core';
-import type { DashboardData, DashboardPermissions, StoredMetadata } from 'depictio-react-core';
+import type {
+  ComponentFiche,
+  DashboardData,
+  DashboardPermissions,
+  StoredMetadata,
+} from 'depictio-react-core';
 import DashboardInfoBody from '../DashboardInfoBody';
+import { FicheView } from '../../projects/detail/FicheView';
 import { useNotesEditor } from '../../components/notes/useNotesEditor';
 import NotesEditorSurface, {
   NotesSaveStatusIndicator,
@@ -12,6 +18,10 @@ import NotesEditorSurface, {
 import '../../components/notes/notesSurface.css';
 import { useUiStore } from '../../store/useUiStore';
 import type { InspectorTab } from '../../store/useUiStore';
+
+/** The store's tabs plus "fiche", which only exists for a tile an automatic run
+ *  composed. The store keeps the id as a plain string, so no change there. */
+type InspectorTabId = InspectorTab;
 
 /** Width of `AppShell.Aside`; also the swing fed to the panel-toggle event. */
 export const INSPECTOR_WIDTH = 340;
@@ -71,11 +81,16 @@ const Inspector: React.FC<InspectorProps> = ({ dashboard, dashboardId, onNotesSa
   // are all encoding ones publishes `primaryControls` and no `controls`.
   const hasControls = Boolean(extras?.controls || extras?.primaryControls);
 
-  const activeTab: InspectorTab =
-    (inspectorTab === 'controls' && !hasControls) ||
-    (inspectorTab === 'data' && !extras?.data)
+  // The provenance sheet an automatic run stamped on this tile.
+  const fiche = (selected?.ai_source?.fiche as ComponentFiche | undefined) ?? null;
+
+  const requested = inspectorTab as InspectorTabId;
+  const activeTab: InspectorTabId =
+    (requested === 'controls' && !hasControls) ||
+    (requested === 'data' && !extras?.data) ||
+    (requested === 'fiche' && !fiche)
       ? 'info'
-      : inspectorTab;
+      : requested;
 
   const title = selected
     ? (selected.title as string | undefined) || (selected.component_type as string) || 'Component'
@@ -130,6 +145,15 @@ const Inspector: React.FC<InspectorProps> = ({ dashboard, dashboardId, onNotesSa
           <Tabs.Tab value="info" leftSection={<Icon icon="mdi:information-outline" width={14} />}>
             Info
           </Tabs.Tab>
+          {fiche && (
+            <Tabs.Tab
+              value="fiche"
+              data-testid="inspector-tab-fiche"
+              leftSection={<Icon icon="tabler:file-description" width={14} />}
+            >
+              Fiche
+            </Tabs.Tab>
+          )}
           <Tabs.Tab value="notes" leftSection={<Icon icon="material-symbols:edit-note" width={14} />}>
             Notes
           </Tabs.Tab>
@@ -185,6 +209,14 @@ const Inspector: React.FC<InspectorProps> = ({ dashboard, dashboardId, onNotesSa
             )}
           </ScrollArea>
         </Tabs.Panel>
+
+        {fiche && (
+          <Tabs.Panel value="fiche" style={{ flex: 1, minHeight: 0 }}>
+            <ScrollArea h="100%" type="auto" px="sm" py="xs">
+              <FicheView fiche={fiche} compact />
+            </ScrollArea>
+          </Tabs.Panel>
+        )}
 
         <Tabs.Panel
           value="notes"

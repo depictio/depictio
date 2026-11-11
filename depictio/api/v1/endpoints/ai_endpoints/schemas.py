@@ -820,3 +820,5 @@ class AuthorTemplateResponse(BaseModel):
     kept: int
     cost_usd: float | None = None
     lint_errors: list[str] = Field(default_factory=list)
+    #: The run trace's ``fill`` step (``StepRecord``), with every agent call.
+    trace_step: dict[str, Any] | None = None

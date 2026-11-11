@@ -32,13 +32,14 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
+from depictio.cli.cli.utils import compose_trace
 from depictio.cli.cli.utils.compose_layout import (
     fit_open_sections,
     layout_dashboard,
@@ -60,7 +61,14 @@ from depictio.models.components.advanced_viz.catalog import (
     Render,
     load_catalog_entries,
 )
+from depictio.models.dashboard_rules.figure_design import (
+    TabDesign,
+    design_sections,
+    design_tab,
+)
+from depictio.models.dashboard_rules.lint import lint_dashboard
 from depictio.models.dashboard_rules.skeleton import (
+    STAGE_QUESTIONS,
     CollectionInfo,
     HeadlineCard,
     RunInfo,
@@ -77,6 +85,7 @@ from depictio.models.dashboard_rules.skeleton import (
 )
 from depictio.models.dashboard_rules.slots import Slot, SlotSet
 from depictio.models.models.decisions import DecisionLog
+from depictio.models.models.run_trace import RunTrace
 
 DASHBOARD_FILE = "dashboards/composed.yaml"
 SLOTS_FILE = "slots.yaml"
@@ -2070,20 +2079,41 @@ _POLARS_AGG = {
 }
 
 
-def _collection_frame(collection: Collection, data_root: Path):  # -> pl.DataFrame | None
+def _collection_frame(
+    collection: Collection, data_root: Path, frame_of_tag=None
+):  # -> pl.DataFrame | None
+    """A collection's rows as ingestion would read them, or None when they cannot be read here.
+
+    A recipe that reads other collections (``needs``) is run on their rows when
+    ``frame_of_tag`` gives them, else left out.
+    """
     import polars as pl
 
     try:
         if collection.kind == "recipe" and collection.recipe:
-            if collection.needs:
-                return None  # its inputs are other collections, only joined at ingestion
-            from depictio.recipes import execute_recipe
+            from depictio.recipes import execute_recipe, load_recipe
 
+            extra: dict[str, Any] = {}
+            if collection.needs:
+                if frame_of_tag is None:
+                    return None  # its inputs are other collections, only joined at ingestion
+                for source in load_recipe(collection.recipe).SOURCES:
+                    if source.dc_ref is None:
+                        continue
+                    frame = frame_of_tag(source.dc_ref)
+                    if frame is None and not source.optional:
+                        return None
+                    extra[source.ref] = frame
             overrides = {
                 ref: o.get("path") or o.get("glob_pattern") or ""
                 for ref, o in collection.overrides.items()
             }
-            return execute_recipe(collection.recipe, data_root, overrides=overrides or None)
+            return execute_recipe(
+                collection.recipe,
+                data_root,
+                overrides=overrides or None,
+                extra_sources=extra or None,
+            )
         frames = [read_sample(data_root / f, rows=1_000_000) for f in collection.files[:200]]
         frames = [f for f in frames if f is not None]
         return pl.concat(frames, how="diagonal_relaxed") if frames else None
@@ -2492,6 +2522,45 @@ class ComposedTemplate:
     general_stats: bool
     slots: SlotSet = field(default_factory=SlotSet)
     decisions: DecisionLog = field(default_factory=DecisionLog)
+    trace: RunTrace = field(default_factory=RunTrace)
+
+
+_GROUP_WORDS = ("group", "condition", "treatment", "population", "cohort", "status", "type")
+
+
+def _profile(collection: Collection, frame_of, sample_column: str = "sample"):
+    """A collection's rows and columns, for the figure design (RULES 21)."""
+    from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
+
+    frame = frame_of(collection)
+    if frame is None:
+        return CollectionProfile(collection.tag, columns={})
+    columns = {}
+    for name, dtype in frame.schema.items():
+        series = frame.get_column(name)
+        try:
+            n_unique = series.n_unique()
+        except Exception:  # unhashable (lists, structs)
+            n_unique = None
+        columns[name] = ColumnProfile(str(dtype), n_unique, series.null_count())
+    group = next(
+        (
+            name
+            for name, col in columns.items()
+            if any(w in name.lower() for w in _GROUP_WORDS)
+            and col.n_unique is not None
+            and 2 <= col.n_unique <= 12
+            and col.dtype in ("String", "Categorical", "Utf8")
+        ),
+        None,
+    )
+    return CollectionProfile(
+        collection.tag,
+        n_rows=frame.height,
+        columns=columns,
+        group_column=group,
+        sample_column=sample_column if sample_column in columns else None,
+    )
 
 
 def write_template(
@@ -2525,8 +2594,13 @@ def write_template(
 
     def frame_of(collection: Collection):  # -> pl.DataFrame | None
         if collection.tag not in frames:
-            frames[collection.tag] = _collection_frame(collection, root)
+            frames[collection.tag] = None  # a recipe that reads itself stops here
+            frames[collection.tag] = _collection_frame(collection, root, frame_of_tag)
         return frames[collection.tag]
+
+    def frame_of_tag(tag: str):  # -> pl.DataFrame | None
+        found = next((c for c in collections if c.tag == tag or tag in c.aliases), None)
+        return frame_of(found) if found is not None else None
 
     # General statistics across tools, written next to the template.
     stats = general_statistics(collections, tiles, root, frame_of)
@@ -2587,6 +2661,7 @@ def write_template(
             homes.setdefault(group.home.name, []).append((proposal, collection))
     by_tag = {c.tag: c for c in collections}
     tabs: list[dict[str, Any]] = []
+    designs: dict[str, TabDesign] = {}  # by tab title: how its figures were chosen
     infos: dict[str, TabInfo] = {}  # by tab title
     headline_tags: dict[str, set[str]] = {}  # tab title -> tags of its catalog headline cards
     card_meta: dict[str, tuple[str, str]] = {}  # card tag -> (tool, output label)
@@ -2731,6 +2806,33 @@ def write_template(
             "grid_sections": sections,
             "components": components + extra + tables + filters,
         }
+        # The figures answer the tab's question (RULES 21): pick, annotate, describe.
+        design = design_tab(
+            tab["components"],
+            stage=stage,
+            question=STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"]),
+            profiles={c.tag: _profile(c, frame_of) for c in members},
+            tools=tools,
+        )
+        designs[title] = design
+        held = {c.get("section") for c in tab["components"]}
+        tool_sections = [
+            {**s, "collapsed": True} if s["name"] != "Tables" else s
+            for s in sections
+            if s["name"] in held
+        ]
+        opened = [
+            s for s in design_sections(design, STAGE_STYLE[stage][1]) if not s.get("collapsed")
+        ]
+        folded_sections = [
+            s for s in design_sections(design, STAGE_STYLE[stage][1]) if s.get("collapsed")
+        ]
+        tab["grid_sections"] = [
+            *opened,
+            *[s for s in tool_sections if s["name"] != "Tables"],
+            *folded_sections,
+            *[s for s in tool_sections if s["name"] == "Tables"],
+        ]
         infos[title] = TabInfo(
             title=title,
             stage=stage,
@@ -2903,7 +3005,6 @@ def write_template(
     _check_dashboard(main, tabs)
 
     dashboard = {"main_dashboard": main, "tabs": tabs}
-    (out / DASHBOARD_FILE).write_text(_dump(dashboard))
 
     unrecognised = [
         UnrecognisedFile.model_validate({k: v for k, v in p.items() if not k.startswith("_")})
@@ -2939,9 +3040,40 @@ def write_template(
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
     slot_set = SlotSet(slots=slots)
-    decisions = _decisions(composition, ordered, slot_set)
+    decisions = _decisions(composition, ordered, slot_set, designs)
+    trace = compose_trace.build_trace(
+        run={
+            k: v
+            for k, v in {
+                "pipeline": pipeline_name,
+                "version": pipeline_version,
+                "engine": engine,
+                "folder": str(root),
+                "template_id": template["template"]["template_id"],
+            }.items()
+            if v
+        },
+        collections=collections,
+        unrecognised=composition.unrecognised,
+        documents=[main, *tabs],
+        designs=designs,
+        n_slots=len(slot_set.slots),
+        log=decisions,
+        lint=lint_dashboard(dashboard),
+    )
+    trace.fiches = compose_trace.build_fiches([main, *tabs], designs, by_tag, decisions)
+    trace.add_step(
+        compose_trace.render_check(
+            [main, *tabs],
+            lambda tag: frame_of(by_tag[tag]) if tag in by_tag else None,
+            trace.fiches,
+        )
+    )
+    compose_trace.attach_fiches([main, *tabs], trace.fiches)
+    (out / DASHBOARD_FILE).write_text(_dump(dashboard))
     (out / SLOTS_FILE).write_text(slot_set.to_yaml())
     (out / DECISIONS_FILE).write_text(decisions.to_yaml())
+    (out / compose_trace.RUN_TRACE_FILE).write_text(trace.to_yaml())
     return ComposedTemplate(
         template_dir=out,
         project_name=name,
@@ -2951,10 +3083,16 @@ def write_template(
         general_stats=stats_collection is not None,
         slots=slot_set,
         decisions=decisions,
+        trace=trace,
     )
 
 
-def _decisions(composition: Composition, tabs: Sequence[TabInfo], slots: SlotSet) -> DecisionLog:
+def _decisions(
+    composition: Composition,
+    tabs: Sequence[TabInfo],
+    slots: SlotSet,
+    designs: Mapping[str, TabDesign] | None = None,
+) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
     for c in composition.collections:
@@ -3003,6 +3141,8 @@ def _decisions(composition: Composition, tabs: Sequence[TabInfo], slots: SlotSet
         reason="One tab per catalog stage in stage order, the MultiQC report first in Data & QC; "
         "included tables of unknown tools last",
     )
+    for subject, question, answer, reason, _tab in compose_trace.figure_decisions(designs or {}):
+        log.add("figure", subject, question, answer, by="rule", reason=reason)
     for slot in slots.slots:
         log.add(
             "slot",

@@ -21,9 +21,11 @@ icon colour (`apply_slot`).
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -31,10 +33,17 @@ from typing import Any
 import yaml
 
 from depictio.api.v1.configs.config import settings
-from depictio.api.v1.endpoints.ai_endpoints import decide, llm_client
+from depictio.api.v1.endpoints.ai_endpoints import agent_trace, decide, llm_client
 from depictio.models.dashboard_rules import lint_dashboard
-from depictio.models.dashboard_rules.slots import Slot, SlotSet, apply_slot, find_target
+from depictio.models.dashboard_rules.slots import (
+    Slot,
+    SlotSet,
+    apply_slot,
+    find_target,
+    read_slot,
+)
 from depictio.models.models.decisions import DecisionLog
+from depictio.models.models.run_trace import Artefact, StepRecord
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +62,43 @@ class Authored:
     kept: int = 0
     cost_usd: float = 0.0
     lint_errors: list[str] = field(default_factory=list)
+    #: The run trace's ``fill`` step: every agent call, the decisions, the
+    #: skeleton's value against the AI's for each slot it changed, the lint.
+    step: StepRecord = field(default_factory=lambda: StepRecord(step="fill"))
+
+
+def _fill_step(
+    out: Authored, before: dict[str, Any], wanted: list[Slot], calls: list[Any], seconds: float
+) -> StepRecord:
+    step = StepRecord(
+        step="fill",
+        summary=f"{out.filled} of {len(wanted)} slots written by the AI"
+        + (f", {out.kept} kept as composed" if out.kept else ""),
+        duration_ms=int(seconds * 1000),
+        inputs={"slots": len(wanted), "by_kind": _count_kinds(wanted)},
+        outputs={"filled": out.filled, "kept": out.kept, "lint_errors": len(out.lint_errors)},
+        decisions=list(out.log.decisions),
+        calls=list(calls),
+    )
+    for slot in wanted:
+        old, new = read_slot(before, slot), read_slot(out.doc, slot)
+        if old != new:
+            step.artefacts.append(Artefact(kind="diff", subject=slot.id, before=old, after=new))
+    step.check("no lint error", not out.lint_errors, detail="; ".join(out.lint_errors[:5]))
+    step.check(
+        "every agent call answered",
+        all(c.outcome != "failed" for c in calls),
+        detail=", ".join(c.role for c in calls if c.outcome == "failed"),
+    )
+    step.settle()
+    return step
+
+
+def _count_kinds(slots: list[Slot]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for slot in slots:
+        counts[slot.kind] = counts.get(slot.kind, 0) + 1
+    return counts
 
 
 def _complete(
@@ -169,11 +215,27 @@ def _ask(
     call usually answers. Nothing after that: the defaults stand.
     """
     for attempt in (1, 2):
+        start = time.perf_counter()
         try:
             result = complete(messages, model)
             out.cost_usd += result.usage.cost_usd or 0.0
             parsed = llm_client.parse_json(result.content)
-            if isinstance(parsed, dict) and parsed:
+            usable = isinstance(parsed, dict) and bool(parsed)
+            agent_trace.record(
+                agent="llm",
+                model=model,
+                role=what,
+                prompt=agent_trace.render_messages(messages),
+                response=result.content,
+                outcome="kept" if usable else "failed",
+                reason="" if usable else "no JSON object in the answer",
+                attempt=attempt,
+                tokens_in=result.usage.prompt_tokens,
+                tokens_out=result.usage.completion_tokens,
+                cost_usd=result.usage.cost_usd,
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+            if usable and isinstance(parsed, dict):
                 return parsed
             logger.warning(
                 "author-template: no JSON for %s (attempt %d): %.200s",
@@ -182,6 +244,16 @@ def _ask(
                 result.content,
             )
         except Exception as e:  # noqa: BLE001, the defaults stand
+            agent_trace.record(
+                agent="llm",
+                model=model,
+                role=what,
+                prompt=agent_trace.render_messages(messages),
+                outcome="failed",
+                reason=f"{type(e).__name__}: {e}",
+                attempt=attempt,
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
             logger.warning("author-template: call for %s failed (attempt %d): %s", what, attempt, e)
     return {}
 
@@ -216,11 +288,16 @@ def fill_cards(
             labels,
             keep_unsure=True,
         )
+        jev = agent_trace.last()
+        if jev is not None and jev.agent == "jev":
+            jev.role = f"measure of {slot.id}"
         if decision is None:
             continue
         sure = decision.confidence >= settings.ai.jev_min_confidence
         if sure:
             fixed[slot.id] = labels.index(str(decision.value))
+            if jev is not None and jev.agent == "jev":
+                jev.filled.append(slot.id)
         log.add(
             "slot",
             slot.id,
@@ -238,7 +315,10 @@ def fill_cards(
             ),
         )
     model = llm_client.model_for("prose")
-    answers = _ask(complete, _card_messages(slots, fixed, tab_titles(doc)), model, out, "cards")
+    answers = _ask(
+        complete, _card_messages(slots, fixed, tab_titles(doc)), model, out, "key figures"
+    )
+    call = agent_trace.last() if answers else None
     tabs = set(tab_titles(doc))
     shown: set[str] = set()  # columns a key figure already shows
     for slot in slots:
@@ -309,6 +389,8 @@ def fill_cards(
         try:
             doc = apply_slot(doc, slot, card)
             out.filled += 1
+            if call is not None and slot.id not in fixed:
+                call.filled.append(slot.id)
         except KeyError as e:
             out.kept += 1
             log.add("gate", slot.id, "Does the card fit its slot?", "no", by="rule", reason=str(e))
@@ -371,10 +453,16 @@ def fill_texts(
     for tab, batch in batches:
         messages = _text_messages(tab, batch, doc, link_names, prompt)
         answers = _ask(complete, messages, model, out, f"texts of {tab}")
+        call = agent_trace.last() if answers else None
+        refused: list[str] = []
         for slot in batch:
             text = answers.get(slot.id)
             problem = check_text(text, slot, doc, set(link_names))
+            if problem is not None and text:
+                refused.append(f"{slot.id}: {problem}")
             if problem is None:
+                if call is not None:
+                    call.filled.append(slot.id)
                 doc = apply_slot(doc, slot, text)
                 out.filled += 1
                 log.add(
@@ -396,6 +484,9 @@ def fill_texts(
                     by="default",
                     reason=f"the model's text was refused: {problem}" if text else "no answer",
                 )
+        if call is not None and refused:
+            call.outcome = "partly_kept" if call.filled else "rejected"
+            call.reason = "; ".join(refused)
     return doc
 
 
@@ -452,6 +543,24 @@ def author_template(
     wanted = [s for s in slot_set.slots if not only or s.id in only]
     log = DecisionLog()
     out = Authored(doc=doc, log=log)
+    before = copy.deepcopy(doc)
+    start = time.perf_counter()
+    with agent_trace.recording() as calls:
+        _author(doc, slot_set, wanted, out, prompt, user_api_key, complete)
+    out.step = _fill_step(out, before, wanted, calls, time.perf_counter() - start)
+    return out
+
+
+def _author(
+    doc: dict[str, Any],
+    slot_set: SlotSet,
+    wanted: list[Slot],
+    out: Authored,
+    prompt: str,
+    user_api_key: str | None,
+    complete: Complete | None,
+) -> None:
+    log = out.log
     call: Complete = complete or (lambda messages, model: _complete(messages, model, user_api_key))
 
     cards = [s for s in wanted if s.kind == "card"]
@@ -480,4 +589,3 @@ def author_template(
             reason=violation.message,
         )
     out.doc = doc
-    return out

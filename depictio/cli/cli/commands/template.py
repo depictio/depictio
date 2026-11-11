@@ -244,6 +244,11 @@ def compose(
         )
         raise typer.Exit(code=1)
     rich_print_checked_statement(f"Template written to {result.template_dir}", "success")
+    from depictio.cli.cli.utils.trace_report import write_report
+
+    report_path = write_report(result.template_dir)
+    if report_path is not None:
+        rich_print_checked_statement(f"How it was built: {report_path}", "info")
     rich_print_checked_statement(
         f"Ingest it: depictio ingest {data_root} --template {result.template_dir}",
         "info",
@@ -340,8 +345,14 @@ def _run_ai(server: str | None, template_dir: Path, only: list[str] | None = Non
 
 
 def _print_log(template_dir: Path) -> None:
+    """The run's steps (with the report beside the template), else its decisions."""
     from depictio.cli.cli.utils.decisions_report import print_decisions, read_decisions
+    from depictio.cli.cli.utils.trace_report import print_trace, read_trace, write_report
 
+    trace = read_trace(template_dir)
+    if trace is not None:
+        print_trace(trace, write_report(template_dir), console=console)
+        return
     try:
         print_decisions(read_decisions(template_dir))
     except ValueError as e:
@@ -523,6 +534,37 @@ def update(
         else:
             rich_print_checked_statement("No new slot to fill: the AI pass is skipped.", "info")
     _print_log(result.template_dir)
+
+
+@app.command("report")
+def report(
+    source: Annotated[Path, typer.Argument(help="A template directory (with its run_trace.yaml)")],
+    open_report: Annotated[
+        bool, typer.Option("--open", help="Open the report in the browser")
+    ] = False,
+):
+    """Show how a template was built, step by step, and write its ``report.html``.
+
+    The report draws the run as a chain of steps, each agent call (Jev, LLM)
+    under the step that made it, with its prompt, its answer and what it
+    wrote, then the fiche of every tile: its files, columns, question, why it
+    was kept and what was set aside.
+    """
+    import webbrowser
+
+    from depictio.cli.cli.utils.rich_utils import rich_print_checked_statement
+    from depictio.cli.cli.utils.trace_report import print_trace, read_trace, write_report
+
+    trace = read_trace(source)
+    if trace is None:
+        rich_print_checked_statement(
+            f"{source} has no run_trace.yaml: compose it again with this version", "error"
+        )
+        raise typer.Exit(code=1)
+    path = write_report(source)
+    print_trace(trace, path, console=console)
+    if open_report and path is not None:
+        webbrowser.open(path.resolve().as_uri())
 
 
 @app.command("decisions")

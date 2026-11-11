@@ -10,7 +10,7 @@ import type { AdvancedVizExtrasPayload } from 'depictio-react-core';
  * localStorage keys and the panel-toggle event; a second owner here would mean
  * two sources of truth for one panel.
  */
-export type InspectorTab = 'controls' | 'data' | 'info' | 'notes';
+export type InspectorTab = 'controls' | 'data' | 'info' | 'notes' | 'fiche';
 
 /** What the comments drawer lists: one component's threads, or the whole tab. */
 export type CommentsScope = 'component' | 'tab';

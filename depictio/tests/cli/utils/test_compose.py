@@ -1006,3 +1006,28 @@ def test_a_tab_without_a_filter_of_its_own_gets_one(conformance):
         local = {s["name"] for s in tab.get("filter_sections", []) if not s.get("persistent")}
         filters = [c for c in tab["components"] if c["component_type"] == "interactive"]
         assert not filters or {c["section"] for c in filters} <= local
+
+
+def test_a_composed_template_writes_its_run_trace_and_a_fiche_per_tile(conformance):
+    from depictio.cli.cli.utils.trace_report import render_report, write_report
+    from depictio.models.models.run_trace import RunTrace
+
+    _, dashboard = _load(conformance)
+    trace = RunTrace.from_yaml((conformance.template_dir / "run_trace.yaml").read_text())
+    assert trace == conformance.trace
+    steps = [s.step for s in trace.steps]
+    assert steps[-5:] == ["template", "capture", "skeleton", "figures", "render_check"]
+    render = trace.get("render_check")
+    assert render is not None and render.outputs["failed"] == 0
+    assert trace.decision_log().by_step("figure") == conformance.decisions.by_step("figure")
+    tiles = [c for d in (dashboard["main_dashboard"], *dashboard["tabs"]) for c in d["components"]]
+    fiched = {f.tag for f in trace.fiches}
+    assert {c["tag"] for c in tiles} <= fiched
+    for tile in tiles:
+        fiche = tile["ai_source"]["fiche"]
+        assert fiche["tag"] == tile["tag"] and "decisions" not in fiche
+    lead = [f for f in trace.fiches if f.status == "lead"]
+    assert lead and all(f.question and f.form and f.collection for f in lead)
+    page = render_report(trace)
+    assert page.count("</script>") == 1 and '"steps"' in page
+    assert write_report(conformance.template_dir) == conformance.template_dir / "report.html"

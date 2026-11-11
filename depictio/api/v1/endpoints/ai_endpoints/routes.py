@@ -753,6 +753,7 @@ async def author_template_route(
         kept=authored.kept,
         cost_usd=authored.cost_usd or None,
         lint_errors=authored.lint_errors,
+        trace_step=authored.step.model_dump(mode="json", exclude_defaults=True),
     )
 
 

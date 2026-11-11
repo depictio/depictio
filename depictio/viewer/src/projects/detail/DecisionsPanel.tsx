@@ -27,6 +27,7 @@ const STEP_LABELS: Record<DecisionStep, string> = {
   left_out: 'Outputs left out',
   unknown_file: 'Unknown files',
   tabs: 'Dashboard tabs',
+  figure: 'Figures',
   slot: 'Dashboard slots',
   gate: 'Checks on filled slots',
   lint: 'Authoring rules',
@@ -54,7 +55,7 @@ interface TemplateOriginLike {
   decisions?: Decision[];
 }
 
-function formatCost(usd: number): string {
+export function formatCost(usd: number): string {
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
 
@@ -132,6 +133,32 @@ const DecisionRow: React.FC<{ decision: Decision }> = ({ decision: d }) => {
     </Table.Tr>
   );
 };
+
+/**
+ * The rows of one group of decisions: subject, question and reason, answer (with
+ * the option probabilities on hover), who decided and how sure. Shared with the
+ * Construction tab, which lists a step's or a fiche's decisions the same way.
+ */
+export const DecisionsTable: React.FC<{ rows: Decision[] }> = ({ rows }) => (
+  <Table.ScrollContainer minWidth={560}>
+    <Table verticalSpacing="xs" highlightOnHover>
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Subject</Table.Th>
+          <Table.Th>Question</Table.Th>
+          <Table.Th>Answer</Table.Th>
+          <Table.Th>Decided by</Table.Th>
+          <Table.Th>Confidence</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {rows.map((d, i) => (
+          <DecisionRow key={`${d.subject}-${i}`} decision={d} />
+        ))}
+      </Table.Tbody>
+    </Table>
+  </Table.ScrollContainer>
+);
 
 /**
  * The decisions an automatic run took to build this project (pipeline, template,
@@ -235,22 +262,7 @@ export const DecisionsPanel: React.FC<{ templateOrigin: unknown }> = ({ template
                 {rows.length}
               </Badge>
             </Group>
-            <Table verticalSpacing="xs" highlightOnHover>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Subject</Table.Th>
-                  <Table.Th>Question</Table.Th>
-                  <Table.Th>Answer</Table.Th>
-                  <Table.Th>Decided by</Table.Th>
-                  <Table.Th>Confidence</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {rows.map((d, i) => (
-                  <DecisionRow key={`${d.subject}-${i}`} decision={d} />
-                ))}
-              </Table.Tbody>
-            </Table>
+            <DecisionsTable rows={rows} />
           </Stack>
         ))}
       </Stack>

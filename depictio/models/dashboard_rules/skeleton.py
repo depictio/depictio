@@ -496,6 +496,23 @@ def _tab_context(tab: TabInfo, collection: str | None = None) -> dict[str, Any]:
     }
 
 
+def default_card_description(card: dict[str, Any], tab: TabInfo) -> str:
+    """One sentence on a card's number (RULES 5): what it aggregates, over what, from where."""
+    word = _AGG_WORDS.get(
+        str(card.get("aggregation") or ""), str(card.get("aggregation") or "value")
+    )
+    column = re.sub(r"[_\s]+", " ", str(card.get("column_name") or "the value")).strip()
+    source = _join([t.name for t in tab.tools]) or "the run's files"
+    agg = card.get("aggregation")
+    if agg == "count":
+        text = f"The number of rows with a {column}, over the rows in view, read from {source}."
+    elif agg == "nunique":
+        text = f"The number of distinct {column} values in view, read from {source}."
+    else:
+        text = f"The {word} {column} over the rows in view, read from {source}."
+    return short_text(text, 200)
+
+
 def default_description(component: dict[str, Any], tab: TabInfo) -> str:
     source = _join([t.name for t in tab.tools]) or "the run's files"
     if component.get("component_type") == "table":
@@ -565,6 +582,9 @@ def apply_child_chrome(
 
     if info.kind != "multiqc":
         _kpi_strip(tab, info, headline_tags)
+        for c in comps:
+            if c.get("component_type") == "card" and not str(c.get("description") or "").strip():
+                c["description"] = default_card_description(c, info)
         for c in comps:
             if (
                 c.get("component_type") in ("figure", "advanced_viz", "table")

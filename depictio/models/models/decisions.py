@@ -30,6 +30,7 @@ DecisionStep = Literal[
     "left_out",  # a catalog output not composed, and why
     "unknown_file",  # a tabular file the catalog does not know: include it or not, where
     "tabs",  # how the collections split into tabs
+    "figure",  # a figure kept, folded or set aside for its tab's question
     "slot",  # what fills one slot of the dashboard
     "gate",  # a filled slot checked (renders, values resolve), kept or reverted
     "lint",  # an authoring-rule fix or a rule still broken

@@ -19,6 +19,7 @@ from bson import ObjectId
 from pydantic import BaseModel, Field, field_validator
 
 from depictio.models.models.decisions import Decision
+from depictio.models.models.run_trace import RunTrace
 from depictio.models.timestamps import utc_now_str
 
 
@@ -463,6 +464,12 @@ class TemplateOrigin(BaseModel):
         description="The choices an automatic run took to build this project (pipeline, "
         "template, tabs, slots, ...), each with who took it and how sure; read from the "
         "template's decisions.yaml. Empty for a project the automatic flow did not build",
+    )
+    run_trace: RunTrace | None = Field(
+        default=None,
+        description="How an automatic run built this project, step by step: checks, "
+        "decisions, each agent call (prompt, answer, what it wrote) and the fiche of every "
+        "tile; read from the template's run_trace.yaml. None when the run wrote none",
     )
 
     @field_validator("config_snapshot", mode="before")

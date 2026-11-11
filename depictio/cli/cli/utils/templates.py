@@ -33,6 +33,7 @@ from depictio.cli.cli.utils.data_root import DataRoot, as_data_root
 from depictio.cli.cli_logging import logger
 from depictio.models.models.decisions import Decision, DecisionLog
 from depictio.models.models.nextflow import PARAMS_GLOBS
+from depictio.models.models.run_trace import RunTrace
 from depictio.models.models.templates import (
     DCOverride,
     ExpectedDataCollection,
@@ -1762,6 +1763,7 @@ def resolve_template(
         run_provenance_files=run_provenance_files,
         unrecognised_files=template_metadata.unrecognised_files,
         decisions=load_template_decisions(template_dir),
+        run_trace=load_template_run_trace(template_dir),
     )
 
     # 10. Inject template_origin into config
@@ -2045,6 +2047,22 @@ def import_dashboards_from_template(
         results.append(entry)
 
     return results
+
+
+def load_template_run_trace(template_dir: Path) -> RunTrace | None:
+    """The run trace beside a composed template (``run_trace.yaml``), if any.
+
+    Like the decisions, a trace explains a project and never blocks one: an
+    unreadable file is logged and skipped.
+    """
+    path = Path(template_dir) / "run_trace.yaml"
+    if not path.is_file():
+        return None
+    try:
+        return RunTrace.from_yaml(path.read_text())
+    except Exception as exc:
+        logger.warning(f"Ignoring unreadable run trace {path}: {exc}")
+        return None
 
 
 def load_template_decisions(template_dir: Path) -> list[Decision]:

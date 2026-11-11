@@ -19,7 +19,9 @@ optimisation, never a dependency.
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -155,6 +157,10 @@ def decide_choice(
         return None
     if len(options) == 1:
         return Decision(value=options[0], confidence=1.0, source="rule")
+    from depictio.api.v1.endpoints.ai_endpoints import agent_trace
+
+    prompt = f"{state}\n\nQuestion: {criteria}\nOptions: " + " | ".join(options)
+    start = time.perf_counter()
     try:
         payload = _ask_jev(
             state,
@@ -166,11 +172,36 @@ def decide_choice(
         )
     except Exception as exc:  # noqa: BLE001, a decision is never a dependency
         logger.warning(f"decide: Jev choice failed, falling back: {exc}")
+        agent_trace.record(
+            agent="jev",
+            model=str(settings.ai.jev_model),
+            role=criteria,
+            prompt=prompt,
+            outcome="failed",
+            reason=f"{type(exc).__name__}: {exc}",
+            duration_ms=int((time.perf_counter() - start) * 1000),
+        )
         return None
     decision = parse_answer(payload, "choice", options)
-    if decision is None or (
-        not keep_unsure and decision.confidence < settings.ai.jev_min_confidence
-    ):
+    sure = decision is not None and decision.confidence >= settings.ai.jev_min_confidence
+    agent_trace.record(
+        agent="jev",
+        model=str(settings.ai.jev_model),
+        role=criteria,
+        prompt=prompt,
+        response=json.dumps(payload, ensure_ascii=False, default=str),
+        outcome="kept" if sure else ("unsure" if decision is not None else "failed"),
+        reason=(
+            ""
+            if sure
+            else "below the confidence floor; the LLM chooses"
+            if decision is not None
+            else "no readable choice in the answer"
+        ),
+        confidence=decision.confidence if decision is not None else None,
+        duration_ms=int((time.perf_counter() - start) * 1000),
+    )
+    if decision is None or (not keep_unsure and not sure):
         return None
     return decision
 

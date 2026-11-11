@@ -143,7 +143,7 @@ import {
 } from '../dcMetatype';
 import { usePageTitle } from '../../branding';
 import { UnrecognisedFilesPanel } from './UnrecognisedFilesPanel';
-import { DecisionsPanel } from './DecisionsPanel';
+import { ConstructionPanel } from './ConstructionPanel';
 import { ProvenanceBadge } from './ProvenanceBadge';
 import { PublishedLockBadge } from './PublishedLockBadge';
 import { ProjectDashboardsPanel } from './ProjectDashboardsPanel';
@@ -825,17 +825,17 @@ const ProjectDetailApp: React.FC = () => {
                             <span className="dc-project-tab-meta">What each run found, and when</span>
                           </Tabs.Tab>
                           <Tabs.Tab
-                            value="decisions"
+                            value="construction"
                             className="dc-project-tab"
-                            data-testid="project-tab-decisions"
+                            data-testid="project-tab-construction"
                             leftSection={
                               <span className="dc-project-tab-icon">
                                 <ListChecks size={20} strokeWidth={STROKE} aria-hidden />
                               </span>
                             }
                           >
-                            <span className="dc-project-tab-label">Decisions</span>
-                            <span className="dc-project-tab-meta">Why the project looks as it does</span>
+                            <span className="dc-project-tab-label">Construction</span>
+                            <span className="dc-project-tab-meta">How the AI built this project, step by step</span>
                           </Tabs.Tab>
                         </Tabs.List>
                       ) : (
@@ -868,13 +868,13 @@ const ProjectDetailApp: React.FC = () => {
                             Ingestion report
                           </Tabs.Tab>
                           <Tabs.Tab
-                            value="decisions"
+                            value="construction"
                             fz="md"
                             px="lg"
-                            data-testid="project-tab-decisions"
+                            data-testid="project-tab-construction"
                             leftSection={<Icon icon="mdi:format-list-checks" width={18} />}
                           >
-                            Decisions
+                            Construction
                           </Tabs.Tab>
                         </Tabs.List>
                       )}
@@ -941,8 +941,8 @@ const ProjectDetailApp: React.FC = () => {
                           )}
                         </Stack>
                       </Tabs.Panel>
-                      <Tabs.Panel value="decisions">
-                        <DecisionsPanel
+                      <Tabs.Panel value="construction">
+                        <ConstructionPanel
                           templateOrigin={(project as Record<string, unknown>).template_origin}
                         />
                       </Tabs.Panel>

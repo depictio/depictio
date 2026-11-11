@@ -1586,6 +1586,23 @@ def api_generate_ai_dashboard(
     }
 
 
+def _merge_fill_step(root: Path, step: dict | None) -> None:
+    """Put the server's fill step into the template's ``run_trace.yaml``, in its place.
+
+    A template update fills only its new slots: its fill step replaces the
+    previous one. An older server sends no step and the trace is left as is.
+    """
+    from depictio.models.models.run_trace import RunTrace, StepRecord
+
+    if not step:
+        return
+    path = root / "run_trace.yaml"
+    trace = RunTrace.from_yaml(path.read_text()) if path.exists() else RunTrace()
+    trace.steps = [s for s in trace.steps if s.step != "fill"]
+    trace.add_step(StepRecord.model_validate(step))
+    path.write_text(trace.to_yaml())
+
+
 def api_author_template(
     CLI_config: CLIConfig,
     template_dir: str | Path,
@@ -1646,6 +1663,7 @@ def api_author_template(
     log.decisions = [d for d in log.decisions if not (d.step == "slot" and d.subject in answered)]
     log.decisions.extend(Decision.model_validate(d) for d in body.get("decisions") or [])
     decisions_path.write_text(log.to_yaml())
+    _merge_fill_step(root, body.get("trace_step"))
     return {
         "filled": body.get("filled", 0),
         "kept": body.get("kept", 0),
