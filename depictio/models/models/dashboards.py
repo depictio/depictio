@@ -27,11 +27,13 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
 )
 
+from depictio.models.components.advanced_viz.component import AdvancedVizLiteComponent
 from depictio.models.components.lite import (
     CardLiteComponent,
     FigureLiteComponent,
@@ -438,6 +440,97 @@ class FilterSectionSpec(BaseModel):
     )
 
 
+class AISectionRationale(BaseModel):
+    """Why the planner gave a generated dashboard one of its sections."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    kind: Literal["filter", "grid"] = "grid"
+    rationale: str = ""
+
+
+class AIComponentCheck(BaseModel):
+    """One gate's verdict on one generated tile.
+
+    Mirrors `ComponentCheck` in the AI package's `schemas.py`, kept as its own
+    model here because `AIGenerationInfo` is `extra="forbid"` and the AI
+    package is not importable from `depictio/models/`. `layer` and `status`
+    are plain strings rather than literals so a draft stamped by a newer
+    server still loads on an older one: a gate this build has never heard of
+    is something to show, not something to reject the whole dashboard over.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    layer: str
+    status: str
+    detail: str = ""
+
+
+class AIComponentChecks(BaseModel):
+    """The gates one generated tile went through, and what a repair corrected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tag: str
+    attempts: int = 1
+    repair: str = ""
+    checks: list[AIComponentCheck] = Field(default_factory=list)
+
+
+class AIGenerationInfo(BaseModel):
+    """Provenance of a dashboard drafted by the AI generator.
+
+    Stamped once by the generation route, flipped to ``promoted`` by the
+    promote route, and never writable through the editor's autosave. Absent
+    (``None``) on every hand-made dashboard, so it is not part of the YAML
+    surface (``DashboardDataLite``) either.
+
+    `reviewed` and `dropped` back the review pass over a draft: which tiles
+    the user has accepted (or regenerated and kept) and which planned tiles
+    never made it into the draft. `sections` carries the planner's reason for
+    each section it laid out, which the draft itself never shows, and `checks`
+    which validation gates each tile actually passed, so a reviewer can tell a
+    tile that cleared every gate from one that was kept unchecked. All four
+    default to empty, so a draft stamped before they existed still loads.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["draft", "promoted"] = "draft"
+    model: str = Field(..., description="Id of the LLM that produced the draft")
+    prompt: str = Field(default="", description="User intent the draft was generated from")
+    generated_at: str = Field(..., description="ISO 8601 timestamp of the generation")
+    run_id: str = Field(..., description="Id of the generation run record")
+    warnings: list[str] = Field(
+        default_factory=list, description="Non-fatal issues raised while generating"
+    )
+    reviewed: list[str] = Field(
+        default_factory=list,
+        description="Generation tags of the tiles the user has reviewed and kept",
+    )
+    dropped: list[str] = Field(
+        default_factory=list,
+        description="Generation tags the run planned but could not deliver",
+    )
+    sections: list[AISectionRationale] = Field(
+        default_factory=list,
+        description="The planner's reason for each section, filter panel first then grid",
+    )
+    checks: list[AIComponentChecks] = Field(
+        default_factory=list,
+        description="Which validation gates each generated tile went through",
+    )
+    source_dashboard_id: str | None = Field(
+        default=None,
+        description="Dashboard an agent draft was copied from; None for generated drafts",
+    )
+    agent: str | None = Field(
+        default=None, description="Name of the agent that proposed the draft, when one did"
+    )
+
+
 class DashboardDataLite(BaseModel):
     """Minimal dashboard format for YAML import/export.
 
@@ -710,10 +803,11 @@ class DashboardDataLite(BaseModel):
         "multiqc": MultiQCLiteComponent,
         "map": MapLiteComponent,
         "text": TextLiteComponent,
+        "advanced_viz": AdvancedVizLiteComponent,
     }
 
     @model_validator(mode="after")
-    def validate_components_domain(self) -> "DashboardDataLite":
+    def validate_components_domain(self, info: ValidationInfo) -> "DashboardDataLite":
         """Re-validate components that fell through to dict due to union fallback.
 
         Pydantic's union resolution tries each variant left-to-right. When a typed
@@ -726,6 +820,10 @@ class DashboardDataLite(BaseModel):
                 # Already validated as a typed model — skip
                 continue
             comp_type = comp.get("component_type")
+            if comp_type == "advanced_viz" and (info.context or {}).get("stored_export"):
+                # Exporting a stored tile: its config may carry keys the model
+                # has retired, which the strict model would refuse to round-trip.
+                continue
             model_cls = self._COMPONENT_TYPE_MAP.get(comp_type or "")
             if model_cls is None:
                 # Unknown component_type — skip (no typed model to validate against)
@@ -1609,6 +1707,11 @@ class DashboardDataLite(BaseModel):
             if isinstance(description, str) and description.strip():
                 lite_comp["description"] = description
 
+            # Assistant provenance (`{flow, prompt}`) travels out with the export
+            # so a re-import still knows which tiles the assistant drafted.
+            if comp.get("ai_source"):
+                lite_comp["ai_source"] = comp["ai_source"]
+
             if comp_type == "figure":
                 lite_comp["visu_type"] = comp.get("visu_type", "scatter")
                 figure_params = filter_dict_kwargs(comp.get("dict_kwargs", {}))
@@ -1890,41 +1993,46 @@ class DashboardDataLite(BaseModel):
 
             lite_components.append(lite_comp)
 
-        return cls(
-            dashboard_id=dashboard_id,
-            title=dashboard_data.get("title", "Untitled Dashboard"),
-            subtitle=dashboard_data.get("subtitle", ""),
-            components=lite_components,
-            # Section presentation, so an exported dashboard keeps its accordion
-            # order, icons and default collapse rather than falling back to
-            # "declared nowhere, sorted by first appearance".
-            filter_sections=dashboard_data.get("filter_sections") or [],
-            grid_sections=dashboard_data.get("grid_sections") or [],
-            category_colors=dashboard_data.get("category_colors") or None,
-            funnel_filtering=bool(dashboard_data.get("funnel_filtering", True)),
-            filter_panel_default=dashboard_data.get("filter_panel_default") or "open",
-            content_width_default=dashboard_data.get("content_width_default") or "full",
-            show_tab_header=dashboard_data.get("show_tab_header", True) is not False,
-            open_with_defaults=dashboard_data.get("open_with_defaults") is True,
-            show_guide=dashboard_data.get("show_guide", True) is not False,
-            guide_intro=dashboard_data.get("guide_intro") or "",
-            advanced_viz_controls=dashboard_data.get("advanced_viz_controls") or "popover",
-            autofit=bool(dashboard_data.get("autofit", True)),
-            brand_theme=cls._exportable_brand_theme(dashboard_data.get("brand_theme")),
-            # Tab fields
-            is_main_tab=dashboard_data.get("is_main_tab", True),
-            tab_order=dashboard_data.get("tab_order", 0),
-            main_tab_name=dashboard_data.get("main_tab_name"),
-            tab_icon=dashboard_data.get("tab_icon"),
-            tab_icon_color=dashboard_data.get("tab_icon_color"),
-            tab_group=dashboard_data.get("tab_group"),
-            # Dashboard display icon fields
-            icon=dashboard_data.get("icon"),
-            icon_color=dashboard_data.get("icon_color"),
-            icon_variant=dashboard_data.get("icon_variant"),
-            workflow_system=dashboard_data.get("workflow_system"),
-            # parent_dashboard_tag is not set here - it needs to be resolved separately
-            # during export by looking up the parent dashboard title
+        return cls.model_validate(
+            dict(
+                dashboard_id=dashboard_id,
+                title=dashboard_data.get("title", "Untitled Dashboard"),
+                subtitle=dashboard_data.get("subtitle", ""),
+                components=lite_components,
+                # Section presentation, so an exported dashboard keeps its accordion
+                # order, icons and default collapse rather than falling back to
+                # "declared nowhere, sorted by first appearance".
+                filter_sections=dashboard_data.get("filter_sections") or [],
+                grid_sections=dashboard_data.get("grid_sections") or [],
+                category_colors=dashboard_data.get("category_colors") or None,
+                funnel_filtering=bool(dashboard_data.get("funnel_filtering", True)),
+                filter_panel_default=dashboard_data.get("filter_panel_default") or "open",
+                content_width_default=dashboard_data.get("content_width_default") or "full",
+                show_tab_header=dashboard_data.get("show_tab_header", True) is not False,
+                open_with_defaults=dashboard_data.get("open_with_defaults") is True,
+                show_guide=dashboard_data.get("show_guide", True) is not False,
+                guide_intro=dashboard_data.get("guide_intro") or "",
+                advanced_viz_controls=dashboard_data.get("advanced_viz_controls") or "popover",
+                autofit=bool(dashboard_data.get("autofit", True)),
+                brand_theme=cls._exportable_brand_theme(dashboard_data.get("brand_theme")),
+                # Tab fields
+                is_main_tab=dashboard_data.get("is_main_tab", True),
+                tab_order=dashboard_data.get("tab_order", 0),
+                main_tab_name=dashboard_data.get("main_tab_name"),
+                tab_icon=dashboard_data.get("tab_icon"),
+                tab_icon_color=dashboard_data.get("tab_icon_color"),
+                tab_group=dashboard_data.get("tab_group"),
+                # Dashboard display icon fields
+                icon=dashboard_data.get("icon"),
+                icon_color=dashboard_data.get("icon_color"),
+                icon_variant=dashboard_data.get("icon_variant"),
+                workflow_system=dashboard_data.get("workflow_system"),
+                # parent_dashboard_tag is not set here - it needs to be resolved separately
+                # during export by looking up the parent dashboard title
+            ),
+            # An export describes what is stored, so a tile config its model has
+            # since retired must still come out; only an import is held to it.
+            context={"stored_export": True},
         )
 
     @staticmethod
@@ -1995,7 +2103,10 @@ class DashboardDataLite(BaseModel):
             # catalog button and the origin block. A YAML-authored component can
             # declare the same thing, so carry it through: without this an
             # imported dashboard built entirely from catalog outputs claims none.
-            for provenance_field in ("catalog_source", "use"):
+            # `ai_source` is the same kind of record for the assistant's flows
+            # (`{flow, prompt}`), written client-side by the builder and kept
+            # here so an import does not strip it.
+            for provenance_field in ("catalog_source", "use", "ai_source"):
                 if comp_dict.get(provenance_field):
                     base[provenance_field] = comp_dict[provenance_field]
             # A `use:` handle already names the tool and the output it came
@@ -2544,6 +2655,10 @@ class DashboardData(MongoModel):
     # defaults). None for dashboards saved before the feature existed — those
     # inherit the instance branding exactly as they did before.
     brand_theme: BrandTheme | None = None
+    # Provenance of an AI-drafted dashboard. None for every hand-made
+    # dashboard. The editor's autosave never writes it (see save_dashboard),
+    # so a stored value survives editing untouched.
+    ai_generation: AIGenerationInfo | None = None
 
     @model_validator(mode="before")
     @classmethod

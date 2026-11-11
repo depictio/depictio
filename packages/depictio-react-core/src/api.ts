@@ -27,7 +27,7 @@ import type {
 } from './annotations/types';
 import type { VariantLegendPayload } from './components/jbrowse/trackLegend';
 
-const API_BASE = '/depictio/api/v1';
+export const API_BASE = '/depictio/api/v1';
 
 /** localStorage key shared with the Dash app — same payload shape. */
 const SESSION_KEY = 'local-store';
@@ -476,6 +476,16 @@ export interface StoredMetadata {
    *  "from catalog" flag on the tile and the catalog section in the metadata
    *  inspector. Preserved through edits via buildMetadata's `...existing` spread. */
   catalog_source?: CatalogSource;
+  /** Set when the component's config was produced by the AI assistant
+   *  ("Describe with AI" in the builder). Drives the "Authored with AI"
+   *  badge in the component chrome; `prompt` is the user's own wording.
+   *  `tag` is set only by whole-dashboard generation: it is the handle the
+   *  plan gave this tile, and the one the review / regenerate routes
+   *  address it by. */
+  ai_source?: { flow: string; prompt?: string; tag?: string } | null;
+  /** Authoring handle from the dashboard YAML / a generated plan. Unique
+   *  within a dashboard; `index` (a UUID) stays the runtime identity. */
+  tag?: string;
   // Card
   title?: string;
   value?: unknown;
@@ -741,6 +751,64 @@ export interface FilterSectionSpec {
 /** Column name → categorical value → CSS colour. See `categoryColors.ts`. */
 export type CategoryColors = Record<string, Record<string, string>>;
 
+/** Provenance stamped on a dashboard the AI generated whole (see
+ *  POST /ai/generate-dashboard). Mirrors AIGenerationInfo in
+ *  depictio/models/models/dashboards.py. `draft` until the owner promotes
+ *  it from the editor banner; the autosave path never writes this field,
+ *  only the promote route changes it. */
+/** One section of the plan with the planner's own reason for it. Mirrors
+ *  AISectionRationale in depictio/models/models/dashboards.py. */
+export interface DashboardAISection {
+  name: string;
+  /** Filter-panel section or main-grid section. */
+  kind: 'filter' | 'grid';
+  /** One sentence on why the section exists and what it holds. */
+  rationale: string;
+}
+
+/** One validation gate's verdict on one generated tile. Mirrors
+ *  AIComponentCheck in depictio/models/models/dashboards.py. `layer` and
+ *  `status` are open strings for the same reason the model keeps them open:
+ *  a gate a newer server records is something to show, not to choke on. */
+export interface DashboardAICheck {
+  layer: string;
+  status: string;
+  /** The finding when failed, the reason when skipped. */
+  detail: string;
+}
+
+/** The gates one generated tile went through. */
+export interface DashboardAIComponentChecks {
+  tag: string;
+  attempts: number;
+  repair: string;
+  checks: DashboardAICheck[];
+}
+
+export interface DashboardAIGeneration {
+  status: 'draft' | 'promoted';
+  model: string;
+  prompt: string;
+  /** ISO timestamp of the run. */
+  generated_at: string;
+  run_id: string;
+  warnings: string[];
+  /** Generation tags of the tiles the owner has been through, written only
+   *  by POST /ai/generated-dashboards/{id}/review (autosave strips the whole
+   *  block, as it does the draft flag). Absent on drafts saved before the
+   *  review flow existed, which is why readers default it to an empty list. */
+  reviewed?: string[];
+  /** Why the planner shaped each section the way it did, filter panel first
+   *  then the grid, in plan order. Absent on drafts saved before the planner
+   *  was asked to explain itself. */
+  sections?: DashboardAISection[];
+  /** Generation tags the run planned but could not deliver. */
+  dropped?: string[];
+  /** Which validation gates each tile passed, keyed by generation tag.
+   *  Absent on drafts saved before the gates were recorded. */
+  checks?: DashboardAIComponentChecks[];
+}
+
 export interface DashboardData {
   /** Set while the owning project is published read-only (no edits allowed). */
   published_lock?: { locked_at: string; reason: string | null; source: 'migration' | 'admin' } | null;
@@ -803,9 +871,14 @@ export interface DashboardData {
    *  not content: never saved from the viewer, never in a version). Absent on a
    *  dashboard built in the viewer or imported from a plain file. */
   template_origin?: DashboardTemplateOrigin | null;
+  /** Present only on AI-generated dashboards (the list projection carries
+   *  it so the card can flag a draft). */
+  ai_generation?: DashboardAIGeneration | null;
   /** Present only when a past version was requested. Carries everything the
    *  read-only banner needs, so previewing costs one request, not two. */
   preview?: DashboardPreviewInfo;
+  /** Present only on AI-generated dashboards; null or absent otherwise. */
+  ai_generation?: DashboardAIGeneration | null;
   [key: string]: unknown;
 }
 
@@ -1468,7 +1541,10 @@ export type InteractiveFilterSource =
   /** Derived projection of saved selection groups (see `selectionGroups.ts`).
    *  Never merged into the user's filter list — composed at the fetch
    *  boundary only. */
-  | 'group_filter';
+  | 'group_filter'
+  /** Filter injected by the AI assistant (prompt-driven). Carries only a
+   *  `filter_expr` (no widget value); cleared as a group via the AI chip. */
+  | 'ai_prompt';
 
 /** Per-component computed data (current value under the given filter state).
  *  `metadata.dc_id` is required for cross-DC link resolution server-side; any
@@ -1633,6 +1709,9 @@ export interface RenderFigureOptions {
   /** Draw the figure in this style rather than its own (a highlight showing a
    *  figure from another tab). Sent only when set. */
   style?: FigureStyleRequest;
+  /** Transient Plotly kwargs override merged server-side over the stored
+   *  dict_kwargs (UI-mode figures only). Never persisted. */
+  dictKwargsPatch?: Record<string, unknown>;
 }
 
 /** The `style` override of a render request; see `figure_style_payload` in
@@ -1683,6 +1762,9 @@ export async function renderFigure(
         full_load: fullLoad,
         ...groupBody,
         ...(dataVersions ?? {}),
+        ...(options?.dictKwargsPatch && Object.keys(options.dictKwargsPatch).length > 0
+          ? { dict_kwargs_patch: options.dictKwargsPatch }
+          : {}),
       }),
       signal,
     },
@@ -8420,6 +8502,23 @@ export async function deleteMyAvatar(): Promise<void> {
   if (!res.ok) await throwHttpDetailError(res, 'Failed to remove profile picture');
 }
 
+/** What a scoped token may do. Mirrors `TokenScope` in
+ *  `depictio/models/models/users.py`; `read` is implied by every other scope. */
+export type TokenScope = 'read' | 'annotate' | 'report' | 'edit_dashboard' | 'ingest';
+
+export const TOKEN_SCOPES: readonly TokenScope[] = [
+  'read',
+  'annotate',
+  'report',
+  'edit_dashboard',
+  'ingest',
+];
+
+function parseTokenScopes(raw: unknown): TokenScope[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((s): s is TokenScope => TOKEN_SCOPES.includes(s as TokenScope));
+}
+
 /** A long-lived CLI token entry — the management page only renders these
  *  metadata fields (the access_token plaintext is shown only once at
  *  creation in DisplayTokenModal). */
@@ -8429,6 +8528,8 @@ export interface CliToken {
   expire_datetime: string;
   token_lifetime: string;
   user_id: string;
+  /** null = full access (legacy and unscoped tokens). */
+  scopes: TokenScope[] | null;
 }
 
 export async function listLongLivedTokens(): Promise<CliToken[]> {
@@ -8443,6 +8544,7 @@ export async function listLongLivedTokens(): Promise<CliToken[]> {
     expire_datetime: String(t.expire_datetime ?? ''),
     token_lifetime: String(t.token_lifetime ?? ''),
     user_id: String(t.user_id ?? ''),
+    scopes: parseTokenScopes(t.scopes),
   }));
 }
 
@@ -8459,12 +8561,17 @@ export interface CreatedToken {
   expire_datetime: string;
   refresh_expire_datetime: string;
   name: string | null;
+  scopes: TokenScope[] | null;
 }
 
-export async function createLongLivedToken(name: string): Promise<CreatedToken> {
+/** Create a long-lived token. `scopes` null/omitted = full access. */
+export async function createLongLivedToken(
+  name: string,
+  scopes: TokenScope[] | null = null,
+): Promise<CreatedToken> {
   const res = await authFetch(`${API_BASE}/auth/me/tokens`, {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(scopes ? { name, scopes } : { name }),
   });
   if (!res.ok) await throwHttpDetailError(res, 'Failed to create token');
   const t = (await res.json()) as Record<string, unknown>;
@@ -8478,6 +8585,7 @@ export async function createLongLivedToken(name: string): Promise<CreatedToken> 
     expire_datetime: String(t.expire_datetime ?? ''),
     refresh_expire_datetime: String(t.refresh_expire_datetime ?? ''),
     name: (t.name as string | null | undefined) ?? null,
+    scopes: parseTokenScopes(t.scopes),
   };
 }
 
@@ -9151,6 +9259,8 @@ export interface CommentEvidence {
   query?: string | null;
   values?: Record<string, unknown> | unknown[] | null;
   view_state?: CommentViewState | null;
+  /** Agent tool call that produced the values (audit trail). */
+  call_id?: string | null;
 }
 
 export interface CommentReview {
@@ -9180,6 +9290,8 @@ export interface CommentThread {
   project_id: string;
   parent_dashboard_id: string;
   anchor: CommentAnchor;
+  /** `question` threads ask for an answer; absent on threads stored before kinds existed. */
+  kind?: 'comment' | 'question';
   annotation?: Annotation | null;
   number?: number | null;
   status: CommentThreadStatus;
@@ -9200,6 +9312,8 @@ export interface CommentThread {
 
 export interface ThreadCreatePayload {
   anchor: Pick<CommentAnchor, 'dashboard_id' | 'component_index' | 'component_title' | 'view_state'>;
+  /** Defaults to `comment`; a `question` needs a body. */
+  kind?: 'comment' | 'question';
   body?: string | null;
   annotation?: Annotation | null;
   evidence?: CommentEvidence[] | null;
@@ -9248,6 +9362,7 @@ export interface ListThreadsOptions {
   scope?: 'tab' | 'family';
   componentIndex?: string;
   status?: CommentThreadStatus;
+  kind?: 'comment' | 'question';
 }
 
 const COMMENTS_BASE = `${API_BASE}/comments`;
@@ -9281,6 +9396,7 @@ export async function fetchCommentThreads(
   if (opts.scope) qs.set('scope', opts.scope);
   if (opts.componentIndex) qs.set('component_index', opts.componentIndex);
   if (opts.status) qs.set('status', opts.status);
+  if (opts.kind) qs.set('kind', opts.kind);
   const q = qs.toString();
   const res = await authFetch(`${COMMENTS_BASE}/dashboard/${enc(dashboardId)}${q ? `?${q}` : ''}`);
   return commentsJson(res, 'Failed to load comments');

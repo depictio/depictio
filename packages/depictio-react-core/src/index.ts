@@ -122,6 +122,7 @@ export type {
 } from './components/markdownCheatsheet';
 export { formatTextValue, hasLiveValues, splitPlaceholders } from './components/textValues';
 export type { TextSegment } from './components/textValues';
+export { renderInlineMarkdown } from './components/TextRenderer';
 export { default as JBrowseRenderer } from './components/JBrowseRenderer';
 export { default as MultiQCRenderer } from './components/MultiQCRenderer';
 
@@ -490,6 +491,16 @@ export type {
   ComponentExportParams,
 } from './api';
 
+// Per-tile review of an AI-generated draft. Exported from the module rather
+// than from `./components/chrome`'s barrel because the chrome barrel is the
+// stable action-icon surface; this is the editor-only hook into it.
+export {
+  DraftReviewContext,
+  DraftReviewProvider,
+  useDraftReview,
+} from './components/chrome/ComponentChrome';
+export type { DraftReviewControl } from './components/chrome/ComponentChrome';
+
 // API surface — fetchers, payload types, filter types
 export {
   fetchDashboard,
@@ -589,6 +600,7 @@ export {
   currentSessionId,
   validateSession,
   authFetch,
+  API_BASE,
   refreshAccessToken,
   startSessionKeepAlive,
   stopSessionKeepAlive,
@@ -731,6 +743,7 @@ export {
   createLongLivedToken,
   deleteLongLivedToken,
   generateAgentConfig,
+  TOKEN_SCOPES,
   // Cross-DC links
   listProjectLinks,
   createProjectLink,
@@ -826,6 +839,8 @@ export {
   regionFromFilters,
   isRegionFilter,
   cardScopedFilters,
+  applyAIPlanToFilters,
+  revertAIPlanFilters,
 } from './selection';
 export type { GenomeRegionSelection } from './selection';
 
@@ -1104,6 +1119,9 @@ export type {
   GeoJsonFeature,
   TextValueSpec,
   DashboardData,
+  DashboardAICheck,
+  DashboardAIComponentChecks,
+  DashboardAIGeneration,
   FilterSectionSpec,
   CategoryColors,
   DashboardSummary,
@@ -1274,6 +1292,7 @@ export type {
   CliToken,
   CreatedToken,
   CliAgentConfig,
+  TokenScope,
   // Link types
   LinkResolverName,
   LinkTargetType,

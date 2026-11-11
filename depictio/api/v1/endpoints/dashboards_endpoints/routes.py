@@ -1138,6 +1138,13 @@ async def save_dashboard(
     # `template_origin` is provenance the template import writes; a client that
     # never loaded it would blank it, and one that did could forge it.
     save_payload.pop("template_origin", None)
+    # `ai_generation` is stamped by the AI generator and flipped only by its
+    # promote route. The client round-trips the whole document (the model
+    # defaults the field to None), so leaving it in the payload would let any
+    # autosave clear a draft flag, or forge one on a hand-made dashboard.
+    # Dropped from the `$set` on update, the stored value survives untouched;
+    # dropped on insert, a client-created dashboard is never born a draft.
+    save_payload.pop("ai_generation", None)
 
     if existing_dashboard:
         project_id = existing_dashboard.get("project_id")
@@ -2564,8 +2571,8 @@ def _resolve_link_filters_cached(
 def _build_filter_metadata(filters: list[dict]) -> list[dict]:
     """Convert React filter payloads into the shape ``load_deltatable_lite`` expects.
 
-    Skips entries that are missing a ``column_name`` or whose value is empty;
-    those wouldn't survive ``process_metadata_and_filter`` anyway.
+    Skips widget entries that are missing a ``column_name`` or whose value is
+    empty; those wouldn't survive ``process_metadata_and_filter`` anyway.
 
     Carries ``filter_expr`` through (top-level or under ``metadata``) so the
     server-side pipeline can AND the source's row-scoping expression alongside
@@ -3840,6 +3847,25 @@ def _load_natural_page(
     return df.slice(start, limit)
 
 
+def merge_dict_kwargs_patch(
+    stored_dict_kwargs: dict | None,
+    patch: object,
+    mode: str,
+) -> dict:
+    """Merge a transient, per-request Plotly kwargs override (AI "figure
+    mutations") over a figure component's stored dict_kwargs.
+
+    Nothing is persisted. Code-mode figures ignore the patch — their output
+    is produced by the stored code, not by dict_kwargs. Non-dict or empty
+    patches are ignored rather than erroring so a malformed client payload
+    degrades to the stored rendering.
+    """
+    dict_kwargs = dict(stored_dict_kwargs or {})
+    if isinstance(patch, dict) and patch and mode == "ui":
+        dict_kwargs.update(patch)
+    return dict_kwargs
+
+
 @dashboards_endpoint_router.post("/render_figure/{dashboard_id}/{component_id}")
 async def render_figure_endpoint(
     dashboard_id: PyObjectId,
@@ -3911,6 +3937,7 @@ async def render_figure_endpoint(
         None if color_by_group else sanitize_color_by_column(request.get("color_by_column"))
     )
     grouping_display = sanitize_grouping_display(request.get("grouping_display"))
+    dict_kwargs_patch = request.get("dict_kwargs_patch")
 
     dashboard_data = dashboards_collection.find_one({"dashboard_id": dashboard_id})
     if not dashboard_data:
@@ -3959,17 +3986,24 @@ async def render_figure_endpoint(
     dc_config = component.get("dc_config") or {}
     mode = component.get("mode", "ui")
     category_colors = effective_category_colors(dashboard_data)
-    metadata = {
-        "wf_id": str(wf_id),
-        "dc_id": str(dc_id),
-        "dc_config": convert_objectid_to_str(dc_config),
-        "visu_type": component.get("visu_type", "scatter"),
-        "dict_kwargs": merge_category_colors(
+    # Brand theme first, then the transient AI patch on top: an explicit
+    # per-request mutation must win over the deployment's default styling.
+    dict_kwargs = merge_dict_kwargs_patch(
+        merge_category_colors(
             category_colors,
             merge_dashboard_brand_theme(
                 family_brand_theme(dashboard_data), component.get("dict_kwargs") or {}
             ),
         ),
+        dict_kwargs_patch,
+        mode,
+    )
+    metadata = {
+        "wf_id": str(wf_id),
+        "dc_id": str(dc_id),
+        "dc_config": convert_objectid_to_str(dc_config),
+        "visu_type": component.get("visu_type", "scatter"),
+        "dict_kwargs": dict_kwargs,
         "mode": mode,
         "code_content": component.get("code_content", ""),
         "selection_enabled": bool(component.get("selection_enabled", False)),
@@ -8867,6 +8901,61 @@ def import_dashboard_yaml_content(
     # A published project takes no import from an editor, new dashboard or replacement.
     assert_dashboard_creation_allowed(project_id, current_user)
 
+    return _persist_lite_dashboard(
+        lite,
+        project_id,
+        current_user,
+        overwrite=overwrite,
+        keep_existing=keep_existing,
+        source_key=source_key,
+        keep_titles=keep_titles,
+        main_title=main_title,
+        parent_source_key=parent_source_key,
+    )
+
+
+def _persist_lite_dashboard(
+    lite: DashboardDataLite,
+    project_id: PyObjectId,
+    current_user: User,
+    *,
+    overwrite: bool = False,
+    keep_existing: bool = False,
+    source_key: str | None = None,
+    keep_titles: bool = False,
+    main_title: str | None = None,
+    parent_source_key: str | None = None,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Persist a validated single-tab ``DashboardDataLite`` into ``project_id``.
+
+    The persistence tail shared by the YAML import and the AI dashboard
+    generator: parent-tab wiring, the title collision rules (409 unless
+    ``overwrite``), ``to_full()``, project-driven visibility, ids and
+    timestamps, version and permissions, tag resolution and self-adapting
+    pruning, model validation (400), version capture and the insert or
+    replace.
+
+    Callers own the gates: auth mode, project resolution and the editor
+    permission check all happen before this is called. Synchronous (pymongo);
+    async callers run it through a thread.
+
+    Args:
+        lite: The parsed dashboard.
+        project_id: Target project, already permission-checked.
+        current_user: Becomes the owner of a new dashboard.
+        overwrite: Replace an existing dashboard with the same title instead
+            of raising 409.
+        keep_existing, source_key, keep_titles, main_title, parent_source_key:
+            The YAML import's own options (see ``import_dashboard_yaml_content``).
+        extra_fields: Top-level fields merged into the document right before
+            model validation (e.g. ``{"ai_generation": {...}}``). Keys
+            override whatever the pipeline wrote under the same name.
+
+    Returns:
+        The import payload: ``success``, ``updated``, ``status``, ``message``,
+        ``dashboard_id``, ``title``, ``project_id``, ``dash_url``.
+    """
     # A child tab's parent first: the dashboard this import replaces is then one
     # of the parent's tabs, as a main one is a main dashboard.
     parent_dashboard = None
@@ -8942,6 +9031,13 @@ def import_dashboard_yaml_content(
             (existing_dashboard or {}).get("category_colors"),
         ),
     )
+
+    # Server-side provenance (the AI generator's `ai_generation` stamp) rides
+    # in here. Merged last so it can never be shadowed by anything `to_full()`
+    # or the helper chain wrote, and validated by the model like every other
+    # field.
+    if extra_fields:
+        dashboard_dict.update(extra_fields)
 
     try:
         dashboard = DashboardData.from_mongo(dashboard_dict)

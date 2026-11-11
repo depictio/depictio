@@ -326,6 +326,9 @@ class MongoDBConfig(ServiceConfig):
         task_events_collection: str = Field(default="task_events")
         ingestion_runs_collection: str = Field(default="ingestion_runs")
         project_storage_collection: str = Field(default="project_storage_configs")
+        ai_summaries_collection: str = Field(default="ai_summaries")
+        ai_analyses_collection: str = Field(default="ai_analyses")
+        ai_generations_collection: str = Field(default="ai_generations")
         app_logs_collection: str = Field(default="app_logs")
         # Instance branding: the singleton overrides document and the uploaded
         # logo bytes. Named here so backup/restore can reach them like any other
@@ -359,6 +362,12 @@ class MongoDBConfig(ServiceConfig):
         # Target side: invite codes an admin issued so a source can push without
         # a pre-shared pairing key. Only the sha256 of each code is stored.
         migration_invites_collection: str = Field(default="migration_invites")
+        # One row per agent tool call (MCP or in-app), kept 90 days by a TTL index.
+        agent_tool_calls_collection: str = Field(default="agent_tool_calls")
+        # Daily per-token write counters for agents (threads, reports), kept two days by a TTL index.
+        agent_quotas_collection: str = Field(default="agent_quotas")
+        # One document per agent-team run (question, team, tool calls, findings, outputs).
+        ai_agent_runs_collection: str = Field(default="ai_agent_runs")
         test_collection: str = Field(default="test")
 
     collections: Collections = Field(default_factory=Collections)
@@ -1571,6 +1580,186 @@ class StructureResolverSettings(BaseSettings):
         """Hosts the resolver may talk to, redirects included: the three upstreams."""
         urls = (self.afdb_base_url, self.uniprot_base_url, self.esmfold_url)
         return frozenset(h for h in (urlsplit(u).hostname for u in urls) if h)
+
+
+class AIConfig(BaseSettings):
+    """AI assistant configuration (LLM-backed analysis, filters and component generation).
+
+    Off by default: when ``enabled`` is false the ``/ai`` router is not
+    registered and the viewer hides every AI affordance (the public
+    ``/utils/status`` endpoint advertises the flag to the SPA).
+
+    Keys resolve per request: a user-supplied ``X-LLM-API-Key`` header wins
+    (when ``allow_user_keys`` is true), otherwise ``api_key`` is used. The
+    user key is never persisted or logged server-side.
+    """
+
+    enabled: bool = Field(default=False, description="Enable the AI assistant endpoints and UI")
+    default_model: str = Field(
+        default="openrouter/anthropic/claude-sonnet-4-6",
+        description=(
+            "LiteLLM model identifier used for all AI flows, e.g. "
+            "'openrouter/anthropic/claude-sonnet-4-6', 'anthropic/claude-sonnet-4-6' "
+            "or 'ollama/llama3'. The provider prefix decides which API key applies."
+        ),
+    )
+    api_key: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Server-side LLM API key used as fallback when the request carries no "
+            "X-LLM-API-Key header. Optional — deployments may rely purely on "
+            "user-supplied keys."
+        ),
+    )
+    allow_user_keys: bool = Field(
+        default=True,
+        description=(
+            "Accept per-request X-LLM-API-Key headers from the UI (BYOK). When "
+            "false, only the server-side api_key is ever used."
+        ),
+    )
+    max_sample_rows: int = Field(
+        default=8,
+        ge=0,
+        le=50,
+        description="Sample rows from the data collection included in LLM prompts",
+    )
+    max_context_chars: int = Field(
+        default=60_000,
+        ge=1_000,
+        description="Hard cap on the total prompt context size handed to the LLM",
+    )
+    max_tokens: int = Field(
+        default=4_096,
+        ge=256,
+        description="Completion token cap for each LLM call",
+    )
+    # Read-only analysis budget: three bounds, whichever is hit first ends
+    # the run. Steps are the hard ceiling, tokens are the cost lever,
+    # wall clock is the UX lever.
+    analyze_max_steps: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        description="Hard ceiling on LLM/executor round-trips per analysis run",
+    )
+    analyze_max_tokens_total: int = Field(
+        default=200_000,
+        ge=1_000,
+        description="Total LLM tokens (prompt + completion) an analysis run may spend",
+    )
+    analyze_max_wall_clock_s: int = Field(
+        default=300,
+        ge=10,
+        description="Wall-clock seconds an analysis run may take before it must conclude",
+    )
+    # Whole-dashboard generation: opt-in on top of `enabled`. One planning
+    # call, then one fill call per planned component, bounded by tokens and
+    # wall clock like the analysis run. Components are the hard ceiling, the
+    # rest keeps a runaway plan from spending the deployment's key.
+    generate_dashboard_enabled: bool = Field(
+        default=False,
+        description=(
+            "Enable the /ai/generate-dashboard flow (whole-dashboard drafts from a "
+            "prompt). Requires enabled; off by default."
+        ),
+    )
+    generate_max_components: int = Field(
+        default=16,
+        ge=1,
+        le=40,
+        description="Hard ceiling on components a generated dashboard plan may contain",
+    )
+    generate_max_sections: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="Hard ceiling on grid sections a generated dashboard plan may contain",
+    )
+    generate_max_tokens_total: int = Field(
+        default=150_000,
+        ge=1_000,
+        description="Total LLM tokens (prompt + completion) a dashboard generation may spend",
+    )
+    generate_max_wall_clock_s: int = Field(
+        default=180,
+        ge=10,
+        description="Wall-clock seconds a dashboard generation may take before remaining components are dropped",
+    )
+    generate_max_repairs_per_component: int = Field(
+        default=1,
+        ge=0,
+        le=3,
+        description="Repair round-trips per generated component before it is dropped from the draft",
+    )
+    generate_max_collections: int = Field(
+        default=6,
+        ge=1,
+        le=12,
+        description="Data collections described to the planner (the rest are left out with a warning)",
+    )
+    # Agent teams: routed specialist analysts, a skeptic, an annotator, a
+    # questioner and a reporter working through the agent tool registry.
+    # Opt-in on top of `enabled`. Every run shares one budget pool: tool
+    # calls are the hard ceiling, cost the money lever (only enforced when
+    # the provider reports a cost), tokens the fallback when it does not.
+    agents_enabled: bool = Field(
+        default=False,
+        description="Enable the /ai/agent-runs team flow. Requires enabled; off by default.",
+    )
+    agents_max_tool_calls: int = Field(
+        default=60, ge=1, le=500, description="Tool calls one agent-team run may make in total"
+    )
+    agents_max_cost_usd: float = Field(
+        default=0.50,
+        gt=0,
+        description="Cost ceiling of one agent-team run in USD (a request may ask for less)",
+    )
+    agents_max_tokens_total: int = Field(
+        default=400_000,
+        ge=1_000,
+        description="Total LLM tokens (prompt + completion) one agent-team run may spend",
+    )
+    agents_max_parallel: int = Field(
+        default=3, ge=1, le=8, description="Analysts of one run working at the same time"
+    )
+    agents_model: str | None = Field(
+        default=None,
+        description="LiteLLM model for agent teams; None uses default_model",
+    )
+
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_AI_")
+
+
+class MCPConfig(BaseSettings):
+    """Agent tools exposed over the Model Context Protocol.
+
+    Off by default: when disabled the ``/depictio/api/v1/mcp`` endpoint is not
+    mounted at all. Tools authenticate with the caller's Bearer token and only
+    see what the token's scopes allow.
+    """
+
+    enabled: bool = Field(default=False, description="Mount the MCP server at /depictio/api/v1/mcp")
+    max_output_chars: int = Field(
+        default=12_000,
+        ge=500,
+        description="Default cap on the JSON size of one tool result (larger results are truncated)",
+    )
+    rate_per_min: int = Field(
+        default=60, ge=1, description="Tool calls allowed per token (or user) per minute"
+    )
+    query_timeout_s: float = Field(
+        default=20, gt=0, description="Wall-clock seconds a data query tool may run"
+    )
+    enable_ingest: bool = Field(
+        default=False, description="Expose the ingestion tools (they also need the ingest scope)"
+    )
+    enable_llm_tools: bool = Field(
+        default=False,
+        description="Expose tools that call the configured LLM themselves (dashboard generation, suggestions)",
+    )
+
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_MCP_")
 
 
 class BackupConfig(BaseSettings):
@@ -2879,6 +3068,8 @@ class Settings(BaseSettings):
 
     # Optional features
     jbrowse: JBrowseConfig = Field(default_factory=JBrowseConfig)
+    ai: AIConfig = Field(default_factory=AIConfig)
+    mcp: MCPConfig = Field(default_factory=MCPConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     events: EventsConfig = Field(default_factory=EventsConfig)
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)

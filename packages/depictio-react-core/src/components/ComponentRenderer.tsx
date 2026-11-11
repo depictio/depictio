@@ -95,6 +95,10 @@ interface ComponentRendererProps {
    *  rangeslider / timeline children drop their own Paper and tighten internal
    *  spacing. Marks default to hidden unless the metadata sets show_marks=true. */
   compact?: boolean;
+  /** Transient Plotly kwargs override (AI figure mutations) for figure
+   *  components. Merged server-side over the stored dict_kwargs; never
+   *  persisted. Ignored by every other component type. */
+  dictKwargsPatch?: Record<string, unknown>;
 }
 
 /**
@@ -129,6 +133,7 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
   extraActions,
   showDragHandle,
   compact,
+  dictKwargsPatch,
 }) => {
   // Two states of one chrome slot, scoped to the component types that can be a
   // selection source and therefore receive `chromeExtras`: figure, table, map,
@@ -273,6 +278,7 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
         groupRender={groupRender}
         extraActions={chromeExtras}
         showDragHandle={showDragHandle}
+        dictKwargsPatch={dictKwargsPatch}
       />
     );
   }
@@ -721,6 +727,7 @@ const FigureBlock: React.FC<{
   renderSource?: { dashboardId: string; componentId: string };
   styleRequest?: FigureStyleRequest;
   sourceLink?: TabLinkTarget | null;
+  dictKwargsPatch?: Record<string, unknown>;
 }> = ({
   dashboardId,
   metadata,
@@ -734,6 +741,7 @@ const FigureBlock: React.FC<{
   renderSource,
   styleRequest,
   sourceLink,
+  dictKwargsPatch,
 }) => {
   const [loadAllState, setLoadAllState] = React.useState<LoadAllState | null>(null);
   // A figure that summarises another tab (`link: tab:<name>`) links to it the
@@ -790,6 +798,7 @@ const FigureBlock: React.FC<{
         renderSource={renderSource}
         styleRequest={styleRequest}
         sourceLink={headerLink}
+        dictKwargsPatch={dictKwargsPatch}
       />
     </Suspense>,
     {

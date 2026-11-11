@@ -949,7 +949,7 @@ def fetch_advanced_viz_data(
         df = _aggregate_frame(df, aggregate)
 
     _t_build = _time.perf_counter()
-    present = [c for c in columns if c in df.columns]
+    present = list(dict.fromkeys(c for c in columns if c in df.columns))
 
     # Round float columns before serialising. This endpoint's cost is dominated
     # by transport, not compute — the benchmark shows ~50 ms of server time

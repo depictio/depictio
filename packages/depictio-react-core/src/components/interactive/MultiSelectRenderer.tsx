@@ -32,8 +32,16 @@ const MultiSelectRenderer: React.FC<{
     metadata.order_by,
   );
 
-  const selected =
-    (filters.find((f) => f.index === metadata.index)?.value as string[]) || [];
+  // Coerce rather than cast: programmatic writers (AI set_widget plans,
+  // hand-edited dashboards) can carry a scalar here, and handing Mantine's
+  // MultiSelect a bare string crashes the whole page render (`.map` on a
+  // non-array).
+  const rawSelected = filters.find((f) => f.index === metadata.index)?.value;
+  const selected = Array.isArray(rawSelected)
+    ? rawSelected.map(String)
+    : rawSelected == null
+      ? []
+      : [String(rawSelected)];
   // `always_selected`: one value, never none. The host makes the automatic
   // pick (`AlwaysSelectedPickers`); here a user's change is kept to one value
   // and the clear button goes.

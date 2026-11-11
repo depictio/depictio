@@ -4,12 +4,13 @@ API router configuration for Depictio API.
 Aggregates all endpoint routers into a single router instance.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.advanced_viz_endpoints.routes import (
     advanced_viz_endpoint_router,
 )
+from depictio.api.v1.endpoints.ai_endpoints.routes import ai_endpoint_router
 from depictio.api.v1.endpoints.analytics_data_endpoints.routes import (
     router as analytics_data_router,
 )
@@ -52,10 +53,13 @@ from depictio.api.v1.endpoints.multiqc_endpoints.routes import router as multiqc
 from depictio.api.v1.endpoints.projects_endpoints.routes import projects_endpoint_router
 from depictio.api.v1.endpoints.runs_endpoints.routes import runs_endpoint_router
 from depictio.api.v1.endpoints.user_endpoints.routes import auth_endpoint_router
+from depictio.api.v1.endpoints.user_endpoints.scope_gate import enforce_token_scopes
 from depictio.api.v1.endpoints.utils_endpoints.routes import utils_endpoint_router
 from depictio.api.v1.endpoints.workflow_endpoints.routes import workflows_endpoint_router
 
-router = APIRouter()
+# Every included router inherits the scope gate: a no-op for sessions and
+# legacy tokens, fail-closed for scoped (agent) tokens.
+router = APIRouter(dependencies=[Depends(enforce_token_scopes)])
 
 router.include_router(
     projects_endpoint_router,
@@ -262,6 +266,14 @@ if settings.analytics.enabled:
         analytics_data_router,
         prefix="/analytics-data",
         tags=["Analytics Data"],
+    )
+
+# Include AI assistant routes (feature-gated, off by default)
+if settings.ai.enabled:
+    router.include_router(
+        ai_endpoint_router,
+        prefix="/ai",
+        tags=["AI"],
     )
 
 # Include Real-time Events routes (WebSocket)
