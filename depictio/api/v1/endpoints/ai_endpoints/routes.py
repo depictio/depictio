@@ -125,7 +125,7 @@ async def health(
         "status": "ok",
         "model": settings.ai.default_model,
         "allow_user_keys": settings.ai.allow_user_keys,
-        "server_key_configured": settings.ai.api_key is not None,
+        "server_key_configured": bool(llm_client.resolve_api_key(None)),
     }
 
 
