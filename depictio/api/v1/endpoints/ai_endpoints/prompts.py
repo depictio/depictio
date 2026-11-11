@@ -741,43 +741,6 @@ Do not wrap the JSON in markdown fences.
 # ---------------------------------------------------------------------------
 
 
-def suggest_figures_messages(ctx: DataContext, n: int) -> list[dict]:
-    """Prompt of the deprecated /ai/suggest-figures route; the viewer uses suggest-components."""
-    system = f"""You are a data visualization expert. Propose {n} distinct Plotly Express plots
-that surface the most useful patterns in this dataset. Favor variety
-(distribution, comparison, relationship) over slight variations of the same
-chart. Avoid suggesting the same column pair twice.
-
-CONTEXT:
-{ctx.metadata_block()}
-
-DATASET SCHEMA:
-{ctx.schema_block()}
-
-SAMPLE ROWS:
-{ctx.sample_block()}
-
-Respond with valid JSON of the form:
-{{"suggestions": [<PlotSuggestion>, <PlotSuggestion>, ...]}}
-
-Each PlotSuggestion follows this schema:
-{{
-    "visu_type": "{"|".join(VISU_TYPES)}",
-    "dict_kwargs": {{"x": "column_name", "y": "column_name", ...}},
-    "title": "Chart title",
-    "explanation": "Why this plot is useful"
-}}
-
-- "dict_kwargs" must NOT be empty. For non-histogram plots, "x" is required.
-- Reference only column names that appear in the dataset schema.
-- Do not wrap the JSON in markdown fences.
-"""
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": f"Suggest {n} figures."},
-    ]
-
-
 def _data_block(
     data_ctx: DataContext,
     multi: DashboardDataContext | None,

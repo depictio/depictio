@@ -271,7 +271,8 @@ class DashboardActions(BaseModel):
     filter_proposals: list[FilterProposal] = Field(default_factory=list)
 
 
-AnalyzeMode = Literal["mutate", "analyze"]
+# Read-only, budgeted reports are agent-team runs (`/ai/agent-runs`).
+AnalyzeMode = Literal["mutate"]
 """Which half of the assistant a `/ai/analyze` request is asking for.
 
 ``mutate`` is the original conversational flow: answer a question *and*

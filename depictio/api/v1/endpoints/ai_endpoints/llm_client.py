@@ -22,7 +22,7 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from depictio.api.v1.configs.config import settings
 
@@ -68,6 +68,38 @@ def _litellm():
 
 def get_default_model() -> str:
     return settings.ai.default_model
+
+
+ModelTask = Literal["plan", "prose", "fast", "agents"]
+
+
+def model_for(task: ModelTask) -> str:
+    """The model a task runs on: its tier when set, else ``default_model``.
+
+    ``agents`` honours the older ``agents_model`` setting before ``plan_model``.
+    """
+    ai = settings.ai
+    if task == "agents":
+        return ai.agents_model or ai.plan_model or ai.default_model
+    if task == "prose":
+        return ai.prose_model or ai.plan_model or ai.default_model
+    if task == "plan":
+        return ai.plan_model or ai.default_model
+    return ai.fast_model or ai.default_model
+
+
+def litellm_module():
+    """The lazily imported litellm module, for callers that need raw tool calling."""
+    return _litellm()
+
+
+def resolve_api_key(user_key: str | None) -> str | None:
+    """User-supplied key wins (when allowed); otherwise the server key."""
+    return _resolve_api_key(user_key)
+
+
+def response_cost_usd(response: Any) -> float | None:
+    return _response_cost_usd(response)
 
 
 def _resolve_api_key(user_key: str | None) -> str | None:

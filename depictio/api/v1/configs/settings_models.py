@@ -1727,6 +1727,38 @@ class AIConfig(BaseSettings):
         default=None,
         description="LiteLLM model for agent teams; None uses default_model",
     )
+    # Model tiers. Each task picks the tier it needs; an unset tier uses
+    # `default_model`, so a single-model deployment keeps working unchanged.
+    plan_model: str | None = Field(
+        default=None,
+        description="Model for planning and tool loops (dashboard plans, agent teams); None uses default_model",
+    )
+    prose_model: str | None = Field(
+        default=None,
+        description="Model for writing (captions, findings, reports); None uses plan_model",
+    )
+    fast_model: str | None = Field(
+        default=None,
+        description="Model for short single-shot calls (routing, suggestions); None uses default_model",
+    )
+    # Jev, a System One decision model (typed probabilistic answers, no prose),
+    # through OpenRouter's Decisions API. Opt-in: the decision state (collection
+    # tags, column names) leaves the server. Rules always run first and every
+    # Jev failure falls back to the existing path.
+    jev_enabled: bool = Field(default=False, description="Ask Jev to settle ambiguous decisions")
+    jev_model: str = Field(default="typesafe/jev-latest", description="Jev model id on OpenRouter")
+    jev_url: str = Field(
+        default="https://openrouter.ai/api/alpha/decisions",
+        description="Decisions API endpoint",
+    )
+    jev_api_key: SecretStr | None = Field(
+        default=None,
+        description="OpenRouter key for Jev; None reuses api_key when default_model is an openrouter/ model",
+    )
+    jev_timeout_s: float = Field(default=3.0, gt=0, le=30, description="Jev request timeout")
+    jev_min_confidence: float = Field(
+        default=0.7, ge=0, le=1, description="Below this confidence a Jev answer is ignored"
+    )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AI_")
 

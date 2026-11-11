@@ -11,8 +11,6 @@ The router is only registered when ``settings.ai.enabled`` is true (see
   ("what would you add?"): ranked table candidates built from the data
   (advanced_viz too when pinned) plus one LLM call for the other types,
   every item validated like a CLI import (see ``suggest``).
-* ``POST /ai/suggest-figures`` — data-driven figure suggestions
-  (deprecated: superseded by suggest-components, kept for older clients)
 * ``POST /ai/component-from-prompt`` — prompt-driven typed component
   creation (any of the 9 builder types, text and advanced_viz included).
   Emits YAML validated through
@@ -47,7 +45,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -66,12 +63,9 @@ from depictio.api.v1.endpoints.ai_endpoints import (
     routing,
 )
 from depictio.api.v1.endpoints.ai_endpoints import suggest as suggest_mod
-from depictio.api.v1.endpoints.ai_endpoints import summaries as summaries_mod
-from depictio.api.v1.endpoints.ai_endpoints.code_gen import figure_python_code
 from depictio.api.v1.endpoints.ai_endpoints.context import (
     DataContext,
     build_dashboard_context,
-    build_dashboard_data_context,
     build_data_context,
     build_project_inventory,
 )
@@ -90,7 +84,6 @@ from depictio.api.v1.endpoints.ai_endpoints.schemas import (
     ExecutionStep,
     GenerateDashboardRequest,
     GenerationsResponse,
-    PlotSuggestion,
     PromoteResponse,
     RegenerateRequest,
     ResolvedFilter,
@@ -102,11 +95,6 @@ from depictio.api.v1.endpoints.ai_endpoints.schemas import (
     StreamEvent,
     SuggestComponentsRequest,
     SuggestComponentsResponse,
-    SuggestFiguresRequest,
-    SuggestFiguresResponse,
-    SummariesResponse,
-    SummarizeSectionRequest,
-    SummarizeSectionResponse,
 )
 from depictio.api.v1.endpoints.user_endpoints.routes import (
     get_current_user,
@@ -141,20 +129,6 @@ async def health(
     }
 
 
-def _try_plot_suggestion(payload: dict) -> PlotSuggestion | None:
-    try:
-        suggestion = PlotSuggestion.model_validate(payload)
-    except ValidationError as e:
-        logger.warning("PlotSuggestion validation failed: %s", e)
-        return None
-    # Synthesize the Plotly Express code so the React drawer can show
-    # the user how they'd reproduce the chart in Python.
-    suggestion = suggestion.model_copy(
-        update={"code": figure_python_code(suggestion.visu_type, suggestion.dict_kwargs)}
-    )
-    return suggestion
-
-
 @ai_endpoint_router.post("/suggest-components", response_model=SuggestComponentsResponse)
 async def suggest_components(
     body: SuggestComponentsRequest,
@@ -185,51 +159,6 @@ async def suggest_components(
         build_dashboard_ctx=build_dashboard_context,
         build_data_ctx=build_data_context,
     )
-
-
-@ai_endpoint_router.post("/suggest-figures", response_model=SuggestFiguresResponse, deprecated=True)
-async def suggest_figures(
-    body: SuggestFiguresRequest,
-    current_user: User = Depends(get_user_or_anonymous),
-    user_api_key: str | None = Depends(_llm_key),
-) -> SuggestFiguresResponse:
-    """Data-driven flow: propose N figures for a data collection.
-
-    Deprecated: `/ai/suggest-components` proposes figures and every other
-    type against the whole dashboard, and the viewer calls that instead.
-    Kept for older clients; no new behaviour goes here.
-
-    Loads the DC, builds a schema/sample/metadata prompt, asks the LLM for a
-    JSON envelope of suggestions, validates each through `PlotSuggestion`,
-    drops any that fail (and logs them) so a single bad item never blocks
-    the whole response.
-    """
-    ctx = await build_data_context(body.data_collection_id, current_user)
-    messages = prompts.suggest_figures_messages(ctx, body.n)
-    try:
-        raw = await asyncio.to_thread(
-            llm_client.completion,
-            messages,
-            user_api_key=user_api_key,
-        )
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"LLM error: {e}") from e
-
-    try:
-        parsed = llm_client.parse_json(raw)
-    except Exception as e:  # noqa: BLE001
-        logger.error("suggest-figures: JSON parse failed: %s", e)
-        raise HTTPException(status_code=502, detail="LLM returned invalid JSON.")
-
-    raw_items = parsed.get("suggestions", []) if isinstance(parsed, dict) else []
-    suggestions = [s for s in (_try_plot_suggestion(item) for item in raw_items) if s]
-
-    if not suggestions:
-        raise HTTPException(
-            status_code=502,
-            detail="LLM produced no usable suggestions (all failed schema validation).",
-        )
-    return SuggestFiguresResponse(suggestions=suggestions)
 
 
 MAX_COMPONENT_ATTEMPTS = 2
@@ -306,7 +235,7 @@ async def component_from_prompt(
                 pinned_type=component_type,
                 pinned_dc_id=data_collection_id,
                 complete=lambda messages: llm_client.completion(
-                    messages, user_api_key=user_api_key
+                    messages, model=llm_client.model_for("fast"), user_api_key=user_api_key
                 ),
             )
         except routing.RoutingError as e:
@@ -461,89 +390,6 @@ async def resolve_filters(
 
 
 # ---------------------------------------------------------------------------
-# Section summaries
-# ---------------------------------------------------------------------------
-
-
-@ai_endpoint_router.post("/summarize-section", response_model=SummarizeSectionResponse)
-async def summarize_section(
-    body: SummarizeSectionRequest,
-    current_user: User = Depends(get_user_or_anonymous),
-    user_api_key: str | None = Depends(_llm_key),
-) -> SummarizeSectionResponse:
-    """Summarize one dashboard section from client-supplied rendered state.
-
-    Cached by (dashboard, section, context hash): same visible data ⇒ the
-    stored summary comes back without an LLM call. `force=true` regenerates
-    regardless.
-    """
-    # Permission gate — same project-viewer rule as every other AI read.
-    await build_dashboard_context(body.dashboard_id, current_user)
-
-    components = [summaries_mod.trim_component(c) for c in body.components]
-    context_hash = summaries_mod.compute_context_hash(body.section, body.filters, components)
-
-    if not body.force:
-        cached = await asyncio.to_thread(
-            summaries_mod.get_cached, body.dashboard_id, body.section, context_hash
-        )
-        if cached:
-            return SummarizeSectionResponse(
-                summary_md=cached.get("summary_md", ""),
-                generated_at=cached.get("generated_at", ""),
-                model=cached.get("model", ""),
-                context_hash=context_hash,
-                cached=True,
-            )
-
-    if not components:
-        raise HTTPException(status_code=422, detail="Nothing to summarize (no components).")
-
-    messages = summaries_mod.summarize_section_messages(body.section, body.filters, components)
-    try:
-        summary_md = await asyncio.to_thread(
-            llm_client.completion,
-            messages,
-            user_api_key=user_api_key,
-        )
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"LLM error: {e}") from e
-
-    model = llm_client.get_default_model()
-    entry = await asyncio.to_thread(
-        summaries_mod.put_cache,
-        body.dashboard_id,
-        body.section,
-        context_hash,
-        summary_md.strip(),
-        model,
-    )
-    return SummarizeSectionResponse(
-        summary_md=entry["summary_md"],
-        generated_at=entry["generated_at"],
-        model=model,
-        context_hash=context_hash,
-        cached=False,
-    )
-
-
-@ai_endpoint_router.get("/summaries/{dashboard_id}", response_model=SummariesResponse)
-async def get_summaries(
-    dashboard_id: str,
-    current_user: User = Depends(get_user_or_anonymous),
-) -> SummariesResponse:
-    """Stored summaries for a dashboard (one per section, latest wins).
-
-    The client compares each entry's `context_hash` against the hash of
-    what it currently renders to decide between "fresh" and "stale —
-    regenerate?".
-    """
-    await build_dashboard_context(dashboard_id, current_user)
-    entries = await asyncio.to_thread(summaries_mod.latest_for_dashboard, dashboard_id)
-    return SummariesResponse(summaries=entries)
-
-
-# ---------------------------------------------------------------------------
 # analyze — streaming ReAct loop
 # ---------------------------------------------------------------------------
 
@@ -688,7 +534,7 @@ async def _run_analyze(
 
     # The mutating flow keeps its single default DC: its output is a
     # filter on one collection anyway. The read-only flow (multi-DC,
-    # budget, report) lives in `_run_analysis`.
+    # budget, report) lives in the agent teams (`/ai/agent-runs`).
     messages = prompts.analyze_messages(
         data_ctx,
         dashboard_ctx,
@@ -830,223 +676,6 @@ async def _run_analyze(
     yield _sse(StreamEvent(type="done"))
 
 
-async def _run_analysis(
-    body: AnalyzeRequest,
-    current_user: User,
-    user_api_key: str | None,
-) -> AsyncIterator[bytes]:
-    """The read-only analysis loop: multi-DC, budgeted, persisted.
-
-    Differences from `_run_analyze` that justify a separate generator:
-    every DC on the dashboard is in scope (with the project's declared
-    joins); the loop runs until one of three budget bounds trips (steps /
-    tokens / wall clock), with the countdown shown to the model each
-    turn; the output is an `AnalysisReport` persisted to `ai_analyses`
-    with evidence-checked findings; and there is no actions surface at
-    all — anything the model proposes is discarded and recorded.
-    """
-    yield _sse(StreamEvent(type="status", data={"message": "loading dashboard"}))
-
-    try:
-        dashboard_ctx, primary_dc = await build_dashboard_context(body.dashboard_id, current_user)
-        # The sandbox frames below are built from `body.filters`; the prompt
-        # must describe the same state or the model sees narrowed data it
-        # was told is unfiltered.
-        dashboard_ctx = dashboard_ctx.with_active_filters(body.filters)
-    except Exception as e:  # noqa: BLE001
-        yield _sse(StreamEvent(type="error", data={"detail": str(e)}))
-        yield _sse(StreamEvent(type="done"))
-        return
-
-    if not primary_dc:
-        yield _sse(
-            StreamEvent(
-                type="error",
-                data={"detail": "Dashboard has no data collection to analyze yet."},
-            )
-        )
-        yield _sse(StreamEvent(type="done"))
-        return
-
-    yield _sse(StreamEvent(type="status", data={"message": "reading data collections"}))
-
-    try:
-        data_ctx = await build_data_context(primary_dc, current_user)
-    except Exception as e:  # noqa: BLE001
-        yield _sse(StreamEvent(type="error", data={"detail": str(e)}))
-        yield _sse(StreamEvent(type="done"))
-        return
-
-    warnings: list[str] = []
-    multi = None
-    try:
-        multi, ctx_warnings = await build_dashboard_data_context(dashboard_ctx, current_user)
-        warnings.extend(ctx_warnings)
-    except Exception as e:  # noqa: BLE001 — degrade to the single-DC context
-        logger.warning("multi-DC context failed, falling back to the default DC: %s", e)
-        warnings.append("Only the default data collection could be read for this analysis.")
-
-    messages = prompts.analyze_messages(
-        data_ctx,
-        dashboard_ctx,
-        body.prompt,
-        body.selected_component_id,
-        "analyze",
-        multi=multi,
-        warnings=warnings,
-    )
-
-    report = analyses.new_report(body.dashboard_id, body.prompt, llm_client.get_default_model())
-    await asyncio.to_thread(analyses.save, report)
-
-    max_steps = settings.ai.analyze_max_steps
-    max_tokens_total = settings.ai.analyze_max_tokens_total
-    max_wall_s = settings.ai.analyze_max_wall_clock_s
-    started = time.monotonic()
-    tokens_used = 0
-    plan_emitted = False
-    conclude = False
-    answer = ""
-    findings_payload: Any = []
-
-    frame_ctxs = multi.collections if multi and multi.collections else [data_ctx]
-    sandbox = _sandbox_factory(await asyncio.to_thread(_frame_specs, frame_ctxs, body.filters))
-
-    yield _sse(StreamEvent(type="status", data={"message": "thinking"}))
-
-    try:
-        # +1: when a bound trips mid-loop the model gets one grace call to
-        # conclude from the evidence it already has.
-        for _ in range(max_steps + 1):
-            try:
-                completion = await asyncio.to_thread(
-                    llm_client.completion_with_usage,
-                    messages,
-                    user_api_key=user_api_key,
-                )
-            except Exception as e:  # noqa: BLE001
-                report.status = "failed"
-                report.warnings = warnings + [f"LLM error: {e}"]
-                await asyncio.to_thread(analyses.save, report)
-                yield _sse(StreamEvent(type="error", data={"detail": f"LLM error: {e}"}))
-                yield _sse(StreamEvent(type="done"))
-                return
-            if not completion.cached:
-                tokens_used += completion.usage.total_tokens
-
-            try:
-                payload = llm_client.parse_json(completion.content)
-            except Exception as e:  # noqa: BLE001
-                report.status = "failed"
-                report.warnings = warnings + [f"LLM returned invalid JSON: {e}"]
-                await asyncio.to_thread(analyses.save, report)
-                yield _sse(
-                    StreamEvent(type="error", data={"detail": f"LLM returned invalid JSON: {e}"})
-                )
-                yield _sse(StreamEvent(type="done"))
-                return
-
-            thought = str(payload.get("thought", "")).strip()
-            code = str(payload.get("code", "")).strip()
-            answer = str(payload.get("answer", "")).strip() or answer
-            findings_payload = payload.get("findings") or findings_payload
-            # Read-only contract: whatever the model proposed, drop it.
-            _coerce_actions(payload.get("actions"), read_only=True, warnings=warnings)
-
-            plan = str(payload.get("plan", "")).strip()
-            if plan and not plan_emitted:
-                plan_emitted = True
-                yield _sse(StreamEvent(type="plan", data={"plan": plan}))
-
-            elapsed = time.monotonic() - started
-            yield _sse(
-                StreamEvent(
-                    type="budget",
-                    data={
-                        "steps_used": len(report.steps),
-                        "tokens_used": tokens_used,
-                        "seconds": round(elapsed, 1),
-                        "max_steps": max_steps,
-                        "max_tokens": max_tokens_total,
-                        "max_seconds": max_wall_s,
-                    },
-                )
-            )
-
-            if not code or conclude:
-                if conclude and code:
-                    # The grace call was asked to conclude and tried to
-                    # keep computing instead; end the run on the evidence
-                    # already gathered and say so.
-                    warnings.append("The analysis hit its budget before the model concluded.")
-                break
-
-            yield _sse(
-                StreamEvent(
-                    type="step",
-                    data={"thought": thought, "code": code, "status": "running"},
-                )
-            )
-            step = await asyncio.to_thread(sandbox.run, code)
-            step.thought = thought
-            report.steps.append(step)
-            report.budget_spent = analyses.budget_spent(
-                len(report.steps), tokens_used, started, time.monotonic()
-            )
-            await asyncio.to_thread(analyses.save, report)
-            yield _sse(StreamEvent(type="step", data=step.model_dump()))
-
-            elapsed = time.monotonic() - started
-            steps_left = max_steps - len(report.steps)
-            tokens_left = max_tokens_total - tokens_used
-            seconds_left = max_wall_s - elapsed
-            conclude = steps_left <= 0 or tokens_left <= 0 or seconds_left <= 0
-
-            messages = messages + [
-                {"role": "assistant", "content": completion.content},
-                {
-                    "role": "user",
-                    "content": prompts.analysis_continuation(
-                        len(report.steps) - 1,
-                        step.output,
-                        step.rows_in,
-                        step.rows_out,
-                        step.seconds,
-                        steps_left=max(steps_left, 0),
-                        tokens_left=max(tokens_left, 0),
-                        seconds_left=max(seconds_left, 0.0),
-                        conclude=conclude,
-                    ),
-                },
-            ]
-        report.findings = analyses.parse_findings(findings_payload, report.steps, warnings)
-        report.narrative_md = answer or "(no answer provided)"
-        report.status = "complete"
-    finally:
-        # Runs on client disconnect too: reap the sandbox child, and leave
-        # an inspectable record instead of a report stuck in "running".
-        await asyncio.to_thread(sandbox.close)
-        if report.status == "running":
-            report.status = "cancelled"
-        report.warnings = warnings
-        report.budget_spent = analyses.budget_spent(
-            len(report.steps), tokens_used, started, time.monotonic()
-        )
-        await asyncio.to_thread(analyses.save, report)
-
-    result = AnalysisResult(
-        answer=report.narrative_md,
-        steps=report.steps,
-        mode="analyze",
-        resolved_filters=[],
-        warnings=warnings,
-    )
-    yield _sse(StreamEvent(type="answer", data={"answer": report.narrative_md}))
-    yield _sse(StreamEvent(type="report", data=report.model_dump()))
-    yield _sse(StreamEvent(type="result", data=result.model_dump()))
-    yield _sse(StreamEvent(type="done"))
-
-
 @ai_endpoint_router.post("/analyze")
 async def analyze(
     body: AnalyzeRequest,
@@ -1055,13 +684,11 @@ async def analyze(
 ) -> StreamingResponse:
     """Prompt-driven analysis. Streams `StreamEvent` chunks as SSE.
 
-    `mode` picks the loop: `mutate` (default) is the short conversational
-    flow with dashboard actions; `analyze` is the read-only, budgeted,
-    report-producing flow.
+    The short conversational flow with dashboard actions. Read-only,
+    budgeted reports come from agent teams (`/ai/agent-runs`).
     """
-    runner = _run_analysis if body.mode == "analyze" else _run_analyze
     return StreamingResponse(
-        runner(body, current_user, user_api_key),
+        _run_analyze(body, current_user, user_api_key),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

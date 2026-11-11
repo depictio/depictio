@@ -18,7 +18,6 @@ import {
   streamRegenerateComponent as apiStreamRegenerateComponent,
   streamRegenerateSection as apiStreamRegenerateSection,
   suggestComponents as apiSuggestComponents,
-  summarizeSection as apiSummarizeSection,
   type AIHealth,
   type AIStreamHandlers,
 } from './api';
@@ -47,8 +46,6 @@ import type {
   GeneratedDashboardEvent,
   ResolveFiltersResponse,
   SuggestComponentsRequest,
-  SummarizeSectionRequest,
-  SummarizeSectionResponse,
 } from './types';
 
 function newId(): string {
@@ -211,37 +208,6 @@ export function useResolveFilters(dashboardId: string) {
     () => ({ run, pending, error, lastResponse }),
     [run, pending, error, lastResponse],
   );
-}
-
-/** Section summary generation (see /ai/summarize-section). */
-export function useSummarizeSection(dashboardId: string) {
-  const session = useAISession(dashboardId);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = useCallback(
-    async (
-      body: Omit<SummarizeSectionRequest, 'dashboard_id'>,
-    ): Promise<SummarizeSectionResponse> => {
-      setPending(true);
-      setError(null);
-      try {
-        return await apiSummarizeSection(
-          { dashboard_id: dashboardId, ...body },
-          session.llmKey || null,
-        );
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
-        throw e;
-      } finally {
-        setPending(false);
-      }
-    },
-    [dashboardId, session.llmKey],
-  );
-
-  return useMemo(() => ({ run, pending, error }), [run, pending, error]);
 }
 
 /** Streaming analysis. Caller can subscribe to incremental events via

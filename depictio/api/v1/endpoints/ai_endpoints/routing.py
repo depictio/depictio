@@ -25,7 +25,7 @@ from typing import get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from depictio.api.v1.endpoints.ai_endpoints import llm_client, prompts
+from depictio.api.v1.endpoints.ai_endpoints import decide, llm_client, prompts
 from depictio.api.v1.endpoints.ai_endpoints.context import InventoryEntry, ProjectInventory
 from depictio.api.v1.endpoints.ai_endpoints.schemas import (
     ComponentType,
@@ -202,6 +202,54 @@ def allowed_types_for(
     return [t for t in ALL_COMPONENT_TYPES if allowed(t)]
 
 
+def _decide_route(
+    prompt: str,
+    inventory: ProjectInventory,
+    allowed_types: list[ComponentType],
+    pinned_type: ComponentType | None,
+    pinned_entry: InventoryEntry | None,
+) -> RouteDecision | None:
+    """Settle the pair with a decision model when one is enabled, else ``None``.
+
+    The options are every legal (type, collection) pair, so any answer is
+    valid by construction; text needs no collection and is left to the LLM.
+    """
+    if not decide.jev_enabled():
+        return None
+    pairs: dict[str, tuple[ComponentType, InventoryEntry]] = {}
+    for component_type in allowed_types:
+        if component_type == "text":
+            continue
+        for entry in inventory.candidates_for(component_type):
+            if pinned_entry is not None and entry is not pinned_entry:
+                continue
+            pairs[f"{component_type} on {entry.data_collection_tag}"] = (component_type, entry)
+    if not pairs:
+        return None
+    state = (
+        "Request: "
+        + prompt
+        + "\n\nCollections:\n"
+        + "\n".join(
+            f"- {e.data_collection_tag} ({e.dc_type}): {', '.join(name for name, _ in e.columns[:40])}"
+            for e in {id(e): e for _, e in pairs.values()}.values()
+        )
+    )
+    decision = decide.decide_choice(
+        state,
+        "Which component type, built on which data collection, best answers the request?",
+        list(pairs),
+    )
+    if decision is None:
+        return None
+    component_type, entry = pairs[str(decision.value)]
+    return RouteDecision(
+        component_type=component_type,
+        entry=entry,
+        routing=RoutingInfo(source="auto", reason=decision.describe()),
+    )
+
+
 async def route_component(
     prompt: str,
     inventory: ProjectInventory,
@@ -263,6 +311,12 @@ async def route_component(
             f"No component type can be built on data collection "
             f"{pinned_entry.data_collection_tag!r} (type {pinned_entry.dc_type}).",
         )
+
+    jev = await asyncio.to_thread(
+        _decide_route, prompt, inventory, allowed_types, pinned_type, pinned_entry
+    )
+    if jev is not None:
+        return jev
 
     messages = prompts.route_component_messages(
         prompt,

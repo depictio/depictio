@@ -8,7 +8,12 @@ from depictio.api.v1.agents.context import ToolContext
 from depictio.api.v1.agents.quotas import daily_run_id
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.endpoints.user_endpoints.token_scopes import bearer_token
-from depictio.models.models.users import TokenBeanie, UserBeanie, effective_scopes
+from depictio.models.models.users import (
+    MCP_UNSCOPED_SCOPES,
+    TokenBeanie,
+    UserBeanie,
+    effective_scopes,
+)
 
 AGENT_HEADER = "x-depictio-agent"
 RUN_ID_HEADER = "x-depictio-run-id"
@@ -59,7 +64,7 @@ async def resolve_context(headers: Mapping[str, str]) -> ToolContext | None:
     run_id = _label(headers.get(RUN_ID_HEADER)) or daily_run_id(token_id or str(user.id))
     return ToolContext(
         user=user,
-        scopes=effective_scopes(token_doc.scopes),
+        scopes=effective_scopes(token_doc.scopes, unscoped=MCP_UNSCOPED_SCOPES),
         agent_name=_label(headers.get(AGENT_HEADER)) or _label(token_doc.name) or "mcp-client",
         run_id=run_id,
         token_id=token_id,

@@ -19,13 +19,13 @@ from fastapi.testclient import TestClient
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.comments_endpoints import cascade
 from depictio.api.v1.endpoints.comments_endpoints import routes as cr
+from depictio.api.v1.endpoints.comments_endpoints import service as cs
 from depictio.api.v1.endpoints.dashboards_endpoints import (
     annotation_cascade,
     filter_state_cascade,
     version_store,
     versioning,
 )
-from depictio.api.v1.endpoints.comments_endpoints import service as cs
 from depictio.api.v1.endpoints.dashboards_endpoints import routes as dash_routes
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.models.models.comments import (
@@ -705,14 +705,14 @@ class TestAgents:
         fresh, code = self.dedupe(world)
         assert code == 201 and fresh.id != first.id and fresh.status == "proposed"
 
-    def test_dedupe_reproposes_a_rejected_thread(self, world):
+    def test_dedupe_never_reproposes_a_rejected_thread(self, world):
         first, _ = self.dedupe(world)
         run(
             cr.review_thread(first.id, ThreadReview(decision="rejected"), current_user=world.editor)
         )
         again, code = self.dedupe(world)
         assert code == 200 and again.id == first.id
-        assert again.status == "proposed" and again.review is None
+        assert again.status == "rejected" and again.review is not None
 
     def test_dedupe_never_publishes(self, world):
         first, _ = self.dedupe(world)

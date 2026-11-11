@@ -22,7 +22,6 @@ import { AI_COLOR, AI_ICON, aiColorVar } from '../icons';
 import MarkdownLite from './MarkdownLite';
 import { useAISession, useAIStore } from '../store';
 import type { AIChatMessage } from '../store';
-import type { AnalyzeMode } from '../types';
 import ActionsPreview, { type ApplyActionsPayload } from './ActionsPreview';
 import AIAnalysisModal from './AIAnalysisModal';
 import AgentTeamPanel from './AgentTeamPanel';
@@ -34,19 +33,17 @@ interface Exchange {
   id: string;
   user: AIChatMessage;
   assistant?: AIChatMessage;
-  mode: AnalyzeMode;
 }
 
 function groupExchanges(messages: AIChatMessage[]): Exchange[] {
   const out: Exchange[] = [];
   for (const m of messages) {
     if (m.role === 'user') {
-      out.push({ id: m.id, user: m, mode: m.mode ?? m.result?.mode ?? 'mutate' });
+      out.push({ id: m.id, user: m });
     } else {
       const last = out[out.length - 1];
       if (last && !last.assistant) {
         last.assistant = m;
-        if (m.mode ?? m.result?.mode) last.mode = (m.mode ?? m.result?.mode)!;
       }
     }
   }
@@ -73,8 +70,9 @@ interface Props {
   onOpenThread?: (threadId: string) => void;
 }
 
-/** The prompt levels, plus the agent team when the server offers it. */
-type PanelMode = AnalyzeMode | 'team';
+/** "Update dashboard" (propose changes), or the agent team when the server
+ *  offers it. */
+type PanelMode = 'mutate' | 'team';
 
 /**
  * Always-visible analyze surface that lives at the top of the dashboard
@@ -109,21 +107,16 @@ const AIAnalyzePanel: React.FC<Props> = ({
   // older exchanges get their Apply back — that IS the "restore an earlier
   // state" affordance.
   const [appliedId, setAppliedId] = useState<string | null>(null);
-  // The two prompt levels. 'analyze' (Interpret) is read-only: the answer
-  // comes with its execution trace (thought + Polars code per step) and
-  // the server strips actions. 'mutate' (Update) may propose dashboard
-  // changes the user can apply. Interpret is the default — asking a
-  // question should never surface an Apply button unless requested.
-  const [panelMode, setPanelMode] = useState<PanelMode>('analyze');
+  // Two modes: 'mutate' (Update dashboard) proposes changes the user can
+  // apply; 'team' runs agent teams. Team is the default whenever the server
+  // offers it, until the user picks otherwise.
+  const [pickedMode, setPickedMode] = useState<PanelMode | null>(null);
   // The server can stop advertising agents (a flag flipped off): fall back.
-  const teamMode = agentsEnabled && panelMode === 'team';
-  const promptMode: AnalyzeMode = panelMode === 'team' ? 'analyze' : panelMode;
+  const teamMode = agentsEnabled && (pickedMode ?? 'team') === 'team';
 
   const hasCreds = Boolean(session.llmKey) || serverKeyAvailable;
 
-  // All messages in the store are analyze messages; component-creation
-  // requests go through the builder's AI fill modal, which doesn't
-  // append to this transcript.
+  // All messages in the store are analyze messages.
   const analyzeMessages = session.messages;
   const exchanges = useMemo(() => groupExchanges(analyzeMessages), [analyzeMessages]);
 
@@ -158,7 +151,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
     if (!text || session.pending || !hasCreds) return;
     setPrompt('');
     setOpen(true);
-    await runAnalyze(text, { selectedComponentId, activeFilters, mode: promptMode });
+    await runAnalyze(text, { selectedComponentId, activeFilters, mode: 'mutate' });
   }
 
   const hasTranscript = analyzeMessages.length > 0;
@@ -252,24 +245,23 @@ const AIAnalyzePanel: React.FC<Props> = ({
         )}
 
         <Group gap="xs" align="center" wrap="wrap">
-          <SegmentedControl
-            size="xs"
-            color={AI_COLOR}
-            value={teamMode ? 'team' : promptMode}
-            onChange={(v) => setPanelMode(v as PanelMode)}
-            data={[
-              { value: 'analyze', label: 'Interpret' },
-              { value: 'mutate', label: 'Update dashboard' },
-              ...(agentsEnabled ? [{ value: 'team', label: 'Team' }] : []),
-            ]}
-            data-testid="ai-prompt-mode"
-          />
+          {agentsEnabled && (
+            <SegmentedControl
+              size="xs"
+              color={AI_COLOR}
+              value={teamMode ? 'team' : 'mutate'}
+              onChange={(v) => setPickedMode(v as PanelMode)}
+              data={[
+                { value: 'team', label: 'Team' },
+                { value: 'mutate', label: 'Update dashboard' },
+              ]}
+              data-testid="ai-prompt-mode"
+            />
+          )}
           <Text size="xs" c="dimmed">
             {teamMode
               ? 'A team of agents investigates, a skeptic checks each finding, and confirmed ones become proposed comments.'
-              : promptMode === 'analyze'
-                ? 'Read-only: answers your question and shows the code it ran.'
-                : 'Proposes dashboard changes (filters, figure tweaks) you can apply.'}
+              : 'Proposes dashboard changes (filters, figure tweaks) you can apply.'}
           </Text>
         </Group>
 
@@ -288,11 +280,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
         {!teamMode && (
         <Group gap="xs" align="flex-start" wrap="nowrap">
           <Textarea
-            placeholder={
-              promptMode === 'analyze'
-                ? 'e.g. Which samples fail QC, and on which metric?'
-                : 'e.g. Show the top 3% by read count. Log-scale the depth figure.'
-            }
+            placeholder="e.g. Show the top 3% by read count. Log-scale the depth figure."
             value={prompt}
             onChange={(e) => setPrompt(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -345,7 +333,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
                   };
                   return (
                     <Paper key={ex.id} withBorder radius="sm" p={6}>
-                      {/* Header row: fold toggle + mode + the question (the
+                      {/* Header row: fold toggle + the question (the
                           text stays selectable — only the chevron toggles). */}
                       <Group gap={6} wrap="nowrap" align="center">
                         <ActionIcon
@@ -366,14 +354,6 @@ const AIAnalyzePanel: React.FC<Props> = ({
                             width={16}
                           />
                         </ActionIcon>
-                        <Badge
-                          size="xs"
-                          variant="light"
-                          color={ex.mode === 'mutate' ? 'grape' : AI_COLOR}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {ex.mode === 'mutate' ? 'Update' : 'Interpret'}
-                        </Badge>
                         <Text
                           size="xs"
                           fw={600}

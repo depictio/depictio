@@ -1296,7 +1296,7 @@ class _Generation(_Stream):
         self.user_api_key = user_api_key
         self.project_doc = project_doc
         self.frame = frame
-        self.model = llm_client.get_default_model()
+        self.model = llm_client.model_for("plan")
         self.run = generations.new_run(body.project_id, body.prompt, self.model)
         self.budget = Budget(
             max_tokens=settings.ai.generate_max_tokens_total,
@@ -1344,7 +1344,10 @@ class _Generation(_Stream):
 
     async def complete(self, messages: list[dict[str, Any]]) -> llm_client.Completion:
         completion = await asyncio.to_thread(
-            llm_client.completion_with_usage, messages, user_api_key=self.user_api_key
+            llm_client.completion_with_usage,
+            messages,
+            model=self.model,
+            user_api_key=self.user_api_key,
         )
         self.budget.charge(completion)
         return completion
@@ -2180,7 +2183,7 @@ class _Regeneration(_Stream):
         self.instruction = instruction
         self.user_api_key = user_api_key
         self.frame = frame
-        self.model = llm_client.get_default_model()
+        self.model = llm_client.model_for("plan")
         self.budget = Budget(
             max_tokens=settings.ai.generate_max_tokens_total,
             max_seconds=float(settings.ai.generate_max_wall_clock_s),
@@ -2190,7 +2193,10 @@ class _Regeneration(_Stream):
 
     async def complete(self, messages: list[dict[str, Any]]) -> llm_client.Completion:
         completion = await asyncio.to_thread(
-            llm_client.completion_with_usage, messages, user_api_key=self.user_api_key
+            llm_client.completion_with_usage,
+            messages,
+            model=self.model,
+            user_api_key=self.user_api_key,
         )
         self.budget.charge(completion)
         return completion

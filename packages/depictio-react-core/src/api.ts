@@ -877,8 +877,6 @@ export interface DashboardData {
   /** Present only when a past version was requested. Carries everything the
    *  read-only banner needs, so previewing costs one request, not two. */
   preview?: DashboardPreviewInfo;
-  /** Present only on AI-generated dashboards; null or absent otherwise. */
-  ai_generation?: DashboardAIGeneration | null;
   [key: string]: unknown;
 }
 
@@ -4857,6 +4855,9 @@ export interface DashboardListEntry extends DashboardSummary {
    *  one built in the viewer or imported from a plain file. A listing's project
    *  `template_origin` is a different thing (see `DashboardData`). */
   template_origin?: DashboardTemplateOrigin | null;
+  /** Present only on AI-generated dashboards (the list projection carries it
+   *  so the card can flag a draft). */
+  ai_generation?: DashboardAIGeneration | null;
   /** Shape can drift slightly per backend version — keep it permissive. */
   [key: string]: unknown;
 }

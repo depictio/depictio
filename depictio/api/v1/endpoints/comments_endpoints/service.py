@@ -634,10 +634,11 @@ async def create_agent_thread(
     (``agent.run_id``, required) opens at most ``MAX_THREADS_PER_RUN`` threads
     for one user. ``dedupe_key`` (else ``payload.dedupe_key``) makes re-runs
     idempotent: a proposal of the same user on the same anchor with that key,
-    still awaiting review or rejected, is updated in place (``created`` False):
+    still awaiting review, is updated in place (``created`` False):
     anchor, annotation and evidence are replaced, and so is the opening
     comment's text when the same agent wrote it and no human has replied (see
     :func:`has_human_reply`); after a human reply the new text is appended.
+    A rejected one is returned unchanged: a refused key is not re-proposed.
     ``token_id`` (else the request's token) also caps new threads per token
     and UTC day, whatever run ids the client sends.
     """
@@ -727,13 +728,17 @@ def _create_thread(
         )
         if existing_doc:
             existing = _to_thread(existing_doc)
+            if existing.status == "rejected":
+                # A human refused this proposal: the same key never comes back
+                # for review on its own. The refused thread is returned as is,
+                # and only a human reopening it changes that.
+                return existing, False
             if existing.run_id != run_id:
                 check_run_cap()
             update_set: dict[str, Any] = {
                 "anchor": anchor.model_dump(mode="python"),
                 "kind": body.kind,
                 "run_id": run_id,
-                # A rejected proposal made again goes back to review.
                 "status": "proposed",
                 "review": None,
             }

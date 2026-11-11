@@ -93,24 +93,17 @@ import {
   clearFiltersBySource,
   applyAIPlanToFilters,
   revertAIPlanFilters,
-  renderFigure,
-  renderTable,
 } from 'depictio-react-core';
 import {
   AI_COLOR,
   AI_ICON,
   AIAnalyzePanel,
   AIKeySection,
-  SectionSummaryPanel,
-  SummarizeSectionButton,
-  trimDigest,
   useAIHealth,
-  useSectionSummaries,
 } from 'depictio-react-ai';
 import type {
   ApplyActionsPayload,
   ResolvedFilter,
-  SummaryComponentPayload,
 } from 'depictio-react-ai';
 import type {
   DashboardData,
@@ -1716,177 +1709,6 @@ const App: React.FC = () => {
     ],
   );
 
-  // ---- AI section summaries -------------------------------------------------
-  // Digests are assembled at summarize time: card values come from local
-  // state, figure/table payloads are refetched with the current filters (the
-  // render endpoints are what the tiles themselves use, so the digest matches
-  // what's on screen). Everything is client-trimmed before upload; the server
-  // trims again.
-  const buildAIContext = useCallback(
-    async (section: string | null) => {
-      if (!dashboard || !dashboardId) return { filters: [], components: [] };
-      const inSection = rightComponents.filter(
-        (m) => ((m.section as string | undefined) ?? null) === section,
-      );
-      const components: SummaryComponentPayload[] = [];
-      for (const m of inSection) {
-        const id = m.index;
-        const title = (m.title as string) || '';
-        const type = String(m.component_type);
-        if (type === 'card') {
-          components.push({
-            id,
-            type,
-            title,
-            digest: trimDigest({
-              column: m.column_name,
-              aggregation: m.aggregation,
-              value: cardValues[id],
-              secondary: cardSecondaryValues[id],
-            }),
-          });
-        } else if (type === 'figure') {
-          try {
-            const res = await renderFigure(dashboardId, id, deferredFilters);
-            components.push({
-              id,
-              type,
-              title,
-              digest: trimDigest(
-                {
-                  visu_type: res.metadata?.visu_type ?? m.visu_type,
-                  dict_kwargs: m.dict_kwargs,
-                  total_rows: res.metadata?.total_data_count,
-                  data: res.figure?.data,
-                },
-                40,
-                200,
-              ),
-            });
-          } catch {
-            components.push({
-              id,
-              type,
-              title,
-              digest: { visu_type: m.visu_type, dict_kwargs: m.dict_kwargs },
-            });
-          }
-        } else if (type === 'table') {
-          try {
-            const res = await renderTable(dashboardId, id, deferredFilters, 0, 15);
-            components.push({
-              id,
-              type,
-              title,
-              digest: trimDigest({ total_rows: res.total, rows: res.rows }),
-            });
-          } catch {
-            components.push({ id, type, title, digest: { columns: m.columns } });
-          }
-        } else {
-          // multiqc / map / image / jbrowse / advanced_viz: configuration-level
-          // digest only — their payloads are either binary or too large to be
-          // meaningful as text.
-          components.push({ id, type, title, digest: { component_type: type } });
-        }
-      }
-      return { filters: deferredFilters as unknown[], components };
-    },
-    [dashboard, dashboardId, rightComponents, cardValues, cardSecondaryValues, deferredFilters],
-  );
-
-  const sectionSummaries = useSectionSummaries(
-    dashboardId ?? '',
-    aiEnabled && Boolean(dashboardId),
-    buildAIContext,
-  );
-  // Client-local staleness: filters changed since this session generated the
-  // summary. (Server-side hash comparison would need the digests recomputed on
-  // every render — this heuristic is free and errs on the safe side.)
-  const [aiSummaryFilterKeys, setAiSummaryFilterKeys] = useState<Record<string, string>>({});
-  const handleGenerateSummary = useCallback(
-    async (section: string | null, force = false) => {
-      const res = await sectionSummaries.generate(section, force);
-      if (res) {
-        setAiSummaryFilterKeys((prev) => ({ ...prev, [section ?? '']: deferredFilterKey }));
-      }
-    },
-    [sectionSummaries, deferredFilterKey],
-  );
-
-  // Every section present on this dashboard (null = the unsectioned grid),
-  // in encounter order — drives the "Summarize all" sweep.
-  const aiSummarySections = useMemo(() => {
-    const names: (string | null)[] = [];
-    const seen = new Set<string | null>();
-    for (const m of rightComponents) {
-      const s = (m.section as string | undefined) ?? null;
-      if (!seen.has(s)) {
-        seen.add(s);
-        names.push(s);
-      }
-    }
-    return names;
-  }, [rightComponents]);
-  const [aiSummarizingAll, setAiSummarizingAll] = useState(false);
-  // Sequential on purpose: one LLM call at a time keeps the load sane, and
-  // the server's hash cache short-circuits sections whose on-screen context
-  // hasn't changed since their last summary.
-  const handleSummarizeAll = useCallback(async () => {
-    setAiSummarizingAll(true);
-    try {
-      for (const section of aiSummarySections) {
-        await handleGenerateSummary(section, false);
-      }
-    } finally {
-      setAiSummarizingAll(false);
-    }
-  }, [aiSummarySections, handleGenerateSummary]);
-
-  const renderSectionExtras = useCallback(
-    (section: string | null) => {
-      if (!aiEnabled) return null;
-      const key = section ?? '';
-      const entry = sectionSummaries.entries[key];
-      const pending = sectionSummaries.pendingSection === key;
-      const generatedKey = aiSummaryFilterKeys[key];
-      const stale = Boolean(entry && generatedKey !== undefined && generatedKey !== deferredFilterKey);
-      return {
-        trailing: (
-          <SummarizeSectionButton
-            section={section}
-            hasSummary={Boolean(entry)}
-            pending={pending}
-            onGenerate={(s, force) => void handleGenerateSummary(s, force)}
-          />
-        ),
-        panelTop: entry ? (
-          <SectionSummaryPanel
-            entry={entry}
-            stale={stale}
-            pending={pending}
-            error={pending ? null : sectionSummaries.error}
-            onRegenerate={(s, force) => void handleGenerateSummary(s, force)}
-            onDismiss={sectionSummaries.dismiss}
-          />
-        ) : section === null ? (
-          // The unsectioned grid has no header to host the sparkle button, so
-          // it gets a discreet right-aligned one above the grid instead.
-          <Group justify="flex-end" mb={4}>
-            <SummarizeSectionButton
-              section={null}
-              hasSummary={false}
-              pending={pending}
-              onGenerate={(s, force) => void handleGenerateSummary(s, force)}
-            />
-          </Group>
-        ) : undefined,
-      };
-    },
-    [aiEnabled, sectionSummaries, aiSummaryFilterKeys, deferredFilterKey, handleGenerateSummary],
-  );
-
-
   // ---- Guide --------------------------------------------------------------
   // On unless the author turned it off on the main tab. Its page is drawn over
   // the canvas, which stays mounted underneath (see guide/guide.css).
@@ -2298,6 +2120,7 @@ const App: React.FC = () => {
               refreshTick={refreshTick}
             />
           </Box>
+        )}
         {aiEnabled && dashboardId && (
           <>
             <AIAnalyzePanel
@@ -2410,7 +2233,6 @@ const App: React.FC = () => {
               isResizable={false}
               editMode={false}
               autofit={dashboard?.autofit !== false}
-              renderSectionExtras={aiEnabled ? renderSectionExtras : undefined}
               figureOverrides={aiFigureOverrideCount > 0 ? aiFigureOverrides : undefined}
             />
           )}

@@ -37,7 +37,6 @@ from depictio.api.v1.endpoints.ai_endpoints.prompts import (
     component_from_prompt_messages,
     dashboard_plan_messages,
     route_component_messages,
-    suggest_figures_messages,
 )
 from depictio.api.v1.endpoints.ai_endpoints.schemas import ComponentType
 from depictio.models.components.constants import MAX_INTERACTIVE_GROUP_SIZE, VISU_TYPES
@@ -111,13 +110,10 @@ def test_interactive_sheet_quotes_the_current_group_cap() -> None:
     assert "≤ 3 " not in sheet
 
 
-def test_figure_sheet_and_suggest_prompt_list_every_visu_type() -> None:
+def test_figure_sheet_lists_every_visu_type() -> None:
     sheet = _constraint_sheet("figure", None)
-    suggest = suggest_figures_messages(_ctx(IRIS_COLUMNS), 2)[0]["content"]
     for visu in VISU_TYPES:
         assert visu in sheet
-        assert visu in suggest
-    assert "|".join(VISU_TYPES) in suggest
 
 
 class TestAdvancedVizSheet:

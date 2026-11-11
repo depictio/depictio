@@ -232,15 +232,22 @@ class TestAgentThreads:
         )
         assert [c.body for c in again.comments] == ["v1", "v2"]
 
-    def test_rejected_proposal_goes_back_to_review(self, world):
+    def test_rejected_proposal_is_not_proposed_again(self, world):
         first, _ = run(
-            svc.create_agent_thread(world.editor, payload(world), agent(), dedupe_key="k")
+            svc.create_agent_thread(
+                world.editor, payload(world, body="v1"), agent(), dedupe_key="k"
+            )
         )
         run(svc.review_thread(world.editor, first.id, ThreadReview(decision="rejected")))
         again, created = run(
-            svc.create_agent_thread(world.editor, payload(world), agent(), dedupe_key="k")
+            svc.create_agent_thread(
+                world.editor, payload(world, body="v2"), agent(), dedupe_key="k"
+            )
         )
-        assert not created and again.status == "proposed" and again.review is None
+        # The human's refusal stands: same thread, still rejected, text untouched.
+        assert not created and again.id == first.id
+        assert again.status == "rejected" and again.review is not None
+        assert [c.body for c in again.comments] == ["v1"]
 
     def test_agent_reply(self, world):
         thread, _ = run(svc.create_thread(world.editor, payload(world)))

@@ -22,6 +22,7 @@ broken alphabetically. A ``team`` list in the request overrides all of this.
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import re
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from depictio.api.v1.agents.profiles import (
 )
 from depictio.api.v1.agents.runner import LLMClient, extract_json
 from depictio.api.v1.configs.logging_init import logger
+from depictio.api.v1.endpoints.ai_endpoints import decide
 
 MAX_TOPICS = 2
 # One matching column name is too weak a signal (plain tables have a 'species'
@@ -103,7 +105,7 @@ class TeamMember:
 @dataclass
 class TeamPlan:
     team: list[TeamMember]
-    method: Literal["rules", "llm", "fixed"]
+    method: Literal["rules", "jev", "llm", "fixed"]
     scores: dict[str, float]
     topics: list[str]
     notes: list[str] = field(default_factory=list)
@@ -401,18 +403,30 @@ async def route(
         else:
             chosen = eligible
 
-    method: Literal["rules", "llm", "fixed"] = "rules"
+    method: Literal["rules", "jev", "llm", "fixed"] = "rules"
     if ambiguous:
         picked: list[str] = []
-        if llm is not None:
+        room = MAX_TOPICS - len(chosen)
+        if room == 1:
+            decision = await asyncio.to_thread(
+                decide.decide_choice,
+                f"Question: {question}\n\nCandidate specialist topics:\n"
+                + "\n".join(f"- {tid}: {profiles.topic(tid).description}" for tid in ambiguous),
+                "Which specialist topic is best placed to answer the question?",
+                sorted(ambiguous),
+            )
+            if decision is not None:
+                picked = [str(decision.value)]
+                method = "jev"
+        if llm is not None and not picked:
             try:
                 picked = await _llm_pick(llm, profiles, ambiguous, ctx, question)
             except Exception as exc:  # noqa: BLE001, routing falls back to rules
                 logger.warning(f"agents: LLM routing failed: {exc}")
                 notes.append("LLM routing failed; used the rules only.")
-        room = MAX_TOPICS - len(chosen)
         if picked:
-            method = "llm"
+            if method != "jev":
+                method = "llm"
             chosen = [*chosen, *picked[:room]]
         else:
             chosen = [*chosen, *sorted(ambiguous)[:room]]

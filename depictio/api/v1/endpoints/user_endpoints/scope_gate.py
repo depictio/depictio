@@ -127,7 +127,6 @@ WRITE_SCOPES: dict[RouteKey, TokenScope] = {
     ("POST", "/comments/threads/{thread_id}/comments"): "annotate",
     # report: LLM analyses and summaries.
     ("POST", "/ai/analyze"): "report",
-    ("POST", "/ai/summarize-section"): "report",
     ("POST", "/ai/resolve-filters"): "report",
     # Agent-team runs write threads and a report, each through the tool
     # registry with the run's own scope checks; the dry-run route may spend
@@ -144,7 +143,6 @@ WRITE_SCOPES: dict[RouteKey, TokenScope] = {
     ("POST", "/dashboards/import/yaml"): "edit_dashboard",
     ("POST", "/dashboards/import/json"): "edit_dashboard",
     ("POST", "/ai/suggest-components"): "edit_dashboard",
-    ("POST", "/ai/suggest-figures"): "edit_dashboard",
     ("POST", "/ai/component-from-prompt"): "edit_dashboard",
     ("POST", "/ai/generate-dashboard"): "edit_dashboard",
     (

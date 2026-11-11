@@ -14,8 +14,7 @@
  *     tiles and the collection a row of chips, both on "Auto" by default
  *     and routed server-side; Generate POSTs /ai/component-from-prompt with
  *     nulls for whatever was left to the AI and lands on Component Design,
- *     where the routing notice says what was picked and the AI button reads
- *     "Refine with AI". Back returns to Describe with the used values
+ *     where the routing notice says what was picked. Back returns to Describe with the used values
  *     pinned.
  *  4. Pinned type + collection are sent as is (routing.source 'user', no
  *     "chosen by the AI" reason); Text makes the collection picker inert
@@ -818,16 +817,12 @@ async function mockGenerations(page: Page, rows: GenerationRow[]): Promise<void>
   );
 }
 
-/** Post-Generate hand-off: same create URL, Design step active, and the AI
- *  button reads "Refine with AI" because the config is pre-filled. */
+/** Post-Generate hand-off: same create URL, Design step active. */
 async function expectLandedOnDesign(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/component\/add\//);
   await expect(activeStep(page)).toContainText("Component Design", {
     timeout: 15_000,
   });
-  await expect(page.locator("[data-testid='ai-fill-open']")).toHaveText(
-    "Refine with AI",
-  );
 }
 
 test.describe("AI assistant", () => {
@@ -855,7 +850,6 @@ test.describe("AI assistant", () => {
       timeout: 20_000,
     });
     await expect(page.getByText("Ask the dashboard")).toHaveCount(0);
-    await expect(page.locator("[data-testid^='ai-summarize-']")).toHaveCount(0);
 
     // The Add-component chooser keeps its manual tile but grows no AI tile.
     await openAddComponentChooser(page, dashboardId);
@@ -912,9 +906,8 @@ test.describe("AI assistant", () => {
     const panel = page.getByText("Ask the dashboard");
     await expect(panel).toBeVisible({ timeout: 20_000 });
 
-    // The prompt has two levels; only "Update dashboard" may propose
-    // actions. Interpret is the default, so flip the toggle first.
-    await pickSegment(page, "ai-prompt-mode", "mutate");
+    // Without agent teams the panel has one mode, "Update dashboard", which
+    // is the one that may propose actions.
     await page
       .getByPlaceholder(/Show the top 3%/)
       .fill("median depth then filter to it");

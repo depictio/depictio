@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "AI assistant components and hooks for the Depictio React viewer (BYOK per-dashboard key, prompt-driven filters and component creation, streaming analysis, section summaries).",
+  "description": "AI assistant components and hooks for the Depictio React viewer (BYOK per-dashboard key, prompt-driven filters and component creation, streaming analysis).",
   "main": "src/index.ts",
   "module": "src/index.ts",
   "types": "src/index.ts",

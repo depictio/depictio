@@ -235,32 +235,17 @@ interface DashboardGridProps {
    */
   collapseStorageKey?: string | null;
   /**
-<<<<<<< ours
    * The reader's `?layout=` pick for grid sections that declare
    * `display: 'linked'` (`sectionGroups.ts`): `classic` draws them as
    * ordinary sections, null keeps what the dashboard declares. Has no effect
    * on a dashboard without them.
    */
   layoutOverride?: LayoutOverride;
-=======
-   * Host-provided per-section extras (e.g. the AI summarize affordances).
-   * Called with the section name (`null` for the unsectioned grid).
-   * `trailing` joins `renderSectionActions` in the header's actions slot,
-   * ahead of the host's own controls: it is interactive, so it must sit
-   * beside the `Accordion.Control` button, not inside it (see
-   * `SectionAccordionItem.actions`). `panelTop` renders inside the section
-   * panel above its grid (for the unsectioned grid, directly above it).
-   * Keeps this package AI-free.
-   */
-  renderSectionExtras?: (
-    sectionName: string | null,
-  ) => { trailing?: React.ReactNode; panelTop?: React.ReactNode } | null;
   /** Transient per-figure Plotly kwargs overrides (AI figure mutations),
    *  keyed by component index. Merged server-side over the stored
    *  dict_kwargs; never persisted. Keeps this package AI-free — the host
    *  owns where the overrides come from and when they clear. */
   figureOverrides?: Record<string, Record<string, unknown>>;
->>>>>>> theirs
 }
 
 /**
@@ -329,12 +314,8 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
   filterScopes,
   onResetFilters,
   collapseStorageKey,
-<<<<<<< ours
   layoutOverride = null,
-=======
-  renderSectionExtras,
   figureOverrides,
->>>>>>> theirs
 }) => {
   // Filter-bar members ride along in `metadataList` so they bucket into their
   // section, but they are drawn by the bar and never laid out on the grid:
@@ -1541,7 +1522,6 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
         }
       >
         {list.map((section) => {
-<<<<<<< ours
           const kind = kindOf(section);
           const badge = (
             <SectionFilteredBadge section={section} filters={shownFilters} onGrid={onGrid} />
@@ -1593,55 +1573,6 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
                   ))}
               </Accordion.Panel>
             </SectionAccordionItem>
-=======
-          const sectionName = section.sectionName ?? null;
-          const extras = renderSectionExtras?.(sectionName);
-          const hostActions = renderSectionActions?.(sectionName);
-          return (
-          <SectionAccordionItem
-            key={section.key}
-            value={section.key}
-            color={resolveSectionColor(section.spec?.color, section.sectionName)}
-            actions={
-              extras?.trailing || hostActions ? (
-                <>
-                  {extras?.trailing}
-                  {hostActions}
-                </>
-              ) : undefined
-            }
-            plain={isPlain(section)}
-          >
-            <Accordion.Control>
-              <SectionHeader
-                spec={section.spec}
-                name={section.sectionName}
-                badge={<SectionFilteredBadge section={section} filters={shownFilters} onGrid={onGrid} />}
-                // Only while folded: expanded, these numbers are already on
-                // screen as the cards themselves. Folding a section must not
-                // cost you the figures it was showing.
-                trailing={
-                  !isPlain(section) && !sectionCollapse.isOpen(section.key) ? (
-                    <SectionSummary
-                      section={{ ...section, members: section.members.filter(onGrid) }}
-                      cardValues={cardValues}
-                    />
-                  ) : undefined
-                }
-              />
-            </Accordion.Control>
-            <Accordion.Panel>
-              {renderSectionBar(section)}
-              {extras?.panelTop}
-              {/* Plain wrapper so the width available inside the section box
-                  can be read off the DOM — see `sectionInset`. Absent until
-                  the section has been opened once: see `renderedSections`. */}
-              {(isPlain(section) || renderedSections.has(section.key)) && (
-                <div data-section-grid>{renderGrid(section)}</div>
-              )}
-            </Accordion.Panel>
-          </SectionAccordionItem>
->>>>>>> theirs
           );
         })}
       </SectionAccordion>
@@ -1658,7 +1589,6 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       className={rootClass}
       style={{ width: '100%', overflowX: 'hidden' }}
     >
-      {renderSectionExtras?.(null)?.panelTop}
       {leadBucket && renderGrid(leadBucket)}
       {foldable.length > 0 && (
         <Group justify="flex-end" mb={4}>

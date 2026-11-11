@@ -336,45 +336,6 @@ export interface ResolveFiltersResponse {
   warnings: string[];
 }
 
-// ---------- Section summaries ----------
-
-export interface SummaryComponentPayload {
-  id: string;
-  type: string;
-  title?: string;
-  /** The rendered payload the user sees: card value, trimmed Plotly
-   *  {data, layout}, table rows. The server trims again before prompting. */
-  digest?: unknown;
-}
-
-export interface SummarizeSectionRequest {
-  dashboard_id: string;
-  section?: string | null;
-  filters?: unknown[];
-  components: SummaryComponentPayload[];
-  force?: boolean;
-}
-
-export interface SummarizeSectionResponse {
-  summary_md: string;
-  generated_at: string;
-  model: string;
-  context_hash: string;
-  cached: boolean;
-}
-
-export interface SummaryEntry {
-  section: string | null;
-  summary_md: string;
-  generated_at: string;
-  model: string;
-  context_hash: string;
-}
-
-export interface SummariesResponse {
-  summaries: SummaryEntry[];
-}
-
 // ---------- Whole-dashboard generation ----------
 
 /** Body of POST /ai/generate-dashboard. Only `project_id` is required: an

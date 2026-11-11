@@ -38,9 +38,6 @@ import type {
   ReviewComponentResponse,
   SuggestComponentsRequest,
   SuggestComponentsResponse,
-  SummariesResponse,
-  SummarizeSectionRequest,
-  SummarizeSectionResponse,
 } from './types';
 import { parseSSEFrame, splitSSEFrames } from './sse';
 import type { SSEFrame } from './sse';
@@ -96,13 +93,6 @@ export function resolveFilters(
   return postJson<ResolveFiltersResponse>('/ai/resolve-filters', body, llmKey);
 }
 
-export function summarizeSection(
-  body: SummarizeSectionRequest,
-  llmKey: string | null | undefined,
-): Promise<SummarizeSectionResponse> {
-  return postJson<SummarizeSectionResponse>('/ai/summarize-section', body, llmKey);
-}
-
 export interface AIHealth {
   status: string;
   model: string;
@@ -114,15 +104,6 @@ export async function getAIHealth(): Promise<AIHealth> {
   const res = await authFetch(`${API_BASE}/ai/health`);
   if (!res.ok) throw new Error(`/ai/health: ${res.status}`);
   return (await res.json()) as AIHealth;
-}
-
-export async function getSummaries(dashboardId: string): Promise<SummariesResponse> {
-  const res = await authFetch(`${API_BASE}/ai/summaries/${dashboardId}`);
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`/ai/summaries: ${res.status} ${text || res.statusText}`);
-  }
-  return (await res.json()) as SummariesResponse;
 }
 
 /** Past analysis reports for a dashboard, newest first. */

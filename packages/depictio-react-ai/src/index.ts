@@ -11,7 +11,6 @@ export { default as AIAnalyzePanel } from './components/AIAnalyzePanel';
 export { default as AIKeySection } from './components/AIKeySection';
 export { default as ActionsPreview } from './components/ActionsPreview';
 export type { ApplyActionsPayload } from './components/ActionsPreview';
-export { default as AiFillModal } from './components/AiFillModal';
 export { default as AIAnalysisModal } from './components/AIAnalysisModal';
 export { default as AIDraftBanner, formatGeneratedAt } from './components/AIDraftBanner';
 export { default as DraftReviewPanel } from './components/DraftReviewPanel';
@@ -33,13 +32,6 @@ export type {
 } from './components/GenerateDashboardPanel';
 export { default as GenerationProgress } from './components/GenerationProgress';
 export type { GenerationProgressProps } from './components/GenerationProgress';
-export {
-  SectionSummaryPanel,
-  SummarizeSectionButton,
-  trimDigest,
-  useSectionSummaries,
-} from './components/SectionSummary';
-export type { SectionSummaryState } from './components/SectionSummary';
 
 export {
   cancelAgentRun,
@@ -54,7 +46,6 @@ export {
   fetchGenerations,
   getAIHealth,
   getAnalyses,
-  getSummaries,
   promoteGeneratedDashboard,
   resolveFilters,
   reviewComponent,
@@ -64,7 +55,6 @@ export {
   streamRegenerateComponent,
   streamRegenerateSection,
   suggestComponents,
-  summarizeSection,
 } from './api';
 export type {
   AgentRunStreamHandlers,
@@ -115,7 +105,6 @@ export {
   useRegenerateComponent,
   useResolveFilters,
   useSuggestComponents,
-  useSummarizeSection,
 } from './hooks';
 export type {
   AnalysisRunState,
@@ -196,10 +185,5 @@ export type {
   RoutingInfo,
   SuggestComponentsRequest,
   SuggestComponentsResponse,
-  SummariesResponse,
-  SummarizeSectionRequest,
-  SummarizeSectionResponse,
-  SummaryComponentPayload,
-  SummaryEntry,
   ThresholdSpec,
 } from './types';

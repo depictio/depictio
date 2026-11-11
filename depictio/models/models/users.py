@@ -14,16 +14,27 @@ TokenScope = Literal["read", "annotate", "report", "edit_dashboard", "ingest"]
 ALL_TOKEN_SCOPES: frozenset[TokenScope] = frozenset(get_args(TokenScope))
 
 
-def effective_scopes(scopes: list[TokenScope] | None) -> frozenset[TokenScope]:
+def effective_scopes(
+    scopes: list[TokenScope] | None,
+    *,
+    unscoped: frozenset[TokenScope] | None = None,
+) -> frozenset[TokenScope]:
     """Resolve a token's stored scopes to the set it is allowed to use.
 
-    ``None`` is a legacy or session token and keeps full access, so existing
-    tokens need no migration. Any explicit scope list also grants ``read``.
+    ``None`` is a legacy or session token. Over REST it keeps full access, so
+    existing tokens need no migration; a caller that must not inherit that
+    (the MCP transport, where an agent drives the token) passes ``unscoped``.
+    Any explicit scope list also grants ``read``.
     """
     if scopes is None:
-        return ALL_TOKEN_SCOPES
+        return ALL_TOKEN_SCOPES if unscoped is None else unscoped
     read: TokenScope = "read"
     return frozenset([*scopes, read])
+
+
+# What an unscoped (legacy) token may do over MCP: read only. Writing through
+# an agent needs a token minted with explicit scopes.
+MCP_UNSCOPED_SCOPES: frozenset[TokenScope] = frozenset({"read"})
 
 
 class TokenData(BaseModel):

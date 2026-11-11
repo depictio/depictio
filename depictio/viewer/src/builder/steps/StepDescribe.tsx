@@ -110,6 +110,7 @@ const PROMPT_EXAMPLES: Record<Exclude<ComponentType, 'highlight'> | typeof AUTO,
   map: 'e.g. "Sampling sites coloured by depth"',
   text: 'e.g. "A two-sentence introduction for the quality-control section"',
   advanced_viz: 'e.g. "A volcano plot of log2 fold change against adjusted p-value"',
+  jbrowse: 'e.g. "A genome browser on the variant calls, opened on chromosome 1"',
 };
 
 type PromptMode = 'prompt' | 'suggest';

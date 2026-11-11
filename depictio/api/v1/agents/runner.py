@@ -103,7 +103,7 @@ class LLMClient(Protocol):
 
 
 def agents_model() -> str:
-    return settings.ai.agents_model or settings.ai.default_model
+    return llm_client.model_for("agents")
 
 
 class LiteLLMClient:
@@ -114,11 +114,11 @@ class LiteLLMClient:
         self._user_api_key = user_api_key
 
     def has_key(self) -> bool:
-        return llm_client._resolve_api_key(self._user_api_key) is not None
+        return llm_client.resolve_api_key(self._user_api_key) is not None
 
     def supports_tools(self) -> bool:
         try:
-            return bool(llm_client._litellm().supports_function_calling(model=self.model))
+            return bool(llm_client.litellm_module().supports_function_calling(model=self.model))
         except Exception as exc:  # noqa: BLE001, unknown model: use the JSON envelope
             logger.debug(f"agents: function-calling support of {self.model} unknown: {exc}")
             return False
@@ -144,13 +144,13 @@ class LiteLLMClient:
             "temperature": 0,
             "max_tokens": settings.ai.max_tokens,
         }
-        api_key = llm_client._resolve_api_key(self._user_api_key)
+        api_key = llm_client.resolve_api_key(self._user_api_key)
         if api_key:
             kwargs["api_key"] = api_key
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice or "auto"
-        response = llm_client._litellm().completion(**kwargs)
+        response = llm_client.litellm_module().completion(**kwargs)
         message = response.choices[0].message
         calls = []
         for raw in getattr(message, "tool_calls", None) or []:
@@ -166,7 +166,7 @@ class LiteLLMClient:
             prompt_tokens=int(getattr(raw_usage, "prompt_tokens", 0) or 0),
             completion_tokens=int(getattr(raw_usage, "completion_tokens", 0) or 0),
             total_tokens=int(getattr(raw_usage, "total_tokens", 0) or 0),
-            cost_usd=llm_client._response_cost_usd(response),
+            cost_usd=llm_client.response_cost_usd(response),
         )
         return LLMTurn(content=message.content or "", tool_calls=calls, usage=usage)
 

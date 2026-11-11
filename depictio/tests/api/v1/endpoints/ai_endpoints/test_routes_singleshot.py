@@ -1,4 +1,4 @@
-"""Endpoint tests for /ai/suggest-figures and /ai/component-from-prompt.
+"""Endpoint tests for /ai/component-from-prompt.
 
 No network, no Mongo, no LLM: `build_data_context` and
 `llm_client.completion` are monkeypatched; auth is overridden with a
@@ -83,45 +83,6 @@ def _patch_completion(monkeypatch, responses: list[str]) -> list[list[dict]]:
 
     monkeypatch.setattr(llm_client, "completion", fake_completion)
     return calls
-
-
-class TestSuggestFigures:
-    def test_happy_path_drops_invalid_items(self, client, patch_context, monkeypatch):
-        _patch_completion(
-            monkeypatch,
-            [
-                '{"suggestions": ['
-                '{"visu_type": "scatter", "dict_kwargs": {"x": "sepal_length", "y": "sepal_length"},'
-                ' "title": "S", "explanation": "E"},'
-                '{"visu_type": "scatter", "dict_kwargs": {}, "title": "bad", "explanation": "no kwargs"}'
-                "]}"
-            ],
-        )
-        r = client.post(
-            "/ai/suggest-figures",
-            json={"data_collection_id": "6" * 24, "n": 2},
-        )
-        assert r.status_code == 200
-        suggestions = r.json()["suggestions"]
-        assert len(suggestions) == 1
-        # Server-side synthesized Plotly Express code for display.
-        assert suggestions[0]["code"].startswith("fig = px.scatter(")
-
-    def test_invalid_json_is_502(self, client, patch_context, monkeypatch):
-        _patch_completion(monkeypatch, ["not json at all"])
-        r = client.post(
-            "/ai/suggest-figures",
-            json={"data_collection_id": "6" * 24, "n": 2},
-        )
-        assert r.status_code == 502
-
-    def test_all_invalid_suggestions_is_502(self, client, patch_context, monkeypatch):
-        _patch_completion(monkeypatch, ['{"suggestions": [{"visu_type": "scatter"}]}'])
-        r = client.post(
-            "/ai/suggest-figures",
-            json={"data_collection_id": "6" * 24, "n": 2},
-        )
-        assert r.status_code == 502
 
 
 VALID_CARD_YAML = (

@@ -739,7 +739,12 @@ async def _completion_json(
 ) -> tuple[Any, str | None]:
     """One LLM call parsed leniently: (parsed JSON, None), or (None, why it failed)."""
     try:
-        raw = await asyncio.to_thread(llm_client.completion, messages, user_api_key=user_api_key)
+        raw = await asyncio.to_thread(
+            llm_client.completion,
+            messages,
+            model=llm_client.model_for("fast"),
+            user_api_key=user_api_key,
+        )
     except Exception as e:  # noqa: BLE001
         return None, f"LLM call failed: {e}"
     try:

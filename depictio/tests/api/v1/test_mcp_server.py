@@ -24,7 +24,12 @@ from depictio.api.v1.mcp.server import mount_mcp
 PATH = "/depictio/api/v1/mcp"
 PROTOCOL = "2025-06-18"
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
-TOKENS = {"full": None, "readonly": ["read"]}
+# "legacy" is an unscoped token: over MCP it may only read.
+TOKENS = {
+    "full": ["read", "annotate", "report", "edit_dashboard", "ingest"],
+    "readonly": ["read"],
+    "legacy": None,
+}
 
 
 class Args(BaseModel):
@@ -131,9 +136,12 @@ def test_tools_list_is_filtered_by_scopes(world):
     async def go(client):
         full = await _rpc(client, "full", "tools/list")
         read = await _rpc(client, "readonly", "tools/list")
-        return full.json(), read.json()
+        legacy = await _rpc(client, "legacy", "tools/list")
+        return full.json(), read.json(), legacy.json()
 
-    full, read = run(_with_client(go))
+    full, read, legacy = run(_with_client(go))
+    legacy_names = {t["name"] for t in legacy["result"]["tools"]}
+    assert "t_mcp_read" in legacy_names and "t_mcp_annotate" not in legacy_names
     full_tools = {t["name"]: t for t in full["result"]["tools"]}
     read_names = {t["name"] for t in read["result"]["tools"]}
     assert {"t_mcp_read", "t_mcp_annotate"} <= set(full_tools)
