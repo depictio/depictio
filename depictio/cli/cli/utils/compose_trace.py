@@ -171,6 +171,7 @@ def build_trace(
             StepRecord(
                 step="detect",
                 summary=f"{run['pipeline']} {run.get('version') or ''}".strip(),
+                inputs={"folder": run.get("folder")},
                 outputs={k: v for k, v in run.items() if k in ("pipeline", "version", "engine")},
                 decisions=log.by_step("detect") if "detect" in steps else [],
             )
@@ -179,6 +180,7 @@ def build_trace(
         StepRecord(
             step="template",
             summary="No bundled template fits: composed from the catalog",
+            inputs={k: v for k, v in run.items() if k in ("pipeline", "version")},
             outputs={"template_id": run.get("template_id")},
             decisions=log.by_step("template") if "template" in steps else [],
         )
@@ -347,11 +349,13 @@ def render_check(
     frame_of_tag,
     fiches: Sequence[ComponentFiche] = (),
 ) -> StepRecord:
-    """Draw every figure and advanced viz on its collection's rows, as read locally.
+    """Draw every figure on its collection's rows, as read locally.
 
-    A tile whose rows cannot be read here (a recipe that joins other
-    collections, a remote file) is counted as not checked, not as failed: the
-    live check after ingest renders it on the server.
+    Figures are drawn (code in the figure sandbox, the others with Plotly
+    Express) and must draw marks; an advanced visualisation must find values
+    in every column it binds. A tile whose rows cannot be read here (a remote
+    file, a recipe whose inputs are missing) is counted as not checked, not
+    failed: the live check after ingest renders it on the server.
     """
     step = StepRecord(step="render_check")
     by_tag = {f.tag: f for f in fiches if f.status != "dropped"}
@@ -392,6 +396,7 @@ def render_check(
         not failed,
         detail="; ".join(failed[:10]),
     )
+    step.inputs = {"tiles": sum(len(d.get("components") or []) for d in documents)}
     step.outputs = {"drawn": drawn, "failed": len(failed), "not_checked": unchecked}
     step.summary = f"{drawn} drawn, {len(failed)} failed, {unchecked} not checked here" + (
         f" ({step.summary})" if step.summary else ""

@@ -1009,7 +1009,6 @@ def test_a_tab_without_a_filter_of_its_own_gets_one(conformance):
 
 
 def test_a_composed_template_writes_its_run_trace_and_a_fiche_per_tile(conformance):
-    from depictio.cli.cli.utils.trace_report import render_report, write_report
     from depictio.models.models.run_trace import RunTrace
 
     _, dashboard = _load(conformance)
@@ -1028,6 +1027,4 @@ def test_a_composed_template_writes_its_run_trace_and_a_fiche_per_tile(conforman
         assert fiche["tag"] == tile["tag"] and "decisions" not in fiche
     lead = [f for f in trace.fiches if f.status == "lead"]
     assert lead and all(f.question and f.form and f.collection for f in lead)
-    page = render_report(trace)
-    assert page.count("</script>") == 1 and '"steps"' in page
-    assert write_report(conformance.template_dir) == conformance.template_dir / "report.html"
+    assert all(s.about is not None for s in trace.steps)

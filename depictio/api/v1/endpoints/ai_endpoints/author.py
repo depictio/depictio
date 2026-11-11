@@ -234,6 +234,7 @@ def _ask(
                 tokens_out=result.usage.completion_tokens,
                 cost_usd=result.usage.cost_usd,
                 duration_ms=int((time.perf_counter() - start) * 1000),
+                cached=bool(result.cached),
             )
             if usable and isinstance(parsed, dict):
                 return parsed

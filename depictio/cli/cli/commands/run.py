@@ -1579,15 +1579,11 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                 )
                 for error in authored["lint_errors"]:
                     rich_print_checked_statement(f"Authoring rule: {escape(error)}", "warning")
-                from depictio.cli.cli.utils.trace_report import (
-                    print_trace,
-                    read_trace,
-                    write_report,
-                )
+                from depictio.cli.cli.utils.trace_report import print_trace, read_trace
 
                 trace = read_trace(composed.template_dir)
                 if trace is not None:
-                    print_trace(trace, write_report(composed.template_dir))
+                    print_trace(trace)
             except Exception as e:  # noqa: BLE001, the composed template stands as it is
                 rich_print_checked_statement(
                     f"No AI content ({escape(str(e))}): the composed template is ingested as it is",
