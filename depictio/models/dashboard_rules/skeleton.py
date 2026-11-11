@@ -51,8 +51,16 @@ FALLBACK_HUES = (
     "lime",
 )
 RESERVED_HUES = frozenset({"orange", "gray", "dark", "brandPrimary"})
-#: Shades of a tab hue, by the number of cards in the strip (RULES 5: 4 to 9 only).
-STRIP_SHADES: dict[int, tuple[int, ...]] = {1: (6,), 2: (5, 8), 3: (4, 6, 8), 4: (4, 6, 8, 9)}
+#: Colours the cards of a strip take after the first, which wears the tab hue (RULES 5:
+#: four distinct named colours, as 40 of the 43 shipped templates do).
+STRIP_COLORS = ("teal", "grape", "orange", "indigo", "blue", "cyan", "violet", "green", "pink")
+
+
+def strip_colors(hue: str, n: int) -> list[str]:
+    """``n`` distinct Mantine colours for a row of cards: the tab hue, then others."""
+    others = [c for c in STRIP_COLORS if c != hue]
+    return [hue, *others][:n]
+
 
 STAGE_QUESTIONS: dict[str, str] = {
     "qc": "How good is each sample or assembly?",
@@ -1214,7 +1222,8 @@ def build_overview(
             _set(f, 2 * i, 0, 2, 1)
         components += find_filters
 
-    # -- How to read: the tabs by group, each with the question it answers.
+    # -- How to read: the tabs by group, a bare link each (RULES 3; the tab header asks
+    # its question, so the list does not repeat it).
     if tabs:
         groups: dict[str, list[TabInfo]] = {}
         for t in tabs:
@@ -1222,10 +1231,7 @@ def build_overview(
         parts: list[str] = []
         for group, members in groups.items():
             parts.append(f"### {group}")
-            parts += [
-                f"- {_tab_link(t.title)}: {docs[t.title].get('subtitle') or default_subtitle(t)}"
-                for t in members
-            ]
+            parts += [f"- {_tab_link(t.title)}" for t in members]
             parts.append("")
         how_body = "\n".join(parts).rstrip()
         how = _component(
@@ -1243,13 +1249,13 @@ def build_overview(
                 "icon": "mdi:information-outline",
                 "color": "gray",
                 "appearance": "plain",
-                "description": "The tabs by group, each with the question it answers.",
+                "description": "The tabs by group, in reading order",
             }
         )
         text_slot(
             "overview.how_to_read",
             how,
-            "A `###` heading per tab group, then a `-` list `[Tab](tab:Tab): question`.",
+            "A `###` heading per tab group, then a `-` list of bare `[Tab](tab:Tab)` links.",
         )
 
     # -- General statistics (collapsed) and the sample sheet (pinned bottom).

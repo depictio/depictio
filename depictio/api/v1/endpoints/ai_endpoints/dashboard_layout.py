@@ -56,9 +56,6 @@ _DEFAULT_FILTER_SECTION = "Filters"
 _DEFAULT_GRID_SECTION = "Overview"
 
 
-# Shades the cards of one row take from their section's hue (RULES.md 5: shades
-# 4 to 9 stay readable on the light theme), by how many cards the row holds.
-_ROW_SHADES: dict[int, tuple[int, ...]] = {2: (5, 8), 4: (4, 6, 8, 9)}
 _DEFAULT_HUE = "blue"
 
 
@@ -109,25 +106,24 @@ def _hue_of(color: Any) -> str | None:
 
 
 def _distinct_icon_colors(row: list[dict[str, Any]], hue: str | None, *, force: bool) -> None:
-    """Give the cards of one row distinct icon colours: shades of one hue.
+    """Give the cards of one row distinct icon colours, the first the section's hue.
 
-    A row whose cards already differ is left alone unless `force`; a row with
-    a repeated colour (or none, under a section colour they would all share)
-    is restyled in place. Mutates the card dicts, which are the layout pass's
-    own copies.
+    RULES.md 5: four distinct named colours, led by the hue (``strip_colors``). A row
+    whose cards already differ is left alone unless `force`; a row with a repeated
+    colour (or none, under a section colour they would all share) is restyled in
+    place. Mutates the card dicts, which are the layout pass's own copies.
     """
+    from depictio.models.dashboard_rules.skeleton import strip_colors
+
     if len(row) < 2:
         return
     colors = [c.get("icon_color") for c in row]
     distinct = all(colors) and len({str(c).casefold() for c in colors}) == len(colors)
     if distinct and not force:
         return
-    shades = _ROW_SHADES.get(len(row))
-    if shades is None:
-        shades = tuple(range(4, 10))[: len(row)]
     base = hue or _hue_of(colors[0]) or _DEFAULT_HUE
-    for card, shade in zip(row, shades, strict=False):
-        card["icon_color"] = f"{base}.{shade}"
+    for card, colour in zip(row, strip_colors(base, len(row)), strict=False):
+        card["icon_color"] = colour
 
 
 def _group_of(component_type: str) -> str:

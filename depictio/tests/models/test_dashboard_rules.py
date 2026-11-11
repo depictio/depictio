@@ -32,6 +32,7 @@ def _card(tag: str, x: int, colour: str, *, y: int = 0, w: int = 2, **extra: Any
         "aggregation": "median",
         "column_name": "shannon",
         "display": {"icon_color": colour, "caption": "median, with its spread"},
+        "description": "Median Shannon index of the samples in view.",
         "layout": {"x": x, "y": y, "w": w, "h": 2},
         **extra,
     }
@@ -66,10 +67,10 @@ def _good_child() -> Tab:
                 "body": "Diversity within each sample. Pick a group first.",
                 "layout": {"x": 0, "y": 0, "w": 8, "h": 2},
             },
-            _card("c1", 0, "grape.4"),
-            _card("c2", 2, "grape.6"),
-            _card("c3", 4, "grape.8"),
-            _card("c4", 6, "grape.9"),
+            _card("c1", 0, "grape"),
+            _card("c2", 2, "teal"),
+            _card("c3", 4, "orange"),
+            _card("c4", 6, "indigo"),
             {
                 "component_type": "figure",
                 "tag": "box",
@@ -147,7 +148,7 @@ def _good_main() -> Tab:
                 "component_type": "text",
                 "tag": "how-to-read",
                 "section": "How to read this dashboard",
-                "body": "### Diversity\n- [Alpha](tab:Alpha): How diverse is each sample?",
+                "body": "### Diversity\n- [Alpha](tab:Alpha)",
                 "layout": {"x": 0, "y": 0, "w": 8, "h": 2},
             },
             *cards,
@@ -325,7 +326,7 @@ BAD_CASES: list[tuple[str, Callable[[], Tab], dict[str, Any]]] = [
     ("kpi.row_layout", lambda: _bad_child(_three_cards), {}),
     (
         "cards.distinct_icon_colors",
-        lambda: _bad_child(lambda t: _component(t, "c2")["display"].update(icon_color="grape.4")),
+        lambda: _bad_child(lambda t: _component(t, "c2")["display"].update(icon_color="grape")),
         {},
     ),
     (
@@ -458,6 +459,43 @@ BAD_CASES: list[tuple[str, Callable[[], Tab], dict[str, Any]]] = [
                 }
             ]
         },
+    ),
+    (
+        "overview.how_to_read_bare",
+        lambda: _bad_main(
+            lambda t: _component(t, "how-to-read").update(
+                body="### Diversity\n- [Alpha](tab:Alpha): How diverse is each sample?"
+            )
+        ),
+        {},
+    ),
+    (
+        "tab.strip_name",
+        lambda: _bad_child(lambda t: t["grid_sections"][0].update(name="Numbers")),
+        {},
+    ),
+    (
+        "tables.collapsed",
+        lambda: _bad_child(lambda t: t["grid_sections"][2].pop("collapsed")),
+        {},
+    ),
+    ("cards.description", lambda: _bad_child(lambda t: _component(t, "c1").pop("description")), {}),
+    (
+        "cards.threshold_caption_value",
+        lambda: _bad_child(
+            lambda t: _component(t, "c1").update(
+                secondary_layout="threshold",
+                display={"icon_color": "grape", "caption": "the floor"},
+            )
+        ),
+        {},
+    ),
+    (
+        "figures.code_comment",
+        lambda: _bad_child(
+            lambda t: _component(t, "box").update(mode="code", code_content="fig = px.box(df)")
+        ),
+        {},
     ),
 ]
 

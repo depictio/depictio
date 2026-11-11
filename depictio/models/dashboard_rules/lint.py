@@ -75,6 +75,12 @@ RULE_IDS: dict[str, str] = {
     "kpi.strip_size": "A KPI strip is 4 cards, or 2 when fewer exist (RULES 4).",
     "overview.hero": "The Overview opens on an unsectioned hero text linking the run parameters (RULES 3).",
     "overview.how_to_read": "The Overview has a 'How to read' section of tab links (RULES 3).",
+    "overview.how_to_read_bare": "How to read lists bare [Tab](tab:Tab) links, no question after them (RULES 3).",
+    "tab.strip_name": "A child tab's first section is its '<Topic> at a glance' strip, icon mdi:counter (RULES 4).",
+    "tables.collapsed": "A section holding a table starts collapsed (RULES 4).",
+    "cards.description": "Every card has a description (RULES 5).",
+    "cards.threshold_caption_value": "A threshold card's caption names its cut-off value (RULES 5, 17).",
+    "figures.code_comment": "A code figure opens on a comment that says its encoding (RULES 14).",
     "overview.key_figures": "The Overview opens a Key figures section of headline cards (RULES 3).",
     "overview.findings": "The Overview Findings section has live values and figure rows of 2 x w4 (RULES 3).",
     "layout.height_floor": "Stored heights meet the floor of their component type (RULES 10).",
@@ -511,7 +517,7 @@ def _check_distinct_icon_colors(tab: Tab) -> list[Violation]:
                         "error",
                         tag,
                         f"icon colour {shown} is also on {seen[colour]}; give each card of a "
-                        "strip its own shade of the tab hue",
+                        "strip its own colour, the first the tab hue",
                     )
                 )
             else:
@@ -692,6 +698,121 @@ def _check_how_to_read(tab: Tab) -> list[Violation]:
             "no 'How to read this dashboard' section with a text of [Tab](tab:Tab) links",
         )
     ]
+
+
+def _check_how_to_read_bare(tab: Tab) -> list[Violation]:
+    if not is_main_tab(tab):
+        return []
+    out: list[Violation] = []
+    for section in grid_sections(tab):
+        if "how to read" not in str(section.get("name")).lower():
+            continue
+        for c in section_components(tab, section.get("name")):
+            for line in str(c.get("body") or "").splitlines():
+                if _TAB_LINK_RE.search(line) and re.search(r"\)\s*:\s*\S", line):
+                    out.append(
+                        _v(
+                            "overview.how_to_read_bare",
+                            "warn",
+                            label(c),
+                            f"'{line.strip()[:60]}': list the tab as a bare link; its header "
+                            "already asks the question",
+                        )
+                    )
+    return out
+
+
+STRIP_SUFFIX = "at a glance"
+MULTIQC_TAB = "MultiQC"
+
+
+def _check_strip_name(tab: Tab) -> list[Violation]:
+    if is_main_tab(tab) or tab_title(tab) == MULTIQC_TAB or not components(tab, "card"):
+        return []
+    sections = grid_sections(tab)
+    if not sections:
+        return []
+    first = sections[0]
+    name = str(first.get("name") or "")
+    if name.lower().endswith(STRIP_SUFFIX) and first.get("icon") in (None, "mdi:counter"):
+        return []
+    return [
+        _v(
+            "tab.strip_name",
+            "warn",
+            tab_title(tab),
+            f"first section '{name}': open on '<Topic> at a glance' (icon mdi:counter), "
+            "as every shipped template does",
+        )
+    ]
+
+
+def _check_tables_collapsed(tab: Tab) -> list[Violation]:
+    out: list[Violation] = []
+    for section in grid_sections(tab):
+        if section.get("collapsed") or section.get("persistent"):
+            continue
+        tables = [
+            c
+            for c in section_components(tab, section.get("name"))
+            if c.get("component_type") == "table"
+        ]
+        if tables:
+            out.append(
+                _v(
+                    "tables.collapsed",
+                    "warn",
+                    str(section.get("name")),
+                    "a section holding a table starts collapsed ('<Topic> tables', gray)",
+                )
+            )
+    return out
+
+
+def _check_card_description(tab: Tab) -> list[Violation]:
+    return [
+        _v("cards.description", "warn", label(c), "no description: one sentence on the number")
+        for c in components(tab, "card")
+        if not str(c.get("description") or "").strip()
+    ]
+
+
+#: A cut-off, in digits or in words ("called by two libraries or more").
+_DIGIT_RE = re.compile(
+    r"\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|twice|half)\b", re.IGNORECASE
+)
+
+
+def _check_threshold_caption(tab: Tab) -> list[Violation]:
+    return [
+        _v(
+            "cards.threshold_caption_value",
+            "warn",
+            label(c),
+            "threshold caption names no value: say the cut-off and where it comes from",
+        )
+        for c in components(tab, "card")
+        if card_field(c, "secondary_layout") == "threshold"
+        and not _DIGIT_RE.search(str(card_field(c, "caption") or ""))
+    ]
+
+
+def _check_code_comment(tab: Tab) -> list[Violation]:
+    out: list[Violation] = []
+    for c in components(tab, "figure"):
+        if c.get("mode") != "code":
+            continue
+        code = str(c.get("code_content") or "").lstrip()
+        if code and not code.startswith("#"):
+            out.append(
+                _v(
+                    "figures.code_comment",
+                    "warn",
+                    label(c),
+                    "code figure opens on code: start with a '# ...' line saying the encoding",
+                )
+            )
+    return out
 
 
 FIGURE_TYPES = ("highlight", "figure", "advanced_viz")
@@ -975,6 +1096,12 @@ _CHECKS: list[tuple[frozenset[str], _Check]] = [
     (frozenset({"kpi.strip_size"}), _plain(_check_strip_size)),
     (frozenset({"overview.hero"}), _plain(_check_hero)),
     (frozenset({"overview.how_to_read"}), _plain(_check_how_to_read)),
+    (frozenset({"overview.how_to_read_bare"}), _plain(_check_how_to_read_bare)),
+    (frozenset({"tab.strip_name"}), _plain(_check_strip_name)),
+    (frozenset({"tables.collapsed"}), _plain(_check_tables_collapsed)),
+    (frozenset({"cards.description"}), _plain(_check_card_description)),
+    (frozenset({"cards.threshold_caption_value"}), _plain(_check_threshold_caption)),
+    (frozenset({"figures.code_comment"}), _plain(_check_code_comment)),
     (frozenset({"overview.key_figures"}), _plain(_check_key_figures)),
     (frozenset({"overview.findings"}), _plain(_check_findings)),
     (frozenset({"figures.highlight_caption"}), _plain(_check_highlight_caption)),

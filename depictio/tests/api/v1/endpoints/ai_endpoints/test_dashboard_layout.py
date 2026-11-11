@@ -389,7 +389,7 @@ class TestCardRowRules:
         cards = [c for c in out if c["component_type"] == "card"]
         assert {c["variant"] for c in cards} == {"headline"}
         colors = [c["icon_color"] for c in cards]
-        assert colors == ["teal.4", "teal.6", "teal.8", "teal.9"]
+        assert colors == ["teal", "grape", "orange", "indigo"]
         assert grid[0]["card_variant"] == "headline"
 
     def test_repeated_icon_colors_in_a_row_are_replaced_others_kept(self):

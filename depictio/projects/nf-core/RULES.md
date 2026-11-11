@@ -75,6 +75,12 @@ module does not cover the need, and name the module it overrides in the recipe's
   analytical funnel.
 - Every child tab has a `subtitle` of at most 12 words saying the question it answers
   ("How diverse is each sample?").
+- The main tab's `subtitle` reads "<domain>, from <start> to <end of the story>" ("RNA-seq
+  outliers for rare-disease diagnosis, from reads to the genes that stand out").
+- `base.yaml` opens on a comment that gives the funnel as a chain of questions ("MultiQC
+  (did the steps work?) -> Library QC -> ...") and the routes the import prunes.
+- A drill-down tab (one sample, one gene, one target, through a `Select` picker) comes last in
+  its group, and a Locus tab last of all.
 
 ## 3. The Overview
 
@@ -88,7 +94,7 @@ At most **28 grid rows** at compact width, in this order:
 | About | none | a `surface: card` text: `### About this dashboard` (what it shows, how to use it, where the values come from) | w8 h3 |
 | Key figures | `appearance: plain`, `card_variant: headline`, `filter_bar: true`, `visible_filters: 2` | at least 2 filters (the group, then the sample), then 4 cards, each with `caption`, `link: tab:<Tab>` and a `description` | 4 × w2 h2 |
 | Findings | `appearance: plain`, `figure_style: minimal`, `filter_bar: true`, `visible_filters: 2` | a findings text with live `values:` (w8 h2, `surface: card`), then 4 figures, one per analysis tab, in 2 rows that each fill the width | text w8, then w4 + w4 twice |
-| How to read | `appearance: plain` | one text: a `###` heading per tab group, then a `-` list of tab tiles `[Tab](tab:Tab): question` | w8 h2 |
+| How to read | `appearance: plain` | one text: a `###` heading per tab group, then a `-` list of bare tab links `[Tab](tab:Tab)`; the tab header already asks its question, so the list does not repeat it (43 of 43 templates) | w8 h2 |
 
 ```yaml
 main_dashboard:
@@ -161,6 +167,12 @@ main_dashboard:
     body: |
       - **{{top_share}}** of reads are {{top}}, the dominant phylum [Community](tab:Community & Diversity)
   ```
+- A Findings row reads `- **{{value}}** claim – context [Tab](tab:Tab)`, the tab link last,
+  and the context says what the value means ("95% marks a species"). A template with a genome
+  browser ends the Findings on `[{{top_gene}}](locus:{{top_gene}})` and, in a variant template,
+  a w8 `genome_view` with `link: tab:Locus`.
+- The study card may end on a `{{legend:<column>}}` line (icon `mdi:palette-outline`), the
+  colour key of the group the figures use.
 - **Highlights** redraw a figure or an advanced viz of another tab with the Overview's
   filters, in the minimal style: no controls on the tile, a caption under it. The source is
   named by its `index`:
@@ -172,7 +184,9 @@ main_dashboard:
     caption: One point per sample; the closer two points, the more alike their communities.
     layout: {x: 0, y: 7, w: 4, h: 5}
   ```
-  A highlight cannot show a MultiQC panel, a card or a table.
+  A highlight cannot show a MultiQC panel, a card or a table. Four highlights, one per
+  analysis tab and never the MultiQC tab, each captioned "One point per <unit>, coloured by
+  <column>; <where to look>" ("short and damaged, top left, is ancient").
 - **A highlight draws an advanced viz exactly as its tab does**, in a w4 tile. Pick
   sources that read at that width, and set them up on their tab so they do:
   - Point labels only where the label says something, a gene or a taxon name. Peak, interval
@@ -204,9 +218,13 @@ main_dashboard:
   The MultiQC tab has one too.
 - First section: a **KPI strip**, boxed and open, in the default card style (section 5), 4
   cards w2 h2 (or 2 cards w4 h2). Never 3 cards on a 4-slot row. The MultiQC tab has none.
+  It is named `<Topic> at a glance` with icon `mdi:counter` (234 of the 236 non-MultiQC
+  tabs; lint `tab.strip_name`).
 - Then at most **3 open** detail sections.
 - Then the collapsed ones: tables, record cards, per-sample details, alternate-route
-  sections. Never collapse a figure that answers the tab's question to save height (the UpSet
+  sections. Tables sit last, in a collapsed gray section named `<Topic> tables`,
+  `<Topic> table` or `<Topic> detail`, icon `mdi:table` (226 of 232 table sections; lint
+  `tables.collapsed`). Never collapse a figure that answers the tab's question to save height (the UpSet
   of shared taxa): drop it or summarise it instead.
 - A dense advanced viz opens on its readable form, the full one a switch away: the
   phylogenetic tree on its summary (`collapse_rank`, `top_n: 8`, `size_by: abundance`, split
@@ -218,6 +236,13 @@ main_dashboard:
 - No intro text per section: the section `description` (one sentence, at most 90 characters)
   says what it shows. The tab's intro is the only text tile in a child tab.
 - Order inside a tab: the intro, cards, then distributions, then detail, then tables.
+- Each open section starts on the tile that answers the tab's subtitle (the genotype grid on
+  "Which alleles does each sample carry?", the completeness-contamination plane on "Which
+  bins are good enough?"), then the tiles that explain it.
+- The intro's three sentences, in order: what the tool computes, with a link to it; what a
+  good result looks like ("replicates should sit together"); one action ("pick a contrast
+  first"). It cites no `values:`. A MultiQC tab's intro reads "[MultiQC] gathers X; check Y
+  before trusting Z".
 
 ## 5. Card styles by context
 
@@ -236,10 +261,11 @@ main_dashboard:
 A KPI strip is four different readings, not four numbers in one style:
 
 - Each card has its own icon and its own `icon_color`, and no two cards of a strip share a
-  colour. The colours are shades of the tab's hue (`tab_icon_color`), written
-  `<palette>.<shade>` (`orange.4`, `orange.6`, `orange.8`, `orange.9`), so the strip reads as
-  one tab and each card stays distinct. Shades 4 to 9 only: lighter ones vanish on the light
-  theme.
+  colour. The colours are distinct Mantine palette names, the first card in the tab's hue
+  (`tab_icon_color`) and the others in other hues (`orange`, `teal`, `grape`, `indigo`), as
+  40 of the 43 templates do: each card reads as its own measure. A shade (`orange.6`) is
+  allowed, from 4 to 9 only (lighter ones vanish on the light theme); 13 templates shade
+  some strips, which is no longer the convention.
 - Each card has a secondary chosen for what it says: `box_plot` or `histogram` for a
   per-sample index, `gauge` for a bounded value (`coverage_max`), `threshold` for a cut-off the
   tool defines, `completeness` for how many reached a rank, `donut` or `composition` for parts
@@ -247,6 +273,26 @@ A KPI strip is four different readings, not four numbers in one style:
 - Every card with a secondary has a `caption` saying what the secondary shows ("median, with
   its spread", "calls, by contrast", "the richest phyla"). Without one the viewer prints the
   bare aggregation ("(Nunique)").
+- Every card has a `description` of one or two sentences on the number (948 of 948 cards in
+  the corpus; lint `cards.description`).
+- The secondary follows from the aggregation, as the corpus does:
+
+  | Aggregation | Secondary | Caption |
+  |---|---|---|
+  | `median` of a per-sample measure | `box_plot`, or `histogram` | "median per X, with its spread" |
+  | `count`, `nunique`, `sum` over entities | `composition` or `donut` (few values), `top_n` (a ranking) | "<unit>, by <column>" |
+  | `min` or `max` of a QC measure | `threshold` at the worst case (`threshold_direction: min` with `min`) | the cut-off and its origin |
+  | `sum` of the starting volume (reads, spectra) | `attrition` | what survives each step |
+  | a percentage (0 to 100) or a fraction (0 to 1) | `coverage` or `gauge`, `coverage_max: 100` or `1` | "of 100" |
+  | "N of a small fixed number" (loci, tools, alleles) | `gauge`, `coverage_max: N` | "of N" |
+
+  A length or size never takes `gauge` or `coverage`.
+- The first card of a strip shows parts of a whole (`composition`, `donut`, `top_n`,
+  `attrition`); the ones after show distributions.
+- `threshold_warn` holds the second level the method publishes (ENCODE's 30% wanted and 20%
+  accepted): below `threshold_value` for `min`, above for `max`.
+- `top_n_count` is 3 or 4, and `breakdown_col` a short category that `category_colors` keys
+  (`{GROUP_COL}`, caller, impact, direction), never an id.
 - Rings and composition bars need parts of a whole: a `count` over a table whose rows are the
   entities (one row per sample, tip or call), or a breakdown on the card's own column. A
   `nunique` broken down by another column draws ranked bars scaled to the leader, whatever the
@@ -314,6 +360,16 @@ A KPI strip is four different readings, not four numbers in one style:
   'CHG'`) print "–" once the filter picks another value, and on load when it has a
   `default_value`. Split such a strip by another column, or move the filter into a
   `filter_bar` on the section it serves.
+- The control follows the column: `MultiSelect` for a category, `RangeSlider` for a measure
+  the tab's cards summarise (`show_histogram: true`), `Select` with `always_selected: true`
+  and `default_by` for a tab that reads one entity (a sample, a gene, a target), whose intro
+  or strip says which entity it opens on. Controls are w1 h3 (h2 for a category with few
+  values). A `group:` label gathers them in the panel (Genes, Region, Calls).
+- The tab-local section is named `<Topic> filters`, `<Topic> scope` or `<Topic> picker`,
+  with a one-line description of what it narrows ("Narrows the calls by caller and impact").
+- Beyond `Sample filters`, a template may pin a collapsed `QC thresholds` section at the
+  bottom (RangeSliders on the QC measures, icon `mdi:tune`) or a reference sheet with
+  `exclude_tabs: [Overview]`.
 - Every filter has an icon and a colour: `display: {icon_name: mdi:…, custom_color: <Mantine
   palette name>}`. A column keeps its colour on every tab (the group `violet`, the sample id
   `teal`, taxonomy `grape`...); without one the filter falls back to the brand blue.
@@ -330,7 +386,7 @@ A KPI strip is four different readings, not four numbers in one style:
 
 - **Tab hue.** Every child tab has a `tab_icon_color` that no other tab of the family uses
   (the Overview keeps `brandPrimary`, MultiQC `orange`). Its sections take the same `color`,
-  its KPI cards take shades of it (§5), and its figures and advanced viz that colour by no
+  its KPI strip opens on it (§5), and its figures and advanced viz that colour by no
   data column (a single series, a sorted bar, a histogram) draw in that hue. Data colours
   (`category_colors`, `color_scale`, verdict colours such as pass/fail) are never replaced by
   the tab hue: a sample or a model class keeps its colour on every tab.
@@ -341,6 +397,9 @@ A KPI strip is four different readings, not four numbers in one style:
 - A template that declares `GROUP_COL` uses `{GROUP_COL}` wherever it colours, splits or
   filters by the group. A hardcoded `condition`, `group` or `drop_group` breaks the run whose
   sheet names its design column differently.
+- A pipeline that fixes its design column itself (`condition` in rnaseq, `antibody` or
+  `target` in chipseq and cutandrun) declares no `GROUP_COL`, and `category_colors` names that
+  column directly (7 templates).
 - `category_colors` is declared once, on the main tab; child tabs inherit it.
   - Known vocabularies are written out (taxonomic kingdoms, pass/warn/fail, variant classes...).
   - The group column takes `"{GROUP_COL}": auto`: the server gives each of its values a colour
@@ -418,7 +477,9 @@ A KPI strip is four different readings, not four numbers in one style:
   column washes the others out.
 - Minimal tiles and highlights on the Overview keep their controls behind the icon, by design.
 - A composition per sample or library (feature classes, FILTER values, read fates, BUSCO
-  classes: parts that add up to each sample's total) is a `stacked_taxonomy` advanced viz,
+  classes: parts that add up to each sample's total) is a `stacked_taxonomy` advanced viz
+  for a taxonomy or a ranked vocabulary, or a `stacked_bar` (`normalise_to_one` for shares)
+  for the parts of any other entity,
   not a Plotly stacked bar: the reader switches between counts and shares, sorts the samples
   and hides parts from its controls, and its legend stays out of the plot. A code figure
   stacks only when the parts are few (at most 4) and the figure needs no controls.
@@ -472,6 +533,12 @@ viz to their content. Never write `fit: fixed`.
   its rows at `min_cell_px` (12 px by default, for a long list), so without it eight samples ask
   for a strip however tall the stored `h`.
 - Tables are full width (`w: 8`), except beside their linked record card (`w: 5` + `w: 3`).
+- A table selects its rows on the entity id (`row_selection_enabled`, `row_selection_column`)
+  and lists `columns` or sets `page_size` only when it must.
+- A record card is w3 beside its w5 selector (a table, a scatter or a figure), with
+  `selection_source` (`table_selection`, `scatter_selection` or `any`), 3 to 6 named
+  `sections`, and `link_templates` to Ensembl for a `gene_id`
+  (`https://www.ensembl.org/id/{value}`).
 - When in doubt, give a tile more height, never less. Genome browsers, multi-view browsers,
   UpSet plots and heatmaps read badly when squeezed: a reader scrolls a tall tile, but cannot
   read a short one. The stored `h` of every genome tile is at least the table above.
@@ -548,13 +615,16 @@ The `description` of a figure, advanced viz or table opens in the tile's info po
 splits it into sections. Every chart tile has one, and the reading guide is the point of it:
 a tile that only says what it plots has not explained how to use it.
 
-- First paragraph: the lead, in one or two sentences: what each mark is and the question the
-  chart answers.
+- First paragraph: the lead, in one or two sentences: the question the chart answers, as a
+  question ("Is the DNA both short and damaged, as ancient DNA is?"), then what each mark is
+  ("Each point is one library").
 - `How to read:` what a good result and a bad one look like on this chart, and what to do next
   (which tile, filter or sample to open).
 - `Lines and annotations:` (or `Annotations:`, `Reference lines:`) every mark drawn by the
   figure: reference lines, bands, zones, labels, outlier flags. Each with its value and its
-  source (section 17). Omit the paragraph when the figure draws none.
+  source (section 17). When the figure draws none, keep the paragraph and say so, with what it
+  means for the reading: "no cut-off is drawn, so the plane places each library against the
+  others, not against a verdict".
 - `Source:` or `Sources:` the paper, manual or standard behind a cut-off, as a URL or doi.
 - `Note:` or `Warning:` a limit of the data or the tool (an amber callout), only when there is
   one a reader could trip on.
@@ -591,6 +661,9 @@ A figure earns its tile when a reader can say what to do after looking at it.
   `density: true` past ~50k points).
 - A per-sample figure that drives a record card keeps its click (`selection_enabled`) after
   the swap; bars carry the key in `customdata[0]`.
+- A code figure opens on a `#` comment that says its encoding (165 of 174; lint
+  `figures.code_comment`), passes `labels=`, colours through `depictio_category_colors`,
+  sorts its bars and prints the value at the bar's end.
 - Code figures run in a RestrictedPython sandbox: the final `fig = ...` line must name a
   dataframe (`df` or a preprocessing variable). `depictio/tests/unit/test_template_code_figures.py`
   checks every shipped code figure; run it, and `scripts/check_deployment.py --dispatch-compute`
@@ -750,7 +823,108 @@ rests on a rule the community already uses, never on a number we picked.
   established one; say it is a fixed reference and not read from the run, and cite it.
 - Where a tool publishes no cut-off (OptiType gives no minimum number of reads, for example),
   say so in the description instead of filling the gap.
+- Where each part goes:
+  - a `threshold` card's `caption` names the value and its origin in a few words ("ENCODE
+    wants 30%, accepts 20%", "of six possible");
+  - the `description` of the chart that draws the line cites the source (`Source:` with a
+    doi, a manual or the pipeline's output docs, pinned to the file or release);
+  - the code or YAML comment beside the constant says where the number comes from.
+
+  The lint checks the caption (`cards.threshold_caption_value`).
+- A number a template fixes without a published source ("the template's working cut-off")
+  is not a threshold, whatever its wording. Those still shipped (sarek Ts/Tv and depth floors,
+  rnavar, riboseq, viralmetagenome, variantbenchmarking floors) are bugs to fix at each
+  template's next bump.
 - A value a user could reasonably change is a template variable or a documented constant at the
   top of the figure code, with its source beside it, never a bare number inside an expression.
 - Review: when a tile gets a new line or flag, the PR names its source. An existing line without
   one is a bug to fix, not a style choice.
+
+## 18. Captured files
+
+Sections 18 to 21 were measured on the latest version of each of the 43 shipped templates
+(820 collections, 852 links, 319 tabs); a count is "followed by N of M".
+`depictio/tests/models/test_template_corpus_rules.py` checks them on every template and names
+the ones that do not follow them yet.
+
+A run's file becomes a collection in one of two ways:
+
+- **Through a catalog recipe** (`source: transformed`, `transform.recipe: <tool>/<recipe>.py`),
+  for a tool output the catalog reads (603 of 820). Look in the catalog first (section 1). A
+  recipe two templates share (Picard MarkDuplicates metrics, QUAST, the DESeq2 sample
+  distances, deepTools fingerprints, samtools stats) belongs in the catalog module.
+- **Through a scan**, for a file the pipeline writes in a fixed shape (217 of 820):
+  `scan.mode: recursive` with `regex_config.pattern` for a file per sample and for MultiQC,
+  `single` with `filename` for one file of the run. The pattern ends with `$` (188 of 193),
+  so `x.tsv.gz.tbi` does not match `x.tsv.gz`, and starts with `(?:.*/)?` when the file can sit
+  at any depth. MultiQC reads `(?:.*/)?multiqc(?:/[^/]+)?/multiqc_data/multiqc\.parquet$`.
+
+Every collection says what it holds:
+
+- a `description` of one sentence, the unit of a row first ("Sequences left after every
+  pRESTO and Change-O step, one row per sample"; 820 of 820);
+- `columns_description` for every column a dashboard reads, in words a reader can follow
+  ("Fraction of raw reads still represented at the last stage"; 766 of 768 tables);
+- a MultiQC collection lists the `modules` and `plots` its tab shows (30 of 31): the
+  dashboard draws only what is listed;
+- `polars_kwargs` (167) for a file that is not a plain table: a comment header, no header,
+  a separator other than tab, a column that must keep its type.
+
+`optional: true` marks a collection a route can leave out (a `skip_*` parameter, an
+alternate tool; 359 of 820): the import prunes it with its tiles (section 13). A collection
+every route writes is never optional; Key figures read only those (section 5).
+
+`metatype` is free text that no code reads: `Metadata` for the sample sheet and the tables
+that describe samples, `Aggregate` for the rest. Spell it one way: `Aggregated` in three
+templates is a slip.
+
+## 19. Links
+
+- The sample sheet is a `Metadata` collection (42 of 43) and links to every collection with a
+  sample column, so the `Sample filters` reach every tab (535 of 852 links start from a
+  `Metadata` collection).
+- The resolver follows the target:
+  - `direct` when both sides spell the sample alike (780 links);
+  - `sample_mapping` towards MultiQC (42);
+  - `region` towards genome tracks (20);
+  - `pattern` when the target adds a stage suffix (section 6).
+- Every link has a `description` saying what it joins and why (852 of 852), and a
+  `target_field`.
+
+## 20. Recipe parameters
+
+- A recipe that needs the group reads the sample sheet through
+  `source_overrides.samplesheet` and takes `params.group_col: "{GROUP_COL}"` (27 and 23
+  collections): the group column arrives in the collection, so a card or a figure
+  splits by it without a join (sections 5 and 13).
+- A statistical cut-off a recipe applies (`fdr`, `padj`, `nominal_p`, `min_dpsi`) is a
+  `params` entry with the pipeline's default and a comment citing it (section 17), never a
+  number inside the recipe.
+
+## 21. Question to visualisation
+
+Each tab answers its subtitle with the form below; the companion goes in the same or the next
+section. A catalog render (`use: <tool>/<render>`) comes before a code figure (69 of 138
+advanced viz, 94 of 104 MultiQC tiles).
+
+| Question | Lead tile | Companion |
+|---|---|---|
+| Does each sample pass QC? | sorted bar per sample, cut-off as a line or a band, coloured by group, `selection_enabled` | `threshold` card at the worst case; MultiQC `general_stats`; `parallel_coordinates` of at most 6 measures |
+| How does a measure spread? | `box_plot` or `histogram` card on the median | box or violin per sample (sorted by median), log axis for a skewed measure; a `profile` per sample for length ladders |
+| What is each sample made of? | `stacked_taxonomy` or `stacked_bar` per sample | `composition` or `donut` card; sunburst for a hierarchy; sankey for a flow |
+| Which samples are alike? | `embedding` (PCA, MDS, UMAP) coloured by group, `selection_enabled` | `complex_heatmap` of sample distances beside it, w8 |
+| What changes between conditions? | `volcano` (`views: [volcano, qq]`, `significance_threshold: 0.05`, `effect_threshold: 1`, or 0 when the tool sets none) | `da_barplot` of the strongest calls, `enrichment`, a p-value histogram as diagnostic |
+| Do tools or callers agree? | `upset_plot` (at most 4 sets on the Overview) | sample-by-sample `complex_heatmap`; `scatter_xy` with `reference_line: diagonal` |
+| Which items lead? | sorted bar or `ranked_table` (top 25 or 50) | `top_n` card; heatmap of the N most variable features |
+| How do two measures relate, per entity? | `scatter_xy` (at least 10 points, section 14), `selection_enabled` | `record_card` w3 beside it |
+| What is this one record? | table w5 with row selection | `record_card` w3 (section 10) |
+| How much survives each step? | sankey | `attrition` card |
+| Do groups differ? | box per group in `category_colors` | `group_compare` |
+| Where on the genome? | `genome_view` navigator w8, `jbrowse` below it (section 16) | `manhattan`, `lollipop`, `ideogram`, CNV profile |
+| How deep is the coverage? | `coverage_track` or a depth `profile` | `threshold` card at a published depth |
+| How complex is each library? | preseq `profile` | `scatter_xy` of duplication against depth |
+| How contiguous and complete is each assembly? | `n50_vs_length` or `qv_vs_completeness` scatter, Nx `profile` | `class_composition` (BUSCO) stack; `box_plot` cards on N50, never `threshold` |
+
+A selection drives its record card or its neighbours: `selection_enabled` with
+`selection_column` on the scatters, embeddings, profiles and manhattans that show one mark per
+entity, never on a volcano, an UpSet or a heatmap.

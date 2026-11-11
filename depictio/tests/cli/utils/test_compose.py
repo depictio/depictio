@@ -740,7 +740,7 @@ def test_sections_take_the_tabs_hue_and_tables_stay_gray():
     assert [s["color"] for s in tab["grid_sections"]] == ["green", "green", "gray"]
 
 
-def test_a_strip_of_cards_takes_distinct_shades_of_the_tab_hue():
+def test_a_strip_of_cards_takes_distinct_colours_led_by_the_tab_hue():
     from depictio.cli.cli.utils.compose_style import style_cards
 
     def cards(n: int) -> list[dict]:
@@ -751,19 +751,14 @@ def test_a_strip_of_cards_takes_distinct_shades_of_the_tab_hue():
 
     four, two = cards(4), cards(2)
     style_cards(four, "orange")
-    style_cards(two, "orange")
-    assert [c["display"]["icon_color"] for c in four] == [
-        "orange.4",
-        "orange.6",
-        "orange.8",
-        "orange.9",
-    ]
-    assert [c["display"]["icon_color"] for c in two] == ["orange.5", "orange.8"]
+    style_cards(two, "teal")
+    assert [c["display"]["icon_color"] for c in four] == ["orange", "teal", "grape", "indigo"]
+    assert [c["display"]["icon_color"] for c in two] == ["teal", "grape"]
     assert all(c["display"]["caption"] for c in four)
 
 
 def test_a_composed_dashboard_is_styled(run_with_unknown, tmp_path):
-    """After RULES: sections wear the tab hue, a strip's cards shades of it, the sample
+    """After RULES: sections wear the tab hue, a strip's cards distinct colours, the sample
     filter is teal, and no colour is hex."""
     from depictio.cli.cli.utils.compose_style import SAMPLE_COLOR
 

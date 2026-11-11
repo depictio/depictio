@@ -245,7 +245,8 @@ def test_the_overview_has_every_block_of_the_rules() -> None:
         assert f"(tab:{info.title})" in steps["body"]
     assert by_tag["overview-about"]["layout"]["w"] == 8
     how = by_tag["overview-how-to-read"]
-    assert f"### {DATA_QC}" in how["body"] and "- [Taxa](tab:Taxa): " in how["body"]
+    assert f"### {DATA_QC}" in how["body"] and "- [Taxa](tab:Taxa)\n" in how["body"] + "\n"
+    assert "): " not in how["body"]  # bare links, no question (RULES 3)
 
 
 def test_key_figures_are_four_cards_each_opening_a_tab() -> None:

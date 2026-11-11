@@ -2,8 +2,7 @@
 
 - a tab has one hue (``tab_icon_color``) no other tab has; every section of it takes
   that colour, except tables, which stay gray;
-- a card's icon colour is a shade (4 to 9) of the tab hue, a different one for each card of
-  a row, and its icon says what it measures (the words of its column), else how it shows its
+- a row of cards takes distinct named colours, the first the tab hue, and each card's icon says what it measures (the words of its column), else how it shows its
   value (a box plot's, a donut's);
 - a card with a secondary layout has a caption saying what the secondary shows;
 - filters are coloured by what they filter, with Mantine palette names (the sample teal, the
@@ -24,7 +23,7 @@ import zlib
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from depictio.models.dashboard_rules.skeleton import STRIP_SHADES, card_caption
+from depictio.models.dashboard_rules.skeleton import card_caption, strip_colors
 
 # Mantine colours a filter takes when its column says nothing, one per column name.
 FILTER_PALETTE = ("blue", "orange", "green", "red", "grape", "cyan", "pink", "lime")
@@ -198,13 +197,12 @@ def section_icon(components: Iterable[dict[str, Any]], default: str) -> str:
 def style_cards(cards: Sequence[dict[str, Any]], tab_color: str) -> None:
     """Icon, icon colour and caption of the cards of one section, under ``display:``.
 
-    A row of cards takes shades of the tab hue (4 cards: .4 .6 .8 .9; 2: .5 .8), so each is
-    its own and the strip reads as one tab. A value already set is kept.
+    A row of cards takes distinct named colours, the first the tab hue (RULES 5), so each
+    card reads as its own measure. A value already set is kept.
     """
     for start in range(0, len(cards), 4):
         row = cards[start : start + 4]
-        shades = STRIP_SHADES.get(len(row), STRIP_SHADES[4])
-        for card, shade in zip(row, shades, strict=False):
+        for card, colour in zip(row, strip_colors(tab_color, len(row)), strict=True):
             display = card.setdefault("display", {})
             display.setdefault(
                 "icon_name",
@@ -214,7 +212,7 @@ def style_cards(cards: Sequence[dict[str, Any]], tab_color: str) -> None:
                     layout=card.get("secondary_layout"),
                 ),
             )
-            display.setdefault("icon_color", f"{tab_color}.{shade}")
+            display.setdefault("icon_color", colour)
             if not display.get("caption") and not card.get("caption"):
                 display["caption"] = card_caption(card)
 
@@ -239,7 +237,7 @@ def style_filter(component: dict[str, Any]) -> None:
 def style_document(
     document: dict[str, Any], tab_color: str, keep_icons: Iterable[str] = ()
 ) -> None:
-    """Colour one tab: its sections by its hue, cards in shades of it, filters by column.
+    """Colour one tab: its sections by its hue, cards in distinct colours led by it, filters by column.
 
     ``keep_icons``: sections whose icon is chosen by the caller, not from their content.
     """
