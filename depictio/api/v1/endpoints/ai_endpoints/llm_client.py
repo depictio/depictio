@@ -255,6 +255,15 @@ def completion_with_usage(
     logger.debug("─── Raw Response ───\n%s", content)
 
     result = Completion(content=content, usage=usage, cached=False)
+    # An empty answer (a reasoning model that thought until max_tokens) or one
+    # cut at the cap is not worth replaying: caching it turns the caller's
+    # retry into the same failure, at once and for free.
+    finish = getattr(response.choices[0], "finish_reason", None)
+    if not content.strip() or finish == "length":
+        logger.warning(
+            "═══ LLM answer not cached ═══  finish_reason=%s, %d chars", finish, len(content)
+        )
+        return result
     _cache[key] = result
     while len(_cache) > _CACHE_MAX_ENTRIES:
         _cache.popitem(last=False)

@@ -294,6 +294,23 @@ def test_an_empty_answer_is_asked_once_more():
     assert out.doc["tabs"][0]["subtitle"] == "How contiguous is each assembly?"
 
 
+def test_an_unreadable_answer_keeps_its_tokens_and_cost_in_the_trace():
+    """A call that thought until max_tokens was paid for; the trace says so."""
+    answers = iter(["", json.dumps({"tab.qc.subtitle": "How contiguous is each assembly?"})])
+
+    def flaky(messages, model):
+        usage = llm_client.CompletionUsage(40, 16000, 16040, 0.05)
+        return llm_client.Completion(content=next(answers), usage=usage, cached=False)
+
+    out = run(flaky, only=["tab.qc.subtitle"])
+    first, second = out.step.calls
+    assert (first.attempt, first.outcome) == (1, "failed")
+    assert first.tokens_out == 16000 and first.cost_usd == 0.05
+    assert "no JSON" in first.reason
+    assert (second.attempt, second.outcome) == (2, "kept")
+    assert out.cost_usd == pytest.approx(0.10)
+
+
 # ---------------------------------------------------------------------------
 # The run trace's fill step: every agent call, what it wrote, what changed
 # ---------------------------------------------------------------------------

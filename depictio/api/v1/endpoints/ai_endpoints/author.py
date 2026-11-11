@@ -218,32 +218,6 @@ def _ask(
         start = time.perf_counter()
         try:
             result = complete(messages, model)
-            out.cost_usd += result.usage.cost_usd or 0.0
-            parsed = llm_client.parse_json(result.content)
-            usable = isinstance(parsed, dict) and bool(parsed)
-            agent_trace.record(
-                agent="llm",
-                model=model,
-                role=what,
-                prompt=agent_trace.render_messages(messages),
-                response=result.content,
-                outcome="kept" if usable else "failed",
-                reason="" if usable else "no JSON object in the answer",
-                attempt=attempt,
-                tokens_in=result.usage.prompt_tokens,
-                tokens_out=result.usage.completion_tokens,
-                cost_usd=result.usage.cost_usd,
-                duration_ms=int((time.perf_counter() - start) * 1000),
-                cached=bool(result.cached),
-            )
-            if usable and isinstance(parsed, dict):
-                return parsed
-            logger.warning(
-                "author-template: no JSON for %s (attempt %d): %.200s",
-                what,
-                attempt,
-                result.content,
-            )
         except Exception as e:  # noqa: BLE001, the defaults stand
             agent_trace.record(
                 agent="llm",
@@ -256,7 +230,41 @@ def _ask(
                 duration_ms=int((time.perf_counter() - start) * 1000),
             )
             logger.warning("author-template: call for %s failed (attempt %d): %s", what, attempt, e)
+            continue
+        out.cost_usd += result.usage.cost_usd or 0.0
+        # A paid answer is traced with its tokens and cost, readable or not.
+        try:
+            parsed = llm_client.parse_json(result.content)
+        except ValueError:
+            parsed = None
+        usable = isinstance(parsed, dict) and bool(parsed)
+        agent_trace.record(
+            agent="llm",
+            model=model,
+            role=what,
+            prompt=agent_trace.render_messages(messages),
+            response=result.content,
+            outcome="kept" if usable else "failed",
+            reason="" if usable else _unreadable(result),
+            attempt=attempt,
+            tokens_in=result.usage.prompt_tokens,
+            tokens_out=result.usage.completion_tokens,
+            cost_usd=result.usage.cost_usd,
+            duration_ms=int((time.perf_counter() - start) * 1000),
+            cached=bool(result.cached),
+        )
+        if usable and isinstance(parsed, dict):
+            return parsed
+        logger.warning(
+            "author-template: no JSON for %s (attempt %d): %.200s", what, attempt, result.content
+        )
     return {}
+
+
+def _unreadable(result: llm_client.Completion) -> str:
+    if result.content.strip():
+        return "no JSON object in the answer"
+    return f"no JSON object in the answer: empty after {result.usage.completion_tokens} tokens"
 
 
 def _with_default_first(slot: Slot) -> Slot:
