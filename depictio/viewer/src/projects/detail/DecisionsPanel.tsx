@@ -45,8 +45,8 @@ const BY_LABELS: Record<DecisionBy, string> = {
 // Mantine palette names, so the badges follow the theme.
 const BY_COLORS: Record<DecisionBy, string> = {
   rule: 'gray',
-  jev: 'blue',
-  llm: 'grape',
+  jev: 'violet',
+  llm: 'blue',
   default: 'orange',
   user: 'teal',
 };

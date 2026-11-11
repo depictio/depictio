@@ -944,6 +944,7 @@ const ProjectDetailApp: React.FC = () => {
                       <Tabs.Panel value="construction">
                         <ConstructionPanel
                           templateOrigin={(project as Record<string, unknown>).template_origin}
+                          projectId={projectId}
                         />
                       </Tabs.Panel>
                     </Tabs>

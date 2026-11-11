@@ -70,6 +70,24 @@ export type RunStepStatus = 'ok' | 'warn' | 'fail' | 'skipped';
 
 export type AgentKind = 'jev' | 'llm' | 'subagent';
 
+/** Who can decide in a step (`Engine` in Python): a deterministic rule, the Jev
+ *  decision model, a language model, a subagent, or the user. */
+export type RunEngine = 'rule' | 'jev' | 'llm' | 'subagent' | 'user';
+
+/** What a step is for, who decides in it and why (`StepAbout` in Python). The
+ *  same text for every run; the API always sends the current one. */
+export interface StepAbout {
+  title: string;
+  /** One or two words, for the chain's node. */
+  label: string;
+  purpose: string;
+  engines: RunEngine[];
+  /** How each engine is used in this step. */
+  how: string;
+  /** Why this engine, and not another, decides here. */
+  why: string;
+}
+
 export type AgentCallOutcome = 'kept' | 'partly_kept' | 'rejected' | 'failed' | 'unsure';
 
 export interface TraceCheck {
@@ -93,10 +111,15 @@ export interface AgentCall {
   tokens_out?: number | null;
   cost_usd?: number | null;
   duration_ms?: number | null;
+  /** Answered from the gateway's cache; its duration is then about zero. */
+  cached?: boolean;
   /** Slot ids or component tags this call wrote. */
   filled?: string[];
 }
 
+/** Something a step produced. A run writes only `diff` now (the skeleton's
+ *  default against the AI's value, per slot id); `figure` and `file` stay valid
+ *  for traces stored before. */
 export interface TraceArtefact {
   kind: 'diff' | 'figure' | 'file';
   subject: string;
@@ -107,6 +130,7 @@ export interface TraceArtefact {
 
 export interface StepRecord {
   step: RunStepName;
+  about?: StepAbout | null;
   status?: RunStepStatus;
   summary?: string;
   duration_ms?: number | null;

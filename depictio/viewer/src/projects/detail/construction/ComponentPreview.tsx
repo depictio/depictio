@@ -1,0 +1,440 @@
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Box, Code, Group, Skeleton, Stack, Text } from '@mantine/core';
+import { Icon } from '@iconify/react';
+import {
+  bulkComputeCards,
+  componentTypeVisual,
+  ComponentRenderer,
+  fetchDashboard,
+  listDashboards,
+} from 'depictio-react-core';
+import type {
+  BulkComputeResponse,
+  ComponentFiche,
+  DashboardData,
+  InteractiveFilter,
+  StoredMetadata,
+} from 'depictio-react-core';
+
+// ---------------------------------------------------------------------------
+// Finding the real component behind a fiche, and drawing it.
+//
+// A fiche is keyed by the component's authoring tag. The stored component keeps
+// it under `ai_source.fiche.tag` (set by the automatic flow), and `tag` /
+// `ai_source.tag` for hand-authored or planned tiles. The component lives on
+// the dashboard (or child tab) whose title is the fiche's `tab`, and is drawn
+// by the same `ComponentRenderer` the dashboard viewer uses, against that tab's
+// id, so figures and tables fetch exactly what the dashboard shows.
+// ---------------------------------------------------------------------------
+
+export interface LiveComponent {
+  metadata: StoredMetadata;
+  /** The tab that owns the component: what its renderer fetches against. */
+  dashboardId: string;
+}
+
+const NO_FILTERS: InteractiveFilter[] = [];
+
+/** The tags a stored component answers to. */
+function tagsOf(m: StoredMetadata): string[] {
+  const ai = m.ai_source;
+  return [ai?.fiche?.tag, ai?.tag, m.tag].filter((t): t is string => typeof t === 'string' && !!t);
+}
+
+/** One panel's reads of the project's dashboards, cached for its lifetime. */
+export class PreviewStore {
+  private dashboards = new Map<string, Promise<DashboardData | null>>();
+  private cards = new Map<string, Promise<BulkComputeResponse | null>>();
+  private entries: Promise<{ id: string; title: string; saved: string }[]> | null = null;
+  private tabs = new Map<string, Promise<Map<string, LiveComponent>>>();
+
+  constructor(private readonly projectId: string) {}
+
+  private list() {
+    if (!this.entries) {
+      this.entries = listDashboards(true)
+        .then((all) =>
+          all
+            .filter((d) => String(d.project_id ?? '') === this.projectId)
+            .map((d) => ({
+              id: String(d.dashboard_id),
+              title: String(d.title ?? ''),
+              saved: typeof d.last_saved_ts === 'string' ? d.last_saved_ts : '',
+            }))
+            // The newest save first, so a re-imported duplicate title resolves to it.
+            .sort((a, b) => b.saved.localeCompare(a.saved)),
+        )
+        .catch(() => []);
+    }
+    return this.entries;
+  }
+
+  private dashboard(id: string): Promise<DashboardData | null> {
+    let p = this.dashboards.get(id);
+    if (!p) {
+      p = fetchDashboard(id).catch(() => null);
+      this.dashboards.set(id, p);
+    }
+    return p;
+  }
+
+  /** Every component of the tab titled `tab`, by tag. Falls back to all the project's tabs. */
+  tab(tab: string): Promise<Map<string, LiveComponent>> {
+    let p = this.tabs.get(tab);
+    if (!p) {
+      p = this.list().then(async (entries) => {
+        const named = entries.filter((e) => e.title === tab);
+        const candidates = named.length > 0 ? named : entries;
+        const found = new Map<string, LiveComponent>();
+        const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
+        loaded.forEach((d, i) => {
+          for (const m of d?.stored_metadata ?? []) {
+            for (const t of tagsOf(m)) {
+              if (!found.has(t)) found.set(t, { metadata: m, dashboardId: candidates[i].id });
+            }
+          }
+        });
+        return found;
+      });
+      this.tabs.set(tab, p);
+    }
+    return p;
+  }
+
+  /** Every card's value on one tab, in one request. */
+  cardValues(dashboardId: string): Promise<BulkComputeResponse | null> {
+    let p = this.cards.get(dashboardId);
+    if (!p) {
+      p = this.dashboard(dashboardId).then((d) => {
+        const ids = (d?.stored_metadata ?? [])
+          .filter((m) => m.component_type === 'card')
+          .map((m) => String(m.index));
+        return ids.length === 0
+          ? null
+          : bulkComputeCards(dashboardId, NO_FILTERS, ids).catch(() => null);
+      });
+      this.cards.set(dashboardId, p);
+    }
+    return p;
+  }
+}
+
+const StoreContext = createContext<PreviewStore | null>(null);
+export const PreviewStoreProvider = StoreContext.Provider;
+export const usePreviewStore = (): PreviewStore | null => useContext(StoreContext);
+
+/** The live components of a tab, once they are read (`null` while loading). */
+export function useTabComponents(
+  store: PreviewStore | null,
+  tab: string | null,
+): Map<string, LiveComponent> | null {
+  const [state, setState] = useState<{ tab: string | null; map: Map<string, LiveComponent> } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!store || tab == null) return;
+    let live = true;
+    store
+      .tab(tab)
+      .then((map) => live && setState({ tab, map }))
+      .catch(() => live && setState({ tab, map: new Map() }));
+    return () => {
+      live = false;
+    };
+  }, [store, tab]);
+  return state && state.tab === tab ? state.map : null;
+}
+
+export function liveFor(
+  map: Map<string, LiveComponent> | null,
+  fiche: ComponentFiche,
+): LiveComponent | null {
+  return map?.get(fiche.tag) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Placeholder: what stands in when there is nothing to draw
+// ---------------------------------------------------------------------------
+
+export const PreviewPlaceholder: React.FC<{
+  fiche: ComponentFiche;
+  /** One line under the kind, e.g. "Set aside: not on the dashboard". */
+  note?: string;
+  detail?: string;
+  tone?: 'default' | 'muted';
+}> = ({ fiche, note, detail, tone = 'default' }) => {
+  const visual = componentTypeVisual(fiche.component_type);
+  const columns = (fiche.columns ?? []).slice(0, 4);
+  return (
+    <Stack
+      gap={4}
+      align="center"
+      justify="center"
+      h="100%"
+      p="xs"
+      style={{
+        background: 'var(--mantine-color-default-hover)',
+        opacity: tone === 'muted' ? 0.85 : 1,
+        textAlign: 'center',
+        overflow: 'hidden',
+      }}
+      data-testid="preview-placeholder"
+    >
+      <Group gap={6} wrap="nowrap">
+        <Icon icon={visual.icon} width={18} color={visual.color} aria-hidden />
+        <Text size="sm" fw={600}>
+          {[visual.label, fiche.kind].filter(Boolean).join(' · ')}
+        </Text>
+      </Group>
+      {note && (
+        <Text size="xs" fw={600}>
+          {note}
+        </Text>
+      )}
+      {detail && (
+        <Text size="xs" c="dimmed" lineClamp={2} px="xs">
+          {detail}
+        </Text>
+      )}
+      {columns.length > 0 && !detail && (
+        <Group gap={4} justify="center">
+          {columns.map((c) => (
+            <Code key={c}>{c}</Code>
+          ))}
+        </Group>
+      )}
+    </Stack>
+  );
+};
+
+class PreviewBoundary extends React.Component<
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.warn('[construction] component preview failed', error);
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The live render
+// ---------------------------------------------------------------------------
+
+/** Width a type is laid out at before it is shrunk into a tile: the width it
+ *  would have on a dashboard, so the thumbnail reads like the real thing. */
+const VIRTUAL_WIDTH: Record<string, number> = {
+  card: 300,
+  interactive: 320,
+  text: 560,
+  highlight: 560,
+  figure: 680,
+  advanced_viz: 680,
+  map: 680,
+  table: 800,
+  image: 600,
+  multiqc: 800,
+};
+
+/** A tile's preview height. */
+export const TILE_HEIGHT = 170;
+
+/** The big preview's height, by type. */
+const LARGE_HEIGHT: Record<string, number> = {
+  card: 200,
+  interactive: 160,
+  text: 320,
+  highlight: 320,
+  table: 460,
+};
+
+/** A highlight shows another tab's figure and needs that tab's family to resolve it: no standalone render. */
+const NEVER_STANDALONE = new Set(['highlight']);
+
+/** Too heavy to start for every tile: the large preview draws them. */
+const TILE_PLACEHOLDER_TYPES = new Set(['jbrowse']);
+
+function useVisibleOnce<T extends Element>(rootMargin = '160px'): [React.RefObject<T>, boolean] {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen) return;
+    const node = ref.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setSeen(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setSeen(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [seen, rootMargin]);
+  return [ref, seen];
+}
+
+/** The component as the dashboard draws it; a card's value comes from the tab's bulk compute. */
+const LiveRender: React.FC<{ live: LiveComponent; store: PreviewStore | null }> = ({
+  live,
+  store,
+}) => {
+  const { metadata, dashboardId } = live;
+  const index = String(metadata.index);
+  const isCard = metadata.component_type === 'card';
+  const [cards, setCards] = useState<{ value?: unknown; secondary?: Record<string, unknown> } | null>(
+    null,
+  );
+  const [cardLoading, setCardLoading] = useState(isCard);
+  useEffect(() => {
+    if (!isCard || !store) return;
+    let alive = true;
+    setCardLoading(true);
+    store
+      .cardValues(dashboardId)
+      .then((res) => {
+        if (!alive) return;
+        setCards(
+          res
+            ? { value: res.values?.[index], secondary: res.secondary_values?.[index] }
+            : null,
+        );
+      })
+      .finally(() => alive && setCardLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [isCard, store, dashboardId, index]);
+
+  return (
+    <ComponentRenderer
+      metadata={metadata}
+      filters={NO_FILTERS}
+      dashboardId={dashboardId}
+      cardValue={cards?.value}
+      cardSecondaryValues={cards?.secondary}
+      cardLoading={cardLoading}
+    />
+  );
+};
+
+interface ComponentPreviewProps {
+  fiche: ComponentFiche;
+  /** `null` once the tab is read and the fiche has no component; `undefined` while loading. */
+  live: LiveComponent | null | undefined;
+  store: PreviewStore | null;
+  /** `tile`: shrunk into a fixed-height thumbnail, not interactive. `large`: full size. */
+  mode: 'tile' | 'large';
+  height?: number;
+}
+
+/**
+ * A fiche's component, drawn live. In a tile the real renderer is laid out at
+ * the width it has on a dashboard and scaled down to the tile's width, so a
+ * figure keeps its legibility cues; it mounts only once the tile scrolls near
+ * the viewport. A set-aside fiche, a missing component, a type too heavy for a
+ * tile and a failed render all show a placeholder with the kind and columns.
+ */
+export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
+  fiche,
+  live,
+  store,
+  mode,
+  height,
+}) => {
+  const [visibleRef, visible] = useVisibleOnce<HTMLDivElement>();
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = visibleRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(node);
+    setWidth(node.getBoundingClientRect().width);
+    return () => ro.disconnect();
+  }, [visibleRef]);
+
+  const type = fiche.component_type;
+  const placeholder = (note?: string, detail?: string) => (
+    <PreviewPlaceholder fiche={fiche} note={note} detail={detail} />
+  );
+
+  let body: React.ReactNode;
+  const boxHeight =
+    height ?? (mode === 'large' ? (LARGE_HEIGHT[type] ?? 440) : TILE_HEIGHT);
+
+  if (fiche.status === 'dropped') {
+    body = placeholder('Set aside: not on the dashboard', fiche.interest);
+  } else if (live === undefined || !visible) {
+    body = <Skeleton h="100%" radius={0} />;
+  } else if (live === null) {
+    body = placeholder('Not found on the dashboard');
+  } else if (NEVER_STANDALONE.has(type)) {
+    body = placeholder("Another tab's figure, shown again", fiche.interest);
+  } else if (mode === 'tile' && TILE_PLACEHOLDER_TYPES.has(type)) {
+    body = placeholder('Open to preview');
+  } else if (width > 0) {
+    const vw = mode === 'large' ? width : VIRTUAL_WIDTH[type] ?? 640;
+    const scale = mode === 'large' ? 1 : Math.min(1, width / vw);
+    const innerW = width / scale;
+    body = (
+      <PreviewBoundary fallback={placeholder()}>
+        <Box
+          style={{
+            width: innerW,
+            height: boxHeight / scale,
+            transform: scale === 1 ? undefined : `scale(${scale})`,
+            transformOrigin: 'top left',
+            pointerEvents: mode === 'tile' ? 'none' : undefined,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <LiveRender live={live} store={store} />
+        </Box>
+      </PreviewBoundary>
+    );
+  } else {
+    body = <Skeleton h="100%" radius={0} />;
+  }
+
+  return (
+    <Box
+      ref={visibleRef}
+      h={boxHeight}
+      data-testid={mode === 'tile' ? 'tile-preview' : 'large-preview'}
+      style={{
+        overflow: 'hidden',
+        position: 'relative',
+        background: 'var(--mantine-color-body)',
+        borderRadius: mode === 'large' ? 'var(--mantine-radius-md)' : undefined,
+        border: mode === 'large' ? '1px solid var(--mantine-color-default-border)' : undefined,
+      }}
+    >
+      {body}
+    </Box>
+  );
+};
+
+/** Hook for the panel: one store per project. */
+export function useStoreFor(projectId: string | undefined): PreviewStore | null {
+  return useMemo(() => (projectId ? new PreviewStore(projectId) : null), [projectId]);
+}

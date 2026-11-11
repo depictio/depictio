@@ -1,5 +1,5 @@
 import React from 'react';
-import { Badge, Box, Code, Group, Stack, Text } from '@mantine/core';
+import { Badge, Box, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core';
 import type { ComponentFiche, FicheStatus, TraceCheck } from 'depictio-react-core';
 
 import { DecisionsTable } from './DecisionsPanel';
@@ -88,6 +88,8 @@ interface FicheViewProps {
   writtenBy?: React.ReactNode;
   /** Narrow container (the Inspector): stack label above value. */
   compact?: boolean;
+  /** The component drawn live: beside the fields on a wide screen, above them on a narrow one. */
+  preview?: React.ReactNode;
 }
 
 /**
@@ -98,7 +100,7 @@ interface FicheViewProps {
  * run trace's copy does, the one on `ai_source` does not), come last.
  * Shared by the project's Construction tab and the Inspector's Fiche tab.
  */
-export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compact }) => {
+export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compact, preview }) => {
   const component = [f.component_type, f.kind].filter(Boolean).join(' · ');
   const decisions = f.decisions ?? [];
   return (
@@ -109,90 +111,99 @@ export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compa
         </Text>
         <FicheStatusBadge status={f.status} />
       </Group>
-      <Box
-        style={{
-          display: 'grid',
-          gridTemplateColumns: compact ? '1fr' : 'max-content minmax(0, 1fr)',
-          gap: compact ? '2px 0' : '6px 16px',
-        }}
-      >
-        <Row label="Tab">
-          <Text size="sm">
-            {f.tab}
-            {f.section ? ` › ${f.section}` : ''}
-          </Text>
-        </Row>
-        {f.question && (
-          <Row label="Question">
-            <Text size="sm">{f.question}</Text>
-          </Row>
+      <SimpleGrid cols={preview ? { base: 1, md: 2 } : 1} spacing="md">
+        {preview && (
+          <Box style={{ minWidth: 0 }} data-testid="fiche-preview">
+            {preview}
+          </Box>
         )}
-        {f.form && (
-          <Row label="Reading">
-            <Text size="sm">{f.form.replace(/_/g, ' ')}</Text>
-          </Row>
-        )}
-        {f.interest && (
-          <Row label="Why here">
-            <Text size="sm">{f.interest}</Text>
-          </Row>
-        )}
-        <Row label="Component">
-          <Text size="sm">{component}</Text>
-        </Row>
-        {f.tool && (
-          <Row label="Tool">
-            <Text size="sm">{f.tool}</Text>
-          </Row>
-        )}
-        {f.collection && (
-          <Row label="Collection">
+        <Box
+          style={{
+            display: 'grid',
+            gridTemplateColumns: compact ? '1fr' : 'max-content minmax(0, 1fr)',
+            gap: compact ? '2px 0' : '6px 16px',
+            alignContent: 'start',
+            minWidth: 0,
+          }}
+        >
+          <Row label="Tab">
             <Text size="sm">
-              {f.collection}
-              {f.recipe ? (
-                <Text span size="xs" c="dimmed">
-                  {' '}
-                  (recipe {f.recipe})
-                </Text>
-              ) : null}
+              {f.tab}
+              {f.section ? ` › ${f.section}` : ''}
             </Text>
           </Row>
-        )}
-        {(f.columns?.length ?? 0) > 0 && (
-          <Row label="Columns">
-            <Group gap={4}>
-              {f.columns!.map((c) => (
-                <Code key={c}>{c}</Code>
-              ))}
-            </Group>
+          {f.question && (
+            <Row label="Question">
+              <Text size="sm">{f.question}</Text>
+            </Row>
+          )}
+          {f.form && (
+            <Row label="Reading">
+              <Text size="sm">{f.form.replace(/_/g, ' ')}</Text>
+            </Row>
+          )}
+          {f.interest && (
+            <Row label="Why here">
+              <Text size="sm">{f.interest}</Text>
+            </Row>
+          )}
+          <Row label="Component">
+            <Text size="sm">{component}</Text>
           </Row>
-        )}
-        {(f.files?.length ?? 0) > 0 && (
-          <Row label="Files">
-            <Lines items={f.files!.map((p) => <Code key={p}>{p}</Code>)} />
-          </Row>
-        )}
-        {(f.marks?.length ?? 0) > 0 && (
-          <Row label="Drawn">
-            <Lines
-              items={f.marks!.map((m, i) => (
-                <React.Fragment key={`${m.kind}-${i}`}>
-                  {m.kind}: {m.value}{' '}
+          {f.tool && (
+            <Row label="Tool">
+              <Text size="sm">{f.tool}</Text>
+            </Row>
+          )}
+          {f.collection && (
+            <Row label="Collection">
+              <Text size="sm">
+                {f.collection}
+                {f.recipe ? (
                   <Text span size="xs" c="dimmed">
-                    (source: {m.source})
+                    {' '}
+                    (recipe {f.recipe})
                   </Text>
-                </React.Fragment>
-              ))}
-            />
-          </Row>
-        )}
-        {(f.alternatives?.length ?? 0) > 0 && (
-          <Row label="Set aside">
-            <Lines items={f.alternatives!} />
-          </Row>
-        )}
-        {writtenBy && <Row label="Written by">{writtenBy}</Row>}
-      </Box>
+                ) : null}
+              </Text>
+            </Row>
+          )}
+          {(f.columns?.length ?? 0) > 0 && (
+            <Row label="Columns">
+              <Group gap={4}>
+                {f.columns!.map((c) => (
+                  <Code key={c}>{c}</Code>
+                ))}
+              </Group>
+            </Row>
+          )}
+          {(f.files?.length ?? 0) > 0 && (
+            <Row label="Files">
+              <Lines items={f.files!.map((p) => <Code key={p}>{p}</Code>)} />
+            </Row>
+          )}
+          {(f.marks?.length ?? 0) > 0 && (
+            <Row label="Drawn">
+              <Lines
+                items={f.marks!.map((m, i) => (
+                  <React.Fragment key={`${m.kind}-${i}`}>
+                    {m.kind}: {m.value}{' '}
+                    <Text span size="xs" c="dimmed">
+                      (source: {m.source})
+                    </Text>
+                  </React.Fragment>
+                ))}
+              />
+            </Row>
+          )}
+          {(f.alternatives?.length ?? 0) > 0 && (
+            <Row label="Set aside">
+              <Lines items={f.alternatives!} />
+            </Row>
+          )}
+          {writtenBy && <Row label="Written by">{writtenBy}</Row>}
+        </Box>
+      </SimpleGrid>
       {(f.checks?.length ?? 0) > 0 && <ChecksList checks={f.checks} />}
       {decisions.length > 0 && (
         <Stack gap={4}>
