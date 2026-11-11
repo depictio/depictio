@@ -35,6 +35,7 @@ rest of ai_endpoints does it, so importing this module stays cheap.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
@@ -406,15 +407,17 @@ def _probe_interactive(component: dict[str, Any], ctx: Any, user: Any) -> str | 
 
     dc_oid = ObjectId(str(ctx.data_collection_id))
     filter_expr = component.get("filter_expr") or None
-    _run_sync(
-        lambda: get_unique_values(
-            dc_oid,  # type: ignore[arg-type]
-            column=column,
-            limit=PROBE_ROW_LIMIT,
-            filter_expr=filter_expr,
-            current_user=user,
-        )
+    # A plain (sync) route: FastAPI runs it in its threadpool, and so does
+    # this probe's caller. An older async version is still awaited.
+    result = get_unique_values(
+        dc_oid,  # type: ignore[arg-type]
+        column=column,
+        limit=PROBE_ROW_LIMIT,
+        filter_expr=filter_expr,
+        current_user=user,
     )
+    if inspect.isawaitable(result):
+        _run_sync(lambda: result)
     return None
 
 

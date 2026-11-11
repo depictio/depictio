@@ -102,6 +102,21 @@ def response_cost_usd(response: Any) -> float | None:
     return _response_cost_usd(response)
 
 
+def endpoint_kwargs(user_api_key: str | None) -> dict[str, Any]:
+    """``api_key`` and, for the server key, ``api_base``: the LiteLLM kwargs that pick the endpoint."""
+    return _endpoint_kwargs(_resolve_api_key(user_api_key), user_api_key)
+
+
+def _endpoint_kwargs(api_key: str | None, user_api_key: str | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if api_key:
+        kwargs["api_key"] = api_key
+    # A user's own key belongs to the provider its model names, not to the gateway.
+    if settings.ai.api_base and not (user_api_key and settings.ai.allow_user_keys):
+        kwargs["api_base"] = settings.ai.api_base
+    return kwargs
+
+
 def _resolve_api_key(user_key: str | None) -> str | None:
     """User-supplied key wins (when allowed); otherwise the server key."""
     if user_key and settings.ai.allow_user_keys:
@@ -208,8 +223,7 @@ def completion_with_usage(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    if api_key:
-        kwargs["api_key"] = api_key
+    kwargs.update(_endpoint_kwargs(api_key, user_api_key))
     if response_format is not None:
         kwargs["response_format"] = response_format
 
@@ -297,8 +311,7 @@ def stream_completion(
         "max_tokens": max_tokens,
         "stream": True,
     }
-    if api_key:
-        kwargs["api_key"] = api_key
+    kwargs.update(_endpoint_kwargs(api_key, user_api_key))
 
     t0 = time.perf_counter()
     for chunk in _litellm().completion(**kwargs):

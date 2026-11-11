@@ -206,6 +206,21 @@ class TestDispatchByType:
         assert probe_component(component, ctx, USER) is None
         assert seen == [{"column": "individual_id", "limit": PROBE_ROW_LIMIT, "filter_expr": None}]
 
+    def test_interactive_value_widget_with_the_sync_route(self, monkeypatch, ctx):
+        # The route is a plain def on main: its result is a dict, not a coroutine.
+        def get_unique_values(dc_id, *, column, limit, filter_expr, current_user):
+            return {"column": column, "values": ["Adelie"]}
+
+        _install(
+            monkeypatch,
+            "depictio.api.v1.endpoints.deltatables_endpoints.routes",
+            get_unique_values=get_unique_values,
+        )
+        component = _comp(
+            "interactive", interactive_component_type="MultiSelect", column_name="individual_id"
+        )
+        assert probe_component(component, ctx, USER) is None
+
     @pytest.mark.parametrize("widget", ["Slider", "RangeSlider", "DateRangePicker"])
     def test_interactive_range_widget_reads_the_stored_specs(self, monkeypatch, ctx, widget):
         monkeypatch.setattr(

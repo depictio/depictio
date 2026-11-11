@@ -71,12 +71,28 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def _probabilities(raw: Any) -> dict[str, float]:
+    """``{value: p}`` from either a mapping or a ``[{value, probability}]`` list."""
+    if isinstance(raw, dict):
+        return {str(k): p for k, v in raw.items() if (p := _number(v)) is not None}
+    if isinstance(raw, list):
+        out: dict[str, float] = {}
+        for item in raw:
+            if isinstance(item, dict) and "value" in item:
+                p = _number(item.get("probability"))
+                if p is not None:
+                    out[str(item["value"])] = p
+        return out
+    return {}
+
+
 def parse_answer(payload: Any, kind: str, options: list[str] | None) -> Decision | None:
     """Read the first answer of a Decisions API response, leniently.
 
-    The API is alpha; the reader accepts the documented fields (``choice`` /
-    ``probability`` / ``confidence`` / ``probabilities``) under a few
-    spellings and refuses anything it cannot map onto the question.
+    The API is young: the reader takes ``choice`` / ``probability`` /
+    ``confidence`` and the probabilities as a mapping or as a list of
+    ``{value, probability}``, and refuses anything it cannot map onto the
+    question.
     """
     if not isinstance(payload, dict):
         return None
@@ -90,12 +106,9 @@ def parse_answer(payload: Any, kind: str, options: list[str] | None) -> Decision
     if not isinstance(answer, dict):
         return None
 
-    probabilities: dict[str, float] = {}
-    raw_probs = answer.get("probabilities") or answer.get("distribution")
-    if isinstance(raw_probs, dict):
-        probabilities = {str(k): p for k, v in raw_probs.items() if (p := _number(v)) is not None}
+    probabilities = _probabilities(answer.get("probabilities") or answer.get("distribution"))
 
-    if kind == "noul":
+    if kind == "predicate":
         p = _number(answer.get("probability", answer.get("value")))
         if p is None or not 0.0 <= p <= 1.0:
             return None
@@ -120,7 +133,7 @@ def _ask_jev(state: str, question: dict[str, Any]) -> Any:
         headers={"Authorization": f"Bearer {_jev_key()}"},
         json={
             "model": settings.ai.jev_model,
-            "state": state[:_MAX_STATE_CHARS],
+            "input": state[:_MAX_STATE_CHARS],
             "questions": [question],
         },
         timeout=settings.ai.jev_timeout_s,
@@ -139,7 +152,14 @@ def decide_choice(state: str, criteria: str, options: list[str]) -> Decision | N
     if len(options) == 1:
         return Decision(value=options[0], confidence=1.0, source="rule")
     try:
-        payload = _ask_jev(state, {"type": "choice", "criteria": criteria, "options": options})
+        payload = _ask_jev(
+            state,
+            {
+                "type": "choice",
+                "instructions": criteria,
+                "choices": [{"value": option} for option in options],
+            },
+        )
     except Exception as exc:  # noqa: BLE001, a decision is never a dependency
         logger.warning(f"decide: Jev choice failed, falling back: {exc}")
         return None
@@ -154,11 +174,11 @@ def decide_condition(state: str, criteria: str) -> Decision | None:
     if not jev_enabled():
         return None
     try:
-        payload = _ask_jev(state, {"type": "noul", "criteria": criteria})
+        payload = _ask_jev(state, {"type": "predicate", "instructions": criteria})
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"decide: Jev condition failed, falling back: {exc}")
         return None
-    decision = parse_answer(payload, "noul", None)
+    decision = parse_answer(payload, "predicate", None)
     if decision is None or decision.confidence < settings.ai.jev_min_confidence:
         return None
     return decision

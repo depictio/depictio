@@ -1741,8 +1741,16 @@ class AIConfig(BaseSettings):
         default=None,
         description="Model for short single-shot calls (routing, suggestions); None uses default_model",
     )
+    api_base: str | None = Field(
+        default=None,
+        description=(
+            "OpenAI-compatible endpoint the server key is sent to instead of the provider's, "
+            "e.g. an institute gateway (https://llm.example.org/v1 with models such as "
+            "'openai/zai-org/GLM-5.3'). Unused with a user's own key."
+        ),
+    )
     # Jev, a System One decision model (typed probabilistic answers, no prose),
-    # through OpenRouter's Decisions API. Opt-in: the decision state (collection
+    # through a Decisions API (OpenRouter's, or an institute gateway's). Opt-in: the decision state (collection
     # tags, column names) leaves the server. Rules always run first and every
     # Jev failure falls back to the existing path.
     jev_enabled: bool = Field(default=False, description="Ask Jev to settle ambiguous decisions")

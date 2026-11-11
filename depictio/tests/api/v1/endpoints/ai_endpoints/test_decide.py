@@ -58,8 +58,8 @@ class TestChoice:
         assert d.probabilities["b"] == pytest.approx(0.91)
         assert jev_on.calls[0]["question"] == {
             "type": "choice",
-            "criteria": "pick",
-            "options": ["a", "b"],
+            "instructions": "pick",
+            "choices": [{"value": "a"}, {"value": "b"}],
         }
 
     def test_low_confidence_falls_back(self, jev_on):
@@ -69,6 +69,27 @@ class TestChoice:
     def test_an_option_that_was_not_offered_is_refused(self, jev_on):
         jev_on({"answers": [{"choice": "z", "confidence": 0.99}]})
         assert decide.decide_choice("state", "pick", ["a", "b"]) is None
+
+    def test_the_gateway_answer_shape(self, jev_on):
+        # As jev-systemone answers through an OpenAI-compatible gateway.
+        jev_on(
+            {
+                "model": "autotrust/JEV-27B-VL",
+                "answers": [
+                    {
+                        "type": "choice",
+                        "choice": "a",
+                        "probabilities": [
+                            {"value": "a", "probability": 0.83},
+                            {"value": "b", "probability": 0.17},
+                        ],
+                        "confidence": 0.83,
+                    }
+                ],
+            }
+        )
+        d = decide.decide_choice("state", "pick", ["a", "b"])
+        assert d is not None and d.value == "a" and d.probabilities == {"a": 0.83, "b": 0.17}
 
     def test_index_answers_and_probability_only_answers(self, jev_on):
         jev_on({"answers": [{"choice": 1, "probabilities": {"a": 0.2, "b": 0.8}}]})

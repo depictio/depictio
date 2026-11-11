@@ -144,9 +144,7 @@ class LiteLLMClient:
             "temperature": 0,
             "max_tokens": settings.ai.max_tokens,
         }
-        api_key = llm_client.resolve_api_key(self._user_api_key)
-        if api_key:
-            kwargs["api_key"] = api_key
+        kwargs.update(llm_client.endpoint_kwargs(self._user_api_key))
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice or "auto"
