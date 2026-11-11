@@ -523,3 +523,145 @@ class TestNormalizePurity:
         before = plan.model_dump()
         _norm(plan)
         assert plan.model_dump() == before
+
+
+class TestSectionRoles:
+    """RULES.md 3: key figures, findings, analysis, detail, in that order."""
+
+    def _roles_plan(self) -> DashboardPlan:
+        return DashboardPlan(
+            title="Iris",
+            filter_sections=[SectionSpec(name="Cohort")],
+            grid_sections=[
+                SectionSpec(name="Raw rows", role="detail"),
+                SectionSpec(name="Petals", role="analysis"),
+                SectionSpec(name="What stands out", role="findings"),
+                SectionSpec(name="Numbers", role="key_figures"),
+            ],
+            components=[
+                _pc("f", "Cohort", "interactive"),
+                _pc("t", "Raw rows", "table"),
+                _pc("p", "Petals", "figure"),
+                _pc("w", "What stands out", "text"),
+                _pc("k", "Numbers", "card"),
+            ],
+        )
+
+    def test_sections_come_out_in_funnel_order_whatever_the_plan_order(self):
+        plan, _ = _norm(self._roles_plan())
+        assert [s.role for s in plan.grid_sections] == [
+            "key_figures",
+            "findings",
+            "analysis",
+            "detail",
+        ]
+
+    def test_role_sections_take_the_names_the_rules_use_and_components_follow(self):
+        plan, _ = _norm(self._roles_plan())
+        names = [s.name for s in plan.grid_sections]
+        assert names == ["Key figures", "Findings", "Petals", "Raw rows"]
+        by_tag = {c.tag: c.section for c in plan.components}
+        assert by_tag["k"] == "Key figures" and by_tag["w"] == "Findings"
+
+    def test_a_name_that_is_taken_is_not_overwritten(self):
+        raw = self._roles_plan()
+        raw.grid_sections.append(SectionSpec(name="Key figures", role="analysis"))
+        raw.components.append(_pc("x", "Key figures", "figure"))
+        plan, _ = _norm(raw, max_sections=8)
+        assert sorted(s.name for s in plan.grid_sections).count("Key figures") == 1
+        assert "Numbers" in [s.name for s in plan.grid_sections]
+
+    def test_a_second_key_figures_section_is_made_analysis(self):
+        raw = self._roles_plan()
+        raw.grid_sections.append(SectionSpec(name="More numbers", role="key_figures"))
+        raw.components.append(_pc("m", "More numbers", "card"))
+        plan, warnings = _norm(raw, max_sections=8)
+        assert [s.role for s in plan.grid_sections].count("key_figures") == 1
+        assert next(s for s in plan.grid_sections if s.name == "More numbers").role == "analysis"
+        assert any("repeats the key_figures role" in w for w in warnings)
+
+    def test_without_roles_the_keyword_rank_decides_as_before(self):
+        plan, _ = _norm(
+            _plan(
+                grid_sections=["Reference table", "Distributions", "Overview"],
+                components=[
+                    _pc("a", "Reference table", "table"),
+                    _pc("b", "Distributions", "figure"),
+                    _pc("c", "Overview", "card"),
+                ],
+            )
+        )
+        assert [s.name for s in plan.grid_sections] == [
+            "Overview",
+            "Distributions",
+            "Reference table",
+        ]
+        assert all(s.role is None for s in plan.grid_sections)
+
+    def test_an_unnamed_role_is_inferred_from_the_exact_names(self):
+        plan, _ = _norm(
+            _plan(
+                grid_sections=["Analysis", "Findings", "Key figures"],
+                components=[
+                    _pc("a", "Analysis", "figure"),
+                    _pc("f", "Findings", "text"),
+                    _pc("k", "Key figures", "card"),
+                ],
+            )
+        )
+        assert [(s.name, s.role) for s in plan.grid_sections] == [
+            ("Key figures", "key_figures"),
+            ("Findings", "findings"),
+            ("Analysis", None),
+        ]
+
+    def test_parse_reads_the_role_and_ignores_an_unknown_one(self):
+        plan = parse_plan(
+            {
+                "title": "T",
+                "filter_sections": [],
+                "grid_sections": [
+                    {"name": "A", "role": "Key figures"},
+                    {"name": "B", "role": "findings"},
+                    {"name": "C", "role": "banana"},
+                ],
+                "components": [],
+            }
+        )
+        assert [s.role for s in plan.grid_sections] == ["key_figures", "findings", None]
+
+    def test_filter_sections_carry_no_role(self):
+        raw = self._roles_plan()
+        raw.filter_sections = [SectionSpec(name="Cohort", role="analysis")]
+        plan, _ = _norm(raw)
+        assert plan.filter_sections[0].role is None
+
+    def test_role_icons_default_by_role(self):
+        plan, _ = _norm(self._roles_plan())
+        icons = {s.role: s.icon for s in plan.grid_sections}
+        assert icons["findings"] == "mdi:star-outline" and icons["key_figures"] == "mdi:counter"
+
+
+class TestSectionDescription:
+    def test_a_long_description_is_cut_at_a_word_boundary_within_90_characters(self):
+        long = "How the petal and the sepal measurements relate to each other across the three varieties of the study"
+        out = dp.clean_description(long)
+        assert out is not None and len(out) <= 90
+        assert long.startswith(out) and not out.endswith(" ")
+        assert long[len(out)] == " "
+
+    def test_a_short_one_is_kept_and_the_em_dash_is_replaced(self):
+        assert dp.clean_description("Counts — per variety") == "Counts – per variety"
+        assert "—" not in (dp.clean_description("a—b") or "")
+        assert dp.clean_description("   ") is None
+
+    def test_normalize_applies_it(self):
+        spec = SectionSpec(name="Numbers", description="word " * 40)
+        plan, _ = _norm(
+            DashboardPlan(
+                title="T",
+                grid_sections=[spec],
+                components=[_pc("k", "Numbers", "card")],
+            )
+        )
+        assert len(plan.grid_sections[0].description or "") <= 90

@@ -101,7 +101,10 @@ class TestCardRows:
         assert card_rows(4) == [[2, 2, 2, 2]]
         assert card_rows(5) == [[2, 2, 2, 2], [8]]
         assert card_rows(6) == [[2, 2, 2, 2], [4, 4]]
-        assert card_rows(7) == [[2, 2, 2, 2], [3, 3, 2]]
+        # Never three cards on a row: 2 x w4, then the last one on its own row.
+        assert card_rows(3) == [[4, 4], [8]]
+        assert card_rows(7) == [[2, 2, 2, 2], [4, 4], [8]]
+        assert all(len(r) in (1, 2, 4) for n in range(10) for r in card_rows(n))
         assert card_rows(0) == []
 
 
@@ -118,7 +121,7 @@ class TestGridSection:
                 assert box["x"] == x
                 assert box["h"] == 2
                 x += box["w"]
-        assert list(rows) == ([0, 2] if n > 4 else [0])
+        assert list(rows) == {4: [0], 5: [0, 2], 6: [0, 2], 7: [0, 2, 4]}[n]
 
     def test_header_comes_first_and_cards_start_below_it(self):
         plan = _plan({"Metrics": [("c1", "card"), ("hdr", "text"), ("c2", "card")]})
@@ -165,7 +168,7 @@ class TestGridSection:
         out, _, _ = layout_dashboard(plan, _components(plan))
         section = [c for c in out if c["section"] == "Reference"]
         assert [c["tag"] for c in section] == ["c", "f", "t"]
-        assert section[-1]["layout"] == {"x": 0, "y": 7, "w": 8, "h": 5}
+        assert section[-1]["layout"] == {"x": 0, "y": 7, "w": 8, "h": 6}
 
     def test_type_groups_follow_the_documented_order_within_a_section(self):
         plan = _plan(
@@ -360,3 +363,50 @@ class TestToFull:
             "Analysis",
             "Raw data",
         }
+
+
+class TestCardRowRules:
+    """RULES.md 4, 5: a card row is 4 x w2 or 2 x w4; key figures are headline cards."""
+
+    @pytest.mark.parametrize("n", range(1, 13))
+    def test_no_row_ever_holds_three_cards(self, n):
+        plan = _plan({"Metrics": [(f"c{i}", "card") for i in range(n)]})
+        out, _, _ = layout_dashboard(plan, _components(plan))
+        for row in _rows(_boxes(out, "Metrics", "card")).values():
+            widths = [b["w"] for b in row]
+            assert widths in ([2, 2, 2, 2], [4, 4], [8]), widths
+
+    def test_three_cards_become_two_w4_then_a_full_row(self):
+        plan = _plan({"Metrics": [(f"c{i}", "card") for i in range(3)]})
+        out, _, _ = layout_dashboard(plan, _components(plan))
+        rows = _rows(_boxes(out, "Metrics", "card"))
+        assert [[b["w"] for b in r] for r in rows.values()] == [[4, 4], [8]]
+
+    def test_a_key_figures_section_draws_distinct_headline_cards(self):
+        plan = _plan({"Key figures": [(f"c{i}", "card") for i in range(4)]})
+        plan.grid_sections[0] = SectionSpec(name="Key figures", role="key_figures", color="teal")
+        out, _, grid = layout_dashboard(plan, _components(plan))
+        cards = [c for c in out if c["component_type"] == "card"]
+        assert {c["variant"] for c in cards} == {"headline"}
+        colors = [c["icon_color"] for c in cards]
+        assert colors == ["teal.4", "teal.6", "teal.8", "teal.9"]
+        assert grid[0]["card_variant"] == "headline"
+
+    def test_repeated_icon_colors_in_a_row_are_replaced_others_kept(self):
+        plan = _plan({"Metrics": [("a", "card"), ("b", "card"), ("c", "card"), ("d", "card")]})
+        same = [_comp(t, "card", icon_color="#228be6") for t in "abcd"]
+        out, _, _ = layout_dashboard(plan, same)
+        assert len({c["icon_color"] for c in out}) == 4
+        distinct = [_comp(t, "card", icon_color=f"orange.{i + 4}") for i, t in enumerate("abcd")]
+        out, _, _ = layout_dashboard(plan, distinct)
+        assert [c["icon_color"] for c in out] == [f"orange.{i + 4}" for i in range(4)]
+
+    def test_a_text_tile_is_tall_enough_for_its_body(self):
+        plan = _plan({"Findings": [("t", "text")]})
+        bullets = "\n".join(
+            f"- **{i}** a finding that is a sentence long enough to wrap" for i in range(14)
+        )
+        out, _, _ = layout_dashboard(plan, [_comp("t", "text", body=bullets)])
+        assert out[0]["layout"]["h"] >= 2
+        out, _, _ = layout_dashboard(plan, [_comp("t", "text", body="short")])
+        assert out[0]["layout"]["h"] == 1

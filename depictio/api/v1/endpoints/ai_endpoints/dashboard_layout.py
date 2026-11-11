@@ -10,13 +10,17 @@ Boxes follow what the builder gives each type by default
 the seeded dashboards use, on the 8-column main grid:
 
 - interactive: x=0, w=1, h=3, stacked in the left panel;
-- text: w=8, h=1, first in its grid section (the section header);
-- card: w=2, h=2 in rows of four; a short last row is widened so every row is
-  full (3 left: 3/3/2, 2 left: 4/4, 1 left: 8);
+- text: w=8, first in its grid section, tall enough for its body (h=1 for a
+  heading alone);
+- card: w=2, h=2 in rows of four, or w=4 in rows of two, never three on a
+  row (RULES.md 4, 5): a short last row is widened so every row is full
+  (3 left: 4/4 then 8, 2 left: 4/4, 1 left: 8). The cards of a row get
+  distinct icon colours, and those of a `key_figures` section the
+  `headline` variant;
 - figure, map, image, multiqc: w=4, h=5 in pairs; a lone trailing one is
   widened to 8;
 - advanced_viz: w=8, h=8;
-- table: w=8, h=5, last in its section; a section holding nothing but tables
+- table: w=8, h=6, last in its section; a section holding nothing but tables
   (and their header) starts collapsed, the way the reference dashboards fold
   their raw-data table.
 
@@ -27,6 +31,7 @@ and the left panel orders each section's controls by their own `y`.
 
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from typing import Any
 
@@ -39,7 +44,7 @@ TEXT_BOX = {"w": GRID_COLS, "h": 1}
 CARD_BOX = {"w": 2, "h": 2}
 CHART_BOX = {"w": 4, "h": 5}
 ADVANCED_VIZ_BOX = {"w": GRID_COLS, "h": 8}
-TABLE_BOX = {"w": GRID_COLS, "h": 5}
+TABLE_BOX = {"w": GRID_COLS, "h": 6}
 
 # Types laid out as half-width charts in pairs.
 CHART_TYPES: frozenset[str] = frozenset({"figure", "map", "image", "multiqc"})
@@ -51,21 +56,78 @@ _DEFAULT_FILTER_SECTION = "Filters"
 _DEFAULT_GRID_SECTION = "Overview"
 
 
+# Shades the cards of one row take from their section's hue (RULES.md 5: shades
+# 4 to 9 stay readable on the light theme), by how many cards the row holds.
+_ROW_SHADES: dict[int, tuple[int, ...]] = {2: (5, 8), 4: (4, 6, 8, 9)}
+_DEFAULT_HUE = "blue"
+
+
 def card_rows(n: int) -> list[list[int]]:
     """Widths per row for `n` cards on the 8-column grid, every row summing to 8.
 
-    Full rows are four cards of w=2. The remainder is widened rather than
-    left ragged: 3 cards become 3/3/2, 2 become 4/4, 1 becomes 8.
+    Full rows are four cards of w=2. The remainder is never three cards on a
+    row: 3 cards become two w=4 and a full-width one on the next row, 2 become
+    4/4, 1 becomes 8.
     """
     rows = [[CARD_BOX["w"]] * 4 for _ in range(n // 4)]
     rest = n % 4
     if rest == 3:
-        rows.append([3, 3, 2])
+        rows.extend([[4, 4], [GRID_COLS]])
     elif rest == 2:
         rows.append([4, 4])
     elif rest == 1:
         rows.append([GRID_COLS])
     return rows
+
+
+def text_height(comp: dict[str, Any], width: int = GRID_COLS) -> int:
+    """Rows a text tile needs for its body (1 for a heading alone), as the lint sizes it."""
+    body = str(comp.get("body") or "")
+    if not body.strip():
+        return TEXT_BOX["h"]
+    try:
+        from depictio.models.components.text_layout import estimate_text_rows
+    except ImportError:  # pragma: no cover
+        return TEXT_BOX["h"]
+    # The viewer autofits a text tile, so half the estimate is the stored floor.
+    return max(TEXT_BOX["h"], math.ceil(estimate_text_rows(body, width) / 2))
+
+
+def _hue_of(color: Any) -> str | None:
+    """A Mantine palette name out of a section colour or a card's `icon_color`."""
+    if not isinstance(color, str) or not color.strip():
+        return None
+    name = color.strip().split(".")[0].casefold()
+    from depictio.api.v1.endpoints.ai_endpoints.component_style import COLOR_BY_NAME
+
+    if name in COLOR_BY_NAME:
+        return name
+    for hue, hex_ in COLOR_BY_NAME.items():
+        if hex_.casefold() == name:
+            return hue
+    return None
+
+
+def _distinct_icon_colors(row: list[dict[str, Any]], hue: str | None, *, force: bool) -> None:
+    """Give the cards of one row distinct icon colours: shades of one hue.
+
+    A row whose cards already differ is left alone unless `force`; a row with
+    a repeated colour (or none, under a section colour they would all share)
+    is restyled in place. Mutates the card dicts, which are the layout pass's
+    own copies.
+    """
+    if len(row) < 2:
+        return
+    colors = [c.get("icon_color") for c in row]
+    distinct = all(colors) and len({str(c).casefold() for c in colors}) == len(colors)
+    if distinct and not force:
+        return
+    shades = _ROW_SHADES.get(len(row))
+    if shades is None:
+        shades = tuple(range(4, 10))[: len(row)]
+    base = hue or _hue_of(colors[0]) or _DEFAULT_HUE
+    for card, shade in zip(row, shades, strict=False):
+        card["icon_color"] = f"{base}.{shade}"
 
 
 def _group_of(component_type: str) -> str:
@@ -77,27 +139,41 @@ def _group_of(component_type: str) -> str:
     return "chart"
 
 
-def _layout_grid_section(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Assign section-relative boxes to one grid section's components, in group order."""
+def _layout_grid_section(
+    components: list[dict[str, Any]], spec: SectionSpec | None = None
+) -> list[dict[str, Any]]:
+    """Assign section-relative boxes to one grid section's components, in group order.
+
+    `spec` is the section's plan entry when the caller has it: a
+    `key_figures` section draws its cards as headline cards.
+    """
     groups: dict[str, list[dict[str, Any]]] = {name: [] for name in _GROUP_ORDER}
     for comp in components:
         groups[_group_of(str(comp.get("component_type", "")))].append(comp)
 
     out: list[dict[str, Any]] = []
     y = 0
+    key_figures = spec is not None and spec.role == "key_figures"
+    section_hue = _hue_of(spec.color) if spec is not None and spec.color != "gray" else None
 
     for comp in groups["text"]:
-        out.append(_boxed(comp, 0, y, **TEXT_BOX))
-        y += TEXT_BOX["h"]
+        h = text_height(comp)
+        out.append(_boxed(comp, 0, y, w=TEXT_BOX["w"], h=h))
+        y += h
 
-    cards = groups["card"]
+    cards = [dict(c) for c in groups["card"]]
+    if key_figures:
+        for card in cards:
+            card.setdefault("variant", "headline")
     i = 0
     for widths in card_rows(len(cards)):
+        row = cards[i : i + len(widths)]
+        _distinct_icon_colors(row, section_hue, force=key_figures)
         x = 0
-        for w in widths:
-            out.append(_boxed(cards[i], x, y, w=w, h=CARD_BOX["h"]))
+        for card, w in zip(row, widths, strict=True):
+            out.append(_boxed(card, x, y, w=w, h=CARD_BOX["h"]))
             x += w
-            i += 1
+        i += len(widths)
         y += CARD_BOX["h"]
 
     charts = groups["chart"]
@@ -143,6 +219,8 @@ def _section_dict(spec: SectionSpec, *, collapsed: bool = False) -> dict[str, An
         value = getattr(spec, key)
         if value:
             out[key] = value
+    if spec.role == "key_figures":
+        out["card_variant"] = "headline"
     if collapsed:
         out["collapsed"] = True
     return out
@@ -205,7 +283,7 @@ def layout_dashboard(
         section_components = grid_members[name]
         if not section_components:
             continue
-        out_components.extend(_layout_grid_section(section_components))
+        out_components.extend(_layout_grid_section(section_components, spec))
         tiles = [c for c in section_components if c.get("component_type") != "text"]
         only_tables = bool(tiles) and all(c.get("component_type") == "table" for c in tiles)
         out_grid_sections.append(_section_dict(spec, collapsed=only_tables))

@@ -18,20 +18,25 @@ or ``error`` then ``done`` when the run cannot produce a draft. The pipeline:
 2. plan: one LLM call through `prompts.dashboard_plan_messages`, parsed with
    `parse_plan` and repaired with `normalize_plan`; one retry with the error
    appended, then ``error``;
-3. fill, in plan order: text headers and advanced_viz deterministically
-   (`fill_text`, `fill_advanced_viz`), every other type through the same
+3. fill, in plan order: advanced_viz deterministically (`fill_advanced_viz`),
+   every other type through the same
    prompt, validator and repair loop as `/ai/component-from-prompt`, plus the
    server-side schema check (`check_against_schema`); a component that
    exhausts its repairs is dropped, never the run; once the token or
    wall-clock budget is spent the remaining LLM-filled components are dropped
-   with error ``budget``;
+   with error ``budget``. A figure comes back with its ``caption`` (asked for
+   in the same call). The findings text of the ``findings`` section is the
+   one tile filled last: after the check below, from the numbers the cards
+   probed to (`write_findings`), on the ``prose`` model;
 4. check: every filled component is probed through `dashboard_probe`
    (`_Generation.check_render`) before the draft exists. The offline
    validator cannot see a binding that only fails against the data, so a
    component that would 500 in the viewer is dropped here with a
    ``render: `` error rather than saved; a run with nothing data-bound left
    ends in ``error``, like an empty fill;
-5. layout: `layout_dashboard`, then `validate_envelope` once;
+5. layout: `layout_dashboard`, then `apply_rules` (`repair_dashboard`, then
+   `lint_dashboard` of the authoring rules; what it cannot repair and is an
+   error becomes a warning), then `validate_envelope` once;
 6. persist: `_persist_lite_dashboard` with the ``ai_generation`` draft stamp;
    an LLM-chosen title that collides gets an ``(AI draft N)`` suffix, a
    client-pinned one is a 409 reported inside the stream.
@@ -114,6 +119,7 @@ from depictio.api.v1.endpoints.ai_endpoints.dashboard_layout import (
 from depictio.api.v1.endpoints.ai_endpoints.dashboard_plan import (
     DashboardPlan,
     PlannedComponent,
+    SectionSpec,
     normalize_plan,
     parse_plan,
 )
@@ -140,6 +146,7 @@ from depictio.api.v1.endpoints.ai_endpoints.schemas import (
 from depictio.api.v1.endpoints.ai_endpoints.suggest import column_type_for, viz_kind_label
 from depictio.models.components.advanced_viz.catalog import role_config_key
 from depictio.models.components.advanced_viz.schemas import role_dtype_specs
+from depictio.models.components.lite import TEXT_VALUE_AGGREGATIONS
 from depictio.models.timestamps import utc_now_str
 
 logger = logging.getLogger(__name__)
@@ -149,8 +156,13 @@ PLAN_ATTEMPTS = 2
 # " (AI draft 2)" ... " (AI draft 5)": how many suffixed titles are tried
 # when the planner's title collides with an existing dashboard.
 MAX_TITLE_DRAFTS = 5
-# Header text tiles are H3 like the seeded dashboards' section headers.
+# Legacy header text tiles (drafts made before sections lost their intro text) are H3.
 HEADER_ORDER = 3
+# The findings text is an H3 like the seeded dashboards' result rows.
+FINDINGS_ORDER = 3
+# The rules' cap on the findings (RULES.md 3): four bullets, each with a number.
+MAX_FINDINGS = 4
+_EM_DASH = "\u2014"
 # The advanced_viz config keys that hold a *list* of columns, or a setting
 # rather than a column: `role_config_key` maps the list-typed roles of
 # sankey, sunburst and complex_heatmap onto these. They are the exception to
@@ -163,7 +175,7 @@ MULTI_COLUMN_CONFIG_KEYS: frozenset[str] = frozenset(
 # this is what tells the two apart at a glance.
 PLAN_ONLY_NOTE = "Plan-only run: the plan was returned and nothing was filled or saved."
 
-FillMode = Literal["text", "advanced_viz", "llm"]
+FillMode = Literal["text", "findings", "advanced_viz", "llm"]
 
 # ---------------------------------------------------------------------------
 # Lazy collaborators (patched by the route tests)
@@ -234,6 +246,36 @@ def probe_verdict(component: dict[str, Any], ctx: Any | None, user: Any) -> Any:
     from depictio.api.v1.endpoints.ai_endpoints import dashboard_probe
 
     return dashboard_probe.probe_verdict(component, ctx, user)
+
+
+def card_value(component: dict[str, Any], ctx: Any | None, user: Any) -> Any | None:
+    """The hero value of a filled card, None when it cannot be computed.
+
+    The card probe (`dashboard_probe._probe_card`) runs this very path and
+    keeps only its verdict; the findings text needs the number itself. Same
+    in-process call (`get_card_metric`, layout ``hero``), same Redis-backed
+    Delta read, never an HTTP self-call. Lazy for the reason the collaborators
+    above are, and never raises: a number that cannot be read is a finding
+    the text does not cite.
+    """
+    if ctx is None or not getattr(ctx, "data_collection_id", None):
+        return None
+    try:
+        from depictio.api.v1.endpoints.ai_endpoints.dashboard_probe import _run_sync
+        from depictio.api.v1.endpoints.deltatables_endpoints.routes import get_card_metric
+
+        request: dict[str, Any] = {
+            "layout": "hero",
+            "column": str(component.get("column_name") or ""),
+            "aggregation": component.get("aggregation") or "count",
+        }
+        dc_oid = ObjectId(str(ctx.data_collection_id))
+        payload = _run_sync(lambda: get_card_metric(dc_oid, request, user))  # type: ignore[arg-type]
+    except Exception as e:  # noqa: BLE001, see the docstring
+        logger.info("generate-dashboard: no value for card '%s': %s", component.get("tag"), e)
+        return None
+    value = (payload or {}).get("value") if isinstance(payload, dict) else None
+    return value if isinstance(value, (int, float, str)) and not isinstance(value, bool) else None
 
 
 def _sse(event: StreamEvent) -> bytes:
@@ -548,24 +590,74 @@ class FillTarget:
     mode: FillMode
 
 
+def findings_section(plan: DashboardPlan) -> SectionSpec | None:
+    """The plan's `findings` grid section, None when it has none."""
+    return next((s for s in plan.grid_sections if s.role == "findings"), None)
+
+
+def with_findings_text(plan: DashboardPlan) -> DashboardPlan:
+    """The plan with one findings text in its `findings` section.
+
+    The planner is asked for it; a plan that has a findings section and
+    forgot the text gets one, so the section never opens on bare figures.
+    A plan with no findings section is returned as is.
+    """
+    section = findings_section(plan)
+    if section is None or any(
+        c.component_type == "text" and c.section == section.name for c in plan.components
+    ):
+        return plan
+    taken = {c.tag for c in plan.components}
+    tag, n = "findings", 1
+    while tag in taken:
+        n += 1
+        tag = f"findings-{n}"
+    text = PlannedComponent(
+        tag=tag,
+        section=section.name,
+        component_type="text",
+        intent="The strongest results of this dashboard, each with its number.",
+    )
+    return plan.model_copy(update={"components": [text, *plan.components]})
+
+
 def plan_to_targets(
     plan: DashboardPlan, contexts: dict[str, DataContext]
 ) -> tuple[list[FillTarget], list[GeneratedComponentEvent]]:
     """Bind every planned component to its collection and pick its fill mode.
 
-    `contexts` is keyed by data collection tag. text needs no collection and
-    is filled deterministically; advanced_viz is deterministic when the plan
-    pinned a catalog offer (`use`) or a ranked kind (`viz_kind`) and goes to
-    the model otherwise; everything else is an LLM fill. A data-bound
-    component naming a collection outside `contexts` is dropped here (the
-    plan normaliser only checks the tag is present), returned as a
+    `contexts` is keyed by data collection tag. A section has no intro text
+    tile (its description is the intro), so the only text there is is the
+    first one of the `findings` section: it needs no collection and is
+    written last, from the numbers the other tiles show (mode ``findings``).
+    Any other text tile is dropped. advanced_viz is deterministic when the
+    plan pinned a catalog offer (`use`) or a ranked kind (`viz_kind`) and
+    goes to the model otherwise; everything else is an LLM fill. A
+    data-bound component naming a collection outside `contexts` is dropped
+    here (the plan normaliser only checks the tag is present), returned as a
     ``dropped`` event so the client still sees it.
     """
     targets: list[FillTarget] = []
     dropped: list[GeneratedComponentEvent] = []
+    findings = findings_section(plan)
+    has_findings_text = False
     for planned in plan.components:
         if planned.component_type == "text":
-            targets.append(FillTarget(planned, None, "text"))
+            if findings is not None and planned.section == findings.name and not has_findings_text:
+                has_findings_text = True
+                targets.append(FillTarget(planned, None, "findings"))
+            else:
+                dropped.append(
+                    component_event(
+                        planned,
+                        "dropped",
+                        attempts=0,
+                        error=(
+                            "a section has no intro text tile (its description is the intro); "
+                            "text is for the findings section only"
+                        ),
+                    )
+                )
             continue
         ctx = contexts.get(planned.data_collection_tag or "")
         if ctx is None:
@@ -607,12 +699,13 @@ def unknown_collection_tags(plan: DashboardPlan, contexts: dict[str, DataContext
 
 
 def fill_text(planned: PlannedComponent, plan: DashboardPlan, *, first: bool) -> dict[str, Any]:
-    """A planned text tile, written from the plan without an LLM call.
+    """A section-header text tile, written from the plan without an LLM call.
 
-    The title is its grid section's name (the plan title when the section
-    is unknown), the body the section's description; the first text tile of
-    the dashboard falls back to the plan subtitle so the intro is not lost
-    when the planner described no section.
+    Generation no longer makes these (a section's description is its intro);
+    this only re-creates the header of a draft that still holds one, when its
+    tile is regenerated. The title is the grid section's name (the plan title
+    when the section is unknown), the body the section's description; the
+    first text tile falls back to the plan subtitle.
     """
     spec = next((s for s in plan.grid_sections if s.name == planned.section), None)
     title = spec.name if spec else plan.title
@@ -626,54 +719,28 @@ def fill_text(planned: PlannedComponent, plan: DashboardPlan, *, first: bool) ->
     }
 
 
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
+def strip_dashes(text: str) -> str:
+    """No em dash in reader-facing text (RULES.md 14): " - " between clauses, else a comma."""
+    return text.replace(f" {_EM_DASH} ", " \u2013 ").replace(_EM_DASH, ",")
 
 
-def _slug(name: str) -> str:
-    return _SLUG_RE.sub("-", name.casefold()).strip("-") or "section"
+def ensure_caption(component: dict[str, Any], planned: PlannedComponent) -> None:
+    """A figure always leaves the fill with a `caption`: the model's, cleaned, or one from the plan.
 
-
-def section_headers(plan: DashboardPlan, components: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One header text tile per grid section that holds a tile but no text yet.
-
-    The planner is told the server writes each section's header from its
-    description, so it plans none; the layout puts a text tile first in
-    every grid section. Tags are ``<section-slug>-header``, made unique
-    against the components already present.
+    The fill prompt asks for a lead plus "How to read:". A model that
+    forgot the field gets a caption built from the planned intent, which says
+    what the figure shows, so no figure reaches the draft bare. Mutates in
+    place; anything but a figure is left alone.
     """
-    # A filled component carries no `section` until the layout writes it; the
-    # plan says where each tag goes.
-    section_of = {c.tag: c.section for c in plan.components}
-    taken = {str(c.get("tag") or "") for c in components}
-    used: dict[str, set[str]] = {}
-    for comp in components:
-        section = str(comp.get("section") or section_of.get(str(comp.get("tag") or ""), ""))
-        used.setdefault(section, set()).add(str(comp.get("component_type") or ""))
-    headers: list[dict[str, Any]] = []
-    first = not any(c.get("component_type") == "text" for c in components)
-    for spec in plan.grid_sections:
-        types = used.get(spec.name, set())
-        if not types or "text" in types:
-            continue
-        base = f"{_slug(spec.name)}-header"
-        tag, n = base, 1
-        while tag in taken:
-            n += 1
-            tag = f"{base}-{n}"
-        taken.add(tag)
-        headers.append(
-            {
-                "tag": tag,
-                "section": spec.name,
-                "component_type": "text",
-                "title": spec.name,
-                "order": HEADER_ORDER,
-                "body": spec.description or (plan.subtitle if first else None) or "",
-                "ai_source": ai_source_stamp(tag),
-            }
-        )
-        first = False
-    return headers
+    if component.get("component_type") != "figure":
+        return
+    caption = " ".join(strip_dashes(str(component.get("caption") or "")).split())
+    if not caption:
+        lead = " ".join(strip_dashes(planned.intent or str(component.get("title") or "")).split())
+        lead = lead.split(". ")[0].rstrip(".")
+        lead = f"{lead}." if lead else "What the figure shows."
+        caption = f"{lead} How to read: compare the marks along each axis."
+    component["caption"] = caption
 
 
 def section_rationales(plan: DashboardPlan | None) -> list[dict[str, Any]]:
@@ -1092,6 +1159,7 @@ async def fill_component(
         siblings=list(siblings),
         use=planned.use,
         viz_kind=planned.viz_kind,
+        component_type=planned.component_type,
     )
     messages = prompts.component_from_prompt_messages(
         ctx, prompt, component_type=planned.component_type
@@ -1116,6 +1184,7 @@ async def fill_component(
         raw = completion.content
         component, error, checks = await asyncio.to_thread(validate_answer, raw, planned, ctx)
         if component is not None and error is None:
+            ensure_caption(component, planned)
             status = "ok" if attempt == 1 else "repaired"
             # What the repair corrected is the finding of the attempt before
             # it, which `last_error` still holds on every attempt past the first.
@@ -1140,6 +1209,144 @@ async def fill_component(
     return None, component_event(
         planned, "dropped", attempts=attempts, error=last_error, checks=checks
     )
+
+
+# ---------------------------------------------------------------------------
+# The findings text: written last, from the numbers the cards show
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Fact:
+    """One number the findings may cite: a card's probed value and the live value that prints it."""
+
+    name: str
+    label: str
+    value: Any
+    spec: dict[str, Any] | None
+
+
+def _format_number(value: Any) -> str:
+    if isinstance(value, float):
+        return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:.3g}"
+    if isinstance(value, int):
+        return f"{value:,}"
+    return str(value)
+
+
+def findings_facts(cards: list[tuple[dict[str, Any], Any]]) -> list[Fact]:
+    """Facts out of `(card, probed value)` pairs, at most one per card, named v1, v2, ...
+
+    A card whose aggregation a text `values` entry can print (all the scalar
+    ones) also gets the spec that declares it, so the findings print the live
+    number and follow the filters; any other is cited as plain text.
+    """
+    facts: list[Fact] = []
+    for card, value in cards:
+        if value is None:
+            continue
+        name = f"v{len(facts) + 1}"
+        aggregation = str(card.get("aggregation") or "")
+        column = str(card.get("column_name") or "")
+        dc = str(card.get("data_collection_tag") or "")
+        spec: dict[str, Any] | None = None
+        if aggregation in TEXT_VALUE_AGGREGATIONS and column and dc:
+            spec = {"dc": dc, "column": column, "aggregation": aggregation}
+            if card.get("filter_expr"):
+                spec["filter_expr"] = str(card["filter_expr"])
+        title = str(card.get("title") or "").strip()
+        label = f"{aggregation} of {column}" + (f" ({title})" if title else "")
+        facts.append(Fact(name, label, value, spec))
+    return facts
+
+
+def declared_values(body: str, facts: list[Fact]) -> dict[str, dict[str, Any]]:
+    """The `values:` a findings body needs: the specs of the facts whose placeholder it prints."""
+    used = {m for m in re.findall(r"\{\{([a-z0-9_]+)\}\}", body)}
+    return {f.name: f.spec for f in facts if f.spec is not None and f.name in used}
+
+
+def tidy_findings(body: str) -> str:
+    """The findings body as the rules want it: no em dash, at most four bullets."""
+    lines = [ln.rstrip() for ln in strip_dashes(body).strip().splitlines()]
+    bullets = [ln for ln in lines if ln.lstrip().startswith(("-", "*"))]
+    kept = bullets[:MAX_FINDINGS] if bullets else lines[:MAX_FINDINGS]
+    return "\n".join(kept).strip()
+
+
+def fallback_findings(facts: list[Fact], figures: list[PlannedComponent]) -> str:
+    """Findings written without the model: one bullet per probed number, else per figure."""
+    bullets = [
+        f"- **{{{{{f.name}}}}}** {f.label}"
+        if f.spec is not None
+        else f"- **{_format_number(f.value)}** {f.label}"
+        for f in facts[:MAX_FINDINGS]
+    ]
+    if bullets:
+        return "\n".join(bullets)
+    lines = []
+    for fig in figures[:MAX_FINDINGS]:
+        sentence = strip_dashes(fig.intent).split(". ")[0].strip().rstrip(".")
+        if sentence:
+            lines.append(f"- {sentence}.")
+    return "\n".join(lines)
+
+
+def findings_component(
+    planned: PlannedComponent, body: str, facts: list[Fact]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The findings text as a validated component: (component, None) or (None, error)."""
+    component: dict[str, Any] = {
+        "tag": planned.tag,
+        "component_type": "text",
+        "title": "Findings",
+        "order": FINDINGS_ORDER,
+        "surface": "card",
+        "body": body,
+    }
+    values = declared_values(body, facts)
+    if values:
+        component["values"] = values
+    return validate_component(component)
+
+
+def parse_findings_answer(raw: str, planned: PlannedComponent, facts: list[Fact]) -> str | None:
+    """The tidied body out of the model's YAML answer, None when it is not a usable text tile."""
+    try:
+        parsed = component_yaml._parse_component_yaml(raw)
+        _require_planned_type(parsed, planned)
+    except ValueError:
+        return None
+    body = tidy_findings(str(parsed.get("body") or ""))
+    return body or None
+
+
+def apply_rules(lite: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    """Repair, then lint, a laid-out dashboard against the authoring rules.
+
+    `lite` is the lite dict the layout produced (one tab, the main one).
+    `repair_dashboard` fixes what has one right answer (heights, card rows,
+    em dashes); whatever `lint_dashboard` still finds at ``error`` severity
+    is appended to `warnings`, once. No model call. The rules package is
+    optional: without it the dashboard is returned as is.
+    """
+    try:
+        from depictio.models.dashboard_rules import lint_dashboard, repair_dashboard
+    except ImportError:
+        return lite
+    doc = {**lite, "is_main_tab": True}
+    repaired, fixes = repair_dashboard(doc)
+    for fix in fixes:
+        logger.info("generate-dashboard: rules repair: %s", fix)
+    repaired["is_main_tab"] = True
+    for violation in lint_dashboard(repaired):
+        if violation.severity != "error":
+            continue
+        note = f"Authoring rule {violation.rule_id} ({violation.where}): {violation.message}"
+        if note not in warnings:
+            warnings.append(note)
+    repaired.pop("is_main_tab", None)
+    return repaired
 
 
 # ---------------------------------------------------------------------------
@@ -1342,11 +1549,13 @@ class _Generation(_Stream):
 
     # -- LLM ----------------------------------------------------------------
 
-    async def complete(self, messages: list[dict[str, Any]]) -> llm_client.Completion:
+    async def complete(
+        self, messages: list[dict[str, Any]], *, model: str | None = None
+    ) -> llm_client.Completion:
         completion = await asyncio.to_thread(
             llm_client.completion_with_usage,
             messages,
-            model=self.model,
+            model=model or self.model,
             user_api_key=self.user_api_key,
         )
         self.budget.charge(completion)
@@ -1409,6 +1618,7 @@ class _Generation(_Stream):
         )
         if self.body.title and self.body.title.strip():
             plan = plan.model_copy(update={"title": self.body.title.strip()})
+        plan = with_findings_text(plan)
         outside = unknown_collection_tags(plan, self.contexts) if strict else []
         if outside:
             known = ", ".join(sorted(self.contexts)) or "(none)"
@@ -1481,20 +1691,99 @@ class _Generation(_Stream):
         )
         return component, event, frames
 
+    async def write_findings(
+        self, target: FillTarget
+    ) -> tuple[GeneratedComponentEvent, list[bytes]]:
+        """The findings text, from the numbers the other tiles show; accepts it into the run.
+
+        Facts are the kept cards' probed values (`card_value`, the card
+        probe's own path) and the figures' intents. One call on the ``prose``
+        model, no repair round: a body that does not validate, or no budget
+        left, falls back to bullets built from the facts themselves, with a
+        warning, because a findings section that opens on nothing is worse
+        than a plain one. With neither facts nor figures there is nothing to
+        say and the tile is dropped.
+        """
+        assert self.plan is not None
+        planned = target.planned
+        frames: list[bytes] = []
+        section = {
+            c.get("tag"): self.planned_by_tag.get(str(c.get("tag"))) for c in self.components
+        }
+        cards: list[tuple[dict[str, Any], Any]] = []
+        for component in self.components:
+            if component.get("component_type") != "card":
+                continue
+            ctx = self.contexts.get(str(component.get("data_collection_tag") or ""))
+            value = await asyncio.to_thread(card_value, component, ctx, self.user)
+            cards.append((component, value))
+        facts = findings_facts(cards)
+        figures = [
+            p
+            for p in section.values()
+            if p is not None
+            and p.component_type in ("figure", "advanced_viz")
+            and p.tag != planned.tag
+        ]
+
+        body: str | None = None
+        attempts = 0
+        if (facts or figures) and not self.budget.exhausted():
+            messages = prompts.findings_messages(
+                tag=planned.tag,
+                dashboard_title=self.plan.title,
+                facts=[
+                    f"{{{{{f.name}}}}} = {_format_number(f.value)}: {f.label}"
+                    if f.spec is not None
+                    else f"{_format_number(f.value)}: {f.label} (write the number itself)"
+                    for f in facts
+                ],
+                figures=[p.intent or p.tag for p in figures],
+                intent=planned.intent,
+            )
+            attempts = 1
+            try:
+                completion = await self.complete(messages, model=llm_client.model_for("prose"))
+            except Exception as e:  # noqa: BLE001, a provider failure costs the wording, not the run
+                logger.warning("generate-dashboard: findings call failed: %s", e)
+            else:
+                frames.append(self.budget_frame())
+                body = parse_findings_answer(completion.content, planned, facts)
+        component: dict[str, Any] | None = None
+        if body is not None:
+            component, error = await asyncio.to_thread(findings_component, planned, body, facts)
+            if component is None:
+                logger.warning("generate-dashboard: findings text rejected: %s", error)
+        if component is None:
+            body = fallback_findings(facts, figures)
+            if body:
+                component, _ = await asyncio.to_thread(findings_component, planned, body, facts)
+                if attempts:
+                    self.warnings.append(
+                        "The findings text was built from the probed numbers without the model."
+                    )
+        if component is None:
+            return (
+                component_event(
+                    planned, "dropped", attempts=attempts, error="nothing to state as a finding"
+                ),
+                frames,
+            )
+        self.accept(planned, component)
+        return component_event(planned, "ok", attempts=attempts), frames
+
     _validate_answer = staticmethod(validate_answer)
 
     def envelope(self, title: str) -> dict[str, Any]:
         assert self.plan is not None
-        components, filter_sections, grid_sections = layout_dashboard(
-            self.plan, self.components + section_headers(self.plan, self.components)
-        )
+        components, filter_sections, grid_sections = layout_dashboard(self.plan, self.components)
         lite: dict[str, Any] = {"title": title}
         if self.plan.subtitle:
             lite["subtitle"] = self.plan.subtitle
         lite["filter_sections"] = filter_sections
         lite["grid_sections"] = grid_sections
         lite["components"] = components
-        return lite
+        return apply_rules(lite, self.warnings)
 
     def has_data_bound(self) -> bool:
         return any(c.get("component_type") != "text" for c in self.components)
@@ -1667,14 +1956,14 @@ async def _generate(gen: _Generation) -> AsyncIterator[bytes]:
 
     # 3. Fill --------------------------------------------------------------
     yield gen.status("filling")
-    first_text = True
+    deferred: list[FillTarget] = []
     for target in targets:
         planned = target.planned
-        if target.mode == "text":
-            gen.accept(planned, fill_text(planned, plan, first=first_text))
-            first_text = False
-            event = component_event(planned, "ok")
-        elif target.mode == "advanced_viz":
+        if target.mode == "findings":
+            # Written last, from what the other tiles turn out to show.
+            deferred.append(target)
+            continue
+        if target.mode == "advanced_viz":
             assert target.ctx is not None
             component, fill_warnings, error = await asyncio.to_thread(
                 fill_advanced_viz, planned, target.ctx
@@ -1732,6 +2021,17 @@ async def _generate(gen: _Generation) -> AsyncIterator[bytes]:
     if len(kept) != len(gen.components):
         gen.components = kept
         gen.filled_tags = [str(c.get("tag") or "") for c in kept]
+        await gen.save()
+
+    # 4b. Findings ----------------------------------------------------------
+    if deferred and gen.has_data_bound():
+        yield gen.status("writing the findings")
+        for target in deferred:
+            event, frames = await gen.write_findings(target)
+            for chunk in frames:
+                yield chunk
+            gen.record_component(event)
+            yield gen.component_frame(event)
         await gen.save()
 
     if gen.dropped:
@@ -1979,12 +2279,16 @@ async def regenerate_target(
 
     Deterministic where the run was deterministic and free of charge, unless
     the reviewer asked for a change: an instruction can only be honoured by
-    the model, so it moves a text or catalog-pinned tile onto the same fill
-    and repair path (`fill_component`) as every other type.
+    the model, so it moves a catalog-pinned tile onto the same fill and
+    repair path (`fill_component`) as every other type. A text tile of the
+    findings section has no deterministic form and always takes that path; a
+    legacy section header is rewritten from the plan.
     """
     planned = target.planned
     steered = bool(instruction and instruction.strip())
-    if target.mode == "text" and not steered and plan is not None:
+    findings = findings_section(plan) if plan is not None else None
+    legacy_header = findings is None or planned.section != findings.name
+    if target.mode == "text" and not steered and plan is not None and legacy_header:
         return fill_text(planned, plan, first=False), component_event(planned, "ok"), []
     if target.mode == "advanced_viz" and not steered:
         assert target.ctx is not None

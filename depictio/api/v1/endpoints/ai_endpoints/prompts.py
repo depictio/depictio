@@ -187,10 +187,11 @@ _CONSTRAINT_SHEETS: dict[str, str | Callable[[DataContext | None], str]] = {
         f"{_card_layout_lines()}\n"
         "ALWAYS set icon_name and icon_color: an unstyled card reads as a\n"
         "placeholder next to one that carries its subject. Pick the icon for what\n"
-        "the column measures, and give the cards of one row the same colour so the\n"
-        "row reads as a row.\n"
+        "the column measures, and give each card of a row its own colour (the\n"
+        "authoring rules ask for distinct icon colours within a row). Never set\n"
+        "title_color, title_font_size or value_font_size.\n"
         f"  icon_name: {icon_choices('card')}\n"
-        f"  icon_color, title_color: {color_choices()}\n"
+        f"  icon_color: {color_choices()}\n"
         "Optional: filter_expr (Polars expression scoped to the DC), title."
     ),
     "interactive": (
@@ -1057,8 +1058,9 @@ PLAN_ANSWER_SHAPE = """{
      "rationale": "<one sentence: why this section is here, and why these components rather than others>"}
   ],
   "grid_sections": [
-    {"name": "<section name>", "icon": "<Iconify id>", "color": "<palette name>",
-     "description": "<one sentence; becomes the section header text>",
+    {"name": "<section name>", "role": "<key_figures | findings | analysis | detail>",
+     "icon": "<Iconify id>", "color": "<palette name>",
+     "description": "<one sentence of at most 90 characters, shown under the section title>",
      "rationale": "<one sentence: why this section is here, and why these components rather than others>"}
   ],
   "components": [
@@ -1103,6 +1105,15 @@ def _plan_viz_lines(ctx: ProjectDataContext) -> list[str]:
     return lines
 
 
+def rules_prompt_spec() -> str:
+    """The digest of the dashboard authoring rules, empty when the rules package is absent."""
+    try:
+        from depictio.models.dashboard_rules import prompt_spec
+    except ImportError:
+        return ""
+    return prompt_spec()
+
+
 def dashboard_plan_messages(
     ctx: ProjectDataContext,
     prompt: str,
@@ -1136,14 +1147,22 @@ its YAML.
 LAYOUT (a funnel, top to bottom):
 1. Cohort filters: interactive components in the left panel (filter_sections)
    that narrow every other tile.
-2. Per-section KPI cards: headline numbers for what the section is about.
-3. Figures: charts, and advanced_viz when a candidate below fits the data.
-4. Reference table: one table at the end for the raw rows.
-Each grid section opens with a header the server writes from its description.
-A section's rationale is not rendered: it is shown to the person reviewing the
-generated dashboard, so justify the choice instead of restating the name.
-Typical grid sections: an overview of cards, one or two analysis sections of
-figures, a reference section holding the table.
+2. One `key_figures` section: the headline numbers of the data, as exactly 4
+   cards when the data allows it (else 2), each a different quantity. No
+   other component in it.
+3. One `findings` section: ONE text component (the findings, written last from
+   the numbers the other tiles show; give it an intent that says which results
+   to state) plus up to 4 figures (2 or 4, never 1 or 3) that show the
+   strongest results.
+4. One to three `analysis` sections of figures (and advanced_viz when a
+   candidate below fits), each answering one question. Open a section with
+   cards only when they are its own KPI strip of 4 (or 2) cards.
+5. Optionally one `detail` section: a single table of the raw rows, last.
+Set each grid section's `role`. A section has no intro text tile: give every
+section a `description` of one sentence and at most 90 characters, and plan text
+components only for the findings. A section's rationale is not rendered: it is
+shown to the person reviewing the generated dashboard, so justify the choice
+instead of restating the name.
 
 COMPONENT TYPES:
 {_plan_type_lines()}
@@ -1173,13 +1192,15 @@ LIMITS:
   {MAX_INTERACTIVE_GROUP_SIZE} per group. Group whenever a filter section holds
   more than two controls (the measurement ranges of a table, the identity
   columns of a cohort); an ungrouped control costs a card of chrome of its own.
-- Card rows come in multiples of 4 per section: plan 4 or 8 cards in a section,
-  never 3.
+- Card rows are 4 cards or 2 cards, never 3: plan 4 (or 2) cards in the key
+  figures section and 4 or 8 in any other section that holds cards.
 - Every card is a multi-metric card: its intent names the hero statistic AND the
   secondary ones the tile carries with it (a median, a spread, a top-N
   breakdown, a distribution). A card intent that asks for one number alone is
   a wasted tile.
-- At most one table, last, in the reference section.
+- At most one table, last, in the detail section.
+- No dashes (the long em dash) in any name, description or intent; at most 3
+  sentences per paragraph.
 - MultiSelect only on columns with at most {MAX_MULTISELECT_DISTINCT} distinct
   values (see distinct= in the schema); numbers get a Slider or RangeSlider.
 - map only when the collection has latitude and longitude columns.
@@ -1198,6 +1219,9 @@ Respond with valid JSON of the form:
 {PLAN_ANSWER_SHAPE}
 Do not wrap the JSON in markdown fences.
 """
+    spec = rules_prompt_spec()
+    if spec:
+        system += f"\nDASHBOARD AUTHORING RULES (the plan must make a dashboard that follows them):\n{spec}\n"
     intent = prompt.strip() or "(none given: build the most useful overview of this project)"
     user = f"{ctx.project_block(warnings)}\n\nUSER INTENT:\n{intent}"
     if title:
@@ -1206,6 +1230,66 @@ Do not wrap the JSON in markdown fences.
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
+
+
+# Asked of every generated figure in the same call that fills it (RULES.md 14).
+FIGURE_CAPTION_RULE = (
+    "- Add a `caption` field: one or two sentences under the plot, a lead saying "
+    'what each mark is and the question it answers, then "How to read:" with '
+    "what to look at. Written from this component's intent and the columns it "
+    "plots; no numbers you were not given; never an em dash (use a comma or a hyphen)."
+)
+
+FINDINGS_ANSWER_SHAPE = """\
+component_type: text
+title: Findings
+order: 3
+body: |
+  - **<short claim with a number>** <one short clause of context>
+"""
+
+
+def findings_messages(
+    *, tag: str, dashboard_title: str, facts: list[str], figures: list[str], intent: str
+) -> list[dict]:
+    """System + user messages for the findings text of /ai/generate-dashboard.
+
+    Written after every other tile was filled and probed: `facts` are the
+    probed numbers (`{{name}} = value: what it is` lines, the `{{name}}`
+    placeholders printing the live value), `figures` the intents of the
+    figures sitting under the text. The answer is one text component whose
+    body is at most four bullets, each citing a number.
+    """
+    system = f"""You write the findings text of a Depictio dashboard: what the data says, in at
+most 4 short bullets under the dashboard's key figures.
+
+OUTPUT FORMAT, strict: ONE YAML mapping of a text component, no prose, no fences.
+
+SHAPE:
+```yaml
+{FINDINGS_ANSWER_SHAPE}```
+
+RULES:
+- At most 4 bullets, one finding each, every bullet citing a number from FACTS.
+- Print a number by writing its placeholder, e.g. `**{{{{n_rows}}}}**`; the
+  placeholder shows the live value. Use only placeholders listed in FACTS and
+  never invent a number that is not there.
+- Each bullet: a bolded claim with its number, then a short clause of context.
+  At most 3 sentences per paragraph.
+- Never an em dash: use a comma or " - " between claim and context.
+- Name no sample, gene or other individual record. Do not declare `values`.
+"""
+    fact_block = "\n".join(facts) if facts else "(no probed number: state what the figures show)"
+    figure_block = "\n".join(f"- {f}" for f in figures) if figures else "(none)"
+    user = (
+        f"{intent.strip() or 'The findings of this dashboard.'}\n\n"
+        "DASHBOARD CONTEXT:\n"
+        f'- dashboard: "{dashboard_title}"\n'
+        f"- this component's tag: {tag}\n\n"
+        f"FACTS (placeholder = value: what it is):\n{fact_block}\n\n"
+        f"FIGURES UNDER THE TEXT:\n{figure_block}"
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def component_fill_prompt(
@@ -1218,6 +1302,7 @@ def component_fill_prompt(
     use: str | None = None,
     viz_kind: str | None = None,
     role_bindings: dict | None = None,
+    component_type: str | None = None,
 ) -> str:
     """The user prompt of one fill call: the planned intent plus a DASHBOARD CONTEXT tail.
 
@@ -1249,4 +1334,6 @@ def component_fill_prompt(
         "- Show what the intent asks for and nothing the siblings already show; "
         "give it a short title."
     )
+    if component_type in ("figure", "advanced_viz"):
+        lines.append(FIGURE_CAPTION_RULE)
     return f"{intent.strip()}\n\n" + "\n".join(lines)

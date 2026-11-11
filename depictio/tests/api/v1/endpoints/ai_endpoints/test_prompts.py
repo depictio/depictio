@@ -321,8 +321,9 @@ class TestDashboardPlanMessages:
 
     def test_states_the_funnel_and_the_answer_shape(self) -> None:
         system, _ = self._messages()
-        for stage in ("Cohort filters", "KPI cards", "Figures", "Reference table"):
+        for stage in ("Cohort filters", "key_figures", "findings", "analysis", "detail"):
             assert stage in system
+        assert '"role"' in system
         for key in ('"title"', '"filter_sections"', '"grid_sections"', '"components"'):
             assert key in system
         for key in ('"tag"', '"section"', '"component_type"', '"data_collection_tag"', '"intent"'):
@@ -334,7 +335,7 @@ class TestDashboardPlanMessages:
         system, _ = self._messages(max_components=12, max_sections=3)
         assert "At most 12 components and at most 3 grid sections" in system
         assert "At least one interactive filter" in system
-        assert "multiples of 4" in system
+        assert "never 3" in system
         assert "At most one table" in system
         assert f"at most {MAX_MULTISELECT_DISTINCT} distinct" in system
 
@@ -443,3 +444,63 @@ class TestComponentFillPrompt:
         )
         assert "- viz_kind: volcano\n" in without
         assert "role bindings" not in without
+
+
+class TestAuthoringRulesInPrompts:
+    def _system(self) -> str:
+        ctx = _project_ctx()
+        return dashboard_plan_messages(ctx, "p", None, max_components=16, max_sections=4)[0][
+            "content"
+        ]
+
+    def test_the_plan_prompt_asks_for_the_overview_funnel(self) -> None:
+        system = self._system()
+        assert "exactly 4" in system
+        assert "ONE text component" in system and "up to 4 figures" in system
+        assert "at most 90 characters" in system
+        assert "only for the findings" in " ".join(system.split())
+
+    def test_the_rules_digest_is_included_when_the_package_is_there(self) -> None:
+        rules = pytest.importorskip("depictio.models.dashboard_rules")
+        assert rules.prompt_spec().splitlines()[0] in self._system()
+
+    def test_the_plan_prompt_survives_a_missing_rules_package(self, monkeypatch) -> None:
+        from depictio.api.v1.endpoints.ai_endpoints import prompts
+
+        monkeypatch.setattr(prompts, "rules_prompt_spec", lambda: "")
+        assert "DASHBOARD AUTHORING RULES" not in self._system()
+
+    def test_a_figure_fill_asks_for_a_caption_and_a_card_does_not(self) -> None:
+        kwargs = dict(dashboard_title="D", section="S", tag="t", siblings=[])
+        figure = component_fill_prompt("show it", component_type="figure", **kwargs)
+        assert "`caption`" in figure and "How to read:" in figure and "em dash" in figure
+        card = component_fill_prompt("show it", component_type="card", **kwargs)
+        assert "caption" not in card
+        assert "caption" not in component_fill_prompt("show it", **kwargs)
+
+    def test_the_findings_prompt_lists_the_facts_and_forbids_inventing(self) -> None:
+        from depictio.api.v1.endpoints.ai_endpoints.prompts import findings_messages
+
+        system, user = findings_messages(
+            tag="findings",
+            dashboard_title="D",
+            facts=["{{v1}} = 150: count of variety"],
+            figures=["Sepals by variety"],
+            intent="State results",
+        )
+        assert "At most 4 bullets" in system["content"] and "Never an em dash" in system["content"]
+        assert "this component's tag: findings" in user["content"]
+        assert "{{v1}} = 150" in user["content"] and "Sepals by variety" in user["content"]
+
+    def test_a_card_loses_the_styling_the_rules_forbid(self) -> None:
+        from depictio.api.v1.endpoints.ai_endpoints.component_style import sanitize_style
+
+        card = {
+            "component_type": "card",
+            "title_color": "#fa5252",
+            "title_font_size": "lg",
+            "value_font_size": "xl",
+            "icon_color": "teal",
+        }
+        sanitize_style(card)
+        assert card == {"component_type": "card", "icon_color": "#12b886"}

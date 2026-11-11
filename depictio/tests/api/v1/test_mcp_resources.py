@@ -85,6 +85,7 @@ def test_list_resource_templates(world):
 
     templates = run(_with_client(go)).json()["result"]["resourceTemplates"]
     assert {t["uriTemplate"] for t in templates} == {
+        "depictio://guidelines/dashboard",
         "depictio://dashboard/{dashboard_id}",
         "depictio://dashboard/{dashboard_id}/component/{index}",
         "depictio://dashboard/{dashboard_id}/component/{index}/data",
@@ -262,5 +263,5 @@ def test_sdk_client_reads_resources(world):
     ):
         listed, templates, read = run(go())
     assert [str(r.uri) for r in listed.resources] == [f"depictio://dashboard/{DASH}"]
-    assert len(templates.resource_templates) == 5
+    assert len(templates.resource_templates) == 6
     assert json.loads(read.contents[0].text)["data"] == {"id": DASH}

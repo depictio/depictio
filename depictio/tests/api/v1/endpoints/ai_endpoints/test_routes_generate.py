@@ -307,6 +307,7 @@ class FakeLLM:
         self.answers = {k: list(v) for k, v in answers.items()}
         self.default = default
         self.calls: list[str] = []
+        self.models: dict[str, str | None] = {}
 
     def __call__(self, messages, **kw):
         if _PLAN_MARKER in messages[0]["content"]:
@@ -315,6 +316,7 @@ class FakeLLM:
         else:
             tag = _TAG_RE.search(messages[1]["content"]).group(1)
             self.calls.append(tag)
+            self.models[tag] = kw.get("model")
             queue = self.answers.get(tag) or [self.default or ""]
             content = queue.pop(0) if len(queue) > 1 else queue[0]
         return llm_client.Completion(
@@ -367,6 +369,12 @@ class Pipeline:
         self.probe_errors: dict[str, str] = {}
         self.probe_skips: dict[str, str] = {}
         self.probed: list[tuple[str, str | None]] = []
+        # The number a card probes to, for the findings text; a tag absent
+        # here answers 42, and None stands for "could not be computed".
+        self.card_values: dict[str, object] = {}
+
+        def fake_card_value(component, ctx_, user):
+            return self.card_values.get(str(component.get("tag") or ""), 42)
 
         def fake_probe(component, ctx_, user):
             tag = str(component.get("tag") or "")
@@ -414,6 +422,7 @@ class Pipeline:
         )
         monkeypatch.setattr(dashboard_gen, "_persist_lite_dashboard", fake_persist)
         monkeypatch.setattr(dashboard_gen, "probe_verdict", fake_probe)
+        monkeypatch.setattr(dashboard_gen, "card_value", fake_card_value)
         monkeypatch.setattr(dashboard_gen, "projects_collection", _FakeProjects(project_doc()))
         monkeypatch.setattr(
             dashboard_gen, "check_project_permission", lambda pid, user, perm: self.permission
@@ -586,8 +595,8 @@ class TestIrisGolden:
         assert stamped["sepal_scatter"]["checks"] == scatter["checks"]
         assert stamped["sepal_scatter"]["attempts"] == 1
         assert stamped["sepal_scatter"]["repair"] == ""
-        # Section headers are written from the plan without a model call, so
-        # there is nothing to record about them and nothing is claimed.
+        # Every planned tile has a record: a section has no header tile, so
+        # nothing else is in the draft.
         assert set(stamped) == set(components)
 
     def test_a_tile_that_will_not_render_says_which_gate_stopped_it(
@@ -628,13 +637,12 @@ class TestIrisGolden:
         assert lite.title == "Iris overview"
         assert lite.subtitle == IRIS_PLAN["subtitle"]
 
-        # Every component carries an explicit layout and section; the server
-        # added one header text per grid section.
+        # Every component carries an explicit layout and section; a section
+        # has no intro text tile, its description is the intro.
         assert all("layout" in c and c.get("section") for c in lite_dict["components"])
-        texts = [c for c in lite_dict["components"] if c["component_type"] == "text"]
-        assert [t["section"] for t in texts] == ["Cohort", "Measurements", "Reference"]
-        assert texts[0]["title"] == "Cohort" and texts[0]["body"] == "Headline numbers"
-        assert all(t["order"] == 3 for t in texts)
+        assert not [c for c in lite_dict["components"] if c["component_type"] == "text"]
+        described = {s["name"]: s.get("description") for s in lite_dict["grid_sections"]}
+        assert described["Cohort"] == "Headline numbers"
 
         # Full card row: four cards of w=2 on one y.
         cards = [c["layout"] for c in lite_dict["components"] if c["component_type"] == "card"]
@@ -1308,6 +1316,22 @@ class TestPromote:
 # ---------------------------------------------------------------------------
 
 
+def _findings_plan(*components: dict) -> DashboardPlan:
+    """A normalised plan whose only grid section is the `findings` one."""
+    plan, _ = normalize_plan(
+        parse_plan(
+            {
+                "title": "T",
+                "grid_sections": [{"name": "Findings", "role": "findings"}],
+                "components": list(components),
+            }
+        ),
+        max_components=16,
+        max_sections=4,
+    )
+    return plan
+
+
 def _plan(*components: dict, title: str = "Penguins") -> DashboardPlan:
     plan, _ = normalize_plan(
         parse_plan({**PENGUINS_PLAN, "title": title, "components": list(components)}),
@@ -1459,17 +1483,37 @@ class TestPlanToTargets:
         )
         targets, dropped = dashboard_gen.plan_to_targets(plan, {"de": de})
         assert [(t.planned.tag, t.mode) for t in targets] == [
-            ("intro", "text"),
             ("volcano", "advanced_viz"),
             ("offer", "advanced_viz"),
             ("free", "llm"),
             ("hist", "llm"),
         ]
-        assert targets[0].ctx is None
-        assert targets[1].ctx is de
-        (ghost,) = dropped
+        assert targets[0].ctx is de
+        # No intro text tile: a text outside the findings section is dropped.
+        intro, ghost = dropped
+        assert intro.tag == "intro" and intro.status == "dropped" and intro.attempts == 0
+        assert "intro text" in intro.error
         assert ghost.tag == "ghost" and ghost.status == "dropped" and ghost.attempts == 0
         assert "not_here" in ghost.error and "de" in ghost.error
+
+    def test_the_findings_text_is_the_one_text_and_is_deferred(self):
+        plan = _findings_plan(
+            _component("said", "Findings", "text", None),
+            _component("again", "Findings", "text", None),
+            _component("hist", "Findings", "figure", "de"),
+        )
+        targets, dropped = dashboard_gen.plan_to_targets(plan, {"de": de_context()})
+        assert [(t.planned.tag, t.mode) for t in targets] == [("said", "findings"), ("hist", "llm")]
+        assert [d.tag for d in dropped] == ["again"]
+
+    def test_a_findings_section_without_text_gets_one(self):
+        plan = _findings_plan(_component("hist", "Findings", "figure", "de"))
+        planned = dashboard_gen.with_findings_text(plan)
+        assert planned.components[0].component_type == "text"
+        assert planned.components[0].section == "Findings"
+        assert dashboard_gen.with_findings_text(planned) == planned
+        no_section = _plan(_component("hist", "Analysis", "figure", "de"))
+        assert dashboard_gen.with_findings_text(no_section) == no_section
 
 
 class TestFillText:
@@ -1491,29 +1535,6 @@ class TestFillText:
         assert first["body"] == PENGUINS_PLAN["subtitle"]
         later = dashboard_gen.fill_text(plan.components[0], plan, first=False)
         assert later["body"] == ""
-
-    def test_section_headers_are_added_where_the_plan_has_no_text(self):
-        plan = _plan(
-            _component("intro", "Overview", "text", None),
-            _component("mean_bill", "Overview", "card", "physical"),
-            _component("hist", "Analysis", "figure", "physical"),
-            _component("rows", "Reference", "table", "demographics"),
-        )
-        components = [
-            {"tag": "intro", "component_type": "text", "title": "Overview"},
-            {"tag": "mean_bill", "component_type": "card"},
-            {"tag": "hist", "component_type": "figure"},
-            {"tag": "rows", "component_type": "table"},
-        ]
-        headers = dashboard_gen.section_headers(plan, components)
-        assert [(h["tag"], h["section"], h["title"]) for h in headers] == [
-            ("analysis-header", "Analysis", "Analysis"),
-            ("reference-header", "Reference", "Reference"),
-        ]
-        assert all(h["component_type"] == "text" and h["order"] == 3 for h in headers)
-        # A section with no surviving tile gets no header.
-        headers = dashboard_gen.section_headers(plan, components[:2])
-        assert headers == []
 
 
 class TestFillAdvancedViz:
@@ -1765,7 +1786,7 @@ class TestGateHelper:
 
 
 class TestEnvelope:
-    def test_envelope_keeps_the_plan_section_styling_and_adds_headers(self):
+    def test_envelope_keeps_the_plan_section_styling_and_adds_no_headers(self):
         plan = DashboardPlan(
             title="T",
             filter_sections=[SectionSpec(name="Cohort", icon="mdi:filter-variant", color="teal")],
@@ -1781,6 +1802,7 @@ class TestEnvelope:
         )
         gen = SimpleNamespace(
             plan=plan,
+            warnings=[],
             components=[
                 {"tag": "f", "component_type": "interactive", "title": "f"},
                 {"tag": "c", "component_type": "card", "title": "c"},
@@ -1791,5 +1813,359 @@ class TestEnvelope:
             {"name": "Cohort", "icon": "mdi:filter-variant", "color": "teal"}
         ]
         assert envelope["grid_sections"] == [{"name": "Overview", "description": "d"}]
-        assert [c["tag"] for c in envelope["components"]] == ["f", "overview-header", "c"]
+        assert [c["tag"] for c in envelope["components"]] == ["f", "c"]
         assert "subtitle" not in envelope
+
+
+# ---------------------------------------------------------------------------
+# The authoring rules (RULES.md): roles, no intro tiles, captions, findings, lint
+# ---------------------------------------------------------------------------
+
+EM_DASH = "—"
+
+FUNNEL_PLAN = {
+    "title": "Iris funnel",
+    "subtitle": "Measurements of 150 iris flowers by variety",
+    "filter_sections": [{"name": "Cohort", "icon": "mdi:filter-variant"}],
+    "grid_sections": [
+        {"name": "Reference", "role": "detail", "description": "Raw rows"},
+        {"name": "Measurements", "role": "analysis", "description": "How the sizes relate"},
+        {
+            "name": "Findings",
+            "role": "findings",
+            "description": "What stands out in the measurements, with the figures behind each "
+            "result so a reader can check them",
+        },
+        {"name": "Key figures", "role": "key_figures", "description": "The data in four numbers"},
+    ],
+    "components": [
+        _component("variety_filter", "Cohort", "interactive", "iris_table"),
+        _component("n_flowers", "Key figures", "card", "iris_table"),
+        _component("mean_sepal_length", "Key figures", "card", "iris_table"),
+        _component("mean_petal_length", "Key figures", "card", "iris_table"),
+        _component("n_varieties", "Key figures", "card", "iris_table"),
+        _component("findings", "Findings", "text", None, "State the strongest results"),
+        _component("sepal_scatter", "Findings", "figure", "iris_table", "Sepals by variety"),
+        _component("petal_box", "Findings", "figure", "iris_table", "Petal length by variety"),
+        _component("petal_hist", "Measurements", "figure", "iris_table", "Petal length spread"),
+        _component("rows", "Reference", "table", "iris_table"),
+    ],
+}
+
+
+def _captioned(yaml_text: str, caption: str) -> str:
+    return _y(**{**yaml.safe_load(yaml_text), "caption": caption})
+
+
+FINDINGS_ANSWER = _y(
+    component_type="text",
+    title="Findings",
+    order=3,
+    values={"ignored": {"dc": "iris_table", "column": "variety", "aggregation": "count"}},
+    body=(
+        f"- **{{{{v1}}}}** flowers in the data {EM_DASH} three varieties\n"
+        "- **{{v2}}** mean sepal length\n"
+        "- **{{v3}}** mean petal length\n"
+        "- **{{v4}}** varieties\n"
+        "- a fifth bullet that must be cut\n"
+    ),
+)
+
+FUNNEL_ANSWERS = {
+    **IRIS_ANSWERS,
+    # An em dash in a caption is cleaned; a missing one is built from the plan.
+    "sepal_scatter": [
+        _captioned(
+            _figure(*_I, "scatter", x="sepal.length", y="sepal.width", color="variety"),
+            f"Each dot is a flower {EM_DASH} its sepal length against its width. "
+            "How to read: the groups separate along the length axis.",
+        )
+    ],
+    "petal_box": [_figure(*_I, "box", x="variety", y="petal.length")],
+    "petal_hist": [
+        _captioned(
+            _figure(*_I, "histogram", x="petal.length"),
+            "Each bar counts flowers of one petal length. How to read: two humps mean two groups.",
+        )
+    ],
+    "findings": [FINDINGS_ANSWER],
+}
+
+
+def _funnel(client, monkeypatch, **kwargs):
+    fake = FakeLLM(FUNNEL_PLAN, FUNNEL_ANSWERS, **kwargs)
+    events = generate(client, monkeypatch, fake)
+    return fake, events, yaml.safe_load(_one(events, "dashboard")["yaml"])
+
+
+class TestAuthoringRules:
+    def test_sections_come_out_in_funnel_order(self, client, iris, monkeypatch):
+        _, _, lite = _funnel(client, monkeypatch)
+        assert [s["name"] for s in lite["grid_sections"]] == [
+            "Key figures",
+            "Findings",
+            "Measurements",
+            "Reference",
+        ]
+        placed = [c["section"] for c in lite["components"] if c["component_type"] != "interactive"]
+        assert placed == sorted(placed, key=[s["name"] for s in lite["grid_sections"]].index)
+
+    def test_no_section_gets_an_intro_text_and_every_section_a_short_description(
+        self, client, iris, monkeypatch
+    ):
+        _, _, lite = _funnel(client, monkeypatch)
+        texts = [c for c in lite["components"] if c["component_type"] == "text"]
+        # The findings text is the only one there is.
+        assert [(t["tag"], t["section"]) for t in texts] == [("findings", "Findings")]
+        for section in lite["grid_sections"]:
+            description = section.get("description")
+            assert description and len(description) <= 90, section
+        long = next(s for s in lite["grid_sections"] if s["name"] == "Findings")["description"]
+        assert long.startswith("What stands out in the measurements")
+        assert not long.endswith(" ")
+
+    def test_card_rows_are_four_w2_or_two_w4_and_key_figures_are_headline(
+        self, client, iris, monkeypatch
+    ):
+        _, _, lite = _funnel(client, monkeypatch)
+        cards = [c for c in lite["components"] if c["component_type"] == "card"]
+        rows: dict[tuple, list] = {}
+        for card in cards:
+            rows.setdefault((card["section"], card["layout"]["y"]), []).append(card)
+        assert rows
+        for row in rows.values():
+            assert [c["layout"]["w"] for c in row] in ([2, 2, 2, 2], [4, 4]), row
+        assert {c["variant"] for c in cards} == {"headline"}
+        assert len({c["icon_color"] for c in cards}) == 4
+        key = next(s for s in lite["grid_sections"] if s["name"] == "Key figures")
+        assert key["card_variant"] == "headline"
+
+    def test_every_figure_has_a_caption_without_an_em_dash(self, client, iris, monkeypatch):
+        _, _, lite = _funnel(client, monkeypatch)
+        figures = {c["tag"]: c for c in lite["components"] if c["component_type"] == "figure"}
+        assert set(figures) == {"sepal_scatter", "petal_box", "petal_hist"}
+        assert all(f.get("caption") for f in figures.values())
+        assert all(EM_DASH not in f["caption"] for f in figures.values())
+        # Kept when the model wrote it (cleaned), built from the plan when it did not.
+        assert figures["sepal_scatter"]["caption"].startswith("Each dot is a flower")
+        assert figures["petal_box"]["caption"].startswith("Petal length by variety.")
+        assert "How to read:" in figures["petal_box"]["caption"]
+
+    def test_the_fill_prompt_asks_for_the_caption_in_the_same_call(self, client, iris, monkeypatch):
+        seen: list[str] = []
+        fake = FakeLLM(FUNNEL_PLAN, FUNNEL_ANSWERS)
+
+        def spy(messages, **kw):
+            seen.append(messages[1]["content"])
+            return fake(messages, **kw)
+
+        monkeypatch.setattr(llm_client, "completion_with_usage", spy)
+        r = client.post("/ai/generate-dashboard", json={"project_id": PROJECT_ID, "prompt": "x"})
+        assert r.status_code == 200
+        figure_prompts = [p for p in seen if "this component's tag: sepal_scatter" in p]
+        assert figure_prompts and "caption" in figure_prompts[0]
+        card_prompts = [p for p in seen if "this component's tag: n_flowers" in p]
+        assert card_prompts and "`caption`" not in card_prompts[0]
+        # One fill call per tile and the plan: the caption added no call.
+        assert fake.calls.count("sepal_scatter") == 1
+
+    def test_the_findings_text_is_written_last_on_the_prose_model(self, client, iris, monkeypatch):
+        monkeypatch.setattr(settings.ai, "prose_model", "prose-model")
+        monkeypatch.setattr(settings.ai, "plan_model", "plan-model")
+        fake, events, lite = _funnel(client, monkeypatch)
+        assert fake.calls[-1] == "findings"
+        assert fake.models["findings"] == "prose-model"
+        assert fake.models["n_flowers"] == "plan-model"
+        statuses = [d["message"] for t, d in events if t == "status"]
+        assert statuses.index("checking") < statuses.index("writing the findings")
+        types = [t for t, _ in events]
+        assert types[-2:] == ["dashboard", "done"]
+
+        text = next(c for c in lite["components"] if c["tag"] == "findings")
+        bullets = [ln for ln in text["body"].splitlines() if ln.startswith("-")]
+        assert len(bullets) == 4
+        assert EM_DASH not in text["body"]
+        assert text["layout"]["w"] == 8
+        # Live values: only the ones the body prints, bound to the card's own column.
+        assert set(text["values"]) == {"v1", "v2", "v3", "v4"}
+        assert text["values"]["v2"] == {
+            "dc": "iris_table",
+            "column": "sepal.length",
+            "aggregation": "average",
+        }
+        assert text["surface"] == "card"
+
+    def test_the_findings_prompt_carries_the_probed_numbers(self, client, iris, monkeypatch):
+        iris.card_values = {"n_flowers": 150, "mean_sepal_length": 5.843}
+        seen: dict[str, str] = {}
+        fake = FakeLLM(FUNNEL_PLAN, FUNNEL_ANSWERS)
+
+        def spy(messages, **kw):
+            if "this component's tag: findings" in messages[1]["content"]:
+                seen["user"] = messages[1]["content"]
+            return fake(messages, **kw)
+
+        monkeypatch.setattr(llm_client, "completion_with_usage", spy)
+        client.post("/ai/generate-dashboard", json={"project_id": PROJECT_ID, "prompt": "x"})
+        assert "{{v1}} = 150" in seen["user"]
+        assert "{{v2}} = 5.84" in seen["user"]
+        assert "Sepals by variety" in seen["user"]
+
+    def test_a_findings_answer_that_does_not_validate_falls_back_to_the_numbers(
+        self, client, iris, monkeypatch
+    ):
+        answers = {**FUNNEL_ANSWERS, "findings": ["not yaml at all: [ ("]}
+        fake = FakeLLM(FUNNEL_PLAN, answers)
+        events = generate(client, monkeypatch, fake)
+        dashboard = _one(events, "dashboard")
+        lite = yaml.safe_load(dashboard["yaml"])
+        text = next(c for c in lite["components"] if c["tag"] == "findings")
+        assert text["body"].count("\n") == 3 and "{{v1}}" in text["body"]
+        assert set(text["values"]) == {"v1", "v2", "v3", "v4"}
+        assert any("without the model" in w for w in dashboard["warnings"])
+        assert _latest_components(events)["findings"]["status"] == "ok"
+
+    def test_no_number_and_no_budget_is_a_plain_text_or_nothing(self, client, iris, monkeypatch):
+        iris.card_values = {
+            k: None for k in ("n_flowers", "mean_sepal_length", "mean_petal_length", "n_varieties")
+        }
+        answers = {**FUNNEL_ANSWERS, "findings": [""]}
+        events = generate(client, monkeypatch, FakeLLM(FUNNEL_PLAN, answers))
+        lite = yaml.safe_load(_one(events, "dashboard")["yaml"])
+        text = next(c for c in lite["components"] if c["tag"] == "findings")
+        assert "values" not in text
+        assert "Sepals by variety" in text["body"]
+
+    def test_a_run_whose_cards_are_all_dropped_still_lands_without_findings_numbers(
+        self, client, iris, monkeypatch
+    ):
+        iris.probe_errors = {
+            t: "boom"
+            for t in ("n_flowers", "mean_sepal_length", "mean_petal_length", "n_varieties")
+        }
+        fake, events, lite = _funnel(client, monkeypatch)
+        text = next(c for c in lite["components"] if c["tag"] == "findings")
+        assert "{{v1}}" not in text["body"]
+
+    def test_the_persisted_draft_has_no_lint_error(self, client, iris, monkeypatch):
+        rules = pytest.importorskip("depictio.models.dashboard_rules")
+        _, events, lite = _funnel(client, monkeypatch)
+        errors = [
+            v for v in rules.lint_dashboard({**lite, "is_main_tab": True}) if v.severity == "error"
+        ]
+        assert errors == []
+        warnings = _one(events, "dashboard")["warnings"]
+        assert not [w for w in warnings if w.startswith("Authoring rule")]
+
+    def test_a_plan_without_roles_still_generates_like_before(self, client, iris, monkeypatch):
+        events = generate(client, monkeypatch, FakeLLM(IRIS_PLAN, IRIS_ANSWERS))
+        lite = yaml.safe_load(_one(events, "dashboard")["yaml"])
+        assert [s["name"] for s in lite["grid_sections"]] == ["Cohort", "Measurements", "Reference"]
+        assert "writing the findings" not in [d.get("message") for t, d in events if t == "status"]
+
+
+class TestApplyRules:
+    def _lite(self) -> dict:
+        def card(tag, x, y, w):
+            return {
+                "tag": tag,
+                "component_type": "card",
+                "section": "Key figures",
+                "layout": {"x": x, "y": y, "w": w, "h": 2},
+                "icon_color": "teal.4",
+            }
+
+        return {
+            "title": "T",
+            "grid_sections": [
+                {"name": "Key figures", "description": "Three numbers " + EM_DASH + " at a glance"}
+            ],
+            "components": [card("a", 0, 0, 3), card("b", 3, 0, 3), card("c", 6, 0, 2)],
+        }
+
+    def test_the_repair_is_applied_and_the_input_is_left_alone(self):
+        pytest.importorskip("depictio.models.dashboard_rules")
+        lite = self._lite()
+        warnings: list[str] = []
+        out = dashboard_gen.apply_rules(lite, warnings)
+        assert "is_main_tab" not in out
+        assert lite["components"][0]["layout"]["w"] == 3
+        by_tag = {c["tag"]: c["layout"] for c in out["components"]}
+        assert by_tag["a"]["w"] == 4 and by_tag["b"]["w"] == 4
+        assert by_tag["c"]["y"] == 2  # the third card moved to the next row
+        assert EM_DASH not in out["grid_sections"][0]["description"]
+
+    def test_what_stays_an_error_becomes_a_warning_once(self):
+        pytest.importorskip("depictio.models.dashboard_rules")
+        lite = self._lite()
+        for c in lite["components"]:
+            c["icon_color"] = "teal.4"
+        lite["components"][0]["layout"].update(w=4)
+        lite["components"][1]["layout"].update(x=4, w=4)
+        lite["components"][2]["layout"].update(x=0, y=2, w=4)
+        lite["grid_sections"][0]["description"] = "d" * 120
+        warnings: list[str] = []
+        dashboard_gen.apply_rules(lite, warnings)
+        dashboard_gen.apply_rules(lite, warnings)
+        assert len([w for w in warnings if "section.description_length" in w]) == 1
+        assert all(w.startswith("Authoring rule") for w in warnings)
+
+    def test_without_the_rules_package_the_dashboard_is_returned_as_is(self, monkeypatch):
+        import builtins
+
+        real = builtins.__import__
+
+        def blocked(name, *a, **kw):
+            if name.startswith("depictio.models.dashboard_rules"):
+                raise ImportError(name)
+            return real(name, *a, **kw)
+
+        monkeypatch.setattr(builtins, "__import__", blocked)
+        lite = self._lite()
+        assert dashboard_gen.apply_rules(lite, []) is lite
+
+
+class TestFindingsHelpers:
+    def test_facts_name_values_and_skip_unreadable_cards(self):
+        cards = [
+            ({"aggregation": "count", "column_name": "v", "data_collection_tag": "d"}, 150),
+            ({"aggregation": "count", "column_name": "v", "data_collection_tag": "d"}, None),
+            (
+                {"aggregation": "box_plot_stats", "column_name": "w", "data_collection_tag": "d"},
+                "setosa",
+            ),
+            (
+                {
+                    "aggregation": "count",
+                    "column_name": "x",
+                    "data_collection_tag": "d",
+                    "filter_expr": "col('x') > 1",
+                },
+                7,
+            ),
+        ]
+        facts = dashboard_gen.findings_facts(cards)
+        assert [f.name for f in facts] == ["v1", "v2", "v3"]
+        assert facts[0].spec == {"dc": "d", "column": "v", "aggregation": "count"}
+        assert facts[1].spec is None
+        assert facts[2].spec["filter_expr"] == "col('x') > 1"
+
+    def test_tidy_findings_cuts_to_four_bullets_and_drops_dashes(self):
+        body = "\n".join(f"- point {i} {EM_DASH} more" for i in range(6))
+        out = dashboard_gen.tidy_findings(body)
+        assert out.count("\n") == 3 and EM_DASH not in out
+
+    def test_ensure_caption(self):
+        planned = PlannedComponent(
+            tag="f",
+            section="S",
+            component_type="figure",
+            data_collection_tag="d",
+            intent="Spread. More.",
+        )
+        fig = {"component_type": "figure", "caption": ""}
+        dashboard_gen.ensure_caption(fig, planned)
+        assert fig["caption"].startswith("Spread.") and "How to read:" in fig["caption"]
+        card = {"component_type": "card"}
+        dashboard_gen.ensure_caption(card, planned)
+        assert "caption" not in card

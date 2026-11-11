@@ -117,9 +117,13 @@ COLOR_BY_NAME: dict[str, str] = {
 }
 COMPONENT_COLORS: tuple[str, ...] = tuple(COLOR_BY_NAME.values())
 
+# Card styling the authoring rules forbid (RULES.md 5): a card is coloured by its
+# icon alone, and the type scale is the card variant's.
+LEGACY_CARD_KEYS: tuple[str, ...] = ("title_color", "title_font_size", "value_font_size")
+
 # Which styling keys each type carries, and what fills them.
 _COLOR_KEYS: dict[str, tuple[str, ...]] = {
-    "card": ("icon_color", "title_color"),
+    "card": ("icon_color",),
     "interactive": ("custom_color",),
 }
 
@@ -140,9 +144,14 @@ def sanitize_style(component: dict[str, Any]) -> None:
     A colour given by name becomes its hex. An icon or a colour outside the
     picker is dropped rather than kept: the field is decorative, and a value
     the bundle does not carry renders as a blank box and blanks itself on the
-    first save anyway. Mutates in place; anything else is left untouched.
+    first save anyway. A card's `title_color`, `title_font_size` and
+    `value_font_size` are dropped too: the rules colour a card by its icon alone.
+    Mutates in place; anything else is left untouched.
     """
     component_type = component.get("component_type")
+    if component_type == "card":
+        for key in LEGACY_CARD_KEYS:
+            component.pop(key, None)
     icons = ICONS_BY_TYPE.get(str(component_type), ())
     icon = component.get("icon_name")
     if icon is not None and icon not in icons:

@@ -67,6 +67,12 @@ async def _report(ctx: ToolContext, report_id: str) -> Any:
     return await reports.get_report(ctx, reports.GetReportArgs(report_id=report_id))
 
 
+async def _guidelines(ctx: ToolContext) -> Any:
+    from depictio.models.dashboard_rules import RULE_IDS, prompt_spec
+
+    return {"guidelines": prompt_spec(), "rules": dict(RULE_IDS)}
+
+
 @dataclass(frozen=True)
 class ResourceKind:
     kind: str
@@ -83,6 +89,15 @@ class ResourceKind:
 
 
 KINDS: tuple[ResourceKind, ...] = (
+    ResourceKind(
+        "guidelines",
+        "depictio://guidelines/dashboard",
+        "Dashboard authoring rules",
+        "How a Depictio dashboard is laid out and written (Overview, key figures, "
+        "findings, sections, cards, colours, prose), with the rule ids "
+        "validate_dashboard reports.",
+        _guidelines,
+    ),
     ResourceKind(
         "dashboard",
         "depictio://dashboard/{dashboard_id}",

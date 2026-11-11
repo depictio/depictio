@@ -19,7 +19,7 @@ Two entry points wrap the Pydantic models:
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -105,6 +105,13 @@ DATA_BOUND_TYPES: frozenset[str] = frozenset(
     {"figure", "card", "interactive", "table", "image", "multiqc", "map", "advanced_viz"}
 )
 
+# A section description sits under the section title; RULES.md section 4 caps it at
+# 90 characters, one sentence.
+MAX_SECTION_DESCRIPTION = 90
+
+# The em dash and en dash the rules forbid in reader-facing text (RULES.md 14).
+_EM_DASH = "\u2014"
+
 # A section rationale is one sentence a reviewer reads at a glance, so a model
 # that answers with a paragraph is cut here rather than dropped: a truncated
 # reason still says more than no reason at all.
@@ -115,12 +122,42 @@ MAX_SECTION_RATIONALE = 240
 # ---------------------------------------------------------------------------
 
 
+SectionRole = Literal["key_figures", "findings", "analysis", "detail"]
+
+# Position of each role in the funnel (RULES.md 3): the headline numbers, the
+# findings, the analysis sections, then the optional detail (tables).
+ROLE_ORDER: dict[str, int] = {"key_figures": 1, "findings": 2, "analysis": 3, "detail": 4}
+# Names the rules give the two Overview sections; the lint looks them up by name.
+ROLE_NAMES: dict[str, str] = {"key_figures": "Key figures", "findings": "Findings"}
+_ROLE_ALIASES: dict[str, SectionRole] = {
+    "key figures": "key_figures",
+    "key figure": "key_figures",
+    "keyfigures": "key_figures",
+    "kpi": "key_figures",
+    "findings": "findings",
+    "finding": "findings",
+    "analysis": "analysis",
+    "detail": "detail",
+    "details": "detail",
+    "reference": "detail",
+}
+
+
+def parse_role(value: Any) -> SectionRole | None:
+    """A section role from the loose spellings a model writes, None when unknown."""
+    if not isinstance(value, str):
+        return None
+    return _ROLE_ALIASES.get(" ".join(value.replace("_", " ").replace("-", " ").split()).casefold())
+
+
 class SectionSpec(BaseModel):
     """One filter-panel or main-grid section as the planner names it."""
 
     model_config = ConfigDict(extra="ignore")
 
     name: str
+    # The section's place in the Overview funnel; None: ranked by name keywords.
+    role: SectionRole | None = None
     icon: str | None = None
     color: str | None = None
     description: str | None = None
@@ -267,6 +304,24 @@ _DEFAULT_GRID_ICON: dict[int, str] = {
     RANK_ANALYSIS: "mdi:chart-box-outline",
     RANK_REFERENCE: "mdi:table",
 }
+_DEFAULT_ROLE_ICON: dict[str, str] = {
+    "key_figures": "mdi:counter",
+    "findings": "mdi:star-outline",
+    "analysis": "mdi:chart-box-outline",
+    "detail": "mdi:table",
+}
+# Funnel position of a keyword rank, on the same scale as `ROLE_ORDER`.
+_RANK_POSITION: dict[int, int] = {
+    RANK_COHORT: 0,
+    RANK_METRICS: 1,
+    RANK_ANALYSIS: 3,
+    RANK_REFERENCE: 4,
+}
+
+
+def funnel_position(spec: SectionSpec, rank: int) -> int:
+    """Where a section sits in the funnel: its role when it has one, else its keyword rank."""
+    return ROLE_ORDER[spec.role] if spec.role else _RANK_POSITION[rank]
 
 
 def _words(name: str) -> list[str]:
@@ -330,6 +385,9 @@ def _section_entry(raw: Any) -> dict[str, Any] | None:
             value = raw.get(key)
             if isinstance(value, str) and value.strip():
                 out[key] = value.strip()
+        role = parse_role(raw.get("role"))
+        if role is not None:
+            out["role"] = role
         kind = raw.get("kind") or raw.get("panel") or raw.get("type") or raw.get("placement")
         if isinstance(kind, str):
             out["_kind"] = kind.strip().casefold()
@@ -459,6 +517,23 @@ def _clean_tag(tag: str) -> str:
     return _TAG_CLEAN_RE.sub("-", tag.strip()).strip("-")
 
 
+def clean_description(text: str | None) -> str | None:
+    """A section description as the rules want it: one line, no em dash, at most 90 characters.
+
+    Longer text is cut at a word boundary (the last space within the limit)
+    and loses a dangling separator; None when nothing is left.
+    """
+    if not text:
+        return None
+    out = " ".join(text.replace(f" {_EM_DASH} ", " \u2013 ").replace(_EM_DASH, ",").split())
+    if len(out) > MAX_SECTION_DESCRIPTION:
+        cut = out[:MAX_SECTION_DESCRIPTION]
+        if out[MAX_SECTION_DESCRIPTION] != " " and " " in cut:
+            cut = cut[: cut.rindex(" ")]
+        out = cut.rstrip(" ,;:-\u2013")
+    return out or None
+
+
 def _dedupe_sections(
     sections: list[SectionSpec], panel: str, warnings: list[str]
 ) -> list[SectionSpec]:
@@ -517,6 +592,41 @@ def _clamp_filter_groups(components: list[PlannedComponent]) -> list[str]:
         else:
             component.group = group
     return warnings
+
+
+def _settle_roles(
+    sections: list[SectionSpec], warnings: list[str]
+) -> tuple[list[SectionSpec], dict[str, str]]:
+    """Give sections their role and canonical name; returns the sections and the renames.
+
+    A section without a role takes the one its name spells (`Key figures`,
+    `Findings`). A second section claiming `key_figures` or `findings` is
+    demoted to `analysis`: the Overview has one of each. A role section is
+    renamed to `Key figures` / `Findings` unless another section already
+    carries that name.
+    """
+    taken = {s.name.casefold() for s in sections}
+    held: set[str] = set()
+    renames: dict[str, str] = {}
+    out: list[SectionSpec] = []
+    for spec in sections:
+        role = spec.role
+        if role is None and spec.name.casefold() in {"key figures", "findings"}:
+            role = parse_role(spec.name)
+        if role in ROLE_NAMES:
+            if role in held:
+                warnings.append(f"Section '{spec.name}' repeats the {role} role; made it analysis")
+                role = "analysis"
+            else:
+                held.add(role)
+        update: dict[str, Any] = {"role": role}
+        target = ROLE_NAMES.get(role or "")
+        if target and spec.name != target and target.casefold() not in taken:
+            renames[spec.name] = target
+            taken.add(target.casefold())
+            update["name"] = target
+        out.append(spec.model_copy(update=update))
+    return out, renames
 
 
 def normalize_plan(
@@ -650,6 +760,19 @@ def normalize_plan(
         retagged.append(comp.model_copy(update={"tag": tag}))
     components = retagged
 
+    # Roles: a section named after one of the Overview sections takes its role,
+    # each of key_figures / findings is held once, and the role gives the
+    # section the name the rules (and the lint) look it up by.
+    filter_sections = [s.model_copy(update={"role": None}) for s in filter_sections]
+    grid_sections, renames = _settle_roles(grid_sections, warnings)
+    if renames:
+        components = [
+            c.model_copy(update={"section": renames[c.section]})
+            if c.component_type != "interactive" and c.section in renames
+            else c
+            for c in components
+        ]
+
     # Funnel order: stable sort on the stage rank.
     types_by_section: dict[tuple[str, str], set[str]] = {}
     for comp in components:
@@ -666,14 +789,21 @@ def normalize_plan(
         # explicit "Cohort" leads the filter panel whatever the plan order.
         return sorted(
             pairs,
-            key=lambda pair: (pair[0], 0 if keyword_rank(pair[1].name) is not None else 1),
+            key=lambda pair: (
+                funnel_position(pair[1], pair[0]),
+                0 if pair[1].role or keyword_rank(pair[1].name) is not None else 1,
+            ),
         )
 
     # Allowlists.
     def styled(spec: SectionSpec, rank: int, defaults: dict[int, str]) -> SectionSpec:
         icon = (spec.icon or "").strip()
         if not icon:
-            icon = defaults[rank]
+            icon = (
+                _DEFAULT_ROLE_ICON[spec.role]
+                if spec.role and defaults is _DEFAULT_GRID_ICON
+                else defaults[rank]
+            )
         elif icon not in SECTION_ICONS:
             warnings.append(
                 f"Section '{spec.name}': icon '{icon}' is not available; using '{FALLBACK_ICON}'"
@@ -685,7 +815,7 @@ def normalize_plan(
                 f"Section '{spec.name}': colour '{spec.color}' is not a palette name; dropped"
             )
             color = None
-        description = " ".join(spec.description.split()) if spec.description else None
+        description = clean_description(spec.description)
         rationale = " ".join(spec.rationale.split()) if spec.rationale else ""
         return spec.model_copy(
             update={

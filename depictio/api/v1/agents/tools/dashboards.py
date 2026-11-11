@@ -601,3 +601,42 @@ async def list_component_types(ctx: ToolContext, args: ListComponentTypesArgs) -
         "note": "text binds no data collection; every other type needs workflow_tag and "
         "data_collection_tag from the project.",
     }
+
+
+class ValidateDashboardArgs(ToolArgs):
+    yaml_text: str = Field(
+        min_length=1,
+        max_length=200_000,
+        description="A dashboard in lite YAML (one tab, or {main_dashboard, tabs}).",
+    )
+
+
+@agent_tool(
+    name="validate_dashboard",
+    scope="read",
+    description=(
+        "Check a dashboard (lite YAML) against the authoring rules before proposing it: "
+        "the rule violations (rule id, severity, where, message) and the fixes that have "
+        "one right answer, already applied to a copy you can reuse. Read "
+        "depictio://guidelines/dashboard for the rules themselves. Nothing is saved."
+    ),
+    input_model=ValidateDashboardArgs,
+)
+async def validate_dashboard(ctx: ToolContext, args: ValidateDashboardArgs) -> dict[str, Any]:
+    from depictio.models.dashboard_rules import lint_dashboard, repair_dashboard
+
+    try:
+        doc = yaml.safe_load(args.yaml_text)
+    except yaml.YAMLError as exc:
+        raise ToolError(f"Not valid YAML: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ToolError("The YAML must be a mapping (a dashboard document).")
+    repaired, fixes = repair_dashboard(copy.deepcopy(doc))
+    violations = lint_dashboard(repaired)
+    return {
+        "errors": sum(v.severity == "error" for v in violations),
+        "warnings": sum(v.severity == "warn" for v in violations),
+        "violations": [v.model_dump() for v in violations],
+        "fixes_applied": fixes,
+        "repaired_yaml": yaml.safe_dump(repaired, sort_keys=False) if fixes else None,
+    }
