@@ -51,6 +51,7 @@ packages = [
   "depictio.cli.cli.utils",
   "depictio.models",
   "depictio.models.models",
+  "depictio.models.dashboard_rules",
   "depictio.models.models.data_collections_types",
   "depictio.api",
   "depictio.api.v1",

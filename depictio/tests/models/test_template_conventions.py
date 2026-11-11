@@ -26,6 +26,11 @@ j. a ``::: steps`` line that links a tab the import can prune (every collection 
    one of that tab's collections, so the line goes with the tab (RULES.md 13). A
    MultiQC tab is exempt: no value can be computed from a MultiQC collection.
 
+Rules a, b, c, d, e, f and the {GROUP_COL} rule are implemented once, in
+``depictio.models.dashboard_rules`` (the library an AI generator and the MCP lint tool
+call); this file runs them over the shipped templates. The rest need the template
+(links, megatest, recipes) and stay here.
+
 Run ``pytest depictio/tests/models/test_template_conventions.py -rxX`` to see
 which templates still fail which rule, or call ``collect_violations()``.
 """
@@ -47,6 +52,8 @@ from depictio.models.components.advanced_viz.record_link import (
     linked_component_problems,
     viz_kind_of,
 )
+from depictio.models.dashboard_rules import lint_dashboard
+from depictio.models.dashboard_rules.prose import count_sentences, prose_of
 
 NF_CORE_DIR = Path(__file__).resolve().parents[2] / "projects" / "nf-core"
 
@@ -95,10 +102,6 @@ def _components(tab: dict[str, Any], component_type: str | None = None) -> list[
     ]
 
 
-def _pinned_section_names(tab: dict[str, Any]) -> set[str]:
-    return {s["name"] for s in tab.get("grid_sections") or [] if s.get("pin") and s.get("name")}
-
-
 def _label(c: Component) -> str:
     return str(c.get("tag") or c.get("index") or c.get("title") or "?")
 
@@ -108,131 +111,41 @@ def _label(c: Component) -> str:
 # ---------------------------------------------------------------------------
 
 
-def check_pinned_table_not_repeated(template_id: str) -> list[Violation]:
+def _lib_violations(
+    template_id: str,
+    rule_id: str,
+    forbidden_terms: tuple[str, ...] = (),
+    sep: str = ": ",
+) -> list[Violation]:
+    """One rule of the dashboard-rules library over every tab of the template."""
     tabs = list(_iter_tabs(template_id))
-    pinned: dict[tuple[str, str], str] = {}
-    for label, tab in tabs:
-        pinned_names = _pinned_section_names(tab)
-        for c in _components(tab, "table"):
-            if c.get("section") in pinned_names:
-                key = (str(c.get("data_collection_tag")), str(c.get("use") or ""))
-                pinned.setdefault(key, f"{label} {_label(c)}")
     out: list[Violation] = []
-    for label, tab in tabs:
-        pinned_names = _pinned_section_names(tab)
-        for c in _components(tab, "table"):
-            if c.get("section") in pinned_names:
-                continue
-            key = (str(c.get("data_collection_tag")), str(c.get("use") or ""))
-            if key in pinned:
-                out.append(f"{label} {_label(c)} repeats pinned table {pinned[key]}")
+    for i, (label, tab) in enumerate(tabs):
+        family = [other for j, (_, other) in enumerate(tabs) if j != i]
+        out += [
+            f"{label} {v.where}{sep}{v.message}"
+            for v in lint_dashboard(
+                tab, tabs=family, forbidden_terms=forbidden_terms, rules={rule_id}
+            )
+        ]
     return out
 
 
-# Aggregations whose top_n breakdown means something (card_breakdown.py): count and
-# sum carry shares; the others show the per-group value in the card's unit, no %.
-TOP_N_AGGREGATIONS = frozenset(
-    {
-        "sum",
-        "count",
-        "nunique",
-        "max",
-        "min",
-        "average",
-        "mean",
-        "median",
-        "range",
-        "variance",
-        "std_dev",
-    }
-)
+def check_pinned_table_not_repeated(template_id: str) -> list[Violation]:
+    return _lib_violations(template_id, "tables.pinned_not_repeated", sep=" ")
 
 
 def check_top_n_only_under_sum(template_id: str) -> list[Violation]:
-    return [
-        f"{label} {_label(c)}: top_n under {c.get('aggregation')}"
-        for label, tab in _iter_tabs(template_id)
-        for c in _components(tab, "card")
-        if c.get("secondary_layout") == "top_n" and c.get("aggregation") not in TOP_N_AGGREGATIONS
-    ]
+    return _lib_violations(template_id, "cards.top_n_aggregation")
 
 
 def check_threshold_warn_side(template_id: str) -> list[Violation]:
-    out: list[Violation] = []
-    for label, tab in _iter_tabs(template_id):
-        for c in _components(tab, "card"):
-            warn, value = c.get("threshold_warn"), c.get("threshold_value")
-            if warn is None or value is None:
-                continue
-            direction = c.get("threshold_direction") or "min"
-            # min: at-least passes, so the warn band sits below the cut-off.
-            ok = warn < value if direction == "min" else warn > value
-            if not ok:
-                out.append(
-                    f"{label} {_label(c)}: threshold_warn {warn} on the passing side of "
-                    f"{direction} {value}"
-                )
-    return out
-
-
-# A sentence ends at . ! ? followed by whitespace and a capital, digit, quote,
-# bracket or markdown marker; abbreviations like "e.g." and decimals do not.
-_SENTENCE_END_RE = re.compile(
-    r"(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\betc)[.!?]\s+(?=[A-Z0-9`*_(\[\"'])"
-)
-MAX_INTRO_SENTENCES = 3
-
-
-def count_sentences(text: str) -> int:
-    body = " ".join(str(text).split())
-    if not body:
-        return 0
-    return len(_SENTENCE_END_RE.findall(body)) + 1
-
-
-_BLOCK_LINE_RE = re.compile(r"^\s*(?:#|[-*+]\s|\d+[.)]\s|\||-{3,}\s*$)")
-_FENCE_RE = re.compile(r"^\s*:::")
-_LINK_RE = re.compile(r"(!?)\[([^\]\n]*)\]\([^)\n]*\)")
-_PLACEHOLDER_RE = re.compile(r"\{\{[^{}\n]+\}\}")
-
-
-def prose_of(body: str) -> str:
-    """The paragraphs of a text body, without its block markdown.
-
-    A body is read by the reader as prose plus layout: a heading, a list of tab
-    tiles, the rows of a findings list or a ``::: steps`` flow are not sentences,
-    and the sentence rule would otherwise count every ``1. [Tab](tab:X)`` item.
-    Link targets, icons and live-value placeholders are dropped too.
-    """
-    kept: list[str] = []
-    fenced = False
-    for line in str(body).splitlines():
-        if _FENCE_RE.match(line):
-            fenced = not fenced
-            continue
-        if fenced or _BLOCK_LINE_RE.match(line):
-            continue
-        kept.append(line)
-    text = _LINK_RE.sub(lambda m: "" if m.group(1) else m.group(2), "\n".join(kept))
-    return _PLACEHOLDER_RE.sub("x", text)
+    return _lib_violations(template_id, "cards.threshold_warn_side")
 
 
 def check_text_intro_length(template_id: str) -> list[Violation]:
-    """At most ``MAX_INTRO_SENTENCES`` per paragraph (RULES.md, Prose).
-
-    Per paragraph, not per tile: an "About" card of two short paragraphs reads
-    as easily as one of three sentences. A folded (``>``) body keeps its
-    paragraphs on single lines with no blank line between them, so it is still
-    counted whole, the stricter reading.
-    """
-    out: list[Violation] = []
-    for label, tab in _iter_tabs(template_id):
-        for c in _components(tab, "text"):
-            paragraphs = re.split(r"\n\s*\n", prose_of(c.get("body") or ""))
-            n = max((count_sentences(p) for p in paragraphs), default=0)
-            if n > MAX_INTRO_SENTENCES:
-                out.append(f"{label} {_label(c)}: {n} sentences in one paragraph")
-    return out
+    """At most 3 sentences per paragraph (RULES.md, Prose); the rule lives in the library."""
+    return _lib_violations(template_id, "prose.sentences_per_paragraph")
 
 
 def _forbidden_terms(template_id: str) -> list[str]:
@@ -243,37 +156,11 @@ def _forbidden_terms(template_id: str) -> list[str]:
     return [str(t) for t in data.get("forbidden_terms") or [] if str(t).strip()]
 
 
-def _dashboard_texts(template_id: str) -> Iterator[tuple[str, str]]:
-    """``(where, text)`` for every reader-facing string of the template's dashboards."""
-    for label, tab in _iter_tabs(template_id):
-        for key in ("title", "subtitle", "main_tab_name"):
-            if tab.get(key):
-                yield f"{label} tab.{key}", str(tab[key])
-        for section in [*(tab.get("grid_sections") or []), *(tab.get("filter_sections") or [])]:
-            for key in ("name", "description"):
-                if section.get(key):
-                    yield f"{label} section.{key}", str(section[key])
-        for c in _components(tab):
-            for key in ("title", "description", "body", "caption", "subtitle"):
-                if c.get(key):
-                    yield f"{label} {_label(c)}.{key}", str(c[key])
-            # A live value's filter can pin a megatest sample as surely as prose can.
-            for name, spec in (c.get("values") or {}).items():
-                if isinstance(spec, dict) and spec.get("filter_expr"):
-                    yield f"{label} {_label(c)}.values.{name}", str(spec["filter_expr"])
-
-
 def check_forbidden_terms(template_id: str) -> list[Violation]:
-    terms = _forbidden_terms(template_id)
+    terms = tuple(_forbidden_terms(template_id))
     if not terms:
         return []
-    patterns = [(t, re.compile(rf"(?<!\w){re.escape(t)}(?!\w)", re.IGNORECASE)) for t in terms]
-    return [
-        f"{where}: '{term}'"
-        for where, text in _dashboard_texts(template_id)
-        for term, pattern in patterns
-        if pattern.search(text)
-    ]
+    return _lib_violations(template_id, "prose.forbidden_terms", forbidden_terms=terms)
 
 
 def check_group_col_in_filter_expr(template_id: str) -> list[Violation]:
@@ -282,35 +169,11 @@ def check_group_col_in_filter_expr(template_id: str) -> list[Violation]:
     Without metadata the variable resolves to the ``__no_group__`` sentinel, which
     the filter guard rejects as a dunder, so the import fails before any pruning.
     """
-    out: list[Violation] = []
-    for label, tab in _iter_tabs(template_id):
-        for c in _components(tab):
-            exprs = [("filter_expr", c.get("filter_expr"))] + [
-                (f"values.{name}", spec.get("filter_expr"))
-                for name, spec in (c.get("values") or {}).items()
-                if isinstance(spec, dict)
-            ]
-            out += [
-                f"{label} {_label(c)}.{where}: {expr}"
-                for where, expr in exprs
-                if expr and "{GROUP_COL}" in str(expr)
-            ]
-    return out
-
-
-PERCENT_COLUMN_RE = re.compile(r"(_pct|percent|_frac)$", re.IGNORECASE)
-MEAN_AGGREGATIONS = frozenset({"average", "mean", "median"})
+    return _lib_violations(template_id, "filters.group_col_in_filter_expr")
 
 
 def check_no_mean_of_percentages(template_id: str) -> list[Violation]:
-    return [
-        f"{label} {_label(c)}: {c.get('aggregation')} of {c.get('column_name')}"
-        for label, tab in _iter_tabs(template_id)
-        for c in _components(tab, "card")
-        if c.get("aggregation") in MEAN_AGGREGATIONS
-        and PERCENT_COLUMN_RE.search(str(c.get("column_name") or ""))
-        and not c.get("filter_expr")
-    ]
+    return _lib_violations(template_id, "cards.no_mean_of_percentages")
 
 
 def _resolved_viz_config(c: Component) -> dict[str, Any] | None:
