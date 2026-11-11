@@ -60,7 +60,7 @@ const DEFAULT_COLOR = 'orange';
 
 export type CreateTab = 'create' | 'import' | 'generate';
 
-/** Wiring for the "Generate with AI" tab; the host owns the project fetch
+/** Wiring for the "Auto" (AI) tab; the host owns the project fetch
  *  and the navigation into the editor. */
 export interface GenerateTabProps {
   loadProject: (projectId: string) => Promise<{ dataCollections: GenerateDataCollection[] }>;
@@ -86,7 +86,7 @@ interface CreateDashboardModalProps {
   disableImport?: boolean;
   /** The project already chosen when the dialog opens (from a project page). */
   initialProjectId?: string | null;
-  /** The "Generate with AI" tab. Undefined hides it, which is the case
+  /** The "Auto" (AI) tab. Undefined hides it, which is the case
    *  whenever the server's `ai_generate_dashboard` feature is off. */
   generate?: GenerateTabProps;
   /** Tab the dialog opens on. Defaults to Create; a host re-entering a
@@ -321,12 +321,12 @@ const CreateDashboardModal: React.FC<CreateDashboardModalProps> = ({
                 title={
                   generate.disabled
                     ? 'Dashboard generation is disabled in public/demo mode'
-                    : undefined
+                    : "Drafted by AI from the project's data, then reviewed tile by tile"
                 }
                 data-testid="generate-dashboard-tab"
               >
                 <Text size="md" fw={500} style={{ fontFamily: 'Virgil' }}>
-                  Generate with AI
+                  Auto
                 </Text>
               </Tabs.Tab>
             )}

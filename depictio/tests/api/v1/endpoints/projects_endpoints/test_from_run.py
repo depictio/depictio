@@ -1032,6 +1032,7 @@ def test_the_template_is_detected_when_none_is_given(mock_db, megatest_s3, monke
         "version": "2.16.0",
         "engine": "nextflow",
         "match": "exact",
+        "composed": False,
     }
     # Detection reads the very root the preview reads: one listing.
     assert len(seen) == 1 and seen[0].location == S3_ROOT
@@ -1161,3 +1162,44 @@ async def test_the_route_passes_the_request_on(local_home):
     )
     assert response.status_code == 403
     assert response.body and b"non_loopback_host" in response.body
+
+
+def test_auto_composes_a_template_for_an_unrecognised_local_folder(
+    mock_db, local_home, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("DEPICTIO_COMPOSED_TEMPLATES_DIR", str(tmp_path / "composed"))
+    _detects(monkeypatch, None)
+    report = _call(
+        data_root=str(local_home / "run42"),
+        template_id=None,
+        dry_run=True,
+        request=_request(),
+        user=_user(is_admin=True),
+        auto=True,
+    )
+    assert report.template_id.startswith("composed/run42-")
+    assert report.detected_template.composed is True
+    assert report.data_collections, "the composed template found no collection"
+    assert (tmp_path / "composed" / report.template_id / "template.yaml").is_file()
+
+
+def test_without_auto_an_unrecognised_local_folder_still_asks(mock_db, local_home, monkeypatch):
+    _detects(monkeypatch, None)
+    with pytest.raises(CodedHTTPException) as exc:
+        _call(
+            data_root=str(local_home / "run42"),
+            template_id=None,
+            dry_run=True,
+            request=_request(),
+            user=_user(is_admin=True),
+        )
+    assert exc.value.code == "template_not_detected"
+
+
+def test_auto_cannot_compose_a_bucket(megatest_s3, monkeypatch):
+    megatest_s3()
+    _detects(monkeypatch, None)
+    with pytest.raises(CodedHTTPException) as exc:
+        _call(template_id=None, dry_run=True, auto=True)
+    assert exc.value.code == "template_not_detected"
+    assert "on this computer" in exc.value.detail

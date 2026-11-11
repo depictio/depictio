@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -116,7 +118,23 @@ def _projects_roots() -> list[Path]:
     return [
         here.parents[4] / "depictio" / "projects",  # cli/cli/utils/ -> repo root
         here.parents[3] / "projects",  # cli/cli/utils/ -> cli/
+        # Templates the server composed for a folder no bundled template fits
+        # (ids ``composed/<name>``). Written only by the server itself.
+        composed_templates_root(),
     ]
+
+
+def composed_templates_root() -> Path:
+    """Where the server writes the templates it composes for unrecognised run folders.
+
+    ``DEPICTIO_COMPOSED_TEMPLATES_DIR`` when set, else a folder under the
+    system temporary directory. A composed template is resolved by id like a
+    bundled one, so no request ever hands the server a path.
+    """
+    configured = os.environ.get("DEPICTIO_COMPOSED_TEMPLATES_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    return Path(tempfile.gettempdir()) / "depictio-composed-templates"
 
 
 def _load_yaml(path: str) -> dict:

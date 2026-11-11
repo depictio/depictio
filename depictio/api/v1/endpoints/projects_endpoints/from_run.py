@@ -48,7 +48,9 @@ the caller polls ``GET /projects/refresh_manifest/{run_id}``.
 """
 
 import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from bson import ObjectId
@@ -116,6 +118,10 @@ class FromRunRequest(BaseModel):
     variables: dict[str, str] = Field(default_factory=dict)
     # Plan-only: resolve + preview without creating or ingesting anything.
     dry_run: bool = False
+    # When no installed template fits a folder on this computer, compose one
+    # from the catalog (what `depictio ingest <dir>` does) instead of answering
+    # 422 template_not_detected.
+    auto: bool = False
     # A private bucket's endpoint and keys, for an s3:// data_root only: the
     # run folder is read with them alone, and they become the new project's
     # storage settings. Ignored for a folder on this computer.
@@ -128,6 +134,59 @@ class FromRunRequest(BaseModel):
     @classmethod
     def _well_formed_template_id(cls, value: str | None) -> str | None:
         return None if value is None else validate_template_id(value)
+
+
+def _compose_for(root, data_root: str, project_name: str | None, run) -> str:
+    """Compose a template for a folder no installed template fits; its id.
+
+    Local folders only: the composer walks the disk. The template lands in the
+    server's composed-templates root under ``composed/<name>-<digest>``, so the
+    rest of the flow resolves it by id like any bundled template.
+    """
+    import hashlib
+
+    import yaml
+
+    from depictio.cli.cli.utils.compose import ComposedTemplate, compose_template
+    from depictio.cli.cli.utils.templates import composed_templates_root
+
+    if not _is_local_path(data_root):
+        raise CodedHTTPException(
+            422,
+            "No installed template matches this folder, and only a folder on this "
+            "computer can be composed automatically. Pick a template to continue.",
+            "template_not_detected",
+        )
+    location = str(root.location)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(location).name).strip("-.") or "run"
+    digest = hashlib.sha256(location.encode()).hexdigest()[:8]
+    template_id = f"composed/{name}-{digest}"
+    out_dir = composed_templates_root() / template_id
+    pipeline = getattr(run, "pipeline_name", None) if run is not None else None
+    result = compose_template(
+        location,
+        out_dir=out_dir,
+        project_name=project_name,
+        pipeline_name=pipeline,
+        pipeline_version=getattr(run, "pipeline_version", None) if run is not None else None,
+        engine=getattr(run, "engine", None) if run is not None else None,
+    )
+    if not isinstance(result, ComposedTemplate):
+        found = result.unrecognised_total
+        raise CodedHTTPException(
+            422,
+            "Nothing in this folder is recognised"
+            + (f" ({found} tabular file(s) of unknown kind)" if found else "")
+            + ". Pick a template to continue.",
+            "nothing_recognised",
+        )
+    # The composer names its template after the folder; the id must match the
+    # directory it is looked up in.
+    template_yaml = result.template_dir / "template.yaml"
+    doc = yaml.safe_load(template_yaml.read_text())
+    doc["template"]["template_id"] = template_id
+    template_yaml.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return template_id
 
 
 class DetectedTemplate(BaseModel):
@@ -150,6 +209,9 @@ class DetectedTemplate(BaseModel):
     version: str | None = None
     engine: str | None = None
     match: Literal["exact", "closest", "none"] | None = None
+    # True when no installed template fitted and the template was composed
+    # from the catalog for this folder (``auto``).
+    composed: bool = False
 
 
 def describe_detection(template_id: str | None, info) -> DetectedTemplate | None:
@@ -936,6 +998,7 @@ def _create_project_from_run(
     storage: RunStorageIn | None = None,
     is_public: bool = False,
     description: str | None = None,
+    auto: bool = False,
 ) -> FromRunReport:
     """The full run folder → project + dashboards + dispatched ingestion flow.
 
@@ -961,7 +1024,15 @@ def _create_project_from_run(
 
     detected: DetectedTemplate | None = None
     if template_id is None:
-        template_id, detected, run = _detect_template(root)
+        try:
+            template_id, detected, run = _detect_template(root)
+        except CodedHTTPException as exc:
+            if not auto or exc.code != "template_not_detected":
+                raise
+            run = _read_run(root)
+            template_id = _compose_for(root, data_root, project_name, run)
+            detected = describe_detection(None, run) or DetectedTemplate()
+            detected.composed = True
         try:
             validate_template_id(template_id)
         except ValueError as exc:  # pragma: no cover - detection yields catalog ids

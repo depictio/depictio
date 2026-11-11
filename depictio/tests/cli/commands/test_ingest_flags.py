@@ -1031,6 +1031,7 @@ class TestHelpSurface:
         "--update-config",
         "--var",
         "--dry-run",
+        "--ai",
         "--help",
     ]
     PANELS = [

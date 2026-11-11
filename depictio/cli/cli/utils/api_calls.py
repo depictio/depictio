@@ -1519,3 +1519,53 @@ def api_import_project(
     if owner_user_id:
         payload["owner_user_id"] = owner_user_id
     return _post_migrate_endpoint(CLI_config, url, payload, "Import")
+
+
+def parse_sse(lines) -> list[tuple[str, dict]]:
+    """``event:``/``data:`` frames of an AI stream, as ``(type, data)`` pairs."""
+    import json
+
+    events: list[tuple[str, dict]] = []
+    kind = "message"
+    for raw in lines:
+        line = raw.decode() if isinstance(raw, bytes) else raw
+        if line.startswith("event:"):
+            kind = line[len("event:") :].strip()
+        elif line.startswith("data:"):
+            try:
+                data = json.loads(line[len("data:") :].strip() or "{}")
+            except ValueError:
+                data = {"raw": line}
+            events.append((kind, data if isinstance(data, dict) else {"value": data}))
+            kind = "message"
+    return events
+
+
+def api_generate_ai_dashboard(CLI_config: CLIConfig, project_id: str, prompt: str = "") -> dict:
+    """Ask the server's AI to draft a dashboard for ``project_id``.
+
+    Returns ``{dashboard_id, warnings}``. Raises ``RuntimeError`` with the
+    server's reason when generation is off, refused or fails.
+    """
+    with get_http_client().stream(
+        "POST",
+        f"{CLI_config.api_base_url}/depictio/api/v1/ai/generate-dashboard",
+        headers=generate_api_headers(CLI_config),
+        json={"project_id": project_id, "prompt": prompt},
+        timeout=600.0,
+    ) as response:
+        if response.status_code == 404:
+            raise RuntimeError(
+                "AI generation is not enabled on this server "
+                "(DEPICTIO_AI_ENABLED and DEPICTIO_AI_GENERATE_DASHBOARD_ENABLED)."
+            )
+        if response.status_code != 200:
+            response.read()
+            raise RuntimeError(f"AI generation failed ({response.status_code}): {response.text}")
+        events = parse_sse(response.iter_lines())
+    errors = [d.get("detail") or d.get("message") or str(d) for t, d in events if t == "error"]
+    dashboards = [d for t, d in events if t == "dashboard" and d.get("dashboard_id")]
+    if not dashboards:
+        raise RuntimeError("; ".join(errors) or "AI generation ended without a dashboard.")
+    warnings = [w for t, d in events if t == "warning" for w in [d.get("message") or str(d)]]
+    return {"dashboard_id": dashboards[-1]["dashboard_id"], "warnings": warnings}

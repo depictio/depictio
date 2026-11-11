@@ -1226,6 +1226,8 @@ class IngestOptions:
     var: tuple[str, ...] = ()
     update_config: bool = False
     dry_run: bool = False
+    # After the dashboards, ask the server's AI for a dashboard drafted from the data.
+    ai: bool = False
     attach_run: bool = False
     drop_missing_runs: bool = False
     provenance_file: tuple[str, ...] = ()
@@ -2785,6 +2787,21 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         except Exception as e:
             rich_print_checked_statement(f"Could not create login link: {e}", "warning")
 
+    if opts.ai and not dry_run and ingestion.project_id:
+        rich_print_section_separator("AI dashboard")
+        try:
+            from depictio.cli.cli.utils.api_calls import api_generate_ai_dashboard
+
+            ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
+            generated = api_generate_ai_dashboard(ai_config, str(ingestion.project_id))
+            imported_dashboards.append(
+                ("AI draft", generated["dashboard_id"], "drafted (review it before sharing)")
+            )
+            for warning in generated["warnings"]:
+                rich_print_checked_statement(escape(warning), "warning")
+        except Exception as e:  # noqa: BLE001, the data and template dashboards are in already
+            rich_print_checked_statement(f"No AI dashboard: {escape(str(e))}", "warning")
+
     # Final summary
     rich_print_section_separator("Ingestion summary")
 
@@ -2943,6 +2960,14 @@ def register_run_command(app: typer.Typer):
                 "--dry-run",
                 help="Validate the project configuration locally and list the steps that "
                 "would run, without contacting the server",
+            ),
+        ] = False,
+        ai: Annotated[
+            bool,
+            typer.Option(
+                "--ai",
+                help="Once the data is in, have the server's AI draft a dashboard from it "
+                "(needs AI generation enabled on the server). The draft opens for review.",
             ),
         ] = False,
         project: Annotated[
@@ -3388,6 +3413,7 @@ def register_run_command(app: typer.Typer):
             var=tuple(var),
             update_config=update_config,
             dry_run=dry_run,
+            ai=ai,
             attach_run=attach_run,
             drop_missing_runs=drop_missing_runs,
             provenance_file=tuple(provenance_file or ()),

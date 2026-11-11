@@ -54,7 +54,10 @@ class RunArgs(ToolArgs):
     data_root: str = Field(
         description="An s3:// prefix holding one pipeline run's output (local paths are refused)."
     )
-    template_id: str = Field(description="A template id from list_templates.")
+    template_id: str | None = Field(
+        default=None,
+        description="A template id from list_templates; omitted, the pipeline is recognised from the folder.",
+    )
     project_name: str | None = Field(
         default=None, max_length=200, description="Defaults to the template's project name."
     )
@@ -65,8 +68,8 @@ class RunArgs(ToolArgs):
 
     @field_validator("template_id")
     @classmethod
-    def _well_formed_template_id(cls, value: str) -> str:
-        return validate_template_id(value)
+    def _well_formed_template_id(cls, value: str | None) -> str | None:
+        return None if value is None else validate_template_id(value)
 
 
 class IngestionStatusArgs(ToolArgs):

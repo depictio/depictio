@@ -1073,6 +1073,7 @@ async def create_project_from_run(
         storage=payload.storage,
         is_public=payload.is_public,
         description=payload.description,
+        auto=payload.auto,
     )
 
 

@@ -5338,6 +5338,10 @@ export interface FromRunRequest {
   description?: string | null;
   variables?: Record<string, string>;
   dryRun?: boolean;
+  /** With no template given and none recognised, compose one from the
+   *  catalog for a folder on the server's disk instead of answering
+   *  `template_not_detected` (what `depictio ingest <folder>` does). */
+  auto?: boolean;
   /** Connection settings of the private bucket `dataRoot` is in. The run
    *  folder is then read with them alone; a real creation stores them as the
    *  project's storage settings (`FromRunReport.storage_saved`), a dry run
@@ -5385,6 +5389,9 @@ export interface DetectedTemplate {
   template_version?: string | null;
   /** Older backends omit it. */
   match?: TemplateMatch | null;
+  /** No installed template fitted: the template was composed from the
+   *  catalog for this folder. Older backends omit it. */
+  composed?: boolean;
 }
 
 /** Report returned by POST /projects/from_run, both for a dry-run plan and
@@ -5459,6 +5466,7 @@ export async function createProjectFromRun(
       dry_run: Boolean(input.dryRun),
       is_public: Boolean(input.isPublic),
       description: input.description ?? null,
+      ...(input.auto ? { auto: true } : {}),
       ...(input.storage ? { storage: input.storage } : {}),
     }),
     signal: options.signal,

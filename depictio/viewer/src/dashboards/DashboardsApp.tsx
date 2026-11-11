@@ -129,7 +129,7 @@ const DashboardsApp: React.FC = () => {
   // the first frame before `/auth/me/optional` resolves.
   const importDisabled = authLoading || isPublicMode || isDemoMode;
 
-  // "Generate with AI" tab of the New Dashboard dialog. The status flag
+  // "Auto" (AI) tab of the New Dashboard dialog. The status flag
   // already folds `ai` in; the health probe says whether a server-side key
   // exists (otherwise the tab asks for one).
   const { features: serverFeatures } = useServerStatus();

@@ -226,7 +226,13 @@ export const RunFoundCard: React.FC<RunSummaryCardProps & { found: RunFoundInfo 
   const counts = collectionCounts(report.data_collections);
   const { ready, required: considered } = counts;
   const parts = splitTemplateId(report.template_id);
-  const hint = pipelineHint(match);
+  const composed = Boolean((report.detected_template ?? detection)?.composed);
+  const hint = composed
+    ? {
+        status: 'info' as const,
+        text: 'no template fits this folder: one was composed from the files it recognised',
+      }
+    : pipelineHint(match);
   const runs = report.detected_runs ?? [];
   const sourceKind = isS3Location(report.data_root) ? 's3' : 'folder';
   const label = pipelineLabel(report.template_id) ?? report.template_id;

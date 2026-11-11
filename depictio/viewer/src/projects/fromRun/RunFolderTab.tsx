@@ -605,6 +605,9 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
       description: projectInfo.description || null,
       ...(Object.keys(values).length > 0 ? { variables: values } : {}),
       dryRun,
+      // No pipeline picked: a folder no template fits is composed from the
+      // catalog rather than stopping on "pick a template".
+      ...(choice.templateId === null ? { auto: true } : {}),
       ...(rootStorage ? { storage: rootStorage } : {}),
     };
   };

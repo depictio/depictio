@@ -28,7 +28,7 @@
  *     ("From the catalog", the compose endpoint mocked with one match) land
  *     through the catalog path, on the Design step of the 3-step stepper.
  *  6. Whole-dashboard generation: the New Dashboard dialog grows a
- *     "Generate with AI" tab on its own flag (ai_generate_dashboard; absent
+ *     "Auto" (AI) tab on its own flag (ai_generate_dashboard; absent
  *     even with `ai` on). A mocked SSE run lists one row per planned
  *     component with its outcome and hands off to the editor, where a
  *     dashboard stamped `ai_generation.status = 'draft'` shows the draft
@@ -1379,7 +1379,7 @@ test.describe("AI assistant", () => {
     await expect(page.locator("[data-testid='generate-dashboard-panel']")).toHaveCount(0);
   });
 
-  test("Generate with AI: a mocked run lands on the editor as a draft, Promote clears the banner", async ({
+  test("Auto (AI): a mocked run lands on the editor as a draft, Promote clears the banner", async ({
     loginAsAdmin,
     page,
   }) => {
