@@ -483,6 +483,29 @@ def test_a_real_run_creates_the_project_and_dispatches_one_task_per_collection(
     assert modes["taxonomy_composition"] == "recipe"
 
 
+def test_the_decisions_of_the_template_are_stored_on_the_project(
+    mock_db, megatest_s3, monkeypatch, tmp_path
+):
+    """A template's decisions.yaml travels onto ``template_origin.decisions``."""
+    from depictio.cli.cli.utils import templates
+    from depictio.models.models.decisions import DecisionLog
+
+    log = DecisionLog()
+    log.add("detect", "run", "Which pipeline?", "nf-core/ampliseq", by="rule")
+    log.add("slot", "overview.title", "Title?", "Overview", by="llm", model="m", confidence=0.4)
+    (tmp_path / "decisions.yaml").write_text(log.to_yaml())
+    real = templates.load_template_decisions
+    monkeypatch.setattr(templates, "load_template_decisions", lambda _dir: real(tmp_path))
+
+    megatest_s3()
+    report, *_ = _run_from_folder(mock_db)
+
+    stored = mock_db["projects"].find_one({"_id": ObjectId(report.project_id)})
+    decisions = stored["template_origin"]["decisions"]
+    assert [d["step"] for d in decisions] == ["detect", "slot"]
+    assert decisions[1]["by"] == "llm" and decisions[1]["confidence"] == 0.4
+
+
 def test_the_project_is_private_unless_the_request_asks_otherwise(mock_db, megatest_s3):
     assert from_run.FromRunRequest(data_root=S3_ROOT).is_public is False
     megatest_s3()

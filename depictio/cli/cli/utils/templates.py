@@ -31,6 +31,7 @@ import yaml
 
 from depictio.cli.cli.utils.data_root import DataRoot, as_data_root
 from depictio.cli.cli_logging import logger
+from depictio.models.models.decisions import Decision, DecisionLog
 from depictio.models.models.nextflow import PARAMS_GLOBS
 from depictio.models.models.templates import (
     DCOverride,
@@ -1760,6 +1761,7 @@ def resolve_template(
         run_provenance=run_provenance,
         run_provenance_files=run_provenance_files,
         unrecognised_files=template_metadata.unrecognised_files,
+        decisions=load_template_decisions(template_dir),
     )
 
     # 10. Inject template_origin into config
@@ -2043,3 +2045,20 @@ def import_dashboards_from_template(
         results.append(entry)
 
     return results
+
+
+def load_template_decisions(template_dir: Path) -> list[Decision]:
+    """The decisions a composed template was built with: its ``decisions.yaml``.
+
+    Empty when the template carries none (a bundled template, or one the
+    automatic flow did not write). A file that cannot be read or parsed is
+    logged and skipped: the log explains a project, it must never block one.
+    """
+    path = Path(template_dir) / "decisions.yaml"
+    if not path.is_file():
+        return []
+    try:
+        return DecisionLog.from_yaml(path.read_text()).decisions
+    except Exception as exc:
+        logger.warning(f"Ignoring unreadable decisions file {path}: {exc}")
+        return []

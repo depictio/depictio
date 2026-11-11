@@ -35,6 +35,7 @@ import '../../chrome/variants/glass/pages/project-detail.css';
 import {
   Check,
   ClipboardCheck,
+  ListChecks,
   Database,
   GitBranch,
   HardDrive,
@@ -142,6 +143,7 @@ import {
 } from '../dcMetatype';
 import { usePageTitle } from '../../branding';
 import { UnrecognisedFilesPanel } from './UnrecognisedFilesPanel';
+import { DecisionsPanel } from './DecisionsPanel';
 import { ProvenanceBadge } from './ProvenanceBadge';
 import { PublishedLockBadge } from './PublishedLockBadge';
 import { ProjectDashboardsPanel } from './ProjectDashboardsPanel';
@@ -822,6 +824,19 @@ const ProjectDetailApp: React.FC = () => {
                             <span className="dc-project-tab-label">Ingestion report</span>
                             <span className="dc-project-tab-meta">What each run found, and when</span>
                           </Tabs.Tab>
+                          <Tabs.Tab
+                            value="decisions"
+                            className="dc-project-tab"
+                            data-testid="project-tab-decisions"
+                            leftSection={
+                              <span className="dc-project-tab-icon">
+                                <ListChecks size={20} strokeWidth={STROKE} aria-hidden />
+                              </span>
+                            }
+                          >
+                            <span className="dc-project-tab-label">Decisions</span>
+                            <span className="dc-project-tab-meta">Why the project looks as it does</span>
+                          </Tabs.Tab>
                         </Tabs.List>
                       ) : (
                         <Tabs.List mb="md">
@@ -851,6 +866,15 @@ const ProjectDetailApp: React.FC = () => {
                             leftSection={<Icon icon="mdi:clipboard-check-outline" width={18} />}
                           >
                             Ingestion report
+                          </Tabs.Tab>
+                          <Tabs.Tab
+                            value="decisions"
+                            fz="md"
+                            px="lg"
+                            data-testid="project-tab-decisions"
+                            leftSection={<Icon icon="mdi:format-list-checks" width={18} />}
+                          >
+                            Decisions
                           </Tabs.Tab>
                         </Tabs.List>
                       )}
@@ -916,6 +940,11 @@ const ProjectDetailApp: React.FC = () => {
                             />
                           )}
                         </Stack>
+                      </Tabs.Panel>
+                      <Tabs.Panel value="decisions">
+                        <DecisionsPanel
+                          templateOrigin={(project as Record<string, unknown>).template_origin}
+                        />
                       </Tabs.Panel>
                     </Tabs>
                   ) : (

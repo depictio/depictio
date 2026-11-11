@@ -1372,6 +1372,8 @@ export {
 } from './reveal';
 export type { RevealComponentDetail } from './reveal';
 export { brandColors } from './brandColors';
+export { DECISION_STEPS, DECISION_REVIEW_BELOW, decisionNeedsReview } from './decisions';
+export type { Decision, DecisionBy, DecisionStep } from './decisions';
 export { catalogToolUrl } from './catalogLinks';
 
 // Shareable listing views: the /dashboards and /projects pages encode their

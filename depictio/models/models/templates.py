@@ -18,6 +18,7 @@ from typing import Any
 from bson import ObjectId
 from pydantic import BaseModel, Field, field_validator
 
+from depictio.models.models.decisions import Decision
 from depictio.models.timestamps import utc_now_str
 
 
@@ -456,6 +457,12 @@ class TemplateOrigin(BaseModel):
         default_factory=list,
         description="For a composed template: the run's tabular files no catalog output "
         "recognised and that were not included, with a proposal for each",
+    )
+    decisions: list[Decision] = Field(
+        default_factory=list,
+        description="The choices an automatic run took to build this project (pipeline, "
+        "template, tabs, slots, ...), each with who took it and how sure; read from the "
+        "template's decisions.yaml. Empty for a project the automatic flow did not build",
     )
 
     @field_validator("config_snapshot", mode="before")
