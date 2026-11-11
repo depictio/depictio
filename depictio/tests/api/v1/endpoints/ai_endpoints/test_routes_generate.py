@@ -2169,3 +2169,73 @@ class TestFindingsHelpers:
         card = {"component_type": "card"}
         dashboard_gen.ensure_caption(card, planned)
         assert "caption" not in card
+
+
+class _FakeParents:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def find_one(self, query, projection=None):
+        for doc in self.docs:
+            if all(doc.get(k) == v for k, v in query.items()):
+                return doc
+        return None
+
+
+class TestChildTab:
+    """`parent_dashboard_id` saves the draft as a tab of a main dashboard, as a template does."""
+
+    PARENT_ID = "65f0000000000000000000aa"
+
+    def _parent(self, monkeypatch, **fields):
+        doc = {
+            "dashboard_id": ObjectId(self.PARENT_ID),
+            "project_id": ObjectId(PROJECT_ID),
+            "title": "Run overview",
+            **fields,
+        }
+        monkeypatch.setattr(dashboard_gen, "dashboards_collection", _FakeParents([doc]))
+
+    def test_the_draft_hangs_under_its_parent(self, client, iris, monkeypatch):
+        self._parent(monkeypatch)
+        events = generate(
+            client,
+            monkeypatch,
+            FakeLLM(IRIS_PLAN, IRIS_ANSWERS),
+            title="Quality control",
+            parent_dashboard_id=self.PARENT_ID,
+            tab_icon="mdi:check-decagram",
+            tab_icon_color="teal",
+            tab_order=1,
+        )
+        assert _one(events, "dashboard")["title"] == "Quality control"
+        (persisted,) = iris.persisted
+        assert persisted.lite.is_main_tab is False
+        assert persisted.lite.parent_dashboard_tag == "Run overview"
+        assert persisted.lite.tab_icon == "mdi:check-decagram"
+        assert persisted.lite.tab_icon_color == "teal"
+        assert persisted.lite.tab_order == 1
+
+    def test_a_child_tab_is_not_a_parent(self, client, iris, monkeypatch):
+        self._parent(monkeypatch, is_main_tab=False)
+        monkeypatch.setattr(llm_client, "completion_with_usage", FakeLLM(IRIS_PLAN, IRIS_ANSWERS))
+        r = client.post(
+            "/ai/generate-dashboard",
+            json={"project_id": PROJECT_ID, "parent_dashboard_id": self.PARENT_ID},
+        )
+        assert r.status_code == 400
+        assert "not a main dashboard" in r.text
+
+    def test_a_parent_of_another_project_is_refused(self, client, iris, monkeypatch):
+        monkeypatch.setattr(dashboard_gen, "dashboards_collection", _FakeParents([]))
+        r = client.post(
+            "/ai/generate-dashboard",
+            json={"project_id": PROJECT_ID, "parent_dashboard_id": self.PARENT_ID},
+        )
+        assert r.status_code == 400
+
+    def test_tab_fields_need_a_parent(self, client, iris):
+        r = client.post(
+            "/ai/generate-dashboard", json={"project_id": PROJECT_ID, "tab_icon": "mdi:x"}
+        )
+        assert r.status_code == 422

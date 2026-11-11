@@ -55,7 +55,7 @@ def test_the_last_dashboard_event_wins(monkeypatch):
         ],
     )
     out = api_calls.api_generate_ai_dashboard(CONFIG, "p1")
-    assert out == {"dashboard_id": "d1", "warnings": ["one tile dropped"]}
+    assert out == {"dashboard_id": "d1", "title": "", "warnings": ["one tile dropped"]}
 
 
 def test_generation_off_says_how_to_turn_it_on(monkeypatch):

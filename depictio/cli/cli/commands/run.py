@@ -2644,8 +2644,61 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         success_count += 1
         _rec("joins", "skipped")
 
-    # Step 8: Import dashboards (from the template, or from --dashboard)
-    if not skip_dashboard_import and template_dashboard_paths:
+    # Step 8: Import dashboards (from the template, or from --dashboard).
+    # A composed template with --ai: the AI writes the dashboard, tab by tab,
+    # in the composed layout (see utils/ai_dashboard.py); the composed
+    # dashboard is the fallback when the main tab cannot be generated.
+    ai_tabs = None
+    if (
+        opts.ai
+        and composed is not None
+        and not dry_run
+        and not skip_dashboard_import
+        and template_dashboard_paths
+    ):
+        rich_print_section_separator(f"Step {total_steps}/{total_steps}: AI dashboard")
+        ingestion.start("dashboard_import")
+        try:
+            from depictio.cli.cli.utils.ai_dashboard import (
+                dc_ids_by_tag,
+                generate_ai_tabs,
+                tabs_layout,
+            )
+
+            ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
+            remote = api_get_project_from_name(str(project_config.name), ai_config)
+            if remote.status_code != 200:
+                raise RuntimeError(f"project not found on the server ({remote.status_code})")
+            remote_project = remote.json()
+            ai_project_id = str(remote_project.get("_id") or remote_project.get("id"))
+            ingestion.project_id = ai_project_id or ingestion.project_id
+            layout = tabs_layout(Path(template_dashboard_paths[0]))
+            rich_print_checked_statement(
+                f"Writing {1 + len(layout.tabs)} tab(s) with the AI: "
+                f"{escape(', '.join([layout.main.title, *(t.title for t in layout.tabs)]))}",
+                "info",
+            )
+            ai_tabs = generate_ai_tabs(
+                ai_config, ai_project_id, layout, dc_ids_by_tag(remote_project)
+            )
+            imported_dashboards.extend(ai_tabs.rows)
+            for warning in ai_tabs.warnings:
+                rich_print_checked_statement(escape(warning), "warning")
+            rich_print_checked_statement(
+                "AI dashboard drafted: review it in the viewer before sharing", "success"
+            )
+            success_count += 1
+            _rec("dashboard_import", "success", f"AI: {len(ai_tabs.rows)} tab(s)")
+        except Exception as e:  # noqa: BLE001, the composed dashboard is the fallback
+            ai_tabs = None
+            rich_print_checked_statement(
+                f"No AI dashboard ({escape(str(e))}): importing the composed one instead",
+                "warning",
+            )
+
+    if ai_tabs is not None:
+        pass  # the AI wrote the dashboard; the step is counted above
+    elif not skip_dashboard_import and template_dashboard_paths:
         rich_print_section_separator(f"Step {total_steps}/{total_steps}: Importing dashboards")
         ingestion.start("dashboard_import")
         if reset_dashboards:
@@ -2787,7 +2840,8 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         except Exception as e:
             rich_print_checked_statement(f"Could not create login link: {e}", "warning")
 
-    if opts.ai and not dry_run and ingestion.project_id:
+    # A bundled template's dashboards are in: --ai adds one AI draft beside them.
+    if opts.ai and composed is None and not dry_run and ingestion.project_id:
         rich_print_section_separator("AI dashboard")
         try:
             from depictio.cli.cli.utils.api_calls import api_generate_ai_dashboard

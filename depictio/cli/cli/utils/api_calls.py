@@ -3,6 +3,7 @@ import json
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -1541,17 +1542,24 @@ def parse_sse(lines) -> list[tuple[str, dict]]:
     return events
 
 
-def api_generate_ai_dashboard(CLI_config: CLIConfig, project_id: str, prompt: str = "") -> dict:
+def api_generate_ai_dashboard(
+    CLI_config: CLIConfig, project_id: str, prompt: str = "", **fields: Any
+) -> dict:
     """Ask the server's AI to draft a dashboard for ``project_id``.
 
-    Returns ``{dashboard_id, warnings}``. Raises ``RuntimeError`` with the
-    server's reason when generation is off, refused or fails.
+    ``fields`` are the other fields of the request (``title``,
+    ``data_collection_ids``, ``parent_dashboard_id``, ``tab_icon``...); None
+    values are left out. Returns ``{dashboard_id, title, warnings}``. Raises
+    ``RuntimeError`` with the server's reason when generation is off, refused
+    or fails.
     """
+    body = {"project_id": project_id, "prompt": prompt}
+    body.update({k: v for k, v in fields.items() if v is not None})
     with get_http_client().stream(
         "POST",
         f"{CLI_config.api_base_url}/depictio/api/v1/ai/generate-dashboard",
         headers=generate_api_headers(CLI_config),
-        json={"project_id": project_id, "prompt": prompt},
+        json=body,
         timeout=600.0,
     ) as response:
         if response.status_code == 404:
@@ -1568,4 +1576,10 @@ def api_generate_ai_dashboard(CLI_config: CLIConfig, project_id: str, prompt: st
     if not dashboards:
         raise RuntimeError("; ".join(errors) or "AI generation ended without a dashboard.")
     warnings = [w for t, d in events if t == "warning" for w in [d.get("message") or str(d)]]
-    return {"dashboard_id": dashboards[-1]["dashboard_id"], "warnings": warnings}
+    final = dashboards[-1]
+    warnings += [str(w) for w in final.get("warnings") or [] if str(w) not in warnings]
+    return {
+        "dashboard_id": final["dashboard_id"],
+        "title": final.get("title") or "",
+        "warnings": warnings,
+    }
