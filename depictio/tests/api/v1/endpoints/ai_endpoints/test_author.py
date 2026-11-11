@@ -222,3 +222,73 @@ def test_the_skeletons_pick_is_always_the_first_candidate():
     assert slot is not None
     other = slot.model_copy(update={"candidates": [CANDIDATES[1]]})
     assert author._with_default_first(other).candidates == [CANDIDATES[0], CANDIDATES[1]]
+
+
+def test_two_key_figures_never_show_the_same_measure():
+    import copy
+
+    doc = copy.deepcopy(DOC)
+    second = {**doc["main_dashboard"]["components"][1], "tag": "kf-2", "column_name": "gc"}
+    doc["main_dashboard"]["components"].append(second)
+    gc = {"column_name": "gc", "aggregation": "mean", "data_collection_tag": "quast"}
+    slots = SlotSet(
+        slots=[
+            SLOTS.slots[0],
+            Slot(
+                id="overview.key_figures.2",
+                kind="card",
+                tab="nf-core/bacass",
+                tag="kf-2",
+                field=".",
+                default=gc,
+                candidates=[gc, CANDIDATES[1]],
+            ),
+        ]
+    )
+    pick_n50 = {"choice": 1, "caption": "c", "description": "d"}
+    fake = FakeLLM(
+        cards={"overview.key_figures.1": pick_n50, "overview.key_figures.2": pick_n50}, texts={}
+    )
+    out = author.author_template(yaml.safe_dump(doc), slots.to_yaml(), complete=fake)
+    columns = [c.get("column_name") for c in out.doc["main_dashboard"]["components"][1:]]
+    assert columns == ["n50", "gc"]
+    assert any(
+        d.step == "gate" and d.subject == "overview.key_figures.2" for d in out.log.decisions
+    )
+
+
+def test_a_text_that_breaks_a_rule_goes_back_to_the_default(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def lint(doc):
+        calls.append(doc)
+        if len(calls) > 1:
+            return []
+        return [
+            SimpleNamespace(
+                severity="error", rule_id="prose.x", where="overview-findings", message="too long"
+            )
+        ]
+
+    monkeypatch.setattr(author, "lint_dashboard", lint)
+    fake = FakeLLM(
+        cards={},
+        texts={"Tab: nf-core/bacass": {"overview.findings": "- **{{n50}}** median N50"}},
+    )
+    out = run(fake, only=["overview.findings"])
+    body = out.doc["main_dashboard"]["components"][0]["body"]
+    assert body == DOC["main_dashboard"]["components"][0]["body"]
+    assert out.filled == 0 and out.kept == 1 and out.lint_errors == []
+
+
+def test_an_empty_answer_is_asked_once_more():
+    answers = iter(["", json.dumps({"tab.qc.subtitle": "How contiguous is each assembly?"})])
+
+    def flaky(messages, model):
+        usage = llm_client.CompletionUsage(1, 1, 2, 0.0)
+        return llm_client.Completion(content=next(answers), usage=usage, cached=False)
+
+    out = run(flaky, only=["tab.qc.subtitle"])
+    assert out.doc["tabs"][0]["subtitle"] == "How contiguous is each assembly?"

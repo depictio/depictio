@@ -144,7 +144,8 @@ def _card_messages(
         )
     system = (
         "You choose the key figures of a scientific dashboard and label them. For each slot, "
-        "pick the candidate a reader most needs at a glance (a fixed choice must be kept), "
+        "pick the candidate a reader most needs at a glance (a fixed choice must be kept; "
+        "each key figure shows a different measure), "
         "then write a caption (at most 40 characters, what the small chart under the number "
         "shows, e.g. 'median, with its spread') and a description (one sentence, at most 140 "
         "characters, what the number is and why it matters). Plain English, no em dashes, "
@@ -153,6 +154,36 @@ def _card_messages(
     )
     user = f"Tabs: {', '.join(tabs)}\n\nSlots:\n" + "\n".join(lines)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _column(candidate: Any) -> str:
+    return str(candidate.get("column_name") or "") if isinstance(candidate, dict) else ""
+
+
+def _ask(
+    complete: Complete, messages: list[dict[str, Any]], model: str, out: Authored, what: str
+) -> dict[str, Any]:
+    """The JSON object a call answers; one retry when it is empty or unreadable.
+
+    Reasoning models now and then spend the whole answer thinking; a second
+    call usually answers. Nothing after that: the defaults stand.
+    """
+    for attempt in (1, 2):
+        try:
+            result = complete(messages, model)
+            out.cost_usd += result.usage.cost_usd or 0.0
+            parsed = llm_client.parse_json(result.content)
+            if isinstance(parsed, dict) and parsed:
+                return parsed
+            logger.warning(
+                "author-template: no JSON for %s (attempt %d): %.200s",
+                what,
+                attempt,
+                result.content,
+            )
+        except Exception as e:  # noqa: BLE001, the defaults stand
+            logger.warning("author-template: call for %s failed (attempt %d): %s", what, attempt, e)
+    return {}
 
 
 def _with_default_first(slot: Slot) -> Slot:
@@ -207,15 +238,9 @@ def fill_cards(
             ),
         )
     model = llm_client.model_for("prose")
-    answers: dict[str, Any] = {}
-    try:
-        result = complete(_card_messages(slots, fixed, tab_titles(doc)), model)
-        out.cost_usd += result.usage.cost_usd or 0.0
-        parsed = llm_client.parse_json(result.content)
-        answers = parsed if isinstance(parsed, dict) else {}
-    except Exception as e:  # noqa: BLE001, the defaults stand
-        logger.warning("author-template: card call failed: %s", e)
+    answers = _ask(complete, _card_messages(slots, fixed, tab_titles(doc)), model, out, "cards")
     tabs = set(tab_titles(doc))
+    shown: set[str] = set()  # columns a key figure already shows
     for slot in slots:
         answer = answers.get(slot.id) if isinstance(answers.get(slot.id), dict) else None
         choice = fixed.get(slot.id)
@@ -243,6 +268,19 @@ def fill_cards(
                 reason="no usable answer; the skeleton's pick stays",
             )
             continue
+        column = _column(slot.candidates[choice])
+        if choice != 0 and column in shown and _column(slot.default) not in shown:
+            # Two key figures on one measure: the skeleton's pick, which differs.
+            log.add(
+                "gate",
+                slot.id,
+                "Does this key figure show a measure no other one shows?",
+                "no",
+                by="rule",
+                reason=f"another key figure already shows {column}; the skeleton's pick stays",
+            )
+            choice, answer = 0, None
+        shown.add(_column(slot.candidates[choice]))
         card = dict(slot.candidates[choice]) if isinstance(slot.candidates[choice], dict) else {}
         display = dict(card.get("display") or {})
         for key, limit in (("caption", 40), ("description", 140)):
@@ -331,16 +369,8 @@ def fill_texts(
         for i in range(0, len(tab_slots), TEXT_BATCH)
     ]
     for tab, batch in batches:
-        answers: dict[str, Any] = {}
-        try:
-            result = complete(_text_messages(tab, batch, doc, link_names, prompt), model)
-            out.cost_usd += result.usage.cost_usd or 0.0
-            parsed = llm_client.parse_json(result.content)
-            answers = parsed if isinstance(parsed, dict) else {}
-            if not answers:
-                logger.warning("author-template: no JSON for tab %s: %.200s", tab, result.content)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("author-template: text call for tab %s failed: %s", tab, e)
+        messages = _text_messages(tab, batch, doc, link_names, prompt)
+        answers = _ask(complete, messages, model, out, f"texts of {tab}")
         for slot in batch:
             text = answers.get(slot.id)
             problem = check_text(text, slot, doc, set(link_names))
@@ -366,6 +396,32 @@ def fill_texts(
                     by="default",
                     reason=f"the model's text was refused: {problem}" if text else "no answer",
                 )
+    return doc
+
+
+def _revert_texts_that_break_rules(
+    doc: dict[str, Any], texts: list[Slot], log: DecisionLog, out: Authored
+) -> dict[str, Any]:
+    """A written text that breaks an authoring rule goes back to the skeleton's."""
+    written = {d.subject for d in log.decisions if d.step == "slot" and d.by == "llm"}
+    for violation in lint_dashboard(doc):
+        if violation.severity != "error":
+            continue
+        for slot in texts:
+            if slot.id not in written or not slot.tag or slot.tag not in violation.where:
+                continue
+            doc = apply_slot(doc, slot, slot.default)
+            written.discard(slot.id)
+            out.filled -= 1
+            out.kept += 1
+            log.add(
+                "gate",
+                slot.id,
+                f"Does the written text follow rule {violation.rule_id}?",
+                "no",
+                by="rule",
+                reason=f"{violation.message}; the skeleton's text stays",
+            )
     return doc
 
 
@@ -410,6 +466,7 @@ def author_template(
     doc = fill_cards(doc, cards, log, call, out)
     doc = fill_texts(doc, texts, log, call, out, prompt)
 
+    doc = _revert_texts_that_break_rules(doc, texts, log, out)
     for violation in lint_dashboard(doc):
         if violation.severity != "error":
             continue
