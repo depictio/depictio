@@ -48,6 +48,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import yaml
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -55,6 +56,7 @@ from pydantic import ValidationError
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.ai_endpoints import (
     analyses,
+    author,
     component_style,
     component_yaml,
     dashboard_gen,
@@ -78,6 +80,8 @@ from depictio.api.v1.endpoints.ai_endpoints.sandbox import AnalysisSandbox, Fram
 from depictio.api.v1.endpoints.ai_endpoints.schemas import (
     AnalysisResult,
     AnalyzeRequest,
+    AuthorTemplateRequest,
+    AuthorTemplateResponse,
     ComponentFromPromptRequest,
     ComponentFromPromptResponse,
     DashboardActions,
@@ -715,6 +719,41 @@ async def list_analyses(
 # ---------------------------------------------------------------------------
 # generate-dashboard: whole-dashboard drafts
 # ---------------------------------------------------------------------------
+
+
+@ai_endpoint_router.post("/author-template", response_model=AuthorTemplateResponse)
+async def author_template_route(
+    body: AuthorTemplateRequest,
+    current_user: User = Depends(get_current_user),
+    user_api_key: str | None = Depends(_llm_key),
+) -> AuthorTemplateResponse:
+    """Fill the slots of a composed template skeleton; nothing is saved.
+
+    The generation gates apply (404 when generation is off, 403 in public mode
+    or for an anonymous user outside single-user mode); a body that is not a
+    template is a 400. The answer is the filled dashboard YAML and the
+    decisions taken for each slot.
+    """
+    dashboard_gen.gate_generation_feature(current_user)
+    try:
+        authored = await asyncio.to_thread(
+            author.author_template,
+            body.dashboard_yaml,
+            body.slots_yaml,
+            only=body.only,
+            prompt=body.prompt,
+            user_api_key=user_api_key,
+        )
+    except (ValueError, yaml.YAMLError, ValidationError) as e:
+        raise HTTPException(status_code=400, detail=f"Not a template skeleton: {e}") from e
+    return AuthorTemplateResponse(
+        dashboard_yaml=yaml.safe_dump(authored.doc, sort_keys=False, allow_unicode=True),
+        decisions=[d.model_dump(exclude_defaults=True) for d in authored.log.decisions],
+        filled=authored.filled,
+        kept=authored.kept,
+        cost_usd=authored.cost_usd or None,
+        lint_errors=authored.lint_errors,
+    )
 
 
 @ai_endpoint_router.post("/generate-dashboard")

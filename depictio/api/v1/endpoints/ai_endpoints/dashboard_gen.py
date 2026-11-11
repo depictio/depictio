@@ -1321,7 +1321,7 @@ def parse_findings_answer(raw: str, planned: PlannedComponent, facts: list[Fact]
     return body or None
 
 
-def apply_rules(lite: dict[str, Any], warnings: list[str], *, main: bool = True) -> dict[str, Any]:
+def apply_rules(lite: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     """Repair, then lint, a laid-out dashboard against the authoring rules.
 
     `lite` is the lite dict the layout produced (one tab, the main one).
@@ -1334,20 +1334,18 @@ def apply_rules(lite: dict[str, Any], warnings: list[str], *, main: bool = True)
         from depictio.models.dashboard_rules import lint_dashboard, repair_dashboard
     except ImportError:
         return lite
-    had_flag = "is_main_tab" in lite
-    doc = {**lite, "is_main_tab": main}
+    doc = {**lite, "is_main_tab": True}
     repaired, fixes = repair_dashboard(doc)
     for fix in fixes:
         logger.info("generate-dashboard: rules repair: %s", fix)
-    repaired["is_main_tab"] = main
+    repaired["is_main_tab"] = True
     for violation in lint_dashboard(repaired):
         if violation.severity != "error":
             continue
         note = f"Authoring rule {violation.rule_id} ({violation.where}): {violation.message}"
         if note not in warnings:
             warnings.append(note)
-    if not had_flag:
-        repaired.pop("is_main_tab", None)
+    repaired.pop("is_main_tab", None)
     return repaired
 
 
@@ -1419,30 +1417,7 @@ def gate_generate_request(body: GenerateDashboardRequest, user: Any) -> dict[str
             status_code=400,
             detail=f"data_collection_id(s) not in this project: {', '.join(unknown)}",
         )
-    if body.parent_dashboard_id is not None:
-        body._parent_title = parent_tab_title(body.parent_dashboard_id, project_oid)
     return project
-
-
-def parent_tab_title(parent_dashboard_id: str, project_oid: ObjectId) -> str:
-    """The title of the main dashboard a generated tab is saved under; 400 otherwise.
-
-    The parent must be a main dashboard of the same project: a child tab of
-    another project, or of a child tab, has no place to hang.
-    """
-    try:
-        parent_oid = ObjectId(parent_dashboard_id)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"invalid parent_dashboard_id: {e}") from e
-    parent = dashboards_collection.find_one(
-        {"dashboard_id": parent_oid, "project_id": project_oid}, {"title": 1, "is_main_tab": 1}
-    )
-    if not parent or parent.get("is_main_tab") is False:
-        raise HTTPException(
-            status_code=400,
-            detail="parent_dashboard_id is not a main dashboard of this project.",
-        )
-    return str(parent.get("title") or "")
 
 
 def promote_dashboard(dashboard_id: str, user: Any) -> PromoteResponse:
@@ -1808,16 +1783,7 @@ class _Generation(_Stream):
         lite["filter_sections"] = filter_sections
         lite["grid_sections"] = grid_sections
         lite["components"] = components
-        body = getattr(self, "body", None)
-        main = body is None or body.parent_dashboard_id is None
-        if body is not None and not main:
-            lite["is_main_tab"] = False
-            lite["parent_dashboard_tag"] = body._parent_title
-            for key in ("tab_icon", "tab_icon_color", "tab_order"):
-                value = getattr(body, key)
-                if value is not None:
-                    lite[key] = value
-        return apply_rules(lite, self.warnings, main=main)
+        return apply_rules(lite, self.warnings)
 
     def has_data_bound(self) -> bool:
         return any(c.get("component_type") != "text" for c in self.components)

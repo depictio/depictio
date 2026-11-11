@@ -3,6 +3,7 @@ import json
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -1582,4 +1583,73 @@ def api_generate_ai_dashboard(
         "dashboard_id": final["dashboard_id"],
         "title": final.get("title") or "",
         "warnings": warnings,
+    }
+
+
+def api_author_template(
+    CLI_config: CLIConfig,
+    template_dir: str | Path,
+    *,
+    only: list[str] | None = None,
+    prompt: str = "",
+) -> dict:
+    """Fill a composed template's slots with the server's AI, in place.
+
+    Reads the template's dashboard YAML and its ``slots.yaml``, sends them to
+    ``POST /ai/author-template``, writes the filled dashboard back and appends
+    the decisions to ``decisions.yaml``. Returns ``{filled, kept, cost_usd,
+    lint_errors, decisions}``. Raises ``RuntimeError`` with the server's
+    reason when the AI is off or refuses; the template on disk is then left
+    as it was.
+    """
+    import yaml as _yaml
+
+    from depictio.models.models.decisions import Decision, DecisionLog
+
+    root = Path(template_dir)
+    meta = _yaml.safe_load((root / "template.yaml").read_text()) or {}
+    dashboards = (meta.get("template") or {}).get("dashboards") or []
+    if not dashboards:
+        raise RuntimeError(f"{root} lists no dashboard to fill")
+    dashboard_path = root / str(dashboards[0])
+    slots_path = root / "slots.yaml"
+    if not slots_path.exists():
+        raise RuntimeError(f"{root} has no slots.yaml: compose it again with this version")
+    response = get_http_client().post(
+        f"{CLI_config.api_base_url}/depictio/api/v1/ai/author-template",
+        headers=generate_api_headers(CLI_config),
+        json={
+            "dashboard_yaml": dashboard_path.read_text(),
+            "slots_yaml": slots_path.read_text(),
+            "only": list(only or []),
+            "prompt": prompt,
+        },
+        timeout=900.0,
+    )
+    if response.status_code == 404:
+        raise RuntimeError(
+            "AI generation is not enabled on this server "
+            "(DEPICTIO_AI_ENABLED and DEPICTIO_AI_GENERATE_DASHBOARD_ENABLED)."
+        )
+    if response.status_code != 200:
+        raise RuntimeError(f"AI authoring failed ({response.status_code}): {response.text}")
+    body = response.json()
+    dashboard_path.write_text(body["dashboard_yaml"])
+    decisions_path = root / "decisions.yaml"
+    log = (
+        DecisionLog.from_yaml(decisions_path.read_text())
+        if decisions_path.exists()
+        else DecisionLog()
+    )
+    # The composer's placeholder decisions for the slots this run answered go.
+    answered = {d.get("subject") for d in body.get("decisions") or []}
+    log.decisions = [d for d in log.decisions if not (d.step == "slot" and d.subject in answered)]
+    log.decisions.extend(Decision.model_validate(d) for d in body.get("decisions") or [])
+    decisions_path.write_text(log.to_yaml())
+    return {
+        "filled": body.get("filled", 0),
+        "kept": body.get("kept", 0),
+        "cost_usd": body.get("cost_usd"),
+        "lint_errors": body.get("lint_errors") or [],
+        "decisions": log,
     }

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from depictio.models.components.constants import VISU_TYPES
 from depictio.models.models.comments import MAX_BODY_CHARS, MAX_EVIDENCE_ITEMS, AgentInfo
@@ -442,20 +442,6 @@ class GenerateDashboardRequest(BaseModel):
         ),
     )
 
-    parent_dashboard_id: str | None = Field(
-        default=None,
-        description=(
-            "Save the draft as a child tab of this main dashboard (same project), the way a "
-            "template's tabs hang under its main tab. None saves a main dashboard."
-        ),
-    )
-    tab_icon: str | None = Field(default=None, description="Icon of the child tab")
-    tab_icon_color: str | None = Field(default=None, description="Colour of the child tab")
-    tab_order: int | None = Field(default=None, ge=1, description="Position of the child tab")
-    # Set by `gate_generate_request` once the parent is checked: the title the
-    # persist step finds the parent by.
-    _parent_title: str | None = PrivateAttr(default=None)
-
     @model_validator(mode="after")
     def _one_plan_phase(self) -> "GenerateDashboardRequest":
         if self.plan_only and self.plan is not None:
@@ -463,10 +449,6 @@ class GenerateDashboardRequest(BaseModel):
                 "plan_only and plan are the two phases of one flow: ask for a plan, or send "
                 "back the plan you approved, never both in the same request"
             )
-        if self.parent_dashboard_id is None and (
-            self.tab_icon or self.tab_icon_color or self.tab_order
-        ):
-            raise ValueError("tab_icon, tab_icon_color and tab_order need a parent_dashboard_id")
         return self
 
 
@@ -815,3 +797,26 @@ class StreamEvent(BaseModel):
 
     type: StreamEventType
     data: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuthorTemplateRequest(BaseModel):
+    """Body for `/ai/author-template`: a template skeleton and its slots, to fill.
+
+    `dashboard_yaml` is the composed template's multi-tab dashboard YAML and
+    `slots_yaml` the `SlotSet` written beside it. `only` restricts the run to
+    those slot ids (a template update fills its new slots only).
+    """
+
+    dashboard_yaml: str = Field(max_length=2_000_000)
+    slots_yaml: str = Field(max_length=2_000_000)
+    only: list[str] = Field(default_factory=list)
+    prompt: str = Field(default="", max_length=2000)
+
+
+class AuthorTemplateResponse(BaseModel):
+    dashboard_yaml: str
+    decisions: list[dict[str, Any]]
+    filled: int
+    kept: int
+    cost_usd: float | None = None
+    lint_errors: list[str] = Field(default_factory=list)

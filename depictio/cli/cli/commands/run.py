@@ -1289,6 +1289,31 @@ class IngestOutcome:
         return self.success_count == self.total_steps
 
 
+def _print_composed_decisions(template_dir: Path) -> None:
+    """The decisions a composed template was built with, the uncertain ones first."""
+    path = template_dir / "decisions.yaml"
+    if not path.exists():
+        return
+    from depictio.models.models.decisions import DecisionLog
+
+    try:
+        log = DecisionLog.from_yaml(path.read_text())
+    except Exception as e:  # noqa: BLE001, a report, never a failure
+        logger.debug(f"decisions.yaml unreadable: {e}")
+        return
+    rich_print_section_separator("Decisions")
+    try:
+        from depictio.cli.cli.utils.decisions_report import print_decisions
+
+        print_decisions(log)
+    except ImportError:
+        counts = Counter(d.by for d in log.decisions)
+        rich_print_checked_statement(
+            ", ".join(f"{n} by {by}" for by, n in counts.most_common()), "info"
+        )
+    rich_print_checked_statement(f"All of them: depictio template decisions {path}", "info")
+
+
 def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcome:
     """Run the ingestion steps, from validation to dashboards, recording them on
     ``ingestion``.
@@ -2645,10 +2670,9 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         _rec("joins", "skipped")
 
     # Step 8: Import dashboards (from the template, or from --dashboard).
-    # A composed template with --ai: the AI writes the dashboard, tab by tab,
-    # in the composed layout (see utils/ai_dashboard.py); the composed
-    # dashboard is the fallback when the main tab cannot be generated.
-    ai_tabs = None
+    # A composed template with --ai: the AI first fills the template's slots
+    # (content only: layout, colours and sections are the skeleton's), so the
+    # import below is a template import like a bundled one's.
     if (
         opts.ai
         and composed is not None
@@ -2656,49 +2680,27 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         and not skip_dashboard_import
         and template_dashboard_paths
     ):
-        rich_print_section_separator(f"Step {total_steps}/{total_steps}: AI dashboard")
-        ingestion.start("dashboard_import")
+        rich_print_section_separator("AI: writing the template's content")
         try:
-            from depictio.cli.cli.utils.ai_dashboard import (
-                dc_ids_by_tag,
-                generate_ai_tabs,
-                tabs_layout,
-            )
+            from depictio.cli.cli.utils.api_calls import api_author_template
 
             ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
-            remote = api_get_project_from_name(str(project_config.name), ai_config)
-            if remote.status_code != 200:
-                raise RuntimeError(f"project not found on the server ({remote.status_code})")
-            remote_project = remote.json()
-            ai_project_id = str(remote_project.get("_id") or remote_project.get("id"))
-            ingestion.project_id = ai_project_id or ingestion.project_id
-            layout = tabs_layout(Path(template_dashboard_paths[0]))
+            authored = api_author_template(ai_config, composed.template_dir)
+            cost = f", {authored['cost_usd']:.3f} USD" if authored.get("cost_usd") else ""
             rich_print_checked_statement(
-                f"Writing {1 + len(layout.tabs)} tab(s) with the AI: "
-                f"{escape(', '.join([layout.main.title, *(t.title for t in layout.tabs)]))}",
-                "info",
+                f"{authored['filled']} slot(s) written by the AI, "
+                f"{authored['kept']} kept as composed{cost}",
+                "success",
             )
-            ai_tabs = generate_ai_tabs(
-                ai_config, ai_project_id, layout, dc_ids_by_tag(remote_project)
-            )
-            imported_dashboards.extend(ai_tabs.rows)
-            for warning in ai_tabs.warnings:
-                rich_print_checked_statement(escape(warning), "warning")
+            for error in authored["lint_errors"]:
+                rich_print_checked_statement(f"Authoring rule: {escape(error)}", "warning")
+        except Exception as e:  # noqa: BLE001, the composed template stands as it is
             rich_print_checked_statement(
-                "AI dashboard drafted: review it in the viewer before sharing", "success"
-            )
-            success_count += 1
-            _rec("dashboard_import", "success", f"AI: {len(ai_tabs.rows)} tab(s)")
-        except Exception as e:  # noqa: BLE001, the composed dashboard is the fallback
-            ai_tabs = None
-            rich_print_checked_statement(
-                f"No AI dashboard ({escape(str(e))}): importing the composed one instead",
+                f"No AI content ({escape(str(e))}): the composed template is ingested as it is",
                 "warning",
             )
 
-    if ai_tabs is not None:
-        pass  # the AI wrote the dashboard; the step is counted above
-    elif not skip_dashboard_import and template_dashboard_paths:
+    if not skip_dashboard_import and template_dashboard_paths:
         rich_print_section_separator(f"Step {total_steps}/{total_steps}: Importing dashboards")
         ingestion.start("dashboard_import")
         if reset_dashboards:
@@ -2855,6 +2857,10 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                 rich_print_checked_statement(escape(warning), "warning")
         except Exception as e:  # noqa: BLE001, the data and template dashboards are in already
             rich_print_checked_statement(f"No AI dashboard: {escape(str(e))}", "warning")
+
+    # How a composed template was built: who decided what, and what to review.
+    if composed is not None:
+        _print_composed_decisions(Path(composed.template_dir))
 
     # Final summary
     rich_print_section_separator("Ingestion summary")

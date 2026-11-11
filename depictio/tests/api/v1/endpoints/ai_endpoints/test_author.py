@@ -1,0 +1,180 @@
+"""Filling a template skeleton: the AI writes content into slots, never layout."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+
+from depictio.api.v1.configs.config import settings
+from depictio.api.v1.endpoints.ai_endpoints import author, decide, llm_client
+from depictio.models.dashboard_rules.slots import Slot, SlotSet
+
+DOC = {
+    "main_dashboard": {
+        "title": "nf-core/bacass",
+        "main_tab_name": "Overview",
+        "components": [
+            {
+                "component_type": "text",
+                "tag": "overview-findings",
+                "values": {"n50": {"dc": "quast", "column": "n50", "aggregation": "median"}},
+                "body": "- **{{n50}}** median N50 [Quality control](tab:Quality control)",
+            },
+            {
+                "component_type": "card",
+                "tag": "kf-1",
+                "section": "Key figures",
+                "column_name": "n_contigs",
+                "aggregation": "median",
+                "display": {"icon_color": "gray.6"},
+                "layout": {"x": 0, "y": 0, "w": 2, "h": 2},
+            },
+        ],
+    },
+    "tabs": [{"title": "Quality control", "subtitle": "Quality control", "components": []}],
+}
+
+CANDIDATES = [
+    {"column_name": "n_contigs", "aggregation": "median", "data_collection_tag": "quast"},
+    {"column_name": "n50", "aggregation": "median", "data_collection_tag": "quast"},
+]
+
+SLOTS = SlotSet(
+    slots=[
+        Slot(
+            id="overview.key_figures.1",
+            kind="card",
+            tab="nf-core/bacass",
+            tag="kf-1",
+            field=".",
+            default=CANDIDATES[0],
+            purpose="The first key figure",
+            candidates=CANDIDATES,
+        ),
+        Slot(
+            id="overview.findings",
+            kind="text",
+            tab="nf-core/bacass",
+            tag="overview-findings",
+            field="body",
+            default=DOC["main_dashboard"]["components"][0]["body"],
+            purpose="The findings",
+        ),
+        Slot(
+            id="tab.qc.subtitle",
+            kind="short_text",
+            tab="Quality control",
+            field="subtitle",
+            default="Quality control",
+            purpose="The question the tab answers",
+            max_chars=80,
+        ),
+    ]
+)
+
+
+class FakeLLM:
+    def __init__(self, cards: dict, texts: dict):
+        self.cards, self.texts, self.calls = cards, texts, []
+
+    def __call__(self, messages, model):
+        user = messages[-1]["content"]
+        self.calls.append(user)
+        payload = self.cards if "candidates" in user else self.texts.get(user.split("\n")[0], {})
+        usage = llm_client.CompletionUsage(10, 10, 20, 0.001)
+        return llm_client.Completion(content=json.dumps(payload), usage=usage, cached=False)
+
+
+def run(fake, **kw):
+    return author.author_template(yaml.safe_dump(DOC), SLOTS.to_yaml(), complete=fake, **kw)
+
+
+@pytest.fixture(autouse=True)
+def jev_off(monkeypatch):
+    monkeypatch.setattr(settings.ai, "jev_enabled", False)
+
+
+def test_slots_are_filled_and_layout_is_kept():
+    fake = FakeLLM(
+        cards={
+            "overview.key_figures.1": {
+                "choice": 1,
+                "caption": "median, with its spread",
+                "description": "Half the assembly sits in contigs this long.",
+            }
+        },
+        texts={
+            "Tab: nf-core/bacass": {
+                "overview.findings": "- **{{n50}}** is the median N50 [Quality control](tab:Quality control)"
+            },
+            "Tab: Quality control": {"tab.qc.subtitle": "How contiguous is each assembly?"},
+        },
+    )
+    out = run(fake)
+    card = out.doc["main_dashboard"]["components"][1]
+    assert card["column_name"] == "n50"
+    assert card["layout"] == {"x": 0, "y": 0, "w": 2, "h": 2}
+    assert card["display"]["icon_color"] == "gray.6"
+    assert card["display"]["caption"] == "median, with its spread"
+    assert out.doc["tabs"][0]["subtitle"] == "How contiguous is each assembly?"
+    assert out.filled == 3 and out.kept == 0
+    assert {d.by for d in out.log.decisions if d.step == "slot"} == {"llm"}
+    assert out.cost_usd == pytest.approx(0.003)
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        ("- **{{total}}** contigs", "placeholder"),
+        ("- see [QC](tab:QC)", "does not exist"),
+        ("N50 — good", "dash"),
+        ("", "empty"),
+    ],
+)
+def test_a_bad_text_keeps_the_default(bad, reason):
+    fake = FakeLLM(cards={}, texts={"Tab: nf-core/bacass": {"overview.findings": bad}})
+    out = run(fake, only=["overview.findings"])
+    assert (
+        out.doc["main_dashboard"]["components"][0]["body"]
+        == DOC["main_dashboard"]["components"][0]["body"]
+    )
+    (decision,) = [d for d in out.log.decisions if d.subject == "overview.findings"]
+    assert decision.by == "default" and (reason in decision.reason or bad == "")
+    assert decision.needs_review
+
+
+def test_jev_settles_the_card_choice(monkeypatch):
+    monkeypatch.setattr(
+        decide,
+        "decide_choice",
+        lambda state, criteria, options: decide.Decision(
+            value=options[1], confidence=0.9, source="jev", probabilities={options[1]: 0.9}
+        ),
+    )
+    fake = FakeLLM(
+        cards={"overview.key_figures.1": {"choice": 0, "caption": "c", "description": "d"}},
+        texts={},
+    )
+    out = run(fake, only=["overview.key_figures.1"])
+    assert out.doc["main_dashboard"]["components"][1]["column_name"] == "n50"
+    (decision,) = [d for d in out.log.decisions if d.step == "slot"]
+    assert decision.by == "jev" and decision.confidence == 0.9
+    assert "choice fixed to 1" in fake.calls[0]
+
+
+def test_a_failed_call_keeps_every_default():
+    def broken(messages, model):
+        raise RuntimeError("gateway down")
+
+    out = run(broken)
+    assert out.filled == 0 and out.kept == 3
+    assert all(d.by == "default" for d in out.log.decisions if d.step == "slot")
+
+
+def test_check_text_allows_params_and_legends():
+    slot = SLOTS.get("overview.findings")
+    assert slot is not None
+    text = "{{param:genome}} {{legend:group}} {{n50}}"
+    assert author.check_text(text, slot, DOC, {"Quality control"}) is None

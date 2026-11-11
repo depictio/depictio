@@ -1,0 +1,371 @@
+"""Fill the slots of a template skeleton: the AI writes content, never layout.
+
+The composer lays a template out by the authoring rules and lists the parts
+whose content depends on the data as slots (``dashboard_rules/slots.py``),
+each with a deterministic default. This module fills them:
+
+- closed choices (which measure a key figure shows) go to Jev first
+  (``decide.decide_choice``), then to the LLM when Jev is off or unsure;
+- texts (intros, subtitles, the study and run cards, the findings) are written
+  by the prose model, one call per tab, constrained to the placeholders and
+  tab links the slot's component already declares;
+- every answer is checked (placeholders resolve, links point at real tabs, no
+  em dash, length); a slot that fails keeps its default.
+
+Each slot leaves a `Decision` saying who settled it and how sure it was. The
+result is a template like a bundled one: the CLI writes it to disk and
+ingests it by the ordinary template path. Colours, positions, heights and
+sections come from the skeleton only: a filled card keeps its layout and its
+icon colour (`apply_slot`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import yaml
+
+from depictio.api.v1.configs.config import settings
+from depictio.api.v1.endpoints.ai_endpoints import decide, llm_client
+from depictio.models.dashboard_rules import lint_dashboard
+from depictio.models.dashboard_rules.slots import Slot, SlotSet, apply_slot, find_target
+from depictio.models.models.decisions import DecisionLog
+
+logger = logging.getLogger(__name__)
+
+_PLACEHOLDER = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
+_TAB_LINK = re.compile(r"\]\(tab:([^)]+)\)")
+_DASHES = ("—", "–")
+
+Complete = Callable[[list[dict[str, Any]], str], llm_client.Completion]
+
+
+@dataclass
+class Authored:
+    doc: dict[str, Any]
+    log: DecisionLog
+    filled: int = 0
+    kept: int = 0
+    cost_usd: float = 0.0
+    lint_errors: list[str] = field(default_factory=list)
+
+
+def _complete(
+    messages: list[dict[str, Any]], model: str, user_api_key: str | None
+) -> llm_client.Completion:
+    return llm_client.completion_with_usage(
+        messages, model=model, user_api_key=user_api_key, temperature=0, max_tokens=4000
+    )
+
+
+def tab_titles(doc: dict[str, Any]) -> list[str]:
+    main = doc.get("main_dashboard") or {}
+    return [str(main.get("title") or "")] + [
+        str(t.get("title")) for t in doc.get("tabs") or [] if isinstance(t, dict)
+    ]
+
+
+def _main_tab_name(doc: dict[str, Any]) -> str:
+    main = doc.get("main_dashboard") or {}
+    return str(main.get("main_tab_name") or main.get("title") or "")
+
+
+def candidate_label(candidate: Any) -> str:
+    """A card candidate as the short line a decision model reads."""
+    if not isinstance(candidate, dict):
+        return str(candidate)
+    display = candidate.get("display") or {}
+    title = candidate.get("title") or display.get("caption") or ""
+    agg = candidate.get("aggregation") or ""
+    col = candidate.get("column_name") or ""
+    dc = candidate.get("data_collection_tag") or ""
+    label = f"{agg} of {col} ({dc})" if col else str(title)
+    return f"{title}: {label}" if title and col else label
+
+
+def check_text(text: Any, slot: Slot, doc: dict[str, Any], tabs: set[str]) -> str | None:
+    """Why ``text`` cannot fill ``slot``, or None when it can."""
+    if not isinstance(text, str) or not text.strip():
+        return "empty"
+    if any(d in text for d in _DASHES):
+        return "contains an em or en dash"
+    if slot.max_chars and len(text) > slot.max_chars:
+        return f"{len(text)} characters, at most {slot.max_chars}"
+    target = find_target(doc, slot) or {}
+    allowed = set((target.get("values") or {}).keys())
+    for name in _PLACEHOLDER.findall(text):
+        if name.startswith(("param:", "legend:")):
+            continue
+        if name not in allowed:
+            return f"placeholder '{{{{{name}}}}}' is not one of its values ({', '.join(sorted(allowed)) or 'none'})"
+    for tab in _TAB_LINK.findall(text):
+        if tab not in tabs:
+            return f"links to tab '{tab}', which does not exist"
+    return None
+
+
+def _values_of(doc: dict[str, Any], slot: Slot) -> dict[str, Any]:
+    target = find_target(doc, slot) or {}
+    return dict(target.get("values") or {})
+
+
+def _state(slot: Slot) -> str:
+    ctx = json.dumps(slot.context, default=str)[:4000]
+    return f"Dashboard slot '{slot.id}' on tab '{slot.tab}': {slot.purpose}\nContext: {ctx}"
+
+
+# ---------------------------------------------------------------------------
+# Cards: Jev picks, the LLM explains
+# ---------------------------------------------------------------------------
+
+
+def _card_messages(
+    slots: list[Slot], fixed: dict[str, int], tabs: list[str]
+) -> list[dict[str, Any]]:
+    lines = []
+    for slot in slots:
+        options = "\n".join(f"    {i}: {candidate_label(c)}" for i, c in enumerate(slot.candidates))
+        pinned = f" (choice fixed to {fixed[slot.id]})" if slot.id in fixed else ""
+        lines.append(
+            f"- {slot.id} on tab '{slot.tab}': {slot.purpose}{pinned}\n  candidates:\n{options}\n"
+            f"  context: {json.dumps(slot.context, default=str)[:1500]}"
+        )
+    system = (
+        "You choose the key figures of a scientific dashboard and label them. For each slot, "
+        "pick the candidate a reader most needs at a glance (a fixed choice must be kept), "
+        "then write a caption (at most 40 characters, what the small chart under the number "
+        "shows, e.g. 'median, with its spread') and a description (one sentence, at most 140 "
+        "characters, what the number is and why it matters). Plain English, no em dashes, "
+        "no numbers from the data. Reply with JSON only: "
+        '{"<slot id>": {"choice": <index>, "caption": "...", "description": "..."}}.'
+    )
+    user = f"Tabs: {', '.join(tabs)}\n\nSlots:\n" + "\n".join(lines)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def fill_cards(
+    doc: dict[str, Any],
+    slots: list[Slot],
+    log: DecisionLog,
+    complete: Complete,
+    out: Authored,
+) -> dict[str, Any]:
+    if not slots:
+        return doc
+    fixed: dict[str, int] = {}
+    for slot in slots:
+        labels = [candidate_label(c) for c in slot.candidates]
+        if len(labels) < 2:
+            continue
+        decision = decide.decide_choice(
+            _state(slot), "Which measure should this key figure show a reader first?", labels
+        )
+        if decision is not None:
+            fixed[slot.id] = labels.index(str(decision.value))
+            log.add(
+                "slot",
+                slot.id,
+                "Which measure does this key figure show?",
+                decision.value,
+                by="jev",
+                model=str(settings.ai.jev_model),
+                options=labels,
+                confidence=decision.confidence,
+                probabilities=decision.probabilities,
+                reason="closed choice settled by the decision model",
+            )
+    model = llm_client.model_for("prose")
+    answers: dict[str, Any] = {}
+    try:
+        result = complete(_card_messages(slots, fixed, tab_titles(doc)), model)
+        out.cost_usd += result.usage.cost_usd or 0.0
+        parsed = llm_client.parse_json(result.content)
+        answers = parsed if isinstance(parsed, dict) else {}
+    except Exception as e:  # noqa: BLE001, the defaults stand
+        logger.warning("author-template: card call failed: %s", e)
+    tabs = set(tab_titles(doc))
+    for slot in slots:
+        answer = answers.get(slot.id) if isinstance(answers.get(slot.id), dict) else None
+        choice = fixed.get(slot.id)
+        if choice is None and answer is not None and isinstance(answer.get("choice"), int):
+            choice = answer["choice"]
+            if 0 <= choice < len(slot.candidates):
+                log.add(
+                    "slot",
+                    slot.id,
+                    "Which measure does this key figure show?",
+                    candidate_label(slot.candidates[choice]),
+                    by="llm",
+                    model=model,
+                    options=[candidate_label(c) for c in slot.candidates],
+                    reason="the decision model was off or unsure",
+                )
+        if choice is None or not 0 <= choice < len(slot.candidates):
+            out.kept += 1
+            log.add(
+                "slot",
+                slot.id,
+                "Which measure does this key figure show?",
+                candidate_label(slot.default),
+                by="default",
+                reason="no usable answer; the skeleton's pick stays",
+            )
+            continue
+        card = dict(slot.candidates[choice]) if isinstance(slot.candidates[choice], dict) else {}
+        display = dict(card.get("display") or {})
+        for key, limit in (("caption", 40), ("description", 140)):
+            text = (answer or {}).get(key)
+            problem = check_text(text, Slot(**{**slot.model_dump(), "max_chars": limit}), doc, tabs)
+            if problem is None:
+                if key == "caption":
+                    display["caption"] = text
+                else:
+                    card["description"] = text
+        card["display"] = display
+        try:
+            doc = apply_slot(doc, slot, card)
+            out.filled += 1
+        except KeyError as e:
+            out.kept += 1
+            log.add("gate", slot.id, "Does the card fit its slot?", "no", by="rule", reason=str(e))
+    return doc
+
+
+# ---------------------------------------------------------------------------
+# Texts: one call per tab
+# ---------------------------------------------------------------------------
+
+
+def _text_messages(
+    tab: str, slots: list[Slot], doc: dict[str, Any], tabs: list[str], prompt: str
+) -> list[dict[str, Any]]:
+    lines = []
+    for slot in slots:
+        values = _values_of(doc, slot)
+        allowed = ", ".join(f"{{{{{k}}}}}" for k in values) or "none"
+        limit = f", at most {slot.max_chars} characters" if slot.max_chars else ""
+        lines.append(
+            f"- {slot.id} ({slot.kind}{limit}): {slot.purpose}\n"
+            f"  placeholders you may use: {allowed}\n"
+            f"  current text (keep its markdown form, improve its content):\n"
+            + "\n".join(f"    {ln}" for ln in str(slot.default or "").splitlines())
+            + f"\n  context: {json.dumps(slot.context, default=str)[:2000]}"
+        )
+    system = (
+        "You write the texts of one tab of a scientific dashboard that follows strict "
+        "authoring rules. Keep each text's markdown structure (headings, lists, icon images, "
+        "'::: steps' blocks, links). Use only the placeholders listed for that slot, never a "
+        "number you computed or guessed: values come from placeholders. Link tabs only as "
+        f"[Name](tab:Name) with Name one of: {', '.join(tabs)}. A subtitle is a question of at "
+        "most 12 words. An intro is at most 3 sentences: the method with its tool, then how to "
+        "read the tab. Plain English, short sentences, no em or en dashes, no marketing words. "
+        'Reply with JSON only: {"<slot id>": "<text>"}.'
+    )
+    user = f"Tab: {tab}\n" + (f"Author's request: {prompt}\n" if prompt else "") + "\n".join(lines)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def fill_texts(
+    doc: dict[str, Any],
+    slots: list[Slot],
+    log: DecisionLog,
+    complete: Complete,
+    out: Authored,
+    prompt: str = "",
+) -> dict[str, Any]:
+    by_tab: dict[str, list[Slot]] = {}
+    for slot in slots:
+        by_tab.setdefault(slot.tab, []).append(slot)
+    titles = tab_titles(doc)
+    link_names = [*titles, _main_tab_name(doc)]
+    model = llm_client.model_for("prose")
+    for tab, tab_slots in by_tab.items():
+        answers: dict[str, Any] = {}
+        try:
+            result = complete(_text_messages(tab, tab_slots, doc, link_names, prompt), model)
+            out.cost_usd += result.usage.cost_usd or 0.0
+            parsed = llm_client.parse_json(result.content)
+            answers = parsed if isinstance(parsed, dict) else {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("author-template: text call for tab %s failed: %s", tab, e)
+        for slot in tab_slots:
+            text = answers.get(slot.id)
+            problem = check_text(text, slot, doc, set(link_names))
+            if problem is None:
+                doc = apply_slot(doc, slot, text)
+                out.filled += 1
+                log.add(
+                    "slot",
+                    slot.id,
+                    slot.purpose or f"What does {slot.field} say?",
+                    _short(text),
+                    by="llm",
+                    model=model,
+                    reason="written from the slot's context, placeholders and links checked",
+                )
+            else:
+                out.kept += 1
+                log.add(
+                    "slot",
+                    slot.id,
+                    slot.purpose or f"What does {slot.field} say?",
+                    _short(slot.default),
+                    by="default",
+                    reason=f"the model's text was refused: {problem}" if text else "no answer",
+                )
+    return doc
+
+
+def _short(text: Any, n: int = 120) -> str:
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= n else flat[: n - 1] + "…"
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def author_template(
+    dashboard_yaml: str,
+    slots_yaml: str,
+    *,
+    only: list[str] | None = None,
+    prompt: str = "",
+    user_api_key: str | None = None,
+    complete: Complete | None = None,
+) -> Authored:
+    """Fill the skeleton's slots; synchronous (call it from a thread)."""
+    doc = yaml.safe_load(dashboard_yaml) or {}
+    if not isinstance(doc, dict):
+        raise ValueError("the dashboard YAML is not a mapping")
+    slot_set = SlotSet.from_yaml(slots_yaml)
+    wanted = [s for s in slot_set.slots if not only or s.id in only]
+    log = DecisionLog()
+    out = Authored(doc=doc, log=log)
+    call: Complete = complete or (lambda messages, model: _complete(messages, model, user_api_key))
+
+    cards = [s for s in wanted if s.kind == "card"]
+    texts = [s for s in wanted if s.kind in ("text", "short_text")]
+    doc = fill_cards(doc, cards, log, call, out)
+    doc = fill_texts(doc, texts, log, call, out, prompt)
+
+    for violation in lint_dashboard(doc):
+        if violation.severity != "error":
+            continue
+        out.lint_errors.append(f"{violation.rule_id} ({violation.where}): {violation.message}")
+        log.add(
+            "lint",
+            violation.where,
+            f"Does it follow rule {violation.rule_id}?",
+            "no",
+            by="rule",
+            reason=violation.message,
+        )
+    out.doc = doc
+    return out

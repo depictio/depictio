@@ -145,6 +145,7 @@ WRITE_SCOPES: dict[RouteKey, TokenScope] = {
     ("POST", "/ai/suggest-components"): "edit_dashboard",
     ("POST", "/ai/component-from-prompt"): "edit_dashboard",
     ("POST", "/ai/generate-dashboard"): "edit_dashboard",
+    ("POST", "/ai/author-template"): "edit_dashboard",
     (
         "POST",
         "/ai/generated-dashboards/{dashboard_id}/components/{index}/regenerate",
