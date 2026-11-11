@@ -8911,6 +8911,7 @@ def import_dashboard_yaml_content(
         keep_titles=keep_titles,
         main_title=main_title,
         parent_source_key=parent_source_key,
+        template_origin=template_origin,
     )
 
 
@@ -8926,6 +8927,7 @@ def _persist_lite_dashboard(
     main_title: str | None = None,
     parent_source_key: str | None = None,
     extra_fields: dict[str, Any] | None = None,
+    template_origin: DashboardTemplateOrigin | None = None,
 ) -> dict[str, Any]:
     """Persist a validated single-tab ``DashboardDataLite`` into ``project_id``.
 
