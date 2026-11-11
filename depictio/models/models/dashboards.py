@@ -531,6 +531,47 @@ class AIGenerationInfo(BaseModel):
     )
 
 
+def _names_a_kind(comp: dict[str, Any]) -> bool:
+    """An advanced-viz dict names its kind: on the tile, in its config or by ``use:``."""
+    config = comp.get("config")
+    return bool(
+        comp.get("viz_kind")
+        or (isinstance(config, dict) and config.get("viz_kind"))
+        or comp.get("use")
+    )
+
+
+def _floating_errors(components: list[Any]) -> list[str]:
+    """A floating advanced viz of a kind that may not float, whatever form it took."""
+    from depictio.models.components.advanced_viz.component import floating_kind_error
+
+    errors: list[str] = []
+    for i, comp in enumerate(components):
+        if isinstance(comp, dict):
+            if comp.get("component_type") != "advanced_viz":
+                continue
+            placement = comp.get("placement")
+            config = comp.get("config")
+            viz_kind = comp.get("viz_kind") or (
+                config.get("viz_kind") if isinstance(config, dict) else None
+            )
+            tag = comp.get("tag")
+        else:
+            if getattr(comp, "component_type", None) != "advanced_viz":
+                continue
+            placement = getattr(comp, "placement", None)
+            viz_kind = getattr(comp, "viz_kind", None)
+            tag = getattr(comp, "tag", None)
+        # A dict whose kind never resolved failed some other check; that is
+        # what to report, not a kind of None.
+        if placement != "floating" or viz_kind is None:
+            continue
+        error = floating_kind_error(viz_kind)
+        if error:
+            errors.append(f"[{tag or f'component[{i}]'}] placement: {error}")
+    return errors
+
+
 class DashboardDataLite(BaseModel):
     """Minimal dashboard format for YAML import/export.
 
@@ -824,6 +865,10 @@ class DashboardDataLite(BaseModel):
                 # Exporting a stored tile: its config may carry keys the model
                 # has retired, which the strict model would refuse to round-trip.
                 continue
+            if comp_type == "advanced_viz" and not _names_a_kind(comp):
+                # No kind to validate against: the check that failed it reports
+                # its own problem.
+                continue
             model_cls = self._COMPONENT_TYPE_MAP.get(comp_type or "")
             if model_cls is None:
                 # Unknown component_type — skip (no typed model to validate against)
@@ -832,52 +877,19 @@ class DashboardDataLite(BaseModel):
                 model_cls.model_validate(comp)
             except ValidationError as exc:
                 for err in exc.errors():
+                    if comp_type == "advanced_viz" and "Invalid placement" in str(err["msg"]):
+                        # Reported once, by `_floating_errors` below.
+                        continue
                     loc = ".".join(str(x) for x in err.get("loc", ()))
                     tag = comp.get("tag") or f"component[{i}]"
                     errors.append(f"[{tag}] {loc}: {err['msg']}")
+        # A floating viz of a kind that may not float, typed or fallen through
+        # to a dict: the placement rule is judged on whatever form it took.
+        errors += _floating_errors(self.components)
 
         if errors:
             raise ValueError("\n".join(errors))
 
-        return self
-
-    @model_validator(mode="after")
-    def validate_floating_advanced_viz(self) -> "DashboardDataLite":
-        """Refuse a floating advanced viz of a kind that may not float.
-
-        `AdvancedVizLiteComponent` checks this itself, but a component that
-        fails any check falls through the union to a plain dict (see
-        `validate_components_domain`, which has no advanced_viz entry), so the
-        placement rule is restated here, on whatever form the component took.
-        """
-        from depictio.models.components.advanced_viz.component import floating_kind_error
-
-        errors: list[str] = []
-        for i, comp in enumerate(self.components):
-            if isinstance(comp, dict):
-                if comp.get("component_type") != "advanced_viz":
-                    continue
-                placement = comp.get("placement")
-                config = comp.get("config")
-                viz_kind = comp.get("viz_kind") or (
-                    config.get("viz_kind") if isinstance(config, dict) else None
-                )
-                tag = comp.get("tag")
-            else:
-                if getattr(comp, "component_type", None) != "advanced_viz":
-                    continue
-                placement = getattr(comp, "placement", None)
-                viz_kind = getattr(comp, "viz_kind", None)
-                tag = getattr(comp, "tag", None)
-            # A dict whose kind never resolved failed some other check; that is
-            # what to report, not a kind of None.
-            if placement != "floating" or viz_kind is None:
-                continue
-            error = floating_kind_error(viz_kind)
-            if error:
-                errors.append(f"[{tag or f'component[{i}]'}] placement: {error}")
-        if errors:
-            raise ValueError("\n".join(errors))
         return self
 
     @model_validator(mode="after")
