@@ -149,7 +149,7 @@ def test_jev_settles_the_card_choice(monkeypatch):
     monkeypatch.setattr(
         decide,
         "decide_choice",
-        lambda state, criteria, options: decide.Decision(
+        lambda state, criteria, options, **kw: decide.Decision(
             value=options[1], confidence=0.9, source="jev", probabilities={options[1]: 0.9}
         ),
     )
@@ -159,8 +159,10 @@ def test_jev_settles_the_card_choice(monkeypatch):
     )
     out = run(fake, only=["overview.key_figures.1"])
     assert out.doc["main_dashboard"]["components"][1]["column_name"] == "n50"
-    (decision,) = [d for d in out.log.decisions if d.step == "slot"]
+    (decision,) = [d for d in out.log.decisions if d.subject == "overview.key_figures.1"]
     assert decision.by == "jev" and decision.confidence == 0.9
+    caption = next(d for d in out.log.decisions if d.subject == "overview.key_figures.1.caption")
+    assert caption.by == "llm" and caption.answer == "c"
     assert "choice fixed to 1" in fake.calls[0]
 
 
@@ -193,3 +195,30 @@ def test_a_key_figures_own_caption_slot_is_left_to_the_card_pass():
     fake = FakeLLM(cards={}, texts={})
     author.author_template(yaml.safe_dump(DOC), slots.to_yaml(), complete=fake)
     assert not any("overview.key_figures.1.caption" in call for call in fake.calls)
+
+
+def test_an_unsure_jev_answer_is_recorded_and_the_llm_chooses(monkeypatch):
+    monkeypatch.setattr(
+        decide,
+        "decide_choice",
+        lambda state, criteria, options, **kw: decide.Decision(
+            value=options[0], confidence=0.4, source="jev", probabilities={options[0]: 0.4}
+        ),
+    )
+    fake = FakeLLM(
+        cards={"overview.key_figures.1": {"choice": 1, "caption": "c", "description": "d"}},
+        texts={},
+    )
+    out = run(fake, only=["overview.key_figures.1"])
+    assert out.doc["main_dashboard"]["components"][1]["column_name"] == "n50"
+    jev, llm = [d for d in out.log.decisions if d.subject == "overview.key_figures.1"]
+    assert (jev.by, jev.confidence, jev.needs_review) == ("jev", 0.4, True)
+    assert llm.by == "llm"
+    assert "choice fixed" not in fake.calls[0]
+
+
+def test_the_skeletons_pick_is_always_the_first_candidate():
+    slot = SLOTS.get("overview.key_figures.1")
+    assert slot is not None
+    other = slot.model_copy(update={"candidates": [CANDIDATES[1]]})
+    assert author._with_default_first(other).candidates == [CANDIDATES[0], CANDIDATES[1]]

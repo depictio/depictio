@@ -142,10 +142,14 @@ def _ask_jev(state: str, question: dict[str, Any]) -> Any:
     return response.json()
 
 
-def decide_choice(state: str, criteria: str, options: list[str]) -> Decision | None:
+def decide_choice(
+    state: str, criteria: str, options: list[str], *, keep_unsure: bool = False
+) -> Decision | None:
     """Pick one of ``options`` for ``state``; ``None`` when undecided.
 
-    Blocking (call it through ``asyncio.to_thread`` from async code).
+    ``keep_unsure`` returns an answer below ``jev_min_confidence`` too, for a
+    caller that records it and hands the choice on. Blocking (call it through
+    ``asyncio.to_thread`` from async code).
     """
     if not options or not jev_enabled():
         return None
@@ -164,7 +168,9 @@ def decide_choice(state: str, criteria: str, options: list[str]) -> Decision | N
         logger.warning(f"decide: Jev choice failed, falling back: {exc}")
         return None
     decision = parse_answer(payload, "choice", options)
-    if decision is None or decision.confidence < settings.ai.jev_min_confidence:
+    if decision is None or (
+        not keep_unsure and decision.confidence < settings.ai.jev_min_confidence
+    ):
         return None
     return decision
 

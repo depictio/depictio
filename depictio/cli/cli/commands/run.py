@@ -1560,6 +1560,30 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             f"(tabs: {escape(', '.join(result.tabs))})",
             "success",
         )
+        # With --ai the AI fills the template's slots now (content only: layout,
+        # colours and sections are the skeleton's), before anything reads the
+        # template: the project then records the final decisions, and the
+        # import is a template import like a bundled one's.
+        if opts.ai and not dry_run and not skip_dashboard_import:
+            rich_print_section_separator("AI: writing the template's content")
+            try:
+                from depictio.cli.cli.utils.api_calls import api_author_template
+
+                ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
+                authored = api_author_template(ai_config, composed.template_dir)
+                cost = f", {authored['cost_usd']:.3f} USD" if authored.get("cost_usd") else ""
+                rich_print_checked_statement(
+                    f"{authored['filled']} slot(s) written by the AI, "
+                    f"{authored['kept']} kept as composed{cost}",
+                    "success",
+                )
+                for error in authored["lint_errors"]:
+                    rich_print_checked_statement(f"Authoring rule: {escape(error)}", "warning")
+            except Exception as e:  # noqa: BLE001, the composed template stands as it is
+                rich_print_checked_statement(
+                    f"No AI content ({escape(str(e))}): the composed template is ingested as it is",
+                    "warning",
+                )
 
     # Whichever path chose the template, say so when the run is another major
     # release of the pipeline: the import then prunes what the run lacks
@@ -2670,36 +2694,6 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         _rec("joins", "skipped")
 
     # Step 8: Import dashboards (from the template, or from --dashboard).
-    # A composed template with --ai: the AI first fills the template's slots
-    # (content only: layout, colours and sections are the skeleton's), so the
-    # import below is a template import like a bundled one's.
-    if (
-        opts.ai
-        and composed is not None
-        and not dry_run
-        and not skip_dashboard_import
-        and template_dashboard_paths
-    ):
-        rich_print_section_separator("AI: writing the template's content")
-        try:
-            from depictio.cli.cli.utils.api_calls import api_author_template
-
-            ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
-            authored = api_author_template(ai_config, composed.template_dir)
-            cost = f", {authored['cost_usd']:.3f} USD" if authored.get("cost_usd") else ""
-            rich_print_checked_statement(
-                f"{authored['filled']} slot(s) written by the AI, "
-                f"{authored['kept']} kept as composed{cost}",
-                "success",
-            )
-            for error in authored["lint_errors"]:
-                rich_print_checked_statement(f"Authoring rule: {escape(error)}", "warning")
-        except Exception as e:  # noqa: BLE001, the composed template stands as it is
-            rich_print_checked_statement(
-                f"No AI content ({escape(str(e))}): the composed template is ingested as it is",
-                "warning",
-            )
-
     if not skip_dashboard_import and template_dashboard_paths:
         rich_print_section_separator(f"Step {total_steps}/{total_steps}: Importing dashboards")
         ingestion.start("dashboard_import")

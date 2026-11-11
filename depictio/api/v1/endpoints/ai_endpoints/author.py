@@ -58,9 +58,16 @@ class Authored:
 def _complete(
     messages: list[dict[str, Any]], model: str, user_api_key: str | None
 ) -> llm_client.Completion:
+    # Reasoning models (GLM-5.3) spend a few thousand tokens thinking before the
+    # JSON; a tight cap leaves the answer empty.
     return llm_client.completion_with_usage(
-        messages, model=model, user_api_key=user_api_key, temperature=0, max_tokens=4000
+        messages, model=model, user_api_key=user_api_key, temperature=0, max_tokens=16000
     )
+
+
+# Slots per text call: a tab's whole list in one answer is long enough for a
+# reasoning model to run out of tokens before closing the JSON.
+TEXT_BATCH = 6
 
 
 def tab_titles(doc: dict[str, Any]) -> list[str]:
@@ -148,6 +155,15 @@ def _card_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _with_default_first(slot: Slot) -> Slot:
+    """The skeleton's own pick is always an option, and the first one."""
+    if not isinstance(slot.default, dict):
+        return slot
+    label = candidate_label(slot.default)
+    rest = [c for c in slot.candidates if candidate_label(c) != label]
+    return slot.model_copy(update={"candidates": [slot.default, *rest]})
+
+
 def fill_cards(
     doc: dict[str, Any],
     slots: list[Slot],
@@ -157,28 +173,39 @@ def fill_cards(
 ) -> dict[str, Any]:
     if not slots:
         return doc
+    slots = [_with_default_first(s) for s in slots]
     fixed: dict[str, int] = {}
     for slot in slots:
         labels = [candidate_label(c) for c in slot.candidates]
         if len(labels) < 2:
             continue
         decision = decide.decide_choice(
-            _state(slot), "Which measure should this key figure show a reader first?", labels
+            _state(slot),
+            "Which measure should this key figure show a reader first?",
+            labels,
+            keep_unsure=True,
         )
-        if decision is not None:
+        if decision is None:
+            continue
+        sure = decision.confidence >= settings.ai.jev_min_confidence
+        if sure:
             fixed[slot.id] = labels.index(str(decision.value))
-            log.add(
-                "slot",
-                slot.id,
-                "Which measure does this key figure show?",
-                decision.value,
-                by="jev",
-                model=str(settings.ai.jev_model),
-                options=labels,
-                confidence=decision.confidence,
-                probabilities=decision.probabilities,
-                reason="closed choice settled by the decision model",
-            )
+        log.add(
+            "slot",
+            slot.id,
+            "Which measure does this key figure show?",
+            decision.value,
+            by="jev",
+            model=str(settings.ai.jev_model),
+            options=labels,
+            confidence=decision.confidence,
+            probabilities=decision.probabilities,
+            reason=(
+                "closed choice settled by the decision model"
+                if sure
+                else "the decision model was unsure; the LLM chose"
+            ),
+        )
     model = llm_client.model_for("prose")
     answers: dict[str, Any] = {}
     try:
@@ -226,6 +253,20 @@ def fill_cards(
                     display["caption"] = text
                 else:
                     card["description"] = text
+            # The card's own text slot, so the composer's default for it is replaced.
+            log.add(
+                "slot",
+                f"{slot.id}.{key}",
+                f"What does the key figure's {key} say?",
+                _short(text if problem is None else display.get(key) or card.get(key)),
+                by="llm" if problem is None else "default",
+                model=model if problem is None else None,
+                reason=(
+                    "written with the figure it describes"
+                    if problem is None
+                    else f"the model's text was refused: {problem}"
+                ),
+            )
         card["display"] = display
         try:
             doc = apply_slot(doc, slot, card)
@@ -284,16 +325,23 @@ def fill_texts(
     titles = tab_titles(doc)
     link_names = [*titles, _main_tab_name(doc)]
     model = llm_client.model_for("prose")
-    for tab, tab_slots in by_tab.items():
+    batches = [
+        (tab, tab_slots[i : i + TEXT_BATCH])
+        for tab, tab_slots in by_tab.items()
+        for i in range(0, len(tab_slots), TEXT_BATCH)
+    ]
+    for tab, batch in batches:
         answers: dict[str, Any] = {}
         try:
-            result = complete(_text_messages(tab, tab_slots, doc, link_names, prompt), model)
+            result = complete(_text_messages(tab, batch, doc, link_names, prompt), model)
             out.cost_usd += result.usage.cost_usd or 0.0
             parsed = llm_client.parse_json(result.content)
             answers = parsed if isinstance(parsed, dict) else {}
+            if not answers:
+                logger.warning("author-template: no JSON for tab %s: %.200s", tab, result.content)
         except Exception as e:  # noqa: BLE001
             logger.warning("author-template: text call for tab %s failed: %s", tab, e)
-        for slot in tab_slots:
+        for slot in batch:
             text = answers.get(slot.id)
             problem = check_text(text, slot, doc, set(link_names))
             if problem is None:
