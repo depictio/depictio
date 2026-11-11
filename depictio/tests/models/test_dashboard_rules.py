@@ -84,7 +84,14 @@ def _good_child() -> Tab:
                 "description": "One row per sample.",
                 "layout": {"x": 0, "y": 0, "w": 8, "h": 6},
             },
+            {
+                "component_type": "interactive",
+                "tag": "alpha-filter",
+                "section": "Alpha filters",
+                "column_name": "shannon",
+            },
         ],
+        "filter_sections": [{"name": "Alpha filters", "color": "grape"}],
     }
 
 
@@ -125,8 +132,24 @@ def _good_main() -> Tab:
                 "description": "The run in four numbers",
             },
             {"name": "Findings", "description": "What the data says"},
+            {"name": "How to read this dashboard", "description": "The tabs and their questions"},
         ],
         "components": [
+            {
+                "component_type": "text",
+                "tag": "hero",
+                "title": "nf-core/demo",
+                "order": 1,
+                "body": "Results of the demo run. [Run parameters](params:)",
+                "layout": {"x": 0, "y": 0, "w": 8, "h": 1},
+            },
+            {
+                "component_type": "text",
+                "tag": "how-to-read",
+                "section": "How to read this dashboard",
+                "body": "### Diversity\n- [Alpha](tab:Alpha): How diverse is each sample?",
+                "layout": {"x": 0, "y": 0, "w": 8, "h": 2},
+            },
             *cards,
             {
                 "component_type": "text",
@@ -159,7 +182,7 @@ def _bad_main(mutate: Callable[[Tab], None]) -> Tab:
 
 def _open_sections(tab: Tab) -> None:
     for i in range(4):
-        tab["grid_sections"].append({"name": f"Extra {i}", "description": "More"})
+        tab["grid_sections"].append({"name": f"Extra {i}", "color": "grape", "description": "More"})
         tab["components"].append(
             {
                 "component_type": "figure",
@@ -190,6 +213,55 @@ def _ragged_findings(tab: Tab) -> None:
 
 # (rule_id, tab builder, lint keywords). Each builder yields a tab that breaks that rule.
 BAD_CASES: list[tuple[str, Callable[[], Tab], dict[str, Any]]] = [
+    (
+        "tab.tab_group",
+        lambda: _bad_child(lambda t: t.pop("tab_group")),
+        {},
+    ),
+    (
+        "tab.local_filter",
+        lambda: _bad_child(
+            lambda t: (
+                t.pop("filter_sections"),
+                t.__setitem__(
+                    "components", [c for c in t["components"] if c["tag"] != "alpha-filter"]
+                ),
+            )
+        ),
+        {},
+    ),
+    (
+        "colours.section_hue",
+        lambda: _bad_child(lambda t: t["grid_sections"][1].update(color="red")),
+        {},
+    ),
+    (
+        "kpi.strip_size",
+        lambda: _bad_child(
+            lambda t: t.__setitem__(
+                "components", [c for c in t["components"] if c.get("tag") not in ("c2", "c3", "c4")]
+            )
+        ),
+        {},
+    ),
+    (
+        "overview.hero",
+        lambda: _bad_main(
+            lambda t: t.__setitem__(
+                "components", [c for c in t["components"] if c.get("tag") != "hero"]
+            )
+        ),
+        {},
+    ),
+    (
+        "overview.how_to_read",
+        lambda: _bad_main(
+            lambda t: t.__setitem__(
+                "components", [c for c in t["components"] if c.get("tag") != "how-to-read"]
+            )
+        ),
+        {},
+    ),
     (
         "prose.no_em_dash",
         lambda: _bad_child(lambda t: _component(t, "intro").update(body="A claim — and context.")),
@@ -428,7 +500,8 @@ def test_a_bad_case_breaks_only_its_own_rule(
 ) -> None:
     others = {v.rule_id for v in _lint(build(), kwargs)} - {rule_id}
     # A few mutations legitimately trip a neighbour (a narrow viz also lacks nothing else).
-    assert others <= {"tab.height_budget", "tab.open_sections"} or not others, others
+    # A 3-card row is also a strip of the wrong size.
+    assert others <= {"tab.height_budget", "tab.open_sections", "kpi.strip_size"}, others
 
 
 def test_every_rule_has_a_bad_case() -> None:

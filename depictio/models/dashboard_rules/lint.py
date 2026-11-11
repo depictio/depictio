@@ -66,9 +66,15 @@ RULE_IDS: dict[str, str] = {
     "tab.height_budget": "A child tab opens at most 20 grid rows of sections (RULES 11).",
     "tab.subtitle": "A child tab has a subtitle of at most 12 words (RULES 2).",
     "tab.intro_text": "A child tab opens on one unsectioned w8 intro text (RULES 4).",
+    "tab.tab_group": "A child tab carries a tab_group (RULES 2).",
+    "tab.local_filter": "A child tab has an open filter section on its own data (RULES 6).",
     "colours.tab_hue": "Every child tab has a tab_icon_color no other tab of the family uses (RULES 7).",
+    "colours.section_hue": "A child tab's sections take its tab hue; only tables are gray (RULES 7).",
     "colours.category_colors_main_tab": "category_colors is declared on the main tab only (RULES 7).",
     "kpi.row_layout": "A row of cards is 4 x w2 or 2 x w4, never 3 cards (RULES 4, 5).",
+    "kpi.strip_size": "A KPI strip is 4 cards, or 2 when fewer exist (RULES 4).",
+    "overview.hero": "The Overview opens on an unsectioned hero text linking the run parameters (RULES 3).",
+    "overview.how_to_read": "The Overview has a 'How to read' section of tab links (RULES 3).",
     "overview.key_figures": "The Overview opens a Key figures section of headline cards (RULES 3).",
     "overview.findings": "The Overview Findings section has live values and figure rows of 2 x w4 (RULES 3).",
     "layout.height_floor": "Stored heights meet the floor of their component type (RULES 10).",
@@ -350,6 +356,82 @@ def _check_tab_hue(tab: Tab, others: Sequence[Tab]) -> list[Violation]:
     return []
 
 
+def _check_tab_group(tab: Tab) -> list[Violation]:
+    if is_main_tab(tab) or tab.get("tab_group"):
+        return []
+    return [_v("tab.tab_group", "warn", tab_title(tab), "child tab without a tab_group")]
+
+
+def _check_local_filter(tab: Tab) -> list[Violation]:
+    if is_main_tab(tab) or tab_title(tab) == "MultiQC":
+        return []
+    local = {
+        str(s.get("name"))
+        for s in tab.get("filter_sections") or []
+        if isinstance(s, dict) and not s.get("persistent") and not s.get("collapsed")
+    }
+    filters = [c for c in components(tab, "interactive") if c.get("section") in local]
+    if filters or not components(tab):
+        return []
+    if all(c.get("component_type") == "multiqc" for c in components(tab)):
+        return []
+    return [
+        _v(
+            "tab.local_filter",
+            "warn",
+            tab_title(tab),
+            "no open tab-local filter section: filter on a column of the tab's own data",
+        )
+    ]
+
+
+def _check_section_hue(tab: Tab) -> list[Violation]:
+    hue = tab.get("tab_icon_color")
+    if is_main_tab(tab) or not hue:
+        return []
+    out: list[Violation] = []
+    for section in grid_sections(tab):
+        members = section_components(tab, section.get("name"))
+        if not members:
+            continue
+        color = section.get("color")
+        if all(c.get("component_type") == "table" for c in members):
+            continue  # tables stay gray
+        if color != hue:
+            out.append(
+                _v(
+                    "colours.section_hue",
+                    "warn",
+                    f"section '{section.get('name')}'",
+                    f"colour {color or 'unset'}, tab hue is {hue}",
+                )
+            )
+    return out
+
+
+def _check_strip_size(tab: Tab) -> list[Violation]:
+    if is_main_tab(tab) or tab_title(tab) == "MultiQC":
+        return []
+    grid = grid_sections(tab)
+    if not grid:
+        return []
+    first = grid[0]
+    members = [c for c in section_components(tab, first.get("name")) if c.get("component_type")]
+    if not members or not all(c.get("component_type") == "card" for c in members):
+        return []
+    slots = sum(len(r.slots) for r in card_rows(tab) if r.section == first.get("name"))
+    if slots in (0, 2, 4):
+        return []
+    return [
+        _v(
+            "kpi.strip_size",
+            "warn",
+            f"section '{first.get('name')}'",
+            f"KPI strip of {slots} card(s); use 4 cards w2 (or 2 cards w4)",
+        )
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Cards
 # ---------------------------------------------------------------------------
@@ -568,6 +650,48 @@ def _check_key_figures(tab: Tab) -> list[Violation]:
                 )
             )
     return out
+
+
+_PARAMS_LINK_RE = re.compile(r"\]\(params:")
+_TAB_LINK_RE = re.compile(r"\]\(tab:")
+
+
+def _check_hero(tab: Tab) -> list[Violation]:
+    if not is_main_tab(tab):
+        return []
+    heroes = [
+        c
+        for c in components(tab, "text")
+        if not c.get("section") and _PARAMS_LINK_RE.search(str(c.get("body") or ""))
+    ]
+    if heroes:
+        return []
+    return [
+        _v(
+            "overview.hero",
+            "warn",
+            tab_title(tab),
+            "no unsectioned hero text with a [Run parameters](params:) link",
+        )
+    ]
+
+
+def _check_how_to_read(tab: Tab) -> list[Violation]:
+    if not is_main_tab(tab):
+        return []
+    sections = [s for s in grid_sections(tab) if "how to read" in str(s.get("name")).lower()]
+    for section in sections:
+        for c in section_components(tab, section.get("name")):
+            if c.get("component_type") == "text" and _TAB_LINK_RE.search(str(c.get("body") or "")):
+                return []
+    return [
+        _v(
+            "overview.how_to_read",
+            "warn",
+            tab_title(tab),
+            "no 'How to read this dashboard' section with a text of [Tab](tab:Tab) links",
+        )
+    ]
 
 
 FIGURE_TYPES = ("highlight", "figure", "advanced_viz")
@@ -845,6 +969,12 @@ _CHECKS: list[tuple[frozenset[str], _Check]] = [
     (frozenset({"cards.top_n_aggregation"}), _plain(_check_top_n)),
     (frozenset({"cards.threshold_warn_side"}), _plain(_check_threshold_side)),
     (frozenset({"cards.no_mean_of_percentages"}), _plain(_check_mean_of_percentages)),
+    (frozenset({"tab.tab_group"}), _plain(_check_tab_group)),
+    (frozenset({"tab.local_filter"}), _plain(_check_local_filter)),
+    (frozenset({"colours.section_hue"}), _plain(_check_section_hue)),
+    (frozenset({"kpi.strip_size"}), _plain(_check_strip_size)),
+    (frozenset({"overview.hero"}), _plain(_check_hero)),
+    (frozenset({"overview.how_to_read"}), _plain(_check_how_to_read)),
     (frozenset({"overview.key_figures"}), _plain(_check_key_figures)),
     (frozenset({"overview.findings"}), _plain(_check_findings)),
     (frozenset({"figures.highlight_caption"}), _plain(_check_highlight_caption)),

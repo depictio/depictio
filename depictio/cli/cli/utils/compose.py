@@ -39,7 +39,11 @@ from typing import Any
 
 import yaml
 
-from depictio.cli.cli.utils.compose_layout import layout_dashboard, table_height
+from depictio.cli.cli.utils.compose_layout import (
+    fit_open_sections,
+    layout_dashboard,
+    table_height,
+)
 from depictio.cli.cli.utils.compose_style import style_document
 from depictio.cli.cli.utils.multiqc_parquet import (
     MultiQCPlot,
@@ -56,8 +60,27 @@ from depictio.models.components.advanced_viz.catalog import (
     Render,
     load_catalog_entries,
 )
+from depictio.models.dashboard_rules.skeleton import (
+    CollectionInfo,
+    HeadlineCard,
+    RunInfo,
+    SampleInfo,
+    TabInfo,
+    ToolInfo,
+    apply_child_chrome,
+    assign_groups,
+    assign_hues,
+    build_overview,
+    is_scatter,
+    is_thin_scatter,
+    short_text,
+)
+from depictio.models.dashboard_rules.slots import Slot, SlotSet
+from depictio.models.models.decisions import DecisionLog
 
 DASHBOARD_FILE = "dashboards/composed.yaml"
+SLOTS_FILE = "slots.yaml"
+DECISIONS_FILE = "decisions.yaml"
 GENERAL_STATS_FILE = "general_stats.tsv"
 MULTIQC_REPORT = "multiqc.parquet"
 # Above this many files, a collection scans a glob regex instead of listing them.
@@ -2304,7 +2327,7 @@ def _home_description(members: Sequence[tuple[dict[str, Any], Collection]]) -> s
     )
     files = sum(p.get("n_files", 1) for p, _ in members)
     count = f"{samples} samples" if samples else f"{files} file{'s' if files != 1 else ''}"
-    return f"{count}, in {where}"
+    return short_text(f"{count}, in {where}")
 
 
 def _where(proposal: dict[str, Any]) -> str:
@@ -2356,7 +2379,6 @@ def _multiqc_tab(
     stages = sorted(by_stage, key=_stage_rank)
     return {
         "title": title,
-        "subtitle": f"Every plot of the MultiQC report ({collection.files[0]})",
         "tab_icon": "/assets/images/logos/multiqc_icon_color.svg",
         "tab_icon_color": "orange",
         "grid_sections": [_section(STAGE_LABELS.get(s, s), s) for s in stages],
@@ -2384,6 +2406,80 @@ def _sample_filter(collections: Sequence[Collection], workflow: str, tagger: _Ta
     return None
 
 
+def _collection_info(collection: Collection, frames: dict[str, Any]) -> CollectionInfo:
+    """What a filler needs to know of a collection; the row count when its table was read."""
+    frame = frames.get(collection.tag)
+    return CollectionInfo(
+        tag=collection.tag,
+        columns=dict(collection.columns),
+        description=collection.description,
+        n_rows=frame.height if frame is not None else None,
+        tool=collection.tool.name if collection.tool else "",
+    )
+
+
+def _row_count(
+    collection: Collection,
+    frame_of,
+    by_tag: dict[str, Collection],
+    _seen: frozenset[str] = frozenset(),
+) -> int | None:
+    """Rows a collection will hold: its table's, else its inputs' (a recipe reduces them)."""
+    frame = frame_of(collection)
+    if frame is not None:
+        return frame.height
+    if not collection.needs or collection.tag in _seen:
+        return None
+    counts = [
+        _row_count(by_tag[n], frame_of, by_tag, _seen | {collection.tag})
+        for n in collection.needs
+        if n in by_tag
+    ]
+    return max(counts) if counts and all(c is not None for c in counts) else None
+
+
+def _local_filter(
+    collections: Sequence[Collection],
+    workflow: str,
+    tagger: _Tagger,
+    section: str,
+    frame_of,
+    models: dict[str, Any],
+):
+    """A tab's own filter (RULES 6): a column of its data with a few values, else the samples."""
+    for collection in collections:
+        frame = frame_of(collection)
+        if frame is None:
+            continue
+        sample = _sample_column(collection.columns)
+        for column, dtype in collection.columns.items():
+            if (
+                column == sample
+                or column not in frame.columns
+                or column_type(dtype) not in ("object", "category")
+                or _is_identifier(column)
+            ):
+                continue
+            if not 2 <= frame[column].n_unique() <= MAX_GROUP_FILTER_VALUES:
+                continue
+            component = _component(
+                tagger,
+                f"{collection.tag}-{slug(column)}-filter",
+                "interactive",
+                workflow_tag=workflow,
+                data_collection_tag=collection.tag,
+                section=section,
+                title=pretty(column),
+                interactive_component_type="MultiSelect",
+                column_name=column,
+                column_type=column_type(dtype),
+            )
+            if _validate(component, models) is None:
+                return component
+    found = _sample_filter(collections, workflow, tagger, section)
+    return found if found and _validate(found, models) is None else None
+
+
 @dataclass
 class ComposedTemplate:
     """A composed template written to disk, and what went into it."""
@@ -2394,6 +2490,8 @@ class ComposedTemplate:
     tabs: list[str]
     headline: list[str]
     general_stats: bool
+    slots: SlotSet = field(default_factory=SlotSet)
+    decisions: DecisionLog = field(default_factory=DecisionLog)
 
 
 def write_template(
@@ -2460,39 +2558,16 @@ def write_template(
         collections.append(hub.collection)
 
     multiqc = [c for c in collections if c.kind == "multiqc"]
-    family_filter = None
-    overview_components: list[dict[str, Any]] = []
-    overview_filters: list[dict[str, Any]] = []
+    # The samples every tab can be filtered by: the hub's table, else the MultiQC
+    # report's own sample list (it exists on every run, so its persistent section
+    # counts as every tab's filter).
+    sample_info: SampleInfo | None = None
     if hub is not None:
-        family_filter = _component(
-            tagger,
-            "overview-sample-filter",
-            "interactive",
-            workflow_tag=workflow,
-            data_collection_tag=hub.collection.tag,
-            section="Samples",
-            title="Sample",
-            interactive_component_type="MultiSelect",
-            column_name="sample",
-            column_type="object",
+        sample_info = SampleInfo(
+            collection=hub.collection.tag, column="sample", columns=dict(hub.collection.columns)
         )
-        overview_filters.append(family_filter)
     elif multiqc:
-        # Bound to the MultiQC report's own sample list, so it exists on every run
-        # and its persistent section counts as every tab's filter.
-        family_filter = _component(
-            tagger,
-            "overview-sample-filter",
-            "interactive",
-            workflow_tag=workflow,
-            data_collection_tag=multiqc[0].tag,
-            section="Samples",
-            title="Sample",
-            interactive_component_type="MultiSelect",
-            column_name="sample",
-            column_type="object",
-        )
-        overview_filters.append(family_filter)
+        sample_info = SampleInfo(collection=multiqc[0].tag, column="sample", table=False)
 
     # Stage tabs.
     by_stage: dict[str, list[Collection]] = {}
@@ -2510,10 +2585,28 @@ def write_template(
         if proposal.get("_include") and collection is not None and group.home is not None:
             homes = placed.setdefault(group.home.stage, {})
             homes.setdefault(group.home.name, []).append((proposal, collection))
+    by_tag = {c.tag: c for c in collections}
     tabs: list[dict[str, Any]] = []
-    headline: list[tuple[int, Tile]] = []
+    infos: dict[str, TabInfo] = {}  # by tab title
+    headline_tags: dict[str, set[str]] = {}  # tab title -> tags of its catalog headline cards
+    card_meta: dict[str, tuple[str, str]] = {}  # card tag -> (tool, output label)
 
     sample_names = set(hub.samples) if hub is not None else set()
+
+    def _thin_scatter(component: dict[str, Any], collection: Collection) -> bool:
+        """A scatter of fewer than 10 rows is left out (RULES 14); the table shows the rows."""
+        if not is_scatter(component):
+            return False
+        n_rows = _row_count(collection, frame_of, by_tag)
+        if not is_thin_scatter(component, CollectionInfo(collection.tag, n_rows=n_rows)):
+            return False
+        skipped.append(
+            Skipped(
+                component["tag"],
+                f"a scatter of {n_rows} rows draws fewer than 10 points; the table shows them",
+            )
+        )
+        return True
 
     def home_sections(
         stage: str, recognised: Iterable[str] = ()
@@ -2529,16 +2622,20 @@ def write_template(
         filter_sections: list[dict[str, Any]] = []
         for name, members in placed.get(stage, {}).items():
             per_group = [
-                _unknown_tiles(
-                    collection,
-                    proposal,
-                    workflow,
-                    tagger,
-                    models,
-                    skipped,
-                    shared=len(members) > 1,
-                    samples=sample_names,
-                )
+                [
+                    t
+                    for t in _unknown_tiles(
+                        collection,
+                        proposal,
+                        workflow,
+                        tagger,
+                        models,
+                        skipped,
+                        shared=len(members) > 1,
+                        samples=sample_names,
+                    )
+                    if not _thin_scatter(t, collection)
+                ]
                 for proposal, collection in members
             ]
             cards = [] if name in set(recognised) else _glance_row(per_group)
@@ -2562,16 +2659,28 @@ def write_template(
         filter_section = f"{STAGE_LABELS[stage]} filters"
         cards_by_section: dict[str, list[str]] = {}
         tools: list[str] = []
+        tool_infos: list[ToolInfo] = []
         described: dict[str, list[str]] = {}
+        title = STAGE_LABELS[stage]
+        tab_headline = headline_tags.setdefault(title, set())
         for collection in members:
             assert collection.tool is not None
             if collection.tool.name not in tools:
                 tools.append(collection.tool.name)
+                tool_infos.append(
+                    ToolInfo(
+                        collection.tool.name,
+                        collection.tool.description,
+                        collection.tool.homepage or "",
+                    )
+                )
             described.setdefault(collection.tool.name, []).extend(
                 _output_label(o) for o in collection.outputs
             )
             for tile in tiles[collection.tag]:
                 component = tile.component
+                if _thin_scatter(component, collection):
+                    continue
                 if component["component_type"] == "table":
                     component["section"] = "Tables"
                     tables.append(component)
@@ -2590,18 +2699,19 @@ def write_template(
                         continue
                     shown_cards.append(component["title"])
                     components.append(component)
+                    card_meta[component["tag"]] = (collection.tool.name, tile.output_label)
+                    if tile.headline:
+                        tab_headline.add(component["tag"])
                 else:
                     components.append(component)
-                if tile.headline:
-                    headline.append((_stage_rank(stage), tile))
-        if not filters and family_filter is None:
-            sample_filter = _sample_filter(members, workflow, tagger, filter_section)
-            if sample_filter and _validate(sample_filter, models) is None:
-                filters.append(sample_filter)
+        if not filters:
+            local = _local_filter(members, workflow, tagger, filter_section, frame_of, models)
+            if local is not None:
+                filters.append(local)
         # A section per tool that has something to show besides its tables.
         shown = {c["section"] for c in components}
         sections = [
-            _section(tool, stage, description=", ".join(dict.fromkeys(described[tool])))
+            _section(tool, stage, description=short_text(", ".join(dict.fromkeys(described[tool]))))
             for tool in tools
             if tool in shown
         ]
@@ -2615,13 +2725,19 @@ def write_template(
                 _section("Tables", "other", collapsed=bool(components or extra), icon="mdi:table")
             )
         tab: dict[str, Any] = {
-            "title": STAGE_LABELS[stage],
-            "subtitle": ", ".join(tools),
+            "title": title,
             "tab_icon": STAGE_STYLE[stage][0],
             "tab_icon_color": STAGE_STYLE[stage][1],
             "grid_sections": sections,
             "components": components + extra + tables + filters,
         }
+        infos[title] = TabInfo(
+            title=title,
+            stage=stage,
+            icon=STAGE_STYLE[stage][0],
+            tools=tool_infos,
+            collections=[_collection_info(c, frames) for c in members],
+        )
         filter_sections = extra_filters
         if filters:
             filter_sections = [
@@ -2638,13 +2754,26 @@ def write_template(
         tab = _multiqc_tab(collection, workflow, tagger, models, title)
         if tab:
             tabs.append(tab)
+            infos[title] = TabInfo(
+                title=title,
+                stage="qc",
+                kind="multiqc",
+                icon="mdi:chart-box-outline",
+                tools=[
+                    ToolInfo(
+                        "MultiQC",
+                        "Aggregates the reports of the tools of a run",
+                        "https://multiqc.info/",
+                    )
+                ],
+                collections=[_collection_info(collection, frames)],
+            )
 
     # Other data: included files of tools the catalog does not know.
     components, sections, filter_sections = home_sections("other")
     if components:
         tab = {
             "title": "Other data",
-            "subtitle": ", ".join(section["name"] for section in sections),
             "tab_icon": "mdi:folder-outline",
             "tab_icon_color": "gray",
             "grid_sections": sections,
@@ -2653,37 +2782,32 @@ def write_template(
         if filter_sections:
             tab["filter_sections"] = filter_sections
         tabs.append(tab)
-
-    # Overview.
-    headline.sort(key=lambda rt: rt[0])
-    key_metrics: list[dict[str, Any]] = []
-    if hub is not None:
-        samples_card = _component(
-            tagger,
-            "overview-samples",
-            "card",
-            workflow_tag=workflow,
-            data_collection_tag=hub.collection.tag,
-            section="Key metrics",
-            title="Samples",
-            column_name="sample",
-            column_type="object",
-            aggregation="nunique",
+        infos["Other data"] = TabInfo(
+            title="Other data",
+            stage="other",
+            kind="other",
+            icon="mdi:folder-outline",
+            collections=[_collection_info(c, frames) for c in collections if c.kind == "unknown"],
         )
-        if _validate(samples_card, models) is None:
-            key_metrics.append(samples_card)
-    for _, tile in headline[: 8 - len(key_metrics)]:
-        copy = dict(tile.component)
-        tag = tagger(f"overview-{copy['tag']}")
-        title = copy["title"]
-        copy |= {
-            "tag": tag,
-            "index": hashlib.sha1(tag.encode()).hexdigest()[:16],
-            "section": "Key metrics",
-            # Out of its tool's tab, a card says which output it reads.
-            "title": f"{tile.output_label}: {title[:1].lower()}{title[1:]}",
-        }
-        key_metrics.append(copy)
+
+    # The family: Data & QC first, a unique hue per tab, then the chrome of each.
+    ordered = assign_groups(list(infos.values()))
+    assign_hues(ordered, {stage: color for stage, (_, color) in STAGE_STYLE.items()})
+    by_title = {tab["title"]: tab for tab in tabs}
+    tabs = [by_title[info.title] for info in ordered]
+    slots: list[Slot] = []
+    for tab, info in zip(tabs, ordered, strict=True):
+        slots += apply_child_chrome(tab, info, tagger, headline_tags.get(info.title, ()))
+
+    for tab, info in zip(tabs, ordered, strict=True):
+        # A MultiQC tab's sections are stages: they keep the stages' icons.
+        keep = (
+            [s["name"] for s in tab.get("grid_sections", [])]
+            if info.kind == "multiqc"
+            else [f"{info.title} at a glance"]
+        )
+        style_document(tab, info.hue, keep_icons=keep)
+    # Overview.
     general: list[dict[str, Any]] = []
     for collection in multiqc:
         if collection.general_stats:
@@ -2715,65 +2839,49 @@ def write_template(
         )
     general = [c for c in general if _validate(c, models) is None]
 
-    recognised_tools = sorted(
-        {c.tool.name for c in collections if c.tool is not None and c.kind in ("raw", "recipe")}
+    candidates: list[HeadlineCard] = []
+    for tab, info in zip(tabs, ordered, strict=True):
+        if info.kind == "multiqc":
+            continue
+        for card in tab["components"]:
+            if card["component_type"] == "card":
+                tool, output = card_meta.get(card["tag"], ("", ""))
+                candidates.append(
+                    HeadlineCard(
+                        card,
+                        info.title,
+                        tool,
+                        output,
+                        headline=card["tag"] in headline_tags.get(info.title, ()),
+                    )
+                )
+    run = RunInfo(
+        title=name,
+        pipeline=pipeline_name,
+        version=pipeline_version,
+        engine=engine,
+        source=str(root),
     )
-    intro = _intro(composition, recognised_tools, [t["title"] for t in tabs], bool(multiqc))
-    overview_components.append(
-        _component(
-            tagger,
-            "overview-intro",
-            "text",
-            section="About this run",
-            title="What Depictio found in this directory",
-            order=3,
-            body=intro,
-        )
+    overview = build_overview(
+        run,
+        ordered,
+        tabs,
+        workflow=workflow,
+        tagger=tagger,
+        sample=sample_info,
+        headlines=candidates,
+        general=general,
     )
-    overview_components += key_metrics + general + overview_filters
-    grid_sections = [{"name": "About this run", "icon": "mdi:information-outline", "color": "blue"}]
-    if key_metrics:
-        grid_sections.append({"name": "Key metrics", "icon": "mdi:counter", "color": "blue"})
-    if general:
-        grid_sections.append({"name": "General statistics", "icon": "mdi:table", "color": "gray"})
-    main: dict[str, Any] = {
-        "title": name,
-        "subtitle": f"Composed from {root}",
-        "project_tag": name,
-        "main_tab_name": "Overview",
-        "tab_icon": "mdi:view-dashboard-outline",
-        "tab_icon_color": "blue",
-        "grid_sections": grid_sections,
-        "components": overview_components,
-    }
+    main = overview.main
+    slots += overview.slots
+    key_metrics = overview.key_figures
     if pipeline_name and pipeline_name.startswith("nf-core/"):
         main |= {
             "icon": "/assets/images/workflows/nf-core.png",
             "icon_color": "green",
             "workflow_system": "nf-core",
         }
-    if overview_filters:
-        main["filter_sections"] = [
-            {
-                "name": "Samples",
-                "icon": "mdi:filter-variant",
-                "color": "teal",
-                "description": "Applies to every tab",
-                "persistent": True,
-                "pin": "top",
-            }
-        ]
 
-    style_document(
-        main,
-        main["tab_icon_color"],
-        keep_icons=("About this run", "Key metrics", "General statistics"),
-    )
-    for tab in tabs:
-        # A MultiQC tab's sections are stages: they keep the stages' icons.
-        multiqc_only = all(c["component_type"] == "multiqc" for c in tab["components"])
-        keep = [s["name"] for s in tab.get("grid_sections", [])] if multiqc_only else []
-        style_document(tab, tab.get("tab_icon_color") or "gray", keep_icons=keep)
     # The Overview's per-sample tables are as tall as their samples, no taller.
     heights: dict[str, int] = {}
     for component in general:
@@ -2789,6 +2897,9 @@ def write_template(
                 heights[component["tag"]] = table_height(len(found[1]), paginated=False)
     for document in (main, *tabs):
         layout_dashboard(document, heights)
+    for tab, info in zip(tabs, ordered, strict=True):
+        if info.kind != "multiqc":
+            fit_open_sections(tab)
     _check_dashboard(main, tabs)
 
     dashboard = {"main_dashboard": main, "tabs": tabs}
@@ -2827,6 +2938,10 @@ def write_template(
         "# Composed by `depictio template compose` from the catalog: edit freely, then\n"
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
+    slot_set = SlotSet(slots=slots)
+    decisions = _decisions(composition, ordered, slot_set)
+    (out / SLOTS_FILE).write_text(slot_set.to_yaml())
+    (out / DECISIONS_FILE).write_text(decisions.to_yaml())
     return ComposedTemplate(
         template_dir=out,
         project_name=name,
@@ -2834,35 +2949,70 @@ def write_template(
         tabs=["Overview", *[t["title"] for t in tabs]],
         headline=[c["title"] for c in key_metrics],
         general_stats=stats_collection is not None,
+        slots=slot_set,
+        decisions=decisions,
     )
 
 
-def _intro(composition: Composition, tools: list[str], tabs: list[str], multiqc: bool) -> str:
-    """What was found, a line each: tools, the MultiQC report, the tabs, the rest.
-
-    The text tile renders inline markdown only (bold, links), so the list is
-    bullet characters on their own lines, not a markdown list.
-    """
-    lines = []
-    if tools:
-        noun = "tool" if len(tools) == 1 else "tools"
-        lines.append(f"• **{len(tools)} {noun} recognised**: {', '.join(tools)}")
-    if multiqc:
-        lines.append("• **A MultiQC report**: every plot of it in the MultiQC tab")
-    if tabs:
-        lines.append("• **Tabs**, in pipeline order: " + " → ".join(f"**{t}**" for t in tabs))
-    left = [p for p in composition.unrecognised if not p.get("_include")]
-    if composition.unrecognised_total:
-        files = sum(p.get("n_files", 1) for p in left)
-        lines.append(
-            f"• **{files} other tabular file{'s' if files != 1 else ''}** the catalog does not "
-            "know: the project page lists them, with what each could show "
-            "(`--include-unknown` adds them)"
-            if left
-            else "• **Every other tabular file** is in the tab of the tool that wrote it, "
-            "or in **Other data**"
+def _decisions(composition: Composition, tabs: Sequence[TabInfo], slots: SlotSet) -> DecisionLog:
+    """Every choice the composer took, each by a rule or a default, in the order taken."""
+    log = DecisionLog()
+    for c in composition.collections:
+        if c.kind not in ("raw", "recipe", "multiqc"):
+            continue
+        tool = c.tool.name if c.tool else "MultiQC"
+        stage = "Data & QC" if c.kind == "multiqc" else STAGE_LABELS.get(c.stage, c.stage)
+        log.add(
+            "recognise",
+            c.tag,
+            f"Which tool wrote {c.files[0] if c.files else c.tag}, and where does it belong?",
+            f"{tool} / {stage}",
+            by="rule",
+            reason=f"The catalog matched {len(c.files)} file(s) to {tool}'s outputs"
+            if c.files
+            else f"The catalog matched {tool}'s outputs",
         )
-    return "\n".join(lines) or "Nothing the catalog recognises."
+    for sk in composition.skipped:
+        log.add(
+            "left_out",
+            sk.what,
+            f"Is {sk.what} composed into the dashboard?",
+            "left out",
+            by="rule",
+            reason=sk.why,
+        )
+    for proposal in composition.unrecognised:
+        included = bool(proposal.get("_include"))
+        log.add(
+            "unknown_file",
+            str(proposal.get("path")),
+            "Is this tabular file, which the catalog does not know, included?",
+            "included" if included else "not included",
+            by="rule",
+            reason="; ".join(proposal.get("proposal") or [])
+            if included
+            else "Not asked for (--include-unknown or --include adds it): "
+            + "; ".join(proposal.get("proposal") or []),
+        )
+    log.add(
+        "tabs",
+        "tabs",
+        "How do the collections split into tabs?",
+        ", ".join(t.title for t in tabs),
+        by="rule",
+        reason="One tab per catalog stage in stage order, the MultiQC report first in Data & QC; "
+        "included tables of unknown tools last",
+    )
+    for slot in slots.slots:
+        log.add(
+            "slot",
+            slot.id,
+            slot.purpose or f"What fills {slot.id}?",
+            short_text(str(slot.default).replace("\n", " "), 200),
+            by="default",
+            reason="Deterministic default of the skeleton; an AI filler may replace it",
+        )
+    return log
 
 
 def _check_dashboard(main: dict[str, Any], tabs: list[dict[str, Any]]) -> None:
@@ -2875,6 +3025,8 @@ def _check_dashboard(main: dict[str, Any], tabs: list[dict[str, Any]]) -> None:
             s["name"] for s in document.get("filter_sections", [])
         }
         for component in document["components"]:
+            if component.get("section") is None and component["component_type"] == "text":
+                continue  # an unsectioned text: the hero, the cards of the Overview, a tab's intro
             if component.get("section") not in declared:
                 raise ValueError(
                     f"{document['title']}: tile {component['tag']} names an undeclared "
@@ -2967,6 +3119,12 @@ def print_report(result: ComposedTemplate | Composition, verbose: bool = False) 
             console.print(f"Key metrics: {', '.join(result.headline)}", highlight=False)
         if result.general_stats:
             console.print("General statistics: joined across tools per sample", highlight=False)
+        if result.slots.slots:
+            console.print(
+                f"Slots: {len(result.slots.slots)} parts an AI may fill ({SLOTS_FILE}), "
+                f"{len(result.decisions.decisions)} decisions ({DECISIONS_FILE})",
+                highlight=False,
+            )
     if composition.skipped:
         shown = composition.skipped if verbose else composition.skipped[:15]
         console.print(f"Left out ({len(composition.skipped)}):", highlight=False)

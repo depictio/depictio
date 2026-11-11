@@ -178,3 +178,18 @@ def test_check_text_allows_params_and_legends():
     assert slot is not None
     text = "{{param:genome}} {{legend:group}} {{n50}}"
     assert author.check_text(text, slot, DOC, {"Quality control"}) is None
+
+
+def test_a_key_figures_own_caption_slot_is_left_to_the_card_pass():
+    caption = Slot(
+        id="overview.key_figures.1.caption",
+        kind="short_text",
+        tab="nf-core/bacass",
+        tag="kf-1",
+        field="display.caption",
+        default="total",
+    )
+    slots = SlotSet(slots=[*SLOTS.slots, caption])
+    fake = FakeLLM(cards={}, texts={})
+    author.author_template(yaml.safe_dump(DOC), slots.to_yaml(), complete=fake)
+    assert not any("overview.key_figures.1.caption" in call for call in fake.calls)

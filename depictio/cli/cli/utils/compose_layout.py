@@ -15,12 +15,15 @@ layout (#1028), so a composed dashboard reads like a hand-written one:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
+
+from depictio.models.components.text_layout import estimate_text_rows
 
 GRID_COLS = 8
 CARD = (2, 2)
 CHART = (4, 5)
 ADVANCED = (8, 7)
-TABLE = (8, 5)
+TABLE = (8, 6)
 FILTER = (1, 3)
 TEXT_CHARS_PER_ROW = 300  # the shipped-YAML test's budget for a text tile's height
 
@@ -45,17 +48,17 @@ def card_row_widths(n: int) -> list[int]:
 
 
 def table_height(rows: int, paginated: bool = True) -> int:
-    """Grid rows for a table of ``rows`` rows: its header, rows and footer, no more.
+    """Stored grid rows of a table: the floor of RULES 10, which the viewer shrinks to fit.
 
-    About 100 px a grid row, 32 px a table row; a long table keeps the default
-    height and scrolls.
+    ``rows`` and ``paginated`` are kept for the callers that know a table's length; a
+    table is autofitted to its content at render, so the stored height is only a floor.
     """
-    pixels = 110 + 32 * rows + (50 if paginated else 0)
-    return max(3, min(TABLE[1], -(-pixels // 100)))
+    return TABLE[1]
 
 
-def text_height(body: str) -> int:
-    return max(1, -(-len(body) // TEXT_CHARS_PER_ROW))
+def text_height(body: str, width: int = GRID_COLS) -> int:
+    """Rows a text tile needs: the estimate the shipped-dashboard lint sizes it by."""
+    return max(1, estimate_text_rows(body, width), -(-len(body) // TEXT_CHARS_PER_ROW))
 
 
 def _set(component: dict, x: int, y: int, w: int, h: int) -> None:
@@ -138,7 +141,50 @@ def layout_dashboard(dashboard: dict, heights: dict[str, int] | None = None) -> 
         is_filter = component.get("component_type") == "interactive" and section in filter_names
         by_section.setdefault((is_filter, section), []).append(component)
     for (is_filter, _), members in by_section.items():
+        if all("layout" in c for c in members):
+            continue  # laid out by whoever wrote it (the Overview skeleton)
         if is_filter:
             layout_filters(members)
         else:
             layout_section(members, heights)
+
+
+def _section_rows(dashboard: dict, name: str) -> int:
+    return max(
+        (
+            c["layout"]["y"] + c["layout"]["h"]
+            for c in dashboard.get("components") or []
+            if c.get("section") == name and "layout" in c
+        ),
+        default=0,
+    )
+
+
+def fit_open_sections(
+    dashboard: dict[str, Any], max_open: int = 3, max_rows: int = 20, skip: Iterable[str] = ()
+) -> None:
+    """Collapse the detail sections that do not fit the tab's height budget (RULES 4, 11).
+
+    The first section (the KPI strip) stays open and counts against ``max_rows``; of the
+    detail sections after it, the first stays open whatever its height, and the next ones
+    while there are at most ``max_open`` of them and the rows still fit. ``skip``: sections
+    left as they are.
+    """
+    skipped = set(skip)
+    grid = dashboard.get("grid_sections") or []
+    used = 0
+    detail_open = 0
+    for i, section in enumerate(grid):
+        name = section["name"]
+        rows = _section_rows(dashboard, name)
+        if name in skipped or rows == 0 or section.get("collapsed"):
+            continue
+        members = [c for c in dashboard["components"] if c.get("section") == name]
+        if i == 0 and all(c.get("component_type") == "card" for c in members):
+            used += rows
+            continue
+        if detail_open < max_open and (detail_open == 0 or used + rows <= max_rows):
+            detail_open += 1
+            used += rows
+        else:
+            section["collapsed"] = True

@@ -401,7 +401,10 @@ def test_new_slots_are_merged_for_the_tiles_added(tmp_path):
     # Only the slot of a tile that is new; the chord tile was in the template already.
     assert result.slot_ids == ["other.teal.caption"]
     merged = SlotSet.from_yaml((tmp_path / "updated/slots.yaml").read_text())
-    assert [s.id for s in merged.slots] == ["other.teal.caption"]
+    # The template's own slots (written by the composer) stay, the new one is appended.
+    ids = [s.id for s in merged.slots]
+    assert ids[-1] == "other.teal.caption"
+    assert "other.chord.caption" not in ids
 
 
 def test_update_ai_is_skipped_when_there_is_no_new_slot(tmp_path, monkeypatch):

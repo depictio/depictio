@@ -105,13 +105,14 @@ def test_one_walk_finds_what_match_run_dir_finds(run):
 def test_tabs_follow_the_pipeline_stages(conformance):
     assert conformance.tabs == [
         "Overview",
+        # Data & QC first: the MultiQC report, then the quality-control stage.
+        "MultiQC",
         "Quality control",
         "Alignment & coverage",
         "Quantification",
         "Taxonomy & diversity",
-        # TEAL and CHORD (stage "other") come last, before MultiQC.
+        # TEAL and CHORD (stage "other") come last.
         "Other results",
-        "MultiQC",
     ]
 
 
@@ -146,7 +147,10 @@ def test_the_composed_dashboard_imports(conformance):
         filters = {s["name"] for s in document.get("filter_sections", [])}
         for component in document["components"]:
             kind = component["component_type"]
-            assert component["section"] in (filters if kind == "interactive" else grid)
+            if kind == "text" and "section" not in component:
+                continue  # the hero of the Overview, the intro of a tab
+            # A filter bar of the Overview sits in its grid section.
+            assert component["section"] in (filters | grid if kind == "interactive" else grid)
             if kind == "advanced_viz":
                 AdvancedVizLiteComponent.model_validate(component)
             if kind == "text":
@@ -177,7 +181,8 @@ def test_card_row_widths_fill_every_row(n):
 def test_the_multiqc_tab_holds_every_plot_of_the_report(conformance):
     _, dashboard = _load(conformance)
     tab = next(t for t in dashboard["tabs"] if t["title"] == "MultiQC")
-    pairs = {(c["selected_module"], c["selected_plot"]) for c in tab["components"]}
+    panels = [c for c in tab["components"] if c["component_type"] == "multiqc"]
+    pairs = {(c["selected_module"], c["selected_plot"]) for c in panels}
     report = CONFORMANCE / "multiqc" / "multiqc_data" / "multiqc.parquet"
     assert pairs == {(p.module, p.plot) for p in parquet_plots(report)}
 
@@ -191,7 +196,7 @@ def test_the_overview_carries_general_statistics(conformance):
     assert (conformance.template_dir / "general_stats.tsv").read_text().startswith("sample\t")
     # Every tab can be filtered by sample: a persistent filter on the report's samples.
     persistent = [s for s in overview["filter_sections"] if s.get("persistent")]
-    assert persistent and persistent[0]["name"] == "Samples"
+    assert persistent and persistent[0]["name"] == "Sample filters"
 
 
 def test_composing_twice_writes_the_same_dashboard(tmp_path):
@@ -301,12 +306,14 @@ def test_include_unknown_adds_an_other_data_tab(run_with_unknown, tmp_path):
     project, dashboard = _load(result)
     tab = next(t for t in dashboard["tabs"] if t["title"] == "Other data")
     kinds = sorted(c["component_type"] for c in tab["components"])
-    assert kinds == ["card", "card", "card", "figure", "interactive", "table"]
+    # Three cards make a strip of two: never 3 cards on a 4-slot row.
+    assert kinds == ["card", "card", "figure", "interactive", "table", "text"]
     layouts = [c["secondary_layout"] for c in tab["components"] if c["component_type"] == "card"]
-    assert layouts == ["box_plot", "histogram", "donut"]  # each card its own summary
+    assert layouts == ["box_plot", "histogram"]  # each card its own summary
     # A section per tool directory, the file's kind on its tiles, not its path.
-    assert [s["name"] for s in tab["grid_sections"]] == ["Stats"]
-    assert tab["grid_sections"][0]["description"] == "1 file, in stats/"
+    # After the KPI strip.
+    assert [s["name"] for s in tab["grid_sections"]] == ["Other data at a glance", "Stats"]
+    assert tab["grid_sections"][1]["description"] == "1 file, in stats/"
     assert [s["name"] for s in tab["filter_sections"]] == ["Stats"]
     table = next(c for c in tab["components"] if c["component_type"] == "table")
     assert table["title"] == "Per sample"
@@ -318,7 +325,7 @@ def test_include_unknown_adds_an_other_data_tab(run_with_unknown, tmp_path):
 
     # One Samples filter, on the run's samples, linked to every collection naming them.
     main = dashboard["main_dashboard"]
-    (sample_filter,) = [c for c in main["components"] if c["section"] == "Samples"]
+    sample_filter = next(c for c in main["components"] if c.get("section") == "Sample filters")
     assert sample_filter["data_collection_tag"] == "samples"
     links = {link["target_dc_tag"]: link for link in project["links"]}
     assert links["stats_per_sample"]["link_config"] == {
@@ -699,8 +706,10 @@ def test_every_icon_the_composer_uses_is_in_the_viewers_icon_subset():
 
     from depictio.cli.cli.utils import compose_style
     from depictio.cli.cli.utils.compose import STAGE_STYLE
+    from depictio.models.dashboard_rules import skeleton
 
     used = set(re.findall(r"mdi:[a-z0-9-]+", (Path(compose_style.__file__)).read_text()))
+    used |= set(re.findall(r"mdi:[a-z0-9-]+", (Path(skeleton.__file__)).read_text()))
     used |= {icon for icon, _ in STAGE_STYLE.values()}
     used |= {"mdi:filter-variant", "mdi:table", "mdi:information-outline", "mdi:counter"}
     known: set[str] = set()
@@ -715,22 +724,47 @@ def test_every_icon_the_composer_uses_is_in_the_viewers_icon_subset():
     assert used <= known, sorted(used - known)
 
 
-def test_sections_take_the_tabs_colour_then_others_tables_stay_gray():
-    from depictio.cli.cli.utils.compose_style import section_colors
+def test_sections_take_the_tabs_hue_and_tables_stay_gray():
+    from depictio.cli.cli.utils.compose_style import style_document
 
-    colors = section_colors(
-        ["Bracken", "Centrifuge", "Tables", "Kraken 2"], "green", {"Tables": "gray"}
-    )
-    assert colors["Bracken"] == "green"
-    assert colors["Tables"] == "gray"
-    assert len({colors["Bracken"], colors["Centrifuge"], colors["Kraken 2"]}) == 3
-    # A gray tab (Other data) has no colour to lend its first section.
-    assert "gray" not in section_colors(["Abricate", "Deeparg"], "gray").values()
+    tab = {
+        "title": "Taxonomy",
+        "grid_sections": [
+            {"name": "Bracken", "icon": "mdi:chart-bar", "color": "x"},
+            {"name": "Kraken 2", "icon": "mdi:chart-bar", "color": "x"},
+            {"name": "Tables", "icon": "mdi:table", "color": "x"},
+        ],
+        "components": [],
+    }
+    style_document(tab, "green")
+    assert [s["color"] for s in tab["grid_sections"]] == ["green", "green", "gray"]
+
+
+def test_a_strip_of_cards_takes_distinct_shades_of_the_tab_hue():
+    from depictio.cli.cli.utils.compose_style import style_cards
+
+    def cards(n: int) -> list[dict]:
+        return [
+            {"component_type": "card", "column_name": f"c{i}", "aggregation": "median"}
+            for i in range(n)
+        ]
+
+    four, two = cards(4), cards(2)
+    style_cards(four, "orange")
+    style_cards(two, "orange")
+    assert [c["display"]["icon_color"] for c in four] == [
+        "orange.4",
+        "orange.6",
+        "orange.8",
+        "orange.9",
+    ]
+    assert [c["display"]["icon_color"] for c in two] == ["orange.5", "orange.8"]
+    assert all(c["display"]["caption"] for c in four)
 
 
 def test_a_composed_dashboard_is_styled(run_with_unknown, tmp_path):
-    """After the reference dashboards: a card's colour says what it measures, no
-    section shows one twice, and the samples are teal with a flask everywhere."""
+    """After RULES: sections wear the tab hue, a strip's cards shades of it, the sample
+    filter is teal, and no colour is hex."""
     from depictio.cli.cli.utils.compose_style import SAMPLE_COLOR
 
     result = compose_template(run_with_unknown, out_dir=tmp_path / "out", include=["stats/*.tsv"])
@@ -738,22 +772,36 @@ def test_a_composed_dashboard_is_styled(run_with_unknown, tmp_path):
     _, dashboard = _load(result)
     main = dashboard["main_dashboard"]
     cards = [c for c in main["components"] if c["component_type"] == "card"]
-    assert cards[0]["title"] == "Samples" and cards[0]["icon_name"] == "mdi:flask"
-    assert cards[0]["icon_color"] == SAMPLE_COLOR
+    assert (
+        cards[0]["title"] == "Samples" and cards[0]["display"]["icon_name"] == "mdi:flask-outline"
+    )
+    hues = [t["tab_icon_color"] for t in dashboard["tabs"]]
+    assert len(hues) == len(set(hues)) and "gray" not in hues
+    for tab in dashboard["tabs"]:
+        for section in tab["grid_sections"]:
+            if section["icon"] != "mdi:table":
+                assert section["color"] == tab["tab_icon_color"], (tab["title"], section["name"])
     for document in (main, *dashboard["tabs"]):
         by_section: dict[str, list[str]] = {}
         for card in (c for c in document["components"] if c["component_type"] == "card"):
-            assert card["icon_name"] and card["icon_color"].startswith("#")
-            by_section.setdefault(card["section"], []).append(card["icon_color"])
+            display = card["display"]
+            assert display["icon_name"] and not display["icon_color"].startswith("#")
+            assert "title_color" not in card
+            by_section.setdefault(card["section"], []).append(display["icon_color"])
         for section, colors in by_section.items():
             assert len(colors) == len(set(colors)), (document["title"], section, colors)
     tab = next(t for t in dashboard["tabs"] if t["title"] == "Other data")
     table = next(c for c in tab["components"] if c["component_type"] == "table")
     assert "depictio_run_id" not in table["columns"] and "reads" in table["columns"]
-    (sample_filter,) = [c for c in main["components"] if c["component_type"] == "interactive"]
-    assert (
-        sample_filter["icon_name"] == "mdi:flask" and sample_filter["custom_color"] == SAMPLE_COLOR
-    )
+    sample_filters = [
+        c
+        for c in main["components"]
+        if c["component_type"] == "interactive" and c["section"] == "Sample filters"
+    ]
+    assert sample_filters[0]["display"] == {
+        "icon_name": "mdi:flask-outline",
+        "custom_color": SAMPLE_COLOR,
+    }
     # Sections take an icon from what they hold, not one icon for all.
     icons = {s["icon"] for t in dashboard["tabs"] for s in t.get("grid_sections", [])}
     assert len(icons) > 2
@@ -836,3 +884,130 @@ def test_a_recipe_parsing_text_reports_gets_them_one_line_per_row(tmp_path):
     validate_sources(module, {"report": frame}, "rseqc/read_distribution.py")
     result = module.transform({"report": frame})
     assert set(result["sample_id"].to_list()) == {"S1", "S2"}
+
+
+# ---------------------------------------------------------------------------
+# The skeleton: a dashboard that follows RULES.md, its slots and its decisions
+# ---------------------------------------------------------------------------
+
+
+def _violations(dashboard: dict, severity: str = "error") -> list[str]:
+    from depictio.models.dashboard_rules import lint_dashboard
+
+    return [str(v) for v in lint_dashboard(dashboard) if v.severity == severity]
+
+
+def _small_run(tmp_path: Path, rows: int = 12) -> Path:
+    run = tmp_path / "small_run"
+    (run / "stats").mkdir(parents=True)
+    (run / "stats" / "per_sample.tsv").write_text(
+        "sample\treads\tgc\tcondition\n"
+        + "".join(f"S{i}\t{1000 + i * 37}\t{40 + i % 7}\t{'ab'[i % 2]}\n" for i in range(rows))
+    )
+    return run
+
+
+def test_a_composed_dashboard_follows_the_authoring_rules(conformance):
+    _, dashboard = _load(conformance)
+    assert _violations(dashboard) == []
+    main, tabs = dashboard["main_dashboard"], dashboard["tabs"]
+    assert main["main_tab_name"] == "Overview" and main["tab_icon_color"] == "brandPrimary"
+    assert {s["name"] for s in main["grid_sections"]} >= {
+        "Key figures",
+        "Findings",
+        "How to read this dashboard",
+        "Sample sheet",
+    }
+    hues = [t["tab_icon_color"] for t in tabs]
+    assert len(hues) == len(set(hues)) and "orange" in hues
+    assert next(t for t in tabs if t["title"] == "MultiQC")["tab_icon_color"] == "orange"
+    for tab in tabs:
+        assert tab["tab_group"] and tab["tab_order"] >= 1
+        assert len(tab["subtitle"].split()) <= 12 and tab["subtitle"].endswith("?")
+        (intro,) = [c for c in tab["components"] if c["component_type"] == "text"]
+        assert intro["order"] == 1 and "section" not in intro
+        for section in tab["grid_sections"]:
+            if section["icon"] != "mdi:table":
+                assert section["color"] == tab["tab_icon_color"], (tab["title"], section["name"])
+        if tab["title"] == "MultiQC":
+            continue
+        strip = [c for c in tab["components"] if c.get("section") == f"{tab['title']} at a glance"]
+        assert len(strip) in (0, 1, 2, 4)
+        assert len({c["display"]["icon_color"] for c in strip}) == len(strip)
+    groups = [t["tab_group"] for t in tabs]
+    assert groups[0] == "Data & QC" and groups == sorted(groups, key=groups.index)
+
+
+def test_a_composed_template_writes_its_slots_and_decisions(conformance):
+    from depictio.models.dashboard_rules.slots import SlotSet, apply_slot, read_slot
+    from depictio.models.models.decisions import DecisionLog
+
+    _, dashboard = _load(conformance)
+    slots = SlotSet.from_yaml((conformance.template_dir / "slots.yaml").read_text())
+    decisions = DecisionLog.from_yaml((conformance.template_dir / "decisions.yaml").read_text())
+    assert slots == conformance.slots and decisions == conformance.decisions
+    ids = {s.id for s in slots.slots}
+    assert {"overview.hero", "overview.run", "overview.steps", "overview.about"} <= ids
+    assert {"overview.findings", "overview.how_to_read", "overview.key_figure.1"} <= ids
+    for tab in dashboard["tabs"]:
+        slug = tab["title"].lower().replace(" & ", "_").replace(" ", "_")
+        assert f"tab.{slug}.subtitle" in ids and f"tab.{slug}.intro" in ids
+    for slot in slots.slots:
+        assert read_slot(dashboard, slot) is not None, slot.id
+        if slot.kind != "card":
+            assert apply_slot(dashboard, slot, slot.default) == dashboard, slot.id
+    cards = [s for s in slots.slots if s.kind == "card"]
+    assert cards and all(s.default and s.candidates is not None for s in cards)
+    # One slot decision each, by default; one recognise per recognised collection.
+    slot_decisions = decisions.by_step("slot")
+    assert {d.subject for d in slot_decisions} == ids and {d.by for d in slot_decisions} == {
+        "default"
+    }
+    recognised = {c.tag for c in conformance.composition.recognised}
+    assert {d.subject for d in decisions.by_step("recognise")} == recognised
+    assert all(d.by == "rule" for d in decisions.decisions if d.step != "slot")
+    (tabs,) = decisions.by_step("tabs")
+    assert tabs.answer.split(", ")[0] == "MultiQC"
+
+
+def test_a_small_run_composes_a_clean_skeleton(tmp_path):
+    from depictio.models.components.lite import TextLiteComponent
+
+    run = _small_run(tmp_path)
+    result = compose_template(run, out_dir=tmp_path / "out", include=["stats/*.tsv"])
+    assert isinstance(result, ComposedTemplate)
+    _, dashboard = _load(result)
+    assert _violations(dashboard) == []
+    assert result.tabs == ["Overview", "Other data"]
+    main = dashboard["main_dashboard"]
+    for component in main["components"]:
+        if component["component_type"] == "text":
+            TextLiteComponent.model_validate(component)
+    (tab,) = dashboard["tabs"]
+    assert tab["tab_group"] == "Results" and tab["subtitle"].endswith("?")
+    assert (result.template_dir / "slots.yaml").is_file()
+    assert (result.template_dir / "decisions.yaml").is_file()
+    unknown = result.decisions.by_step("unknown_file")
+    assert [(d.subject, d.answer) for d in unknown] == [("stats/per_sample.tsv", "included")]
+
+
+def test_a_scatter_of_few_points_is_left_out_and_said_so(tmp_path):
+    run = _small_run(tmp_path, rows=5)
+    result = compose_template(run, out_dir=tmp_path / "out", include=["stats/*.tsv"])
+    assert isinstance(result, ComposedTemplate)
+    _, dashboard = _load(result)
+    kinds = [c["component_type"] for c in dashboard["tabs"][0]["components"]]
+    assert "figure" not in kinds and "table" in kinds
+    left_out = result.decisions.by_step("left_out")
+    assert any("fewer than 10" in d.reason for d in left_out)
+    assert _violations(dashboard) == []
+
+
+def test_a_tab_without_a_filter_of_its_own_gets_one(conformance):
+    _, dashboard = _load(conformance)
+    for tab in dashboard["tabs"]:
+        if tab["title"] == "MultiQC":
+            continue
+        local = {s["name"] for s in tab.get("filter_sections", []) if not s.get("persistent")}
+        filters = [c for c in tab["components"] if c["component_type"] == "interactive"]
+        assert not filters or {c["section"] for c in filters} <= local

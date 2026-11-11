@@ -351,7 +351,14 @@ def author_template(
     call: Complete = complete or (lambda messages, model: _complete(messages, model, user_api_key))
 
     cards = [s for s in wanted if s.kind == "card"]
-    texts = [s for s in wanted if s.kind in ("text", "short_text")]
+    # A key figure's caption and description slots ("<card id>.caption") are
+    # written with its choice: a text pass would describe the card it replaced.
+    owned = tuple(f"{s.id}." for s in slot_set.slots if s.kind == "card")
+    texts = [
+        s
+        for s in wanted
+        if s.kind in ("text", "short_text") and not (owned and s.id.startswith(owned))
+    ]
     doc = fill_cards(doc, cards, log, call, out)
     doc = fill_texts(doc, texts, log, call, out, prompt)
 
