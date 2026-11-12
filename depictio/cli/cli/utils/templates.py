@@ -1879,6 +1879,7 @@ def import_dashboards_from_template(
     template_id: str | None = None,
     base_dir: Path | None = None,
     template_version: str | None = None,
+    template_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Import dashboard YAML files from a template into the server.
 
@@ -1922,8 +1923,9 @@ def import_dashboards_from_template(
     results: list[dict[str, Any]] = []
     url = f"{api_url}/depictio/api/v1/dashboards/import/yaml"
 
-    template_dir = None
-    if template_id:
+    # A composed template lives outside the shipped tree, so its id
+    # ("composed/<name>") resolves to nothing: the caller hands its folder.
+    if template_dir is None and template_id:
         try:
             template_dir = locate_template(template_id).parent
         except FileNotFoundError:

@@ -1289,6 +1289,21 @@ class IngestOutcome:
         return self.success_count == self.total_steps
 
 
+def _template_folder(template: str | None) -> Path | None:
+    """The folder of a template given as a path (a composed one), else None.
+
+    A shipped template is found by its id; a composed one is not, and without its
+    folder its dashboards are imported with no template origin, so nothing marks
+    them as the run's.
+    """
+    if not template:
+        return None
+    path = Path(template).expanduser()
+    if path.is_file():
+        path = path.parent
+    return path if (path / "template.yaml").exists() else None
+
+
 def _print_composed_decisions(template_dir: Path) -> None:
     """The decisions a composed template was built with, the uncertain ones first."""
     path = template_dir / "decisions.yaml"
@@ -2756,6 +2771,7 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                         template_metadata.version if template_metadata is not None else None
                     ),
                     base_dir=Path(project_config_path).parent if project_config_path else None,
+                    template_dir=_template_folder(template),
                 )
 
                 imported, failed = [], []

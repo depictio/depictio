@@ -163,6 +163,35 @@ class TestImportDashboards:
         assert "template_id" not in plain
         assert "template_version" not in plain
 
+    def test_composed_template_dashboards_carry_its_revision(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, post: MagicMock
+    ) -> None:
+        # A composed template is not in the shipped tree: its id resolves to
+        # nothing, so the caller hands its folder, or its dashboards would be
+        # imported with no origin and nothing would mark them as the run's.
+        composed = tmp_path / "composed" / "megatest-abc"
+        _write(composed / "template.yaml", {})
+        path = _write(composed / "dashboards" / "base.yaml", {"title": "RNA-seq"})
+
+        def _missing(_id: str) -> Path:
+            raise FileNotFoundError(_id)
+
+        monkeypatch.setattr(templates_module, "locate_template", _missing)
+
+        import_dashboards_from_template(
+            [path],
+            "http://api",
+            {},
+            project_id="p",
+            template_id="composed/megatest",
+            template_version="0.1.0",
+            template_dir=composed,
+        )
+
+        ((params, _),) = _sent(post)
+        assert params["template_id"] == "composed/megatest"
+        assert params["template_version"] == "0.1.0"
+
     def test_no_revision_is_sent_without_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, post: MagicMock
     ) -> None:
