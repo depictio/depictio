@@ -285,3 +285,33 @@ def test_a_subject_tab_leads_with_its_form_and_shows_each_collection_once_first(
     genome = [c["tag"] for c in tiles if c.get("section") == FORM_SECTIONS["genome"]]
     assert genome == ["manhattan", "oncoplot"]
     assert [c.tag for c in design.choices if c.status == "lead"] == ["manhattan"]
+
+
+def test_a_subject_tab_leads_with_its_form_even_when_a_designer_ranks_a_bar_first():
+    from depictio.models.dashboard_rules.figure_design import design_tab
+
+    tiles = [
+        {
+            "tag": "bars",
+            "component_type": "figure",
+            "visu_type": "bar",
+            "data_collection_tag": "calls",
+            "dict_kwargs": {"x": "fusion", "y": "reads"},
+        },
+        {
+            "tag": "dots",
+            "component_type": "advanced_viz",
+            "viz_kind": "dot_plot",
+            "data_collection_tag": "calls",
+            "config": {},
+        },
+    ]
+    design = design_tab(
+        tiles,
+        stage="fusions",
+        question="Agree?",
+        profiles={},
+        preferred=["bars"],
+        subject="concordance",
+    )
+    assert [c.tag for c in design.choices if c.status == "lead"] == ["dots"]

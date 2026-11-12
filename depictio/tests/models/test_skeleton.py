@@ -779,3 +779,25 @@ def test_one_tab_of_findings_still_highlights_two_figures() -> None:
         "Taxa spread",
     ]
     assert len({h["tag"] for h in highlights}) == 2
+
+
+def test_a_key_figure_swapped_for_another_card_keeps_nothing_of_the_old_one() -> None:
+    """Live on cutandrun: a median card (box plot) swapped for a count of peak ids kept
+    ``aggregations: [box_plot_stats]``, and the import refused a box plot of text."""
+    overview, docs, _, slots = _family()
+    document = {"main_dashboard": overview.main, "tabs": docs}
+    slot = next(s for s in slots if s.id == "overview.key_figure.1")
+    target = next(c for c in overview.main["components"] if c["tag"] == slot.tag)
+    target |= {"aggregations": ["box_plot_stats"], "secondary_layout": "box_plot"}
+    value = {
+        "workflow_tag": "demo",
+        "data_collection_tag": "peaks",
+        "title": "Peaks",
+        "column_name": "peak_id",
+        "column_type": "object",
+        "aggregation": "count",
+    }
+    filled = apply_slot(document, slot, value)
+    card = next(c for c in filled["main_dashboard"]["components"] if c["tag"] == slot.tag)
+    assert "aggregations" not in card and "secondary_layout" not in card
+    assert card["column_name"] == "peak_id" and card["layout"] == target["layout"]

@@ -98,6 +98,31 @@ def read_slot(doc: dict[str, Any], slot: Slot) -> Any:
     return node
 
 
+#: What a card shows (its data and how it reads it), as opposed to where it sits.
+CARD_CONTENT_KEYS = frozenset(
+    {
+        "workflow_tag",
+        "data_collection_tag",
+        "title",
+        "column_name",
+        "column_type",
+        "aggregation",
+        "aggregations",
+        "secondary_layout",
+        "breakdown_col",
+        "top_n_count",
+        "coverage_max",
+        "threshold_value",
+        "threshold_direction",
+        "threshold_warn",
+        "attrition_cols",
+        "trend_col",
+        "filter_expr",
+        "format",
+    }
+)
+
+
 def apply_slot(doc: dict[str, Any], slot: Slot, value: Any) -> dict[str, Any]:
     """A copy of ``doc`` with the slot's field set to ``value``.
 
@@ -113,6 +138,10 @@ def apply_slot(doc: dict[str, Any], slot: Slot, value: Any) -> dict[str, Any]:
     if slot.kind == "card" and isinstance(value, dict):
         protected = {k: target[k] for k in ("tag", "index", "section", "layout") if k in target}
         colour = (target.get("display") or {}).get("icon_color")
+        # Another card's content replaces the old one's whole: a field the new card
+        # lacks (a box plot's ``aggregations`` on a count of text) must not stay behind.
+        for key in CARD_CONTENT_KEYS - value.keys():
+            target.pop(key, None)
         target.update(copy.deepcopy(value))
         target.update(protected)
         if colour is not None:

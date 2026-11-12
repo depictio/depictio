@@ -722,6 +722,8 @@ def design_tab(
     ranked = {tag: i for i, tag in enumerate(dict.fromkeys(preferred))}
     candidates.sort(
         key=lambda cf: (
+            # A subject tab answers its subject first, whoever ranked another figure first.
+            subject is not None and cf[1] != subject,
             ranked.get(str(cf[0].get("tag")), len(ranked)),
             *_score(cf[1], wanted, cf[0]),
         )

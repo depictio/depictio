@@ -535,7 +535,8 @@ def _intro_slot() -> Slot:
     tab = {
         "title": "Quality control",
         "grid_sections": [{"name": "Reads", "description": "Reads per sample"}],
-        "components": [],
+        # A section is named in the intro only when it holds something.
+        "components": [{"tag": "reads", "component_type": "figure", "section": "Reads"}],
     }
     info = TabInfo("Quality control", stage="qc", tools=[ToolInfo("FastQC")])
     slots = apply_child_chrome(tab, info, lambda base: base)
