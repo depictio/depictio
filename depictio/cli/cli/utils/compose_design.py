@@ -202,6 +202,7 @@ class TabOutcome:
     dropped: list[FigureChoice] = field(default_factory=list)  # proposals the local check refused
     rejected: list[tuple[str, str]] = field(default_factory=list)  # (title, reason) by the server
     preferred: list[str] = field(default_factory=list)  # tags, in the server's order
+    renamed: dict[str, str] = field(default_factory=dict)  # server tag -> the tag written
 
 
 def unsourced_marks(component: Mapping[str, Any]) -> list[str]:
@@ -329,6 +330,7 @@ def apply_answer(
         components.append(component)
         final_tags[raw_tag] = component["tag"]
         outcome.accepted.append(component["tag"])
+    outcome.renamed = final_tags
     known = {str(c.get("tag")) for c in components}
     for tag in answer.get("preferred") or []:
         mapped = final_tags.get(str(tag), str(tag))

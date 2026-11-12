@@ -510,3 +510,18 @@ def test_a_default_that_another_key_figure_took_is_replaced_by_a_measure_nobody_
     out = author.author_template(yaml.safe_dump(doc), slots.to_yaml(), complete=fake)
     columns = [c["column_name"] for c in out.doc["main_dashboard"]["components"]]
     assert len(set(columns)) == 4 and columns[0] == "n50"
+
+
+def test_the_fill_step_names_the_models_and_endpoints_it_ran_on(monkeypatch):
+    """The Construction tab says up front which configuration built the run."""
+    monkeypatch.setattr(settings.ai, "api_base", "https://llm.example.org/v1")
+    monkeypatch.setattr(settings.ai, "jev_model", "typesafe/jev-1.13")
+    monkeypatch.setattr(settings.ai, "jev_url", "https://openrouter.ai/api/alpha/decisions")
+    step = run(FakeLLM(cards={}, texts={}), only=["tab.qc.subtitle"]).step
+    config = step.inputs["config"]
+    assert config["llm_endpoint"] == "llm.example.org"
+    assert config["llm_model"] == llm_client.model_for("prose")
+    assert config["jev_model"] == "typesafe/jev-1.13"
+    assert config["jev_endpoint"] == "openrouter.ai"
+    assert config["jev_enabled"] is False and "jev_min_confidence" in config
+    assert not any("key" in k for k in config)

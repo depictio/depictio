@@ -529,3 +529,26 @@ def test_the_fill_refreshes_each_fiches_question(designed):
     assert in_tab and {f.question for f in in_tab} == {"Which amplicons lost their reads?"}
     others = [f for f in trace.fiches if f.tab != TAB and f.question]
     assert others and all(f.question != "Which amplicons lost their reads?" for f in others)
+
+
+def test_the_trace_names_a_retagged_proposal_by_the_tag_it_was_written_under(tmp_path):
+    """The composer slugs the server's tag; the call and its decision must follow it."""
+    server_tag = "ai-alignment-coverage-scatter_xy-1"
+    answer = _answer(_proposal(_scatter(server_tag)), preferred=[server_tag])
+    answer["trace_step"]["calls"][0]["components"] = [server_tag]
+    answer["trace_step"]["decisions"] = [
+        {"step": "figure", "subject": server_tag, "question": "q", "answer": "a", "by": "llm"}
+    ]
+    result = _compose(tmp_path, Designer(answer))
+    written = [t for tags in _kept(result).values() for t in tags]
+    assert written and written[0] != server_tag
+    step = next(s for s in result.trace.steps if s.step == "figure_design")
+    assert step.calls[0].components == written
+    assert step.decisions[0].subject == written[0]
+    tags = {c.get("tag") for c in _tab(_dashboard(result))["components"]}
+    assert written[0] in tags
+
+
+def _kept(result: ComposedTemplate) -> dict:
+    step = next(s for s in result.trace.steps if s.step == "figure_design")
+    return step.outputs["kept"]

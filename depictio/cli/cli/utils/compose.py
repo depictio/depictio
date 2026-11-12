@@ -2858,7 +2858,13 @@ def write_template(
     answers: dict[str, Mapping[str, Any]] = {}
     profile_of: dict[str, dict[str, Any]] = {}  # tab title -> its collections' profiles
     models_by_tag: dict[str, str] = {}  # figure tag -> the model that proposed it
-    designer_trace: dict[str, Any] = {"server": None, "accepted": {}, "dropped": [], "rejected": []}
+    designer_trace: dict[str, Any] = {
+        "server": None,
+        "accepted": {},
+        "dropped": [],
+        "rejected": [],
+        "renamed": {},
+    }
     briefs: list[dict[str, Any]] = []
     if designer is not None:
         for draft in drafts:
@@ -2934,6 +2940,10 @@ def write_template(
                 workflow=workflow,
             )
             designer_trace["accepted"][title] = list(outcome.accepted)
+            designer_trace["renamed"].update(outcome.renamed)
+            for server_tag, written in outcome.renamed.items():
+                if server_tag in models_by_tag:
+                    models_by_tag[written] = models_by_tag[server_tag]
             designer_trace["dropped"] += [(title, d.title, d.reason) for d in outcome.dropped]
             designer_trace["rejected"] += [(title, t, r) for t, r in outcome.rejected]
         # The figures answer the tab's question (RULES 21): pick, annotate, describe.
@@ -2991,6 +3001,7 @@ def write_template(
                 accepted=designer_trace["accepted"],
                 dropped=designer_trace["dropped"],
                 rejected=designer_trace["rejected"],
+                renamed=designer_trace["renamed"],
             )
             if briefs
             else StepRecord(

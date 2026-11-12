@@ -115,7 +115,11 @@ def _fill_step(
         summary=f"{out.filled} of {len(wanted)} slots written by the AI"
         + (f", {out.kept} kept as composed" if out.kept else ""),
         duration_ms=int(seconds * 1000),
-        inputs={"slots": len(wanted), "by_kind": _count_kinds(wanted)},
+        inputs={
+            "slots": len(wanted),
+            "by_kind": _count_kinds(wanted),
+            "config": agent_trace.run_config(llm_client.model_for("prose")),
+        },
         outputs={"filled": out.filled, "kept": out.kept, "lint_errors": len(out.lint_errors)},
         decisions=list(out.log.decisions),
         calls=list(calls),

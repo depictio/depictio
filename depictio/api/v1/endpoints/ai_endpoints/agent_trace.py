@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import urlparse
 
 from depictio.models.models.run_trace import AgentCall
 
@@ -53,3 +54,25 @@ def render_messages(messages: list[dict[str, Any]]) -> str:
             content = json.dumps(content, ensure_ascii=False)
         parts.append(f"[{message.get('role', '?')}]\n{content}")
     return "\n\n".join(parts)
+
+
+def _host(url: str | None) -> str | None:
+    return urlparse(url).hostname if url else None
+
+
+def run_config(model: str) -> dict[str, Any]:
+    """The models and endpoints a step ran on, never a key: the run's setup, for the trace."""
+    from depictio.api.v1.configs.config import settings
+    from depictio.api.v1.endpoints.ai_endpoints import decide
+
+    endpoint = _host(settings.ai.api_base)
+    if endpoint is None and model.startswith("openrouter/"):
+        endpoint = "openrouter.ai"
+    return {
+        "llm_model": model,
+        "llm_endpoint": endpoint or "provider default",
+        "jev_enabled": decide.jev_enabled(),
+        "jev_model": settings.ai.jev_model,
+        "jev_endpoint": _host(settings.ai.jev_url),
+        "jev_min_confidence": settings.ai.jev_min_confidence,
+    }

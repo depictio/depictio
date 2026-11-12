@@ -297,6 +297,15 @@ def _profile(collection: dict[str, Any]) -> str:
         + f": {collection.get('n_rows', '?')} rows"
         + (
             f", one row per {collection['sample_column']}"
+            + (
+                f" ({n} samples)"
+                if (
+                    n := (
+                        (collection.get("columns") or {}).get(collection["sample_column"]) or {}
+                    ).get("n_unique")
+                )
+                else ""
+            )
             if collection.get("sample_column")
             else ""
         )
@@ -356,11 +365,17 @@ def _messages(
         "mark in 'annotations'; leave a threshold field null or unset when you cannot source it.\n"
         "- Prefer the kinds that answer the question; each form of question has its figures:\n"
         f"{FORMS_TABLE}\n"
-        "- A figure that needs many rows (a scatter, a heatmap) needs enough of them.\n"
+        "- Count the samples first. Below 10 samples, a scatter, an embedding or parallel "
+        "coordinates of samples says little: propose one only when zones, a sourced cut-off or "
+        "a gradient carry the verdict; otherwise prefer sorted bars with a sourced reference, "
+        "or propose nothing.\n"
+        "- A figure that needs many rows (a heatmap, a distribution) needs enough of them.\n"
         "- Plain English titles and 'interest' (one sentence: what the reader learns), no em "
         "or en dashes, no numbers from the data.\n"
         f"Propose at most {max_per_tab} figures, fewer when fewer earn their place, none when "
-        "the catalog tiles already answer the question. Reply with JSON only: "
+        "the catalog tiles already answer the question. Always reply with JSON only, never "
+        'prose; when nothing earns its place reply {"proposals": [], "why": "<one sentence>"}. '
+        "Otherwise: "
         '{"proposals":[{"viz_kind":"...","title":"...","data_collection_tag":"...",'
         '"config":{"viz_kind":"...", ...},"form":"<one of the forms above>",'
         '"interest":"...","annotations":[{"kind":"line|band|diagonal|threshold",'
@@ -895,7 +910,11 @@ def _figure_step(
             f"over {n_tabs} tab{'s' if n_tabs != 1 else ''}"
         ),
         duration_ms=int(seconds * 1000),
-        inputs={"tabs": n_tabs, "max_per_tab": max_per_tab},
+        inputs={
+            "tabs": n_tabs,
+            "max_per_tab": max_per_tab,
+            "config": agent_trace.run_config(llm_client.model_for("prose")),
+        },
         outputs={"proposed": run.proposed, "kept": run.kept, "rejected": run.rejected},
         decisions=list(run.decisions),
         calls=list(calls),

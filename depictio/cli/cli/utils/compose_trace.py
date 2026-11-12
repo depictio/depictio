@@ -726,6 +726,7 @@ def figure_design_step(
     accepted: Mapping[str, Sequence[str]],
     dropped: Sequence[tuple[str, str, str]],
     rejected: Sequence[tuple[str, str, str]] = (),
+    renamed: Mapping[str, str] | None = None,
     error: str = "",
 ) -> StepRecord:
     """The ``figure_design`` step: the server's record, with the local checks added.
@@ -750,6 +751,17 @@ def figure_design_step(
             step = None
     if step is None:
         step = StepRecord(step="figure_design")
+    if renamed:
+        # The composer re-tags each proposal (its tagger keeps tags unique and
+        # slugged); the server's record names them as it proposed them.
+        def written(tag: str) -> str:
+            return renamed.get(tag, tag)
+
+        for call in step.calls:
+            call.components = [written(t) for t in call.components]
+            call.filled = [written(t) for t in call.filled]
+        for decision in step.decisions:
+            decision.subject = written(decision.subject)
     kept = [tag for tags in accepted.values() for tag in tags]
     step.outputs = {
         **step.outputs,
