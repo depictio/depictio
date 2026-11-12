@@ -458,3 +458,23 @@ def test_a_mark_without_a_source_is_refused_and_counted():
     assert out.tabs[0]["annotated"] == []
     check = next(c for c in out.step.checks if c.name == "every mark has a source")
     assert not check.passed
+
+
+def test_a_coverage_track_of_called_records_is_refused():
+    request = json.loads(json.dumps(REQUEST))
+    track = {
+        "viz_kind": "coverage_track",
+        "title": "Read depth behind each variant along the genome",
+        "data_collection_tag": "deseq2",
+        "config": {
+            "viz_kind": "coverage_track",
+            "chromosome_col": "gene_id",
+            "position_col": "padj",
+            "value_col": "log2FoldChange",
+        },
+        "form": "depth",
+        "interest": "Shows where calls rest on thin read support.",
+    }
+    out = run(FakeLLM(proposals(track)), request)
+    (rejected,) = out.tabs[0]["rejected"]
+    assert "one row per called record" in rejected["reason"] and "'gene_id'" in rejected["reason"]

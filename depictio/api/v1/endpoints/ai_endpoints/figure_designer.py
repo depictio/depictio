@@ -410,6 +410,10 @@ def _messages(
         "tool's documented default. 'Common practice', 'typical' or a bare tool name is no "
         "source and the mark is dropped. Never invent a cut-off. List every mark in "
         "'annotations'; leave a threshold field null or unset when you cannot source it.\n"
+        "- A figure earns its place only when it changes what the reader concludes about the "
+        "tab's question; 'interest' names that conclusion. Re-plotting a per-record quality "
+        "value (depth, QUAL, read support) along positions shows where records are, not "
+        "whether they hold: propose nothing rather than that.\n"
         "- Annotate the tiles already on the tab too: when a tile reads better against a sourced "
         "reference (the tool's documented cut-off, a published expected value, the cohort "
         "median), add it under 'annotate' with the tile's [tag]. A figure takes 'axis' ('x' or "
@@ -526,6 +530,26 @@ def _annotations(raw: Any) -> tuple[list[dict[str, str]], int]:
     return kept, dropped
 
 
+#: Kinds that draw a signal sampled along a coordinate: bins or per-base values, not records.
+_SIGNAL_KINDS = frozenset({"coverage_track"})
+_TEXT_TYPES = frozenset({"String", "Categorical", "Utf8", "Enum"})
+
+
+def _record_key(collection: dict[str, Any]) -> str | None:
+    """A text column unique on every row: the collection lists called records, not a signal."""
+    n_rows = int(collection.get("n_rows") or 0)
+    if n_rows < 20:
+        return None
+    for name, col in (collection.get("columns") or {}).items():
+        if (
+            str(col.get("dtype")) in _TEXT_TYPES
+            and not col.get("n_null")
+            and int(col.get("n_unique") or 0) >= n_rows
+        ):
+            return str(name)
+    return None
+
+
 def _label(title: str, kind: str, collection: str) -> str:
     return f"{title} ({kind}, {collection})"
 
@@ -575,6 +599,17 @@ def _check(raw: Any, tab: dict[str, Any], run: _Run, counts: dict[str, int]) -> 
             reason=(
                 f"binds {missing}, which '{tag}' does not have; its columns are "
                 f"{', '.join(list(available)[:MAX_PROFILE_COLUMNS])}"
+            ),
+            dropped=dropped,
+        )
+    if kind in _SIGNAL_KINDS and (key := _record_key(collection)):
+        return _Verdict(
+            title,
+            reason=(
+                f"a {kind} draws a signal sampled along the genome (bins, per-base depth); "
+                f"'{tag}' holds one row per called record ('{key}' is unique per row), so a "
+                "track of it averages unrelated loci and shows where records are, not how "
+                "reliable they are. Records go on a genome_view, manhattan or lollipop."
             ),
             dropped=dropped,
         )
