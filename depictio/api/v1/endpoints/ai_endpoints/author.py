@@ -544,8 +544,13 @@ def _text_messages(
         "'::: steps' blocks, links). Use only the placeholders listed for that slot, never a "
         "number you computed or guessed: values come from placeholders. Link tabs only as "
         f"[Name](tab:Name) with Name one of: {', '.join(tabs)}. A subtitle is a question of at "
-        "most 12 words. An intro is at most 3 sentences: the method with its tool, then how to "
-        "read the tab. Plain English, short sentences, no em or en dashes, no marketing words. "
+        "most 12 words. An intro has 4 to 6 short sentences in two paragraphs of at most 3 "
+        "sentences each, split by a blank line (\\n\\n in the JSON string), no list. It says, "
+        "in this order: the question the tab answers; the method, with the tool's link; what "
+        "each open section shows, naming the sections from the context; how to read the tab "
+        "and what to check first. Use only facts from the context: no number, cut-off or "
+        "threshold it does not give. Plain English, short sentences, no em or en dashes, no "
+        "marketing words. "
         'Reply with JSON only: {"<slot id>": "<text>"}.'
     )
     user = f"Tab: {tab}\n" + (f"Author's request: {prompt}\n" if prompt else "") + "\n".join(lines)

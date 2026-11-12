@@ -527,3 +527,43 @@ def test_the_fill_step_names_the_models_and_endpoints_it_ran_on(monkeypatch):
     assert config["jev_endpoint"] == "openrouter.ai"
     assert config["jev_enabled"] is False and "jev_min_confidence" in config
     assert not any("key" in k for k in config)
+
+
+def _intro_slot() -> Slot:
+    from depictio.models.dashboard_rules.skeleton import TabInfo, ToolInfo, apply_child_chrome
+
+    tab = {
+        "title": "Quality control",
+        "grid_sections": [{"name": "Reads", "description": "Reads per sample"}],
+        "components": [],
+    }
+    info = TabInfo("Quality control", stage="qc", tools=[ToolInfo("FastQC")])
+    slots = apply_child_chrome(tab, info, lambda base: base)
+    return next(s for s in slots if s.id.endswith(".intro"))
+
+
+def test_the_text_prompt_asks_for_a_real_intro_and_for_no_invented_numbers():
+    slot = _intro_slot()
+    doc = {"tabs": [{"title": "Quality control", "components": []}]}
+    system = author._text_messages("Quality control", [slot], doc, ["Quality control"], "")[0][
+        "content"
+    ]
+    assert "4 to 6 short sentences" in system and "at most 3" in system
+    for part in ("question", "method", "each open section", "what to check first"):
+        assert part in system
+    assert "no number, cut-off or threshold" in system
+    assert "at most 3 sentences: the method" not in system  # the old three-sentence brief
+    user = author._text_messages("Quality control", [slot], doc, [], "")[1]["content"]
+    assert "at most 900 characters" in user and '"sections"' in user and "Reads" in user
+
+
+def test_an_intro_of_nine_hundred_characters_fits_its_slot_and_a_longer_one_does_not():
+    slot = _intro_slot()
+    doc = {"tabs": [{"title": "Quality control", "components": [{"tag": slot.tag}]}]}
+    tabs = {"Quality control"}
+    sentence = "The reads are short. "
+    fits = (sentence * 20).strip()
+    assert slot.max_chars == 900 and len(fits) <= 900
+    assert author.check_text(fits, slot, doc, tabs) is None
+    assert "at most 900" in str(author.check_text(sentence * 50, slot, doc, tabs))
+    assert author.check_text(slot.default, slot, doc, tabs) is None

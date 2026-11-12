@@ -33,6 +33,7 @@ MAX_SECTION_DESCRIPTION = 90
 MAX_SUBTITLE_WORDS = 12
 MAX_TABS_PER_GROUP = 5
 MAX_STEPS = 6
+MAX_INTRO_CHARS = 900  # a tab intro: 4 to 6 short sentences, two paragraphs of at most 3
 MIN_FIGURE_POINTS = 10  # RULES 14: fewer points than this make a useless scatter
 
 #: Mantine hues a tab may take when its stage's own is taken. Not orange (the MultiQC
@@ -374,23 +375,139 @@ def _join(names: Sequence[str]) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def default_intro(tab: TabInfo) -> str:
-    """The method and how to read the tab: at most three sentences, one paragraph."""
-    if tab.kind == "multiqc":
-        return (
-            "This is the MultiQC report of the run, one panel per plot and grouped by the "
-            "stage that wrote it. The sample filters in the left panel narrow every panel."
+#: What to look at first, per stage. Qualitative on purpose: a cut-off needs a source (RULES 17).
+STAGE_CHECKS: dict[str, str] = {
+    "qc": "Check first whether any sample stands apart from the others.",
+    "alignment": "Check first whether any sample aligns worse than the rest.",
+    "quantification": "Check first that samples of the same group look alike.",
+    "peaks": "Check first that replicates agree on where the peaks are.",
+    "variants": "Check first how well supported the calls are.",
+    "fusions": "Check first how well supported each fusion is.",
+    "taxonomy": "Check first that the dominant taxa fit what you expect from the samples.",
+    "annotation": "Check first which features carry no annotation.",
+    "immune": "Check first that each sample shows the receptors you expect.",
+    "differential": "Check first which comparison a figure shows, then which features change.",
+    "benchmarking": "Check first how the calls compare with the reference.",
+    "other": "Check first which table holds the rows you need.",
+}
+MULTIQC_CHECK = "Check first whether any sample stands out in several panels."
+
+
+def _is_table_section(section: dict[str, Any]) -> bool:
+    return bool(section.get("collapsed")) or section.get("icon") == "mdi:table"
+
+
+def _section_part(section: dict[str, Any], with_description: bool) -> str:
+    name = str(section.get("name") or "")
+    desc = " ".join(str(section.get("description") or "").split()).rstrip(".")
+    if with_description and desc:
+        return f"{name} ({_lower_first(desc)})"
+    return name
+
+
+def _intro_text(
+    tab: TabInfo,
+    sections: Sequence[dict[str, Any]],
+    *,
+    strip: bool,
+    filtered: bool,
+    with_description: bool,
+    max_tools: int,
+    max_sections: int,
+) -> str:
+    """One try at the intro; :func:`default_intro` picks the first that fits."""
+    open_sections = [
+        s
+        for s in sections
+        if s.get("name")
+        and not _is_table_section(s)
+        and s.get("display") != "strip"  # a filter bar, not a section to read
+        and s["name"] != f"{tab.title} at a glance"
+    ][:max_sections]
+    has_tables = any(_is_table_section(s) for s in sections)
+    multiqc = tab.kind == "multiqc"
+
+    question = MULTIQC_QUESTION if multiqc else default_subtitle(tab)
+    first = [f"This tab answers one question: {_lower_first(question)}"]
+    if multiqc:
+        first.insert(
+            0,
+            "This is the MultiQC report of the run, which gathers the quality control output "
+            "of the tools that ran.",
         )
-    if not tab.tools:
-        return (
-            "These tables were not written by a tool the catalog knows, so they are shown "
-            "by their file names. Each section holds one folder of the results."
+    elif tab.tools:
+        shown = tab.tools[:max_tools]
+        names = _join([_tool_md(t) for t in shown])
+        if len(shown) < len(tab.tools):
+            names += " and other tools"
+        first.append(f"{names} wrote the results shown here.")
+    else:
+        first.append(
+            "These tables were not written by a tool the catalog knows, so they are shown by "
+            "their file names."
         )
-    first = f"{_join([_tool_md(t) for t in tab.tools])} wrote the results shown here."
-    return (
-        f"{first} The cards above sum up the run; the figures show each sample and the "
-        "tables at the bottom hold the rows."
-    )
+    if multiqc:
+        first.append("Each panel is one plot, grouped by the stage that wrote it.")
+    elif strip and has_tables:
+        first.append(
+            "The cards at the top sum up this tab, and the tables at the bottom hold the rows."
+        )
+    elif strip:
+        first.append("The cards at the top sum up this tab.")
+    elif has_tables:
+        first.append("The tables at the bottom hold the rows behind the figures.")
+
+    second: list[str] = []
+    if open_sections:
+        parts = [_section_part(s, with_description) for s in open_sections]
+        lead = "The panels are grouped under" if multiqc else "The open sections are"
+        if len(parts) == 1 and not multiqc:
+            lead = "The open section is"
+        second.append(f"{lead} {_join(parts)}.")
+    reading = "Hover a mark to see its values"
+    if filtered:
+        reading += ", and use the sample filters in the left panel to narrow every section"
+    second.append(f"{reading}.")
+    second.append(MULTIQC_CHECK if multiqc else STAGE_CHECKS.get(tab.stage, STAGE_CHECKS["other"]))
+    return "\n\n".join(" ".join(p) for p in (first, second))
+
+
+def default_intro(
+    tab: TabInfo,
+    sections: Sequence[dict[str, Any]] = (),
+    *,
+    strip: bool = False,
+    filtered: bool = False,
+) -> str:
+    """The tab's introduction: its question, its method, its open sections, how to read it.
+
+    Four to six short sentences in two paragraphs of at most three (the lint counts per
+    paragraph), at most ``MAX_INTRO_CHARS``. Built only from what the skeleton knows: the
+    stage's question, the tools, the section names and descriptions. It cites no number
+    and no cut-off. ``sections``: the tab's ``grid_sections``; ``strip``: a KPI strip
+    opens the tab; ``filtered``: the tab has left-panel filters.
+    """
+    attempts = [
+        (True, len(tab.tools), 4),
+        (False, len(tab.tools), 4),
+        (False, 3, 3),
+        (False, 2, 2),
+        (False, 2, 0),
+    ]
+    text = ""
+    for with_description, max_tools, max_sections in attempts:
+        text = _intro_text(
+            tab,
+            sections,
+            strip=strip,
+            filtered=filtered,
+            with_description=with_description,
+            max_tools=max_tools,
+            max_sections=max_sections,
+        )
+        if len(text) <= MAX_INTRO_CHARS:
+            break
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -557,14 +674,37 @@ def apply_child_chrome(
     )
 
     comps: list[dict[str, Any]] = tab.setdefault("components", [])
+    # The strip first: the intro says whether the tab opens on one.
+    if info.kind != "multiqc":
+        _kpi_strip(tab, info, headline_tags, tagger)
+    sections: list[dict[str, Any]] = tab.get("grid_sections") or []
+    strip = any(s.get("name") == f"{info.title} at a glance" for s in sections)
+    filtered = any(c.get("component_type") == "interactive" for c in comps)
     intro = _component(
         tagger,
         f"{info.slug}-intro",
         "text",
         order=1,
-        body=default_intro(info),
+        body=default_intro(info, sections, strip=strip, filtered=filtered),
     )
     comps.insert(0, intro)
+    intro_ctx = {
+        "tab": ctx["tab"],
+        "stage": ctx["stage"],
+        "question": tab["subtitle"],
+        "tools": ctx["tools"],
+        "sections": [
+            {
+                "name": s.get("name"),
+                "description": s.get("description") or "",
+                "open": not _is_table_section(s),
+            }
+            for s in sections
+            if s.get("name") != f"{info.title} at a glance" and s.get("display") != "strip"
+        ],
+        "has_kpi_strip": strip,
+        "collections": ctx["collections"],
+    }
     slots.append(
         Slot(
             id=f"tab.{info.slug}.intro",
@@ -573,15 +713,16 @@ def apply_child_chrome(
             tag=intro["tag"],
             field="body",
             default=intro["body"],
-            purpose="Intro text of the tab: the method with a link to its tool and how to "
-            "read the tab, at most 3 sentences, no lists.",
-            max_chars=420,
-            context=ctx,
+            purpose="Intro text of the tab, 4 to 6 short sentences in two paragraphs of at most "
+            "3 sentences, no lists: the question the tab answers; the method, with a link to "
+            "its tool; what each open section shows, named; how to read the tab and what to "
+            "check first. No number or cut-off the context does not give.",
+            max_chars=MAX_INTRO_CHARS,
+            context=intro_ctx,
         )
     )
 
     if info.kind != "multiqc":
-        _kpi_strip(tab, info, headline_tags)
         for c in comps:
             if c.get("component_type") == "card" and not str(c.get("description") or "").strip():
                 c["description"] = default_card_description(c, info)
@@ -609,7 +750,119 @@ def apply_child_chrome(
     return slots
 
 
-def _kpi_strip(tab: dict[str, Any], info: TabInfo, headline_tags: Collection[str]) -> None:
+#: Words that make a numeric column an identifier or a coordinate, not a measure.
+_NOT_A_MEASURE = frozenset(
+    {
+        "id", "idx", "index", "start", "end", "stop", "pos", "position", "rank", "row",
+        "line", "order", "strand", "version", "year", "seed", "chrom", "chromosome",
+        "barcode", "number",
+    }
+)  # fmt: skip
+_TEXT_DTYPES = frozenset({"object", "category", "string", "utf8", "str", "categorical", "enum"})
+_SAMPLE_NAMES = ("sample", "sample_id", "sampleid", "sample_name", "samplename")
+
+
+def _dtype_kind(dtype: str) -> str:
+    """``text``, ``float``, ``int`` or ``other`` for a pandas or polars dtype name."""
+    d = str(dtype or "").lower()
+    if d in _TEXT_DTYPES:
+        return "text"
+    if d.startswith("float") or d.startswith("decimal"):
+        return "float"
+    if d.startswith(("int", "uint")):
+        return "int"
+    return "other"
+
+
+def _measure_column(columns: dict[str, str]) -> str | None:
+    """The collection's main numeric measure: the first float, else int, no id, no percentage."""
+    best: tuple[int, int] | None = None
+    pick: str | None = None
+    for i, (name, dtype) in enumerate(columns.items()):
+        kind = _dtype_kind(dtype)
+        words = set(re.split(r"[^a-z0-9]+", name.lower()))
+        if kind not in ("float", "int") or words & _NOT_A_MEASURE:
+            continue
+        if _pct_mean({"aggregation": "median", "column_name": name}):
+            continue  # RULES 5: no median of a percentage without a filter
+        key = (kind == "int", i)
+        if best is None or key < best:
+            best, pick = key, name
+    return pick
+
+
+def _fallback_cards(tab: dict[str, Any], info: TabInfo, tagger: Tagger) -> list[dict[str, Any]]:
+    """A strip for a tab no tool wrote a card for, from the tables the tab itself reads.
+
+    In order: the number of distinct samples (a sample column), the median of a
+    collection's main numeric measure, the number of rows of another collection, the
+    median of the next collection's measure. Only collections one of the tab's components
+    reads (so the tab has the workflow tag and the data) and whose row count is not
+    known to be zero. Nothing to count or measure: no card, no strip.
+    """
+    workflow: dict[str, str] = {}
+    for c in tab.get("components") or []:
+        if c.get("data_collection_tag") and c.get("workflow_tag"):
+            workflow.setdefault(str(c["data_collection_tag"]), str(c["workflow_tag"]))
+    usable = [
+        c for c in info.collections if c.tag in workflow and (c.n_rows is None or c.n_rows > 0)
+    ]
+
+    def card(
+        collection: CollectionInfo, column: str, aggregation: str, title: str
+    ) -> dict[str, Any]:
+        kind = _dtype_kind(collection.columns[column])
+        ctype = {"text": "object", "float": "float64", "int": "int64"}[kind]
+        if kind == "text" and collection.columns[column].lower() in ("category", "categorical"):
+            ctype = "category"
+        fields: dict[str, Any] = {
+            "workflow_tag": workflow[collection.tag],
+            "data_collection_tag": collection.tag,
+            "title": title,
+            "column_name": column,
+            "column_type": ctype,
+            "aggregation": aggregation,
+        }
+        if aggregation == "median":
+            fields |= {"aggregations": ["box_plot_stats"], "secondary_layout": "box_plot"}
+        return _component(
+            tagger, f"{info.slug}-{collection.tag}-{aggregation}-{column}", "card", **fields
+        )
+
+    samples: list[dict[str, Any]] = []
+    sample_dc: str | None = None
+    for coll in usable:
+        col = next(
+            (
+                n
+                for n in coll.columns
+                if n.lower() in _SAMPLE_NAMES and _dtype_kind(coll.columns[n]) == "text"
+            ),
+            None,
+        )
+        if col:
+            samples.append(card(coll, col, "nunique", "Samples"))
+            sample_dc = coll.tag
+            break
+    measures: list[dict[str, Any]] = []
+    for coll in usable:
+        col = _measure_column(coll.columns)
+        if col:
+            measures.append(card(coll, col, "median", f"Median {_label(col)}"))
+    rows: list[dict[str, Any]] = []
+    for coll in usable:
+        if coll.tag != sample_dc and coll.columns:
+            column = next(iter(coll.columns))
+            title = short_text(f"Rows of {_label(coll.tag)}", 28)
+            rows.append(card(coll, column, "count", title))
+            break
+    ordered = [*samples, *measures[:1], *rows, *measures[1:]]
+    return ordered[: strip_size(len(ordered))]
+
+
+def _kpi_strip(
+    tab: dict[str, Any], info: TabInfo, headline_tags: Collection[str], tagger: Tagger
+) -> None:
     comps: list[dict[str, Any]] = tab["components"]
     cards = [c for c in comps if c.get("component_type") == "card"]
     chosen = pick_cards(cards, headline_tags, strip_size(len(cards)))
@@ -623,6 +876,11 @@ def _kpi_strip(tab: dict[str, Any], info: TabInfo, headline_tags: Collection[str
     for members in by_section.values():
         keep |= {id(c) for c in members[: card_rows_size(len(members))]}
     comps[:] = [c for c in comps if c.get("component_type") != "card" or id(c) in keep]
+    if not chosen:
+        # No tool wrote a card for this tab: count what its own tables hold instead.
+        chosen = _fallback_cards(tab, info, tagger)
+        chosen_ids = {id(c) for c in chosen}
+        comps.extend(chosen)
     if not chosen:
         return
     name = f"{info.title} at a glance"

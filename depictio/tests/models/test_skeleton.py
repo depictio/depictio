@@ -11,6 +11,7 @@ from depictio.models.dashboard_rules import lint_dashboard
 from depictio.models.dashboard_rules.skeleton import (
     DATA_QC,
     MAX_SUBTITLE_WORDS,
+    STAGE_CHECKS,
     STAGE_QUESTIONS,
     CollectionInfo,
     HeadlineCard,
@@ -24,6 +25,7 @@ from depictio.models.dashboard_rules.skeleton import (
     build_overview,
     card_caption,
     card_rows_size,
+    default_intro,
     default_subtitle,
     is_thin_scatter,
     pick_cards,
@@ -448,3 +450,286 @@ def test_short_text_cuts_at_a_word() -> None:
     cut = short_text(text, 40)
     assert len(cut) <= 40 and cut.endswith("…") and " " not in cut[-3:]
     assert short_text("short", 40) == "short"
+
+
+# ---------------------------------------------------------------------------
+# Intro texts
+# ---------------------------------------------------------------------------
+
+
+def _sentences(body: str) -> int:
+    from depictio.models.dashboard_rules.prose import count_sentences
+
+    return count_sentences(body)
+
+
+def test_a_child_intro_is_a_real_introduction_in_two_short_paragraphs() -> None:
+    from depictio.models.dashboard_rules.prose import (
+        MAX_INTRO_SENTENCES,
+        max_sentences_per_paragraph,
+    )
+
+    _, docs, infos, slots = _family()
+    qc, info = docs[0], infos[0]
+    (intro,) = [c for c in qc["components"] if c["component_type"] == "text"]
+    body = intro["body"]
+    assert 4 <= _sentences(body.replace("\n\n", " ")) <= 6
+    assert max_sentences_per_paragraph(body) <= MAX_INTRO_SENTENCES
+    assert len(body.split("\n\n")) == 2
+    # The question, the tool with its link, the open section by name, how to read, what to check.
+    assert STAGE_QUESTIONS["qc"].lower() in body.lower()
+    assert "[Tool](https://example.org/tool)" in body
+    assert "The open section is Tool (one tool)." in body
+    assert "Quality control at a glance" not in body  # the strip is not an open section
+    assert "cards at the top" in body and "tables at the bottom" in body
+    assert "Tables" not in body  # the collapsed section is named by its role, not listed
+    assert "sample filters in the left panel" in body
+    assert "Check first" in body
+    assert "—" not in body and "–" not in body
+    assert not any(ch.isdigit() for ch in body)
+    slot = next(s for s in slots if s.id == f"tab.{info.slug}.intro")
+    assert slot.max_chars == 900 and len(body) <= slot.max_chars
+    assert "4 to 6" in slot.purpose and "name" in slot.purpose.lower()
+    assert slot.context["has_kpi_strip"] is True
+    assert [s["name"] for s in slot.context["sections"] if s["open"]] == ["Tool"]
+
+
+def test_the_intro_names_every_open_section_and_never_the_strip_or_the_tables() -> None:
+    sections = [
+        {"name": "Q at a glance", "icon": "mdi:counter"},
+        {"name": "Coverage", "icon": "mdi:chart-bar", "description": "Depth per sample."},
+        {"name": "Mapping", "icon": "mdi:chart-bar"},
+        {"name": "Q tables", "icon": "mdi:table", "collapsed": True},
+    ]
+    info = TabInfo("Q", stage="alignment", tools=[ToolInfo("A"), ToolInfo("B")])
+    body = default_intro(info, sections, strip=True, filtered=False)
+    assert "Coverage (depth per sample) and Mapping." in body
+    assert "tables" in body and "Q tables" not in body
+    assert "left panel" not in body  # no filter on the tab, so none is promised
+    assert "A and B wrote the results shown here." in body
+    assert STAGE_CHECKS["alignment"] in body
+
+
+def test_the_intro_stays_in_its_limit_with_many_tools_and_sections() -> None:
+    from depictio.models.dashboard_rules.skeleton import MAX_INTRO_CHARS
+
+    tools = [ToolInfo(f"Tool{i}", homepage=f"https://example.org/tool{i}") for i in range(30)]
+    sections = [
+        {"name": f"Section number {i}", "description": "A long description " * 4} for i in range(8)
+    ]
+    body = default_intro(TabInfo("Big", stage="qc", tools=tools), sections, strip=True)
+    assert len(body) <= MAX_INTRO_CHARS
+    assert body.count("[Tool") >= 1 and "other tools" in body
+
+
+@pytest.mark.parametrize("stage", list(STAGE_QUESTIONS))
+def test_every_stage_intro_has_a_qualitative_check_and_respects_the_paragraph_rule(
+    stage: str,
+) -> None:
+    from depictio.models.dashboard_rules.prose import max_sentences_per_paragraph
+
+    for tools in ([ToolInfo("T", homepage="https://example.org")], []):
+        body = default_intro(TabInfo("T", stage=stage, tools=tools), [{"name": "S"}])
+        assert STAGE_CHECKS[stage] in body
+        assert max_sentences_per_paragraph(body) <= 3
+        assert "—" not in body and "–" not in body
+
+
+def test_the_multiqc_and_unknown_tool_intros_are_introductions_too() -> None:
+    from depictio.models.dashboard_rules.skeleton import MULTIQC_CHECK, MULTIQC_QUESTION
+
+    mqc = default_intro(
+        TabInfo("MultiQC", stage="qc", kind="multiqc"), [{"name": "Reads"}], filtered=True
+    )
+    assert MULTIQC_QUESTION.lower() in mqc.lower() and MULTIQC_CHECK in mqc
+    assert "grouped under Reads" in mqc and "left panel" in mqc
+    other = default_intro(TabInfo("More", stage="other", kind="other"), [{"name": "Files"}])
+    assert "not written by a tool the catalog knows" in other
+    assert default_subtitle(TabInfo("More", kind="other")).lower() in other.lower()
+
+
+# ---------------------------------------------------------------------------
+# The strip that every tab opens on
+# ---------------------------------------------------------------------------
+
+
+def _bare_tab(
+    columns: dict[str, dict[str, str]],
+    n_rows: dict[str, int | None] | None = None,
+    title: str = "Quality control",
+):
+    """A tab no tool wrote a card for: one figure and one table per collection."""
+    tagger = Tagger()
+    comps: list[dict[str, Any]] = []
+    for dc in columns:
+        comps.append(
+            _comp(
+                tagger,
+                f"{dc}-figure",
+                "figure",
+                workflow_tag="demo",
+                data_collection_tag=dc,
+                section="Tool",
+                title=f"{dc} per sample",
+                visu_type="bar",
+                dict_kwargs={"x": "sample", "y": "reads"},
+            )
+        )
+        comps.append(
+            _comp(
+                tagger,
+                f"{dc}-table",
+                "table",
+                workflow_tag="demo",
+                data_collection_tag=dc,
+                section="Tables",
+                title=f"{dc} rows",
+            )
+        )
+    doc = {
+        "title": title,
+        "tab_icon": "mdi:check-decagram",
+        "tab_icon_color": "gray",
+        "grid_sections": [
+            {"name": "Tool", "icon": "mdi:chart-bar", "color": "x", "description": "One tool"},
+            {"name": "Tables", "icon": "mdi:table", "color": "x", "collapsed": True},
+        ],
+        "components": comps,
+    }
+    info = TabInfo(
+        title=title,
+        stage="qc",
+        tools=[ToolInfo("Tool", "A demo tool", "https://example.org/tool")],
+        collections=[
+            CollectionInfo(dc, cols, "d", (n_rows or {}).get(dc, 30))
+            for dc, cols in columns.items()
+        ],
+    )
+    return doc, info, tagger
+
+
+def _strip_of(doc: dict[str, Any], info: TabInfo) -> list[dict[str, Any]]:
+    return [c for c in doc["components"] if c.get("section") == f"{info.title} at a glance"]
+
+
+def test_a_tab_without_a_card_candidate_gets_a_strip_from_its_own_tables() -> None:
+    doc, info, tagger = _bare_tab(
+        {
+            "reads": {"sample": "object", "n_reads": "int64", "gc": "float64", "start": "int64"},
+            "bases": {"sample": "object", "quality": "Float64"},
+        }
+    )
+    assert not [c for c in doc["components"] if c["component_type"] == "card"]
+    assign_hues([info], STAGE_HUES)
+    slots = apply_child_chrome(doc, info, tagger)
+    strip = _strip_of(doc, info)
+    assert len(strip) == 4 and doc["grid_sections"][0]["name"] == "Quality control at a glance"
+    readings = [(c["data_collection_tag"], c["column_name"], c["aggregation"]) for c in strip]
+    assert readings == [
+        ("reads", "sample", "nunique"),  # the samples, once
+        ("reads", "gc", "median"),  # the main measure: a float, no coordinate
+        ("bases", "sample", "count"),  # rows of the other collection
+        ("bases", "quality", "median"),
+    ]
+    assert len(set(readings)) == 4
+    for c in strip:
+        assert c["workflow_tag"] == "demo" and c["description"]
+        assert c["column_type"] in ("object", "float64", "int64")
+    assert strip[0]["title"] == "Samples" and strip[1]["secondary_layout"] == "box_plot"
+    assert strip[3]["column_type"] == "float64"
+    # The cards lead the tab right after the intro, and the intro says there is a strip.
+    kinds = [c["component_type"] for c in doc["components"]]
+    assert kinds[0] == "text" and kinds[1:5] == ["card"] * 4
+    intro = next(s for s in slots if s.id.endswith(".intro"))
+    assert "cards at the top" in str(intro.default) and intro.context["has_kpi_strip"]
+
+
+def test_the_fallback_strip_is_two_cards_never_three_and_follows_the_layout_rules() -> None:
+    from depictio.cli.cli.utils.compose_layout import layout_dashboard
+    from depictio.cli.cli.utils.compose_style import style_document
+
+    doc, info, tagger = _bare_tab({"reads": {"sample": "object", "gc": "float64"}})
+    # samples + one measure; one collection, so no rows card: two cards.
+    assign_hues([info], STAGE_HUES)
+    assign_groups([info])
+    apply_child_chrome(doc, info, tagger)
+    assert [c["aggregation"] for c in _strip_of(doc, info)] == ["nunique", "median"]
+    style_document(doc, info.hue, keep_icons=[f"{info.title} at a glance"])
+    layout_dashboard(doc)
+    assert {c["layout"]["w"] for c in _strip_of(doc, info)} == {4}
+    colours = [c["display"]["icon_color"] for c in _strip_of(doc, info)]
+    assert len(set(colours)) == 2 and colours[0] == info.hue
+    DashboardDataLite.model_validate(doc)
+
+
+def test_no_data_to_count_or_measure_means_no_card_and_no_strip() -> None:
+    # No sample column, no numeric measure, and a collection known to be empty.
+    doc, info, tagger = _bare_tab(
+        {"names": {"label": "object"}, "empty": {"sample": "object", "gc": "float64"}},
+        n_rows={"empty": 0},
+    )
+    info.collections[0].columns = {}  # a schema-less collection has nothing to count
+    apply_child_chrome(doc, info, tagger)
+    assert [c for c in doc["components"] if c["component_type"] == "card"] == []
+    assert all(s["name"] != "Quality control at a glance" for s in doc["grid_sections"])
+    (intro,) = [c for c in doc["components"] if c["component_type"] == "text"]
+    assert "cards at the top" not in intro["body"]
+
+
+def test_the_fallback_reads_only_collections_the_tab_uses_and_never_an_identifier() -> None:
+    doc, info, tagger = _bare_tab({"reads": {"gene_id": "object", "row": "int64", "pos": "int64"}})
+    info.collections.append(
+        CollectionInfo("elsewhere", {"sample": "object", "gc": "float64"}, "other tab", 10)
+    )
+    apply_child_chrome(doc, info, tagger)
+    strip = _strip_of(doc, info)
+    assert [(c["data_collection_tag"], c["aggregation"]) for c in strip] == [("reads", "count")]
+    assert all(c.get("data_collection_tag") != "elsewhere" for c in doc["components"])
+
+
+def test_a_tab_with_tool_cards_keeps_them_and_adds_no_fallback() -> None:
+    _, docs, _, _ = _family()
+    cards = [c for c in docs[0]["components"] if c["component_type"] == "card"]
+    assert all(c["column_name"].startswith("metric_") for c in cards)
+    assert not any(c["aggregation"] in ("nunique", "count") for c in cards)
+
+
+def test_the_fallback_works_on_polars_dtype_names() -> None:
+    doc, info, tagger = _bare_tab(
+        {"t": {"Sample": "String", "total_reads": "Int64", "mean_q": "Float64"}}
+    )
+    apply_child_chrome(doc, info, tagger)
+    strip = _strip_of(doc, info)
+    assert [(c["column_name"], c["column_type"]) for c in strip] == [
+        ("Sample", "object"),
+        ("mean_q", "float64"),
+    ]
+
+
+def test_the_fallback_skips_percentage_columns_and_the_composed_tab_lints_clean() -> None:
+    from depictio.cli.cli.utils.compose_layout import layout_dashboard
+    from depictio.cli.cli.utils.compose_style import style_document
+
+    overview, docs, infos, _ = _family()
+    bare, info, tagger = _bare_tab(
+        {
+            "reads": {"sample": "object", "gc_pct": "float64", "n_reads": "int64"},
+            "bases": {"sample": "object", "mean_q": "float64"},
+        },
+        title="Bare",
+    )
+    infos.append(info)
+    assign_hues(infos, STAGE_HUES)
+    assign_groups(infos)
+    apply_child_chrome(bare, info, tagger)
+    docs.append(bare)
+    columns = [c["column_name"] for c in _strip_of(bare, info) if c["aggregation"] == "median"]
+    assert "gc_pct" not in columns and columns == ["n_reads", "mean_q"]
+    for doc, i in zip(docs, infos, strict=True):
+        doc["tab_icon_color"] = i.hue
+        style_document(doc, i.hue, keep_icons=[f"{i.title} at a glance"])
+        layout_dashboard(doc)
+    layout_dashboard(overview.main)
+    document = {"main_dashboard": overview.main, "tabs": docs}
+    _no_errors(document)
+    assert [v for v in lint_dashboard(document) if v.rule_id.startswith("cards.")] == []
