@@ -282,6 +282,26 @@ def compare_run(args: tuple[str, str, str, str, str, str]) -> dict[str, Any]:
     return result
 
 
+def compare_written(
+    pipeline: str, version: str, template_dir: Path, written: Path
+) -> dict[str, Any]:
+    """An already written template (``depictio run --compose --ai``'s) against the hand one."""
+    stage_words = _stage_words()
+    result: dict[str, Any] = {"pipeline": pipeline, "version": version, "run": written.name}
+    hand_doc = hand_dashboard(template_dir)
+    result["hand"] = profile_dashboard(hand_doc, stage_words) | profile_template(
+        template_dir / "template.yaml"
+    )
+    result["hand"]["lint"] = lint_counts(hand_doc)
+    doc = yaml.safe_load((written / "dashboards" / "composed.yaml").read_text()) or {}
+    result["composed"] = profile_dashboard(doc, stage_words) | profile_template(
+        written / "template.yaml"
+    )
+    result["composed"]["lint"] = lint_counts(doc)
+    result["gaps"] = gaps(result["hand"], result["composed"])
+    return result
+
+
 def _has(profile: dict[str, Any], feature: str) -> bool:
     if feature == "question_tabs":
         return profile["tabs"] - profile["stage_named_tabs"] > profile["tabs"] / 2
@@ -316,7 +336,11 @@ def _short_kind(k: str) -> str:
     return k.split(":", 1)[1] if ":" in k else k
 
 
-def write_report(results: list[dict[str, Any]], out: Path) -> Path:
+def write_report(
+    results: list[dict[str, Any]],
+    out: Path,
+    how: str = "Composed blind (no AI) from the run's files.",
+) -> Path:
     ok = [r for r in results if "gaps" in r]
     failed = [r for r in results if "error" in r]
     feature_count = Counter(f for r in ok for f in r["gaps"]["features"])
@@ -324,7 +348,7 @@ def write_report(results: list[dict[str, Any]], out: Path) -> Path:
     lines = [
         "# Composed vs hand-made templates",
         "",
-        f"{len(ok)} runs composed, {len(failed)} failed. Composed blind (no AI) from the run's files.",
+        f"{len(ok)} runs composed, {len(failed)} failed. {how}",
         "",
         "## Gaps across pipelines (hand has it, composed does not)",
         "",
@@ -381,8 +405,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--all-runs", action="store_true", help="every run, not one per version")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
+    parser.add_argument(
+        "--compare",
+        nargs="*",
+        default=[],
+        metavar="PIPELINE:VERSION:DIR",
+        help="compare templates already written (e.g. by `depictio run --compose --ai`) "
+        "instead of composing the runs",
+    )
     ns = parser.parse_args(argv)
     ns.out.mkdir(parents=True, exist_ok=True)
+    if ns.compare:
+        written = []
+        for spec in ns.compare:
+            pipeline, version, folder = spec.split(":", 2)
+            written.append(
+                compare_written(
+                    pipeline, version, ns.projects_dir / pipeline / version, Path(folder)
+                )
+            )
+        print(write_report(written, ns.out, how="Templates written beforehand (--compare)."))
+        return 0
     runs = find_runs(ns.data_root, ns.projects_dir, ns.only, ns.all_runs)
     print(f"{len(runs)} runs with a template", file=sys.stderr)
     jobs = [(p, v, r, str(d), str(t), str(ns.out)) for p, v, r, d, t in runs]
