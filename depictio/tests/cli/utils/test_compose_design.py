@@ -286,7 +286,7 @@ def test_annotations_with_a_source_become_the_marks_of_the_tile(tmp_path):
     tile = next(
         c for c in _tab(_dashboard(result))["components"] if c["tag"] == "start-vs-coverage"
     )
-    assert "The line is the median coverage (the run defines it" in tile["description"]
+    assert "- the median coverage (line): the run defines it" in tile["description"]
     fiche = result.trace.fiche("start-vs-coverage")
     assert fiche is not None
     assert [(m.kind, m.source) for m in fiche.marks] == [("line", "data")]
@@ -835,3 +835,323 @@ def test_a_bare_link_as_source_is_cited_by_its_site():
         "cite": "gatk.broadinstitute.org",
         "url": url,
     }
+
+
+# ---------------------------------------------------------------------------
+# Revisions: colour, title, display options and marks of the catalog's tiles
+# ---------------------------------------------------------------------------
+
+
+def _revised(component: dict[str, Any], *entries: dict[str, Any], answer_key: str = "revised"):
+    from depictio.cli.cli.utils import compose_design
+    from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
+
+    frame = pl.DataFrame(
+        {
+            "start": [1, 50, 100, 200],
+            "coverage": [10.0, 300.0, 3216.0, 5000.0],
+            "arm": ["p", "p", "q", "q"],
+            "flat": ["x", "x", "x", "x"],
+            "name": ["a", "b", "c", "d"],
+        }
+    )
+    profile = CollectionProfile(
+        DC,
+        n_rows=4,
+        columns={
+            "start": ColumnProfile("Int64", 4, min=1, max=200),
+            "coverage": ColumnProfile("Float64", 4, min=10.0, max=5000.0, median=1758.0),
+            "arm": ColumnProfile("String", 2),
+            "flat": ColumnProfile("String", 1),
+            "name": ColumnProfile("String", 4),
+        },
+    )
+    components = [component]
+    outcome = compose_design.apply_answer(
+        TAB,
+        components,
+        {"proposals": [], answer_key: list(entries)},
+        profiles={DC: profile},
+        frame_of_tag=lambda tag: frame,
+        validate=lambda c: None,
+        new_tag=lambda base: base,
+        workflow="whatever",
+    )
+    return outcome, components[0]
+
+
+def test_the_brief_tells_the_tiles_current_colour():
+    from depictio.cli.cli.utils import compose_design
+
+    bar = {**_bar(), "dict_kwargs": {"x": "start", "y": "coverage", "color": "arm"}}
+    assert compose_design._tile_bindings(bar)["color"] == "arm"
+    assert compose_design._tile_bindings(_scatter(color_col="arm"))["color"] == "arm"
+    assert "color" not in compose_design._tile_bindings(_bar())
+
+
+def test_a_colour_and_a_title_are_applied_and_recorded_with_before_and_after():
+    outcome, bar = _revised(
+        _bar(),
+        {
+            "tag": "coverage-bar",
+            "color": "arm",
+            "title": "Coverage by arm",
+            "reason": "Splits arms.",
+        },
+    )
+    assert bar["dict_kwargs"]["color"] == "arm" and bar["title"] == "Coverage by arm"
+    assert outcome.annotated == ["coverage-bar"] and outcome.unmarked == []
+    (row,) = outcome.revised
+    assert row["tag"] == "coverage-bar" and row["reason"] == "Splits arms."
+    assert row["changes"]["color"] == {"before": None, "after": "arm"}
+    assert row["changes"]["title"] == {"before": None, "after": "Coverage by arm"}
+
+
+@pytest.mark.parametrize(
+    ("column", "why"),
+    [
+        ("name", "one value per row"),
+        ("flat", "1 distinct values"),
+        ("ghost", "not a column"),
+    ],
+)
+def test_a_colour_that_groups_nothing_leaves_the_tile_as_it_was(column, why):
+    outcome, bar = _revised(_bar(), {"tag": "coverage-bar", "color": column, "title": "New"})
+    assert outcome.revised == [] and why in outcome.unmarked[0][1]
+    assert "color" not in bar["dict_kwargs"] and "title" not in bar
+
+
+def test_an_advanced_viz_takes_a_colour_role_and_display_options():
+    outcome, tile = _revised(
+        _scatter(),
+        {"tag": "start-vs-coverage", "set": {"color_col": "arm"}, "reason": "Arms differ."},
+    )
+    assert tile["config"]["color_col"] == "arm"
+    assert outcome.revised[0]["changes"] == {"color_col": {"before": None, "after": "arm"}}
+    refused, tile = _revised(_scatter(), {"tag": "start-vs-coverage", "set": {"color_col": "name"}})
+    assert "one value per row" in refused.unmarked[0][1] and "color_col" not in tile["config"]
+
+
+def test_a_mark_with_a_colour_records_the_mark_text_among_the_changes():
+    outcome, bar = _revised(
+        _bar(),
+        _line(tag="coverage-bar", axis="y", at=1758.0, color="arm", reason="Median and arms."),
+    )
+    changes = outcome.revised[0]["changes"]
+    assert changes["color"]["after"] == "arm"
+    assert changes["marks"] == {"before": [], "after": ["median coverage"]}
+    assert len(bar["_catalog_marks"]) == 1
+
+
+def test_an_unsourced_mark_beside_a_colour_is_dropped_and_the_colour_stays():
+    outcome, bar = _revised(
+        _bar(),
+        {"tag": "coverage-bar", "color": "arm", "axis": "y", "at": 1.0, "annotations": []},
+    )
+    assert outcome.revised[0]["changes"].keys() == {"color"}
+    assert "_catalog_marks" not in bar and bar["dict_kwargs"]["color"] == "arm"
+
+
+def test_a_revision_the_lite_model_refuses_is_not_written():
+    from depictio.cli.cli.utils import compose_design
+    from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
+
+    bar = _bar()
+    profile = CollectionProfile(DC, n_rows=4, columns={"arm": ColumnProfile("String", 2)})
+    problem, changes = compose_design._apply_revision(
+        bar,
+        {"tag": "coverage-bar", "color": "arm"},
+        {DC: profile},
+        lambda tag: None,
+        lambda c: "refused by the model" if c["dict_kwargs"].get("color") else None,
+    )
+    assert problem == "refused by the model" and changes == {}
+    assert "color" not in bar["dict_kwargs"]
+
+
+def _jev_item(component: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "title": component.get("title", "t"),
+        "reason": "Jev: set aside (0.91), it adds nothing the tab does not already answer",
+        "by": "jev",
+        "confidence": 0.91,
+        "component": component,
+        "tag": component.get("tag"),
+        **extra,
+    }
+
+
+def _set_aside(*items: dict[str, Any]):
+    from depictio.cli.cli.utils import compose_design
+    from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
+
+    frame = pl.DataFrame({"start": [1, 50, 100, 200], "coverage": [10.0, 300.0, 3216.0, 5000.0]})
+    profile = CollectionProfile(
+        DC,
+        n_rows=4,
+        columns={
+            "start": ColumnProfile("Int64", 4, min=1, max=200),
+            "coverage": ColumnProfile("Float64", 4, min=10.0, max=5000.0, median=1758.0),
+        },
+    )
+    tags: list[str] = []
+
+    def new_tag(base: str) -> str:
+        tags.append(base)
+        return f"{base}-{len(tags)}"
+
+    return compose_design.apply_answer(
+        TAB,
+        [],
+        {
+            "proposals": [],
+            "rejected": [*items, {"title": "rule one", "reason": "no", "by": "rule"}],
+        },
+        profiles={DC: profile},
+        frame_of_tag=lambda tag: frame,
+        validate=lambda c: None,
+        new_tag=new_tag,
+        workflow="whatever",
+    )
+
+
+def test_a_figure_jev_set_aside_keeps_its_definition_and_is_listed_as_dropped():
+    outcome = _set_aside(_jev_item(_scatter()))
+    (tile,) = outcome.set_aside
+    assert tile["tag"] == "start-vs-coverage-1" and tile["workflow_tag"] == "whatever"
+    assert len(tile["index"]) == 16 and "_designed" not in tile
+    (choice,) = outcome.dropped
+    assert choice.status == "dropped" and choice.decided_by == "jev"
+    assert choice.confidence == pytest.approx(0.91) and choice.tag == tile["tag"]
+    assert choice.reason.startswith("set aside by Jev (0.91)")
+    # The rule's rejection is a plain rejection, never a set-aside figure.
+    assert ("rule one", "no") in outcome.rejected
+    assert outcome.renamed == {"start-vs-coverage": tile["tag"]}
+    assert outcome.accepted == []
+
+
+def test_a_jev_set_aside_that_no_longer_checks_out_is_dropped_but_not_kept():
+    outcome = _set_aside(_jev_item(_scatter(y_col="not_a_column")))
+    assert outcome.set_aside == []
+    (choice,) = outcome.dropped
+    assert choice.decided_by == "jev" and "not kept as a definition" in choice.reason
+    marked = _set_aside(_jev_item(_scatter(reference_line="horizontal", reference_value=3216)))
+    assert marked.set_aside == [] and "RULES 17" in marked.dropped[0].reason
+
+
+def test_a_revised_step_has_its_outputs_decisions_and_summary():
+    revised = {
+        TAB: [
+            {
+                "tag": "coverage-bar",
+                "changes": {"color": {"before": None, "after": "arm"}},
+                "reason": "Splits the arms.",
+            }
+        ]
+    }
+    step = compose_trace.figure_design_step(
+        server_step={
+            "step": "figure_design",
+            "calls": [{"agent": "llm", "model": "claude-sonnet", "role": "figures"}],
+            "decisions": [
+                {
+                    "step": "figure",
+                    "subject": "coverage-bar",
+                    "question": "q",
+                    "answer": "revised",
+                    "by": "llm",
+                    "model": "claude-sonnet",
+                },
+                {
+                    "step": "figure",
+                    "subject": "refused-locally",
+                    "question": "q",
+                    "answer": "revised",
+                    "by": "llm",
+                },
+            ],
+        },
+        accepted={},
+        dropped=[],
+        annotated={TAB: ["coverage-bar"]},
+        revised=revised,
+    )
+    assert step.outputs["revised"] == {
+        TAB: [
+            {
+                "tag": "coverage-bar",
+                "changes": revised[TAB][0]["changes"],
+                "reason": "Splits the arms.",
+            }
+        ]
+    }
+    decisions = [d for d in step.decisions if d.answer == "revised"]
+    assert [d.subject for d in decisions] == ["coverage-bar"]
+    assert decisions[0].by == "llm" and decisions[0].model == "claude-sonnet"
+    assert decisions[0].question == "Does 'coverage-bar' read better revised?"
+    assert (
+        "Splits the arms." in decisions[0].reason and "colour: None -> arm" in decisions[0].reason
+    )
+    assert "1 catalog tile(s) revised" in step.summary
+
+
+def test_a_revision_reaches_the_fiche_as_revised_by_the_llm(tmp_path, designed):
+    _, first = designed
+    (track,) = next(t for t in first.requests[0]["tabs"] if t["tab"] == TAB)["catalog"]
+    answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
+    answer["tabs"][0]["revised"] = [
+        {
+            "tag": track["tag"],
+            "title": "Coverage per amplicon",
+            "reason": "A plainer title.",
+            "annotations": [],
+        }
+    ]
+    result = _compose(tmp_path, Designer(answer))
+    step = result.trace.get("figure_design")
+    assert step is not None and step.outputs["revised"][TAB][0]["tag"] == track["tag"]
+    fiche = result.trace.fiche(track["tag"])
+    assert fiche is not None and fiche.decided is not None
+    assert fiche.decided.by == "llm" and fiche.decided.what == "revised"
+    components = _tab(_dashboard(result))["components"]
+    assert (
+        next(c for c in components if c["tag"] == track["tag"])["title"] == "Coverage per amplicon"
+    )
+
+
+def test_a_jev_set_aside_reaches_the_dashboard_as_a_set_aside_figure(tmp_path):
+    answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
+    answer["tabs"][0]["rejected"] = [_jev_item(_scatter("jev-aside"))]
+    result = _compose(tmp_path, Designer(answer))
+    tab = _tab(_dashboard(result))
+    assert [c["tag"].startswith("jev-aside") for c in tab.get("set_aside") or []] == [True]
+    assert not _private_keys(tab)
+    kept = [c["tag"] for c in tab["components"]]
+    assert not any(t.startswith("jev-aside") for t in kept)
+
+
+def test_a_colour_with_a_single_value_is_dropped_on_a_figure():
+    component = {
+        "component_type": "figure",
+        "dict_kwargs": {"x": "sample", "y": "pc1", "color": "flat"},
+    }
+    frame = pl.DataFrame({"sample": ["a", "b", "c"], "pc1": [1.0, 2.0, 3.0], "flat": ["x"] * 3})
+    assert compose_trace.tidy_display(component, frame) == ["colour by flat off: one value"]
+    assert "color" not in component["dict_kwargs"]
+
+
+def test_a_colour_role_with_a_single_value_is_dropped_on_an_advanced_viz():
+    component = {
+        "component_type": "advanced_viz",
+        "viz_kind": "scatter_xy",
+        "config": {"viz_kind": "scatter_xy", "x_col": "pc1", "y_col": "pc2", "color_col": "flat"},
+    }
+    frame = pl.DataFrame(
+        {"pc1": [1.0, 2.0, 3.0, 4.0], "pc2": [1.0, 2.0, 3.0, 4.0], "flat": ["x"] * 4}
+    )
+    assert compose_trace.tidy_display(component, frame) == ["colour by flat off: one value"]
+    assert "color_col" not in component["config"]
+    # Two values stay.
+    two = {**component, "config": {**component["config"], "color_col": "arm"}}
+    frame = frame.with_columns(pl.Series("arm", ["p", "p", "q", "q"]))
+    assert compose_trace.tidy_display(two, frame) == []

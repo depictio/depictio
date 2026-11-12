@@ -12,7 +12,9 @@ This module holds the two halves around that call:
   that fails is dropped with its reason; one that passes joins the tab's
   components, marked with ``DESIGNED_KEY`` for ``design_tab`` to place, annotate
   and describe. Nothing here trusts the agent: the rules keep anything unsourced
-  or undrawable out (RULES 17).
+  or undrawable out (RULES 17). The answer may also revise catalog tiles (a
+  colour, a title, display options, sourced marks) and hand back proposals Jev
+  set aside; both go through the same trial: lite model, then the run's rows.
 
 The request and response shapes are the contract of ``POST /ai/design-figures``.
 """
@@ -47,6 +49,15 @@ MAX_COLUMNS = 40
 MAX_EXAMPLES = 5
 EXAMPLE_CHARS = 40
 MAX_SUGGESTED_KINDS = 3
+#: A colour splits the reading only with a few groups: not one, not a legend as long as the data.
+COLOUR_MIN, COLOUR_MAX = 2, 20
+TITLE_MAX = 90
+REASON_MAX = 200
+#: Config fields that draw a cut-off, a reference line or a band: a mark (as the server reads them).
+_MARK_KEY = re.compile(
+    r"threshold|cutoff|cut_off|reference_(line|value|x|position|highlight)|shaded_bands"
+)
+_COLOUR_ROLE = re.compile(r"colou?r|group")
 
 _TEXT_DTYPES = frozenset({"String", "Utf8", "Categorical", "Enum"})
 
@@ -215,7 +226,26 @@ def _tile_bindings(component: Mapping[str, Any]) -> dict[str, Any]:
     ]
     if marks:
         out["marks"] = marks
+    if colour := _tile_colour(component):
+        out["color"] = colour
     return out
+
+
+def _is_colour_role(name: str) -> bool:
+    return name.endswith("_col") and (name == "category_col" or bool(_COLOUR_ROLE.search(name)))
+
+
+def _tile_colour(component: Mapping[str, Any]) -> str | None:
+    """The column a tile is coloured by: a figure's ``color``, an advanced viz's colour role."""
+    if component.get("component_type") == "figure":
+        colour = (component.get("dict_kwargs") or {}).get("color")
+        return colour if isinstance(colour, str) and colour else None
+    config = component.get("config") or {}
+    for key in ("color_col", *config):
+        value = config.get(key)
+        if (key == "color_col" or _is_colour_role(key)) and isinstance(value, str) and value:
+            return value
+    return None
 
 
 def build_request(
@@ -247,8 +277,14 @@ class TabOutcome:
     rejected: list[tuple[str, str]] = field(default_factory=list)  # (title, reason) by the server
     preferred: list[str] = field(default_factory=list)  # tags, in the server's order
     renamed: dict[str, str] = field(default_factory=dict)  # server tag -> the tag written
-    annotated: list[str] = field(default_factory=list)  # existing tiles that took a designer mark
-    unmarked: list[tuple[str, str]] = field(default_factory=list)  # (tag, why the mark was refused)
+    annotated: list[str] = field(default_factory=list)  # existing tiles a revision changed
+    unmarked: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # (tag, why the revision was refused)
+    #: ``{tag, changes, reason}`` per revised tile; ``changes`` is ``{field: {before, after}}``.
+    revised: list[dict[str, Any]] = field(default_factory=list)
+    #: Valid figures Jev set aside as adding nothing, with their definition (the dashboard lists them).
+    set_aside: list[dict[str, Any]] = field(default_factory=list)
 
 
 def unsourced_marks(component: Mapping[str, Any]) -> list[str]:
@@ -383,10 +419,16 @@ def apply_answer(
         if mapped in known and mapped not in outcome.preferred:
             outcome.preferred.append(mapped)
     for item in answer.get("rejected") or []:
-        if isinstance(item, Mapping):
-            outcome.rejected.append((str(item.get("title") or ""), str(item.get("reason") or "")))
+        if not isinstance(item, Mapping):
+            continue
+        outcome.rejected.append((str(item.get("title") or ""), str(item.get("reason") or "")))
+        if item.get("by") == "jev" and isinstance(item.get("component"), Mapping):
+            _set_aside(
+                item, outcome, final_tags, profiles, frame_of_tag, validate, new_tag, workflow
+            )
     by_tag = {str(c.get("tag")): c for c in components}
-    for entry in answer.get("annotated") or []:
+    # "annotated" is the former key of "revised".
+    for entry in answer.get("revised") or answer.get("annotated") or []:
         if not isinstance(entry, Mapping):
             continue
         tag = final_tags.get(str(entry.get("tag")), str(entry.get("tag")))
@@ -394,12 +436,72 @@ def apply_answer(
         if component is None:
             outcome.unmarked.append((tag, "not a tile of this tab"))
             continue
-        problem = _apply_mark(component, entry, profiles, frame_of_tag)
+        problem, changes = _apply_revision(component, entry, profiles, frame_of_tag, validate)
         if problem:
             outcome.unmarked.append((tag, problem))
         else:
             outcome.annotated.append(tag)
+            reason = " ".join(str(entry.get("reason") or "").split())[:REASON_MAX]
+            outcome.revised.append({"tag": tag, "changes": changes, "reason": reason})
     return outcome
+
+
+def _set_aside(
+    item: Mapping[str, Any],
+    outcome: TabOutcome,
+    final_tags: dict[str, str],
+    profiles: Mapping[str, CollectionProfile],
+    frame_of_tag: Callable[[str], Any],
+    validate: Callable[[dict[str, Any]], str | None],
+    new_tag: Callable[[str], str],
+    workflow: str,
+) -> None:
+    """Keep a proposal Jev set aside as a valid definition, and record it as dropped.
+
+    The choice is recorded whether or not the definition still checks out here;
+    only a valid one reaches ``outcome.set_aside`` for the dashboard to list.
+    """
+    component = copy.deepcopy(dict(item["component"]))
+    raw_tag = str(component.get("tag") or item.get("tag") or item.get("title") or "figure")
+    title = str(component.get("title") or item.get("title") or raw_tag)
+    confidence = item.get("confidence")
+    confidence = (
+        float(confidence)
+        if isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+        else 0.0
+    )
+    tag = new_tag(raw_tag)
+    final_tags[str(item.get("tag") or raw_tag)] = tag
+    dc = component.get("data_collection_tag")
+    problem = _admit(component, {"title": title}, profiles, workflow, MAX_PER_TAB, TabOutcome())
+    if problem is None:
+        component["tag"] = tag
+        component["index"] = hashlib.sha1(tag.encode()).hexdigest()[:16]
+        problem = validate(component)
+    if problem is None:
+        frame = frame_of_tag(str(dc))
+        if frame is not None:
+            problem = compose_trace.data_problem(component, frame)
+    if problem is None and (marks := unsourced_marks(component)):
+        problem = f"draws {', '.join(marks)} and its sources were not carried over (RULES 17)"
+    if problem is None:
+        outcome.set_aside.append(component)
+    form = form_of(component, profiles.get(str(dc))) if problem is None else None
+    outcome.dropped.append(
+        FigureChoice(
+            tag,
+            title,
+            form or "detail",
+            str(dc) if dc else None,
+            "dropped",
+            reason=(
+                f"set aside by Jev ({confidence:.2f}): it adds nothing the tab does not "
+                "already answer" + (f" (not kept as a definition: {problem})" if problem else "")
+            ),
+            decided_by="jev",
+            confidence=confidence,
+        )
+    )
 
 
 def _number(value: Any) -> float | None:
@@ -437,66 +539,142 @@ def mark_source(text: str, fallback_url: str | None = None) -> dict[str, Any]:
     return {"type": kind, "cite": cite, **({"url": found} if found else {})}
 
 
-def _apply_mark(
+def _colour_problem(column: Any, profile: CollectionProfile | None) -> str | None:
+    """Why ``column`` cannot colour a tile of this collection, or ``None``."""
+    col = profile.columns.get(column) if profile is not None and isinstance(column, str) else None
+    if col is None:
+        return f"colour {column} is not a column of the collection"
+    n_unique = col.n_unique or 0
+    if not COLOUR_MIN <= n_unique <= COLOUR_MAX:
+        return f"colour {column} has {n_unique} distinct values; a colour needs {COLOUR_MIN} to {COLOUR_MAX}"
+    if profile is not None and profile.n_rows and n_unique >= profile.n_rows:
+        return f"colour {column} holds one value per row, so it groups nothing"
+    return None
+
+
+def _clean(component: Mapping[str, Any]) -> dict[str, Any]:
+    """A component without the composer's private keys, as the lite models read it."""
+    return {k: v for k, v in component.items() if not str(k).startswith("_")}
+
+
+def _apply_revision(
     component: dict[str, Any],
     entry: Mapping[str, Any],
     profiles: Mapping[str, CollectionProfile],
     frame_of_tag: Callable[[str], Any],
-) -> str | None:
-    """Put a designer's mark on a tile the catalog placed, after the same data checks as a proposal."""
-    annotations = [a for a in entry.get("annotations") or [] if isinstance(a, Mapping)]
-    first = next((a for a in annotations if a.get("source") and a.get("value")), None)
-    if first is None:
-        return "no sourced annotation (RULES 17)"
+    validate: Callable[[dict[str, Any]], str | None] | None = None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Revise a tile the catalog placed: colour, title, display options, sourced marks.
+
+    The revision is tried on a deep copy (lite model, then the run's rows) and
+    written to ``component`` only when the copy holds. Returns ``(problem,
+    changes)``: ``changes`` maps each changed field to ``{before, after}``
+    (``marks`` to the mark texts); ``problem`` is set, and the tile untouched,
+    when the revision cannot hold.
+    """
     dc = str(component.get("data_collection_tag"))
     profile = profiles.get(dc)
-    updates = entry.get("set") if isinstance(entry.get("set"), Mapping) else {}
+    ctype = component.get("component_type")
+    if ctype not in ("figure", "advanced_viz"):
+        return f"a {ctype} carries no revision", {}
+    trial = copy.deepcopy(component)
+    changes: dict[str, Any] = {}
+
+    title = entry.get("title")
+    if title is not None:
+        text = " ".join(title.split()) if isinstance(title, str) else ""
+        if not text or len(text) > TITLE_MAX:
+            return f"a title is 1 to {TITLE_MAX} characters", {}
+        if text != component.get("title"):
+            changes["title"] = {"before": component.get("title"), "after": text}
+            trial["title"] = text
+
+    annotations = [a for a in entry.get("annotations") or [] if isinstance(a, Mapping)]
+    first = next((a for a in annotations if a.get("source") and a.get("value")), None)
+    updates = dict(entry["set"]) if isinstance(entry.get("set"), Mapping) else {}
     axis, at, to = entry.get("axis"), _number(entry.get("at")), _number(entry.get("to"))
-    if component.get("component_type") == "advanced_viz":
-        if not updates:
-            return "an advanced visualisation is marked through its config"
+    mark_set: dict[str, Any] = {}
+
+    if ctype == "advanced_viz":
+        config = {"viz_kind": component.get("viz_kind"), **(component.get("config") or {})}
         for key, value in updates.items():
             if key in compose_trace._P_THRESHOLDS and not (
                 _number(value) is not None and 0 < float(value) < 1
             ):
-                return f"{key} = {value} is not a probability between 0 and 1"
-        trial = copy.deepcopy(component)
-        trial["config"] = {
-            "viz_kind": component.get("viz_kind"),
-            **(trial.get("config") or {}),
-            **updates,
-        }
-        frame = frame_of_tag(dc)
-        problem = compose_trace.data_problem(trial, frame) if frame is not None else None
-        if problem:
-            return problem
-        config = trial["config"]
-    elif component.get("component_type") == "figure":
-        column = (component.get("dict_kwargs") or {}).get(axis) if axis in ("x", "y") else None
-        if not isinstance(column, str) or at is None:
-            return "a figure is marked on a bound axis ('x' or 'y') at a number"
-        for value in (at, to):
-            if value is not None and (problem := _within(value, column, profile)):
-                return problem
+                return f"{key} = {value} is not a probability between 0 and 1", {}
+            if _is_colour_role(key) and (problem := _colour_problem(value, profile)):
+                return problem, {}
+            if _MARK_KEY.search(key):
+                mark_set[key] = value
+        if mark_set and first is None:
+            updates = {k: v for k, v in updates.items() if k not in mark_set}
+            mark_set = {}
+            if not (updates or changes):
+                return "no sourced annotation (RULES 17)", {}
+        for key, value in updates.items():
+            if config.get(key) != value:
+                changes[key] = {"before": config.get(key), "after": value}
+        trial["config"] = {**config, **updates}
     else:
-        return f"a {component.get('component_type')} carries no mark"
-    kind = str(first.get("kind") or "line")
-    mark: dict[str, Any] = {
-        "kind": kind if kind in ("line", "band", "threshold", "diagonal") else "line",
-        "value": "; ".join(str(a.get("value")) for a in annotations if a.get("value")),
-        "source": mark_source(str(first["source"]), entry.get("docs_url")),
-        "set": dict(updates),
-    }
-    if component.get("component_type") == "figure":
-        mark.update(axis=axis, at=at, to=to)
-    try:
-        mark = CatalogMark.model_validate(mark).model_dump(exclude_none=True)
-    except ValueError as exc:
-        return " ".join(str(exc).split())[:300]
-    if component.get("component_type") == "advanced_viz":
-        component["config"] = config
-    component.setdefault(CATALOG_MARKS_KEY, []).append(mark)
-    return None
+        if updates:
+            return "a figure takes a colour, a title and a line, not a config", {}
+        kwargs = component.get("dict_kwargs") or {}
+        colour = entry.get("color")
+        if colour is not None:
+            if problem := _colour_problem(colour, profile):
+                return problem, {}
+            if colour != kwargs.get("color"):
+                changes["color"] = {"before": kwargs.get("color"), "after": colour}
+                trial["dict_kwargs"] = {**kwargs, "color": colour}
+        if axis is not None or at is not None or to is not None:
+            column = kwargs.get(axis) if axis in ("x", "y") else None
+            if not isinstance(column, str) or at is None:
+                return "a figure is marked on a bound axis ('x' or 'y') at a number", {}
+            for value in (at, to):
+                if value is not None and (problem := _within(value, column, profile)):
+                    return problem, {}
+            if first is None:
+                if not changes:
+                    return "no sourced annotation (RULES 17)", {}
+                axis = at = to = None
+
+    mark: dict[str, Any] | None = None
+    if first is not None and (mark_set or (ctype == "figure" and axis is not None)):
+        kind = str(first.get("kind") or "line")
+        mark = {
+            "kind": kind if kind in ("line", "band", "threshold", "diagonal") else "line",
+            "value": "; ".join(str(a.get("value")) for a in annotations if a.get("value")),
+            "source": mark_source(str(first["source"]), entry.get("docs_url")),
+            "set": mark_set,
+        }
+        if ctype == "figure":
+            mark.update(axis=axis, at=at, to=to)
+        try:
+            mark = CatalogMark.model_validate(mark).model_dump(exclude_none=True)
+        except ValueError as exc:
+            return " ".join(str(exc).split())[:300], {}
+        before = [str(m.get("value")) for m in component.get(CATALOG_MARKS_KEY) or []]
+        changes["marks"] = {"before": before, "after": [*before, str(mark["value"])]}
+    if not changes:
+        return "it changes nothing the tile does not already have", {}
+
+    if validate is not None:
+        problem = validate(_clean(trial))
+        if problem and validate(_clean(component)) is None:
+            return problem, {}
+    frame = frame_of_tag(dc)
+    if frame is not None and (problem := compose_trace.data_problem(trial, frame)):
+        return problem, {}
+
+    if "title" in changes:
+        component["title"] = trial["title"]
+    if ctype == "advanced_viz":
+        component["config"] = trial["config"]
+    elif "color" in changes:
+        component["dict_kwargs"] = trial["dict_kwargs"]
+    if mark is not None:
+        component.setdefault(CATALOG_MARKS_KEY, []).append(mark)
+    return None, changes
 
 
 def _admit(

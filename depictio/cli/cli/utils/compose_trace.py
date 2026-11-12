@@ -11,6 +11,7 @@ trace and in the tile's ``ai_source`` so the Inspector shows it.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -353,16 +354,21 @@ def _from_decision(d: Decision, step: StepRecord, steps: Sequence[StepRecord]) -
             confidence=d.confidence,
             floor=_jev_floor(steps, step),
             options=len(d.options) or None,
-            what="chosen",
+            # A keep / set aside verdict on a proposal, else a pick among candidates.
+            what="judged" if d.answer in ("keep", "set aside") else "chosen",
             reason=d.reason,
         )
     if d.by in ("llm", "user"):
         texts = step.step == "fill" or d.step in ("slot", "gate")
+        if d.by == "llm" and d.answer == "revised":
+            what = "revised"
+        else:
+            what = "texts" if texts else ("proposed" if d.by == "llm" else "chosen")
         return FicheDecision(
             by=d.by,
             model=d.model,
             confidence=d.confidence,
-            what="texts" if texts else ("proposed" if d.by == "llm" else "chosen"),
+            what=what,
             reason=d.reason,
         )
     return FicheDecision(by=d.by, what="placed", reason=d.reason)
@@ -780,6 +786,18 @@ def _one_colour_per_row(column: Any, frame: Any) -> bool:
     return frame.get_column(column).drop_nulls().n_unique() >= frame.height
 
 
+def _one_value(column: Any, frame: Any) -> bool:
+    """A colour column holding a single distinct non-null value: it splits nothing."""
+    if not isinstance(column, str) or column not in frame.columns:
+        return False
+    return frame.get_column(column).drop_nulls().n_unique() == 1
+
+
+def _is_colour_role(name: str) -> bool:
+    """A config field that only colours the rows (a group or category field may bind data)."""
+    return name.endswith("_col") and bool(re.search(r"colou?r", name))
+
+
 def tidy_display(component: dict[str, Any], frame: Any) -> list[str]:
     """Turn off display options the rows cannot support, in place; say what changed.
 
@@ -794,12 +812,23 @@ def tidy_display(component: dict[str, Any], frame: Any) -> list[str]:
     if component.get("component_type") == "figure" and isinstance(kwargs, dict):
         if _one_colour_per_row(kwargs.get("color"), frame):
             fixes.append(f"colour by {kwargs.pop('color')} off: every row had its own colour")
+        elif _one_value(kwargs.get("color"), frame):
+            fixes.append(f"colour by {kwargs.pop('color')} off: one value")
     config = component.get("config")
     if not isinstance(config, dict):
         return fixes
     if _one_colour_per_row(config.get("color_col"), frame) and not config.get("show_centroids"):
         # The tile then draws in the tab's hue, as every uncoloured figure does.
         fixes.append(f"colour by {config.pop('color_col')} off: every row had its own colour")
+    for key in ("color_col", *config):
+        if (
+            (key == "color_col" or _is_colour_role(key))
+            and not config.get("show_centroids")
+            and _one_value(config.get(key), frame)
+        ):
+            # One colour for every row groups nothing and adds a legend of one.
+            fixes.append(f"colour by {config.pop(key)} off: one value")
+            break
     if config.get("viz_kind") == "embedding" and config.get("show_centroids"):
         colour = config.get("color_col")
         largest = 0
@@ -905,6 +934,22 @@ def data_problem(component: Mapping[str, Any], frame: Any) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _revision_reason(row: Mapping[str, Any]) -> str:
+    """Why a tile was revised, and what changed, in one line."""
+    parts = []
+    for name, change in (row.get("changes") or {}).items():
+        if not isinstance(change, Mapping):
+            continue
+        before, after = change.get("before"), change.get("after")
+        if name == "marks":
+            added = [m for m in after or [] if m not in (before or [])]
+            parts.append("marks: + " + "; ".join(str(m) for m in added))
+        else:
+            parts.append(f"{'colour' if name == 'color' else name}: {before} -> {after}")
+    reason = str(row.get("reason") or "").strip()
+    return " ".join(p for p in (reason, f"({', '.join(parts)})" if parts else "") if p)[:500]
+
+
 def figure_design_step(
     *,
     server_step: Mapping[str, Any] | None,
@@ -915,6 +960,7 @@ def figure_design_step(
     adjusted: Sequence[tuple[str, str, str]] = (),
     annotated: Mapping[str, Sequence[str]] | None = None,
     unmarked: Sequence[tuple[str, str, str]] = (),
+    revised: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     error: str = "",
 ) -> StepRecord:
     """The ``figure_design`` step: the server's record, with the local checks added.
@@ -923,8 +969,9 @@ def figure_design_step(
     check or the tab's cap removed. ``rejected``: what the server itself set aside.
     ``adjusted``: ``(tab, tag, change)`` display options the rows could not support,
     turned off (:func:`tidy_display`).
-    ``annotated``: catalog tiles that took a designer's sourced mark, by tab;
-    ``unmarked``: ``(tab, tag, reason)`` marks the local data check refused.
+    ``annotated``: catalog tiles a designer revision changed, by tab;
+    ``unmarked``: ``(tab, tag, reason)`` revisions the local data check refused;
+    ``revised``: ``{tab: [{tag, changes, reason}]}`` what each revision changed.
     ``error``: set when the designer did not answer; the catalog's figures then stand.
     """
     if error:
@@ -978,6 +1025,20 @@ def figure_design_step(
         ),
         **(
             {
+                "revised": {
+                    tab: [
+                        {"tag": r["tag"], "changes": r["changes"], "reason": r["reason"]}
+                        for r in rows
+                    ]
+                    for tab, rows in revised.items()
+                    if rows
+                }
+            }
+            if revised and any(revised.values())
+            else {}
+        ),
+        **(
+            {
                 "marks_refused_locally": [
                     {"tab": tab, "figure": tag, "reason": reason} for tab, tag, reason in unmarked
                 ]
@@ -1000,6 +1061,26 @@ def figure_design_step(
         not dropped,
         detail="; ".join(f"{tab} / {title}: {reason}" for tab, title, reason in dropped),
     )
+    if revised is not None:
+        # The server records every revision it accepted; the ones that passed
+        # the local check are recorded again here, with what each changed.
+        served = {d.subject: d.model for d in step.decisions if d.answer == "revised"}
+        step.decisions = [d for d in step.decisions if d.answer != "revised"]
+        fallback = next((c.model for c in step.calls if c.agent == "llm" and c.model), None)
+        for rows in revised.values():
+            for row in rows:
+                tag = str(row["tag"])
+                step.decisions.append(
+                    Decision(
+                        step="figure",
+                        subject=tag,
+                        question=f"Does '{tag}' read better revised?",
+                        answer="revised",
+                        by="llm",
+                        model=served.get(tag) or fallback,
+                        reason=_revision_reason(row),
+                    )
+                )
     if unmarked:
         step.check(
             "every designer mark fits the data",
@@ -1019,6 +1100,11 @@ def figure_design_step(
         + (
             f", {sum(len(t) for t in annotated.values())} catalog tile(s) annotated"
             if annotated and any(annotated.values())
+            else ""
+        )
+        + (
+            f", {sum(len(rows) for rows in revised.values())} catalog tile(s) revised"
+            if revised and any(revised.values())
             else ""
         )
         + (f", {len(adjusted)} display option(s) adjusted" if adjusted else "")

@@ -241,15 +241,27 @@ def test_no_more_than_max_per_tab_are_kept_and_a_duplicate_is_set_aside():
 
 @pytest.fixture
 def jev(monkeypatch):
-    """Jev answers with ``answer['pick']`` (an option substring) at ``answer['confidence']``."""
+    """Jev answers a pick among figures with ``answer['pick']`` (an option substring) at
+    ``answer['confidence']``, and the usefulness of a proposal with ``answer['usefulness']``
+    ("keep" or "set aside") at ``answer['usefulness_confidence']``."""
     monkeypatch.setattr(decide, "jev_enabled", lambda: True)
-    answer = {"pick": "Top genes", "confidence": 0.93}
+    answer = {
+        "pick": "Top genes",
+        "confidence": 0.93,
+        "usefulness": "keep",
+        "usefulness_confidence": 0.93,
+    }
     asked = []
 
     def ask(state, question):
         asked.append((state, question))
-        choice = next(c["value"] for c in question["choices"] if answer["pick"] in c["value"])
-        return {"answers": [{"choice": choice, "confidence": answer["confidence"]}]}
+        values = [c["value"] for c in question["choices"]]
+        if values == ["keep", "set aside"]:
+            choice, confidence = answer["usefulness"], answer["usefulness_confidence"]
+        else:
+            choice = next(v for v in values if answer["pick"] in v)
+            confidence = answer["confidence"]
+        return {"answers": [{"choice": choice, "confidence": confidence}]}
 
     monkeypatch.setattr(decide, "_ask_jev", ask)
     answer["asked"] = asked
@@ -262,13 +274,15 @@ def test_a_sure_jev_pick_goes_first_and_the_proposal_it_picks_is_marked(jev):
     (proposal,) = out.tabs[0]["proposals"]
     assert proposal["decided_by"] == "jev" and proposal["confidence"] == pytest.approx(0.93)
     assert out.tabs[0]["preferred"][0] == proposal["component"]["tag"]
-    state, question = jev["asked"][0]
+    state, question = next(a for a in jev["asked"] if a[1]["instructions"].startswith("Which"))
     assert "Which genes change" in state and "deseq2" in state
     assert all("description" in c for c in question["choices"])
-    jev_call = next(c for c in out.step.calls if c.agent == "jev")
+    jev_call = next(c for c in out.step.calls if c.role.startswith("differential figure"))
     assert jev_call.components == [proposal["component"]["tag"]]
     assert jev_call.confidence == pytest.approx(0.93)
-    decision = next(d for d in out.step.decisions if d.by == "jev")
+    decision = next(
+        d for d in out.step.decisions if d.by == "jev" and d.options != ["keep", "set aside"]
+    )
     assert decision.step == "figure" and decision.subject == proposal["component"]["tag"]
 
 
@@ -278,7 +292,7 @@ def test_a_sure_jev_pick_of_a_catalog_tile_goes_first(jev):
     (proposal,) = out.tabs[0]["proposals"]
     assert out.tabs[0]["preferred"] == ["deseq2-bar", proposal["component"]["tag"]]
     assert proposal["decided_by"] == "llm"
-    jev_call = next(c for c in out.step.calls if c.agent == "jev")
+    jev_call = next(c for c in out.step.calls if c.role.startswith("differential figure"))
     assert jev_call.components == ["deseq2-bar"]
 
 
@@ -288,9 +302,13 @@ def test_an_unsure_jev_leaves_the_llms_order(jev):
     (proposal,) = out.tabs[0]["proposals"]
     assert out.tabs[0]["preferred"] == [proposal["component"]["tag"], "deseq2-bar"]
     assert proposal["decided_by"] == "llm" and proposal["confidence"] is None
-    jev_call = next(c for c in out.step.calls if c.agent == "jev")
+    jev_call = next(c for c in out.step.calls if c.role.startswith("differential figure"))
     assert jev_call.outcome == "unsure" and jev_call.components == []
-    decided = [d for d in out.step.decisions if d.reason.startswith("the decision model")]
+    decided = [
+        d
+        for d in out.step.decisions
+        if d.reason.startswith("the decision model") and d.question.startswith("Which")
+    ]
     assert [d.by for d in decided] == ["llm"]
     assert "unsure (0.40, below the 0.70 floor)" in decided[0].reason
 
@@ -300,6 +318,7 @@ def test_forms_that_nobody_competes_for_are_not_put_to_jev(jev):
     request["tabs"][0]["catalog"] = []
     out = run(FakeLLM(proposals(VOLCANO)), request)
     assert jev["asked"] == [] and not [c for c in out.step.calls if c.agent == "jev"]
+    assert "judged" not in out.step.outputs
 
 
 def test_the_trace_step_records_the_calls_the_checks_and_the_decisions():
@@ -369,10 +388,12 @@ CATALOG_VOLCANO = {
 }
 
 
-def _annotating(*entries):
+def _revising(*entries, key="revise", catalog=None, collection=None):
     request = json.loads(json.dumps(REQUEST))
-    request["tabs"][0]["catalog"] = [CATALOG_BAR, CATALOG_VOLCANO]
-    return run(FakeLLM({"proposals": [], "annotate": list(entries)}), request)
+    request["tabs"][0]["catalog"] = catalog or [CATALOG_BAR, CATALOG_VOLCANO]
+    if collection:
+        request["tabs"][0]["collections"][0]["columns"].update(collection)
+    return run(FakeLLM({"proposals": [], key: list(entries)}), request)
 
 
 def test_a_source_names_data_a_link_or_a_tools_default():
@@ -394,14 +415,26 @@ def test_the_prompt_lists_tool_docs_and_the_tiles_mark_fields():
     prompt = json.dumps(fake.calls[0])
     assert "DESeq2: https://bioconductor.org/packages/DESeq2" in prompt
     assert "[deseq2-volcano]" in prompt and "significance_threshold" in prompt
-    assert '\\"annotate\\"' in prompt
+    assert '\\"revise\\"' in prompt and "Revise the catalog tiles" in prompt
+
+
+SOURCED = [{"kind": "line", "value": "log2FC = 1", "source": "data: cohort median"}]
+
+#: Columns for the colour tests: a 3-group one, a constant, a one-per-row one, a long one.
+COLOUR_COLUMNS = {
+    "condition": {"dtype": "String", "n_unique": 3, "n_null": 0, "examples": ["a", "b"]},
+    "constant": {"dtype": "String", "n_unique": 1, "n_null": 0},
+    "batch_id": {"dtype": "String", "n_unique": 5000, "n_null": 0},
+    "lane": {"dtype": "String", "n_unique": 25, "n_null": 0},
+}
 
 
 def test_an_existing_tile_takes_a_sourced_mark():
-    out = _annotating(
+    out = _revising(
         {
             "tag": "deseq2-volcano",
             "set": {"significance_threshold": 0.1},
+            "reason": "The tool's own alpha marks which genes pass.",
             "annotations": [
                 {"kind": "threshold", "value": "padj = 0.1", "source": "DESeq2 default alpha"}
             ],
@@ -410,28 +443,184 @@ def test_an_existing_tile_takes_a_sourced_mark():
             "tag": "deseq2-bar",
             "axis": "y",
             "at": 1.0,
-            "annotations": [
-                {"kind": "line", "value": "log2FC = 1", "source": "data: cohort median"}
-            ],
+            "reason": "A fold change of 1 is the usual reading line.",
+            "annotations": SOURCED,
         },
     )
-    volcano, bar = out.tabs[0]["annotated"]
+    volcano, bar = out.tabs[0]["revised"]
     assert volcano["set"] == {"significance_threshold": 0.1} and volcano["axis"] is None
+    assert volcano["reason"].startswith("The tool's own alpha")
     assert bar["axis"] == "y" and bar["at"] == 1.0 and bar["set"] == {}
     answers = [
         d.answer for d in out.step.decisions if d.subject in ("deseq2-volcano", "deseq2-bar")
     ]
-    assert answers == ["annotated", "annotated"]
-    assert out.step.outputs["annotated"] == {
+    assert answers == ["revised", "revised"]
+    assert out.step.outputs["revised"] == {
         "Differential expression": ["deseq2-volcano", "deseq2-bar"]
     }
+    assert "annotated" not in out.tabs[0]
+
+
+def test_the_annotate_key_still_works_as_a_fallback():
+    out = _revising(
+        {"tag": "deseq2-bar", "axis": "y", "at": 1.0, "annotations": SOURCED},
+        key="annotate",
+    )
+    (bar,) = out.tabs[0]["revised"]
+    # No reason given: the marks' own values stand in for one.
+    assert bar["tag"] == "deseq2-bar" and "log2FC = 1" in bar["reason"]
+
+
+def test_a_figure_takes_a_colour_and_a_title():
+    out = _revising(
+        {
+            "tag": "deseq2-bar",
+            "color": "condition",
+            "title": "Top genes by condition",
+            "reason": "Splitting by condition shows which arm drives each gene.",
+        },
+        collection=COLOUR_COLUMNS,
+    )
+    (bar,) = out.tabs[0]["revised"]
+    assert bar["color"] == "condition" and bar["title"] == "Top genes by condition"
+    assert bar["axis"] is None and bar["annotations"] == []
+    decision = next(d for d in out.step.decisions if d.answer == "revised")
+    assert "colour condition" in decision.reason and decision.by == "llm"
+
+
+@pytest.mark.parametrize(
+    ("color", "why"),
+    [
+        ("nope", "not a column"),
+        ("constant", "1 distinct values"),
+        ("lane", "25 distinct values"),
+        ("batch_id", "5000 distinct values"),
+    ],
+)
+def test_a_colour_that_splits_nothing_is_refused(color, why):
+    out = _revising({"tag": "deseq2-bar", "color": color, "reason": "x"}, collection=COLOUR_COLUMNS)
+    assert out.tabs[0]["revised"] == []
+    (refused,) = [d for d in out.step.decisions if d.answer == "revision refused"]
+    assert why in refused.reason
+
+
+def test_a_colour_with_one_value_per_row_is_refused_even_within_the_range():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["catalog"] = [CATALOG_BAR]
+    request["tabs"][0]["collections"][0]["n_rows"] = 12
+    request["tabs"][0]["collections"][0]["columns"]["sample"] = {
+        "dtype": "String",
+        "n_unique": 12,
+        "n_null": 0,
+    }
+    fake = FakeLLM({"proposals": [], "revise": [{"tag": "deseq2-bar", "color": "sample"}]})
+    out = run(fake, request)
+    (refused,) = [d for d in out.step.decisions if d.answer == "revision refused"]
+    assert "one value per row" in refused.reason
+
+
+def test_a_title_must_be_short_and_not_empty():
+    long = _revising({"tag": "deseq2-bar", "title": "x" * 91, "reason": "r"})
+    empty = _revising({"tag": "deseq2-bar", "title": "  ", "reason": "r"})
+    for out in (long, empty):
+        assert out.tabs[0]["revised"] == []
+        assert (
+            "title" in next(d for d in out.step.decisions if d.answer == "revision refused").reason
+        )
+
+
+def test_a_revision_needs_a_change_and_a_reason():
+    nothing = _revising({"tag": "deseq2-bar", "reason": "r"})
+    assert "changes nothing" in nothing.step.decisions[-1].reason
+    no_reason = _revising({"tag": "deseq2-bar", "title": "Top genes now"})
+    assert no_reason.tabs[0]["revised"] == []
+    assert "reason" in no_reason.step.decisions[-1].reason
+
+
+def test_a_data_role_cannot_be_revised():
+    out = _revising(
+        {"tag": "deseq2-volcano", "set": {"effect_size_col": "padj"}, "reason": "swap the axes"}
+    )
+    assert out.tabs[0]["revised"] == []
+    (refused,) = [d for d in out.step.decisions if d.answer == "revision refused"]
+    assert "data role" in refused.reason and "effect_size_col" in refused.reason
+
+
+def test_an_advanced_viz_takes_a_colour_role_and_a_display_option():
+    out = _revising(
+        {
+            "tag": "deseq2-volcano",
+            "set": {"category_col": "condition", "show_labels": False},
+            "reason": "Colouring by condition shows which arm the genes belong to.",
+        },
+        collection=COLOUR_COLUMNS,
+    )
+    (volcano,) = out.tabs[0]["revised"]
+    assert volcano["set"] == {"category_col": "condition", "show_labels": False}
+
+
+def test_a_display_option_of_an_embedding_is_accepted():
+    embedding = {
+        "tag": "pca",
+        "title": "PCA",
+        "component_type": "advanced_viz",
+        "kind": "embedding",
+        "form": "similarity",
+        "collection": "deseq2",
+    }
+    out = _revising(
+        {
+            "tag": "pca",
+            "set": {"color_col": "condition", "show_centroids": True},
+            "reason": "Centroids and colour show the groups.",
+        },
+        catalog=[embedding],
+        collection=COLOUR_COLUMNS,
+    )
+    (pca,) = out.tabs[0]["revised"]
+    assert pca["set"] == {"color_col": "condition", "show_centroids": True}
+    bad = _revising(
+        {"tag": "pca", "set": {"color_col": "batch_id"}, "reason": "r"},
+        catalog=[embedding],
+        collection=COLOUR_COLUMNS,
+    )
+    assert bad.tabs[0]["revised"] == []
+    assert "5000 distinct values" in bad.step.decisions[-1].reason
+
+
+def test_an_unsourced_mark_is_dropped_but_the_colour_stays():
+    out = _revising(
+        {
+            "tag": "deseq2-bar",
+            "color": "condition",
+            "axis": "y",
+            "at": 1.0,
+            "reason": "Colour splits the reading.",
+            "annotations": [{"kind": "line", "value": "v", "source": "common practice"}],
+        },
+        collection=COLOUR_COLUMNS,
+    )
+    (bar,) = out.tabs[0]["revised"]
+    assert bar["color"] == "condition" and bar["axis"] is None and bar["annotations"] == []
+    check = next(c for c in out.step.checks if c.name == "every mark has a source")
+    assert not check.passed
+    # The same on an advanced visualisation: the mark field goes, the display option stays.
+    out = _revising(
+        {
+            "tag": "deseq2-volcano",
+            "set": {"significance_threshold": 0.1, "show_labels": True},
+            "reason": "Labels help.",
+        }
+    )
+    (volcano,) = out.tabs[0]["revised"]
+    assert volcano["set"] == {"show_labels": True} and volcano["annotations"] == []
 
 
 @pytest.mark.parametrize(
     ("entry", "why"),
     [
         ({"tag": "nope", "set": {"significance_threshold": 0.1}}, "not a tile"),
-        ({"tag": "deseq2-volcano", "set": {"feature_id_col": "padj"}}, "not a mark field"),
+        ({"tag": "deseq2-volcano", "set": {"feature_id_col": "padj"}}, "data role"),
         ({"tag": "deseq2-volcano", "set": {"fold_change_threshold": -1}}, "fold_change_threshold"),
         ({"tag": "deseq2-bar", "axis": "z", "at": 1}, "axis"),
         ({"tag": "deseq2-bar", "set": {"x": 1}, "axis": "y", "at": 1}, "not 'set'"),
@@ -439,25 +628,90 @@ def test_an_existing_tile_takes_a_sourced_mark():
 )
 def test_a_mark_off_the_schema_is_refused(entry, why):
     entry["annotations"] = [{"kind": "line", "value": "v", "source": "data"}]
-    out = _annotating(entry)
-    assert out.tabs[0]["annotated"] == []
-    (refused,) = [d for d in out.step.decisions if d.answer == "annotation refused"]
+    entry["reason"] = "r"
+    out = _revising(entry)
+    assert out.tabs[0]["revised"] == []
+    (refused,) = [d for d in out.step.decisions if d.answer == "revision refused"]
     assert why in refused.reason
 
 
 def test_a_mark_without_a_source_is_refused_and_counted():
-    out = _annotating(
+    out = _revising(
         {
             "tag": "deseq2-volcano",
             "set": {"significance_threshold": 0.1},
+            "reason": "r",
             "annotations": [
                 {"kind": "threshold", "value": "padj = 0.1", "source": "common practice"}
             ],
         }
     )
-    assert out.tabs[0]["annotated"] == []
+    assert out.tabs[0]["revised"] == []
     check = next(c for c in out.step.checks if c.name == "every mark has a source")
     assert not check.passed
+
+
+def test_the_prompt_tells_each_tiles_colour():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["collections"][0]["columns"].update(COLOUR_COLUMNS)
+    request["tabs"][0]["catalog"] = [CATALOG_BAR, {**CATALOG_VOLCANO, "color": "condition"}]
+    fake = FakeLLM(proposals())
+    run(fake, request)
+    prompt = fake.calls[0][1]["content"]
+    assert "color: none" in prompt and "color: condition (3 values)" in prompt
+
+
+# ---------------------------------------------------------------------------
+# Jev judges whether a kept proposal is useful
+# ---------------------------------------------------------------------------
+
+
+def test_a_sure_set_aside_removes_the_proposal_but_keeps_its_component(jev):
+    jev["usefulness"] = "set aside"
+    out = run(FakeLLM(proposals(VOLCANO)))
+    (tab,) = out.tabs
+    assert tab["proposals"] == [] and tab["preferred"] == ["deseq2-bar"]
+    (rejected,) = tab["rejected"]
+    assert rejected["by"] == "jev" and rejected["confidence"] == pytest.approx(0.93)
+    assert rejected["tag"] == "ai-differential-expression-volcano-1"
+    assert rejected["component"]["viz_kind"] == "volcano"
+    assert "Jev: set aside (0.93)" in rejected["reason"]
+    decision = next(d for d in out.step.decisions if d.answer == "set aside")
+    assert decision.by == "jev" and decision.options == ["keep", "set aside"]
+    assert decision.subject == rejected["tag"] and decision.confidence == pytest.approx(0.93)
+    call = next(c for c in out.step.calls if c.role.startswith("usefulness of"))
+    assert call.components == [rejected["tag"]]
+    assert out.step.outputs["judged"] == {"kept": 0, "set_aside": 1}
+    assert "Jev set 1 aside" in out.step.summary
+    # The tag is free again for a later tab.
+    assert rejected["tag"] not in {p["component"]["tag"] for p in tab["proposals"]}
+
+
+def test_a_sure_keep_leaves_the_proposal_and_is_recorded(jev):
+    out = run(FakeLLM(proposals(VOLCANO)))
+    assert len(out.tabs[0]["proposals"]) == 1 and out.tabs[0]["rejected"] == []
+    decision = next(d for d in out.step.decisions if d.answer == "keep")
+    assert decision.by == "jev"
+    assert out.step.outputs["judged"] == {"kept": 1, "set_aside": 0}
+    asked = next(
+        q for _, q in jev["asked"] if [c["value"] for c in q["choices"]] == ["keep", "set aside"]
+    )
+    assert "beyond the tiles already on the tab" in asked["instructions"]
+    assert "Top genes" in asked["choices"][1]["description"]
+
+
+def test_an_unsure_set_aside_keeps_the_proposal(jev):
+    jev["usefulness"], jev["usefulness_confidence"] = "set aside", 0.3
+    out = run(FakeLLM(proposals(VOLCANO)))
+    assert len(out.tabs[0]["proposals"]) == 1 and out.tabs[0]["rejected"] == []
+    unsure = next(d for d in out.step.decisions if "unsure (0.30" in d.reason)
+    assert unsure.by == "llm" and unsure.answer == "keep"
+    assert "judged" not in out.step.outputs
+
+
+def test_rule_rejections_say_they_are_the_rules():
+    out = run(FakeLLM(proposals(with_(VOLCANO, viz_kind="no_such_kind"))))
+    assert out.tabs[0]["rejected"][0]["by"] == "rule"
 
 
 def test_a_coverage_track_of_called_records_is_refused():

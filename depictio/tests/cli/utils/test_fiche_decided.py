@@ -152,3 +152,80 @@ def test_attach_without_steps_leaves_decided_alone():
     assert "decided" not in documents[0]["components"][0]["ai_source"]["fiche"]
     assign_decided(fiches, [])
     assert fiches[0].decided is not None and fiches[0].decided.by == "rule"
+
+
+def test_a_revision_by_the_llm_overrides_a_rule_placement():
+    fiches = [_fiche("bar")]
+    figures = StepRecord(
+        step="figures",
+        decisions=[Decision(step="figure", subject="bar", question="q", answer="lead", by="rule")],
+    )
+    design = StepRecord(
+        step="figure_design",
+        decisions=[
+            Decision(
+                step="figure",
+                subject="bar",
+                question="Does 'bar' read better revised?",
+                answer="revised",
+                by="llm",
+                model="claude-sonnet-5-5",
+                reason="Colour splits the reading. (colour: None -> condition)",
+            )
+        ],
+    )
+    decided = tile_decisions([figures, design], fiches)["bar"]
+    assert decided.by == "llm" and decided.what == "revised"
+    assert decided.model == "claude-sonnet-5-5" and "condition" in decided.reason
+
+
+def test_a_jev_verdict_on_a_proposal_reads_as_judged_and_a_pick_as_chosen():
+    fiches = [_fiche("kept"), _fiche("first")]
+    design = StepRecord(
+        step="figure_design",
+        decisions=[
+            Decision(
+                step="figure",
+                subject="kept",
+                question="Does it help?",
+                answer="keep",
+                by="jev",
+                model="typesafe/jev-1.13",
+                confidence=0.9,
+                options=["keep", "set aside"],
+            ),
+            Decision(
+                step="figure",
+                subject="first",
+                question="Which goes first?",
+                answer="first (volcano)",
+                by="jev",
+                confidence=0.9,
+                options=["a", "b"],
+            ),
+        ],
+    )
+    decided = tile_decisions([design], fiches)
+    assert decided["kept"].what == "judged" and decided["kept"].options == 2
+    assert decided["first"].what == "chosen"
+
+
+def test_a_later_jev_verdict_beats_an_earlier_llm_revision():
+    fiches = [_fiche("tile")]
+    design = StepRecord(
+        step="figure_design",
+        decisions=[
+            Decision(step="figure", subject="tile", question="q", answer="revised", by="llm"),
+            Decision(
+                step="figure",
+                subject="tile",
+                question="q",
+                answer="set aside",
+                by="jev",
+                confidence=0.8,
+                options=["keep", "set aside"],
+            ),
+        ],
+    )
+    decided = tile_decisions([design], fiches)["tile"]
+    assert decided.by == "jev" and decided.what == "judged"

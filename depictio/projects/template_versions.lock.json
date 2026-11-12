@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "2.4.0",
-      "content_hash": "5e9fb70d9913715ff8cf4fd7b45b9c144a410cc741e59712947b9885f61e9e4f",
+      "version": "2.5.0",
+      "content_hash": "1aff89daa3c8db2dde89d9629c28a6fce59aa5809c67d34c250b07589248fadd",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
@@ -75,7 +75,7 @@
         "kallisto": "1.0.0",
         "last": "1.0.0",
         "lilac": "1.0.0",
-        "linx": "1.0.1",
+        "linx": "1.1.0",
         "macs2": "1.1.0",
         "mag": "1.1.0",
         "mcquant": "1.0.0",
@@ -464,14 +464,14 @@
       }
     },
     "nf-core/oncoanalyser/3.0.0": {
-      "version": "2.4.0",
-      "content_hash": "b3043df516f23c4390a96cc90df419ab41e611569981d26722c4b9ba9c65f007",
+      "version": "2.5.0",
+      "content_hash": "a564ea6b5ac9f48645c9be843c29c22466d56fe0a0d8c8f429200c8bbace1caa",
       "catalog": {
         "chord": "1.0.1",
         "cuppa": "1.0.1",
         "hmf_bamtools": "1.0.1",
         "lilac": "1.0.0",
-        "linx": "1.0.1",
+        "linx": "1.1.0",
         "neo": "1.0.0",
         "purple": "1.1.0",
         "qsee": "1.0.1",

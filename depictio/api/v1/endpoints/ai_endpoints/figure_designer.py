@@ -13,9 +13,16 @@ heatmap on the run's own columns would. This step asks, per tab:
    cut-off or reference line has a source. A proposal that fails is set aside
    with its reason; when all of a tab's fail, the LLM is asked once more with
    the errors;
-3. Jev, when a proposal and another candidate (a second proposal, a catalog
+3. Jev, for every accepted proposal, on whether it adds to the tab's catalog
+   tiles (keep or set aside; a sure "set aside" keeps the component in the
+   rejected list for the dashboard to offer back);
+4. Jev, when a proposal and another candidate (a second proposal, a catalog
    tile) answer the same *form* of question, for the closed choice of which
    goes first; below its confidence floor the LLM's order stands.
+
+The LLM may also revise catalog tiles already on the tab (``revise``): a figure's
+colour or title, sourced marks, an advanced visualisation's mark fields, colour
+roles and display options. Never what is plotted.
 
 Nothing is saved: the answer is the proposals, the rejections and the order
 the CLI keeps from. Synchronous (call it from a thread), and every agent call
@@ -31,6 +38,7 @@ import json
 import logging
 import re
 import time
+import types
 import typing
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -127,7 +135,7 @@ _DTYPES: dict[str, str] = {
 
 @dataclass
 class Designed:
-    #: One entry per requested tab: ``{tab, proposals, rejected, preferred, annotated}``.
+    #: One entry per requested tab: ``{tab, proposals, rejected, preferred, revised}``.
     tabs: list[dict[str, Any]]
     cost_usd: float = 0.0
     #: The run trace's ``figure_design`` step: every agent call, the decisions, the checks.
@@ -167,7 +175,7 @@ class _Outcome:
     """What the rules made of one LLM answer."""
 
     accepted: list[_Proposal] = field(default_factory=list)
-    rejected: list[dict[str, str]] = field(default_factory=list)
+    rejected: list[dict[str, Any]] = field(default_factory=list)
     #: Titles refused for the shape of the proposal, its columns or the data.
     schema_failed: list[str] = field(default_factory=list)
     unsourced: int = 0
@@ -189,6 +197,9 @@ class _Run:
     schema_failed: list[str] = field(default_factory=list)
     unsourced: int = 0  # marks dropped, or proposals refused, for lack of a source
     used_tags: set[str] = field(default_factory=set)
+    #: Jev's usefulness verdicts the floor let through.
+    jev_kept: int = 0
+    jev_set_aside: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +375,18 @@ def _mark_fields(kind: str | None) -> list[str]:
     return [name for name in model.model_fields if _MARK_KEY.search(name)] if model else []
 
 
+def _colour_line(tile: dict[str, Any], tab: dict[str, Any]) -> str:
+    """The column a tile is coloured by now and how many values it holds, or ``color: none``."""
+    column = tile.get("color")
+    if not column:
+        return "color: none"
+    collection = next(
+        (c for c in tab.get("collections") or [] if c.get("tag") == tile.get("collection")), {}
+    )
+    n_unique = ((collection.get("columns") or {}).get(column) or {}).get("n_unique")
+    return f"color: {column} ({n_unique} values)" if n_unique is not None else f"color: {column}"
+
+
 def _catalog_lines(tab: dict[str, Any]) -> str:
     lines = []
     for t in tab.get("catalog") or []:
@@ -380,6 +403,8 @@ def _catalog_lines(tab: dict[str, Any]) -> str:
             line += "; mark fields " + ", ".join(fields)
         if t.get("marks"):
             line += "; already draws " + "; ".join(t["marks"])
+        if t.get("component_type") in ("figure", "advanced_viz"):
+            line += "; " + _colour_line(t, tab)
         lines.append(line)
     return "\n".join(lines) or "(none)"
 
@@ -414,13 +439,18 @@ def _messages(
         "tab's question; 'interest' names that conclusion. Re-plotting a per-record quality "
         "value (depth, QUAL, read support) along positions shows where records are, not "
         "whether they hold: propose nothing rather than that.\n"
-        "- Annotate the tiles already on the tab too: when a tile reads better against a sourced "
-        "reference (the tool's documented cut-off, a published expected value, the cohort "
-        "median), add it under 'annotate' with the tile's [tag]. A figure takes 'axis' ('x' or "
-        "'y') and 'at' (and 'to' for a band), on the column of that axis; an advanced "
-        "visualisation takes 'set' with only its listed mark fields. Values in the column's "
-        "units and within reach of its range. Annotate as many tiles as have a sourced "
-        "reference; none when none has.\n"
+        "- Revise the catalog tiles already on the tab when one reads badly: no colour where a "
+        "column with 2 to 20 distinct values would split the reading, a colour that says "
+        "nothing, a missing sourced reference line. List each under 'revise' with the tile's "
+        "[tag] and a 'reason' (one sentence: why it reads better so). A figure may take a "
+        "'color' (a column of its collection with 2 to 20 distinct values, never one value per "
+        "row), a 'title' (at most 90 characters), and a mark: 'axis' ('x' or 'y') and 'at' "
+        "(and 'to' for a band) on the column of that axis. An advanced visualisation takes "
+        "'set' with only its listed mark fields, its colour fields (with a column of 2 to 20 "
+        "distinct values) and its display options (flags and closed choices). Never change "
+        "what is plotted: no x, y, value or other data column. A mark needs a source as above. "
+        "Values in the column's units and within reach of its range. Propose nothing when the "
+        "tile reads well.\n"
         "- Prefer the kinds that answer the question; each form of question has its figures:\n"
         f"{FORMS_TABLE}\n"
         "- Count the samples first. Below 10 samples, a scatter, an embedding or parallel "
@@ -437,9 +467,11 @@ def _messages(
         '"config":{"viz_kind":"...", ...},"form":"<one of the forms above>",'
         '"interest":"...","annotations":[{"kind":"line|band|diagonal|threshold",'
         '"value":"...","source":"..."}]}],'
-        '"annotate":[{"tag":"<tile tag>","axis":"y","at":0.0,'
+        '"revise":[{"tag":"<tile tag>","color":"<column>","title":"...","reason":"..."},'
+        '{"tag":"<tile tag>","axis":"y","at":0.0,"reason":"...",'
         '"annotations":[{"kind":"line","value":"...","source":"..."}]},'
-        '{"tag":"<tile tag>","set":{"<mark field>":0.0},"annotations":[...]}],'
+        '{"tag":"<tile tag>","set":{"<mark, colour or display field>":0.0},"reason":"...",'
+        '"annotations":[...]}],'
         '"why":"<one sentence when proposals is empty>"}.'
     )
     run_line = ", ".join(f"{k}: {v}" for k in ("title", "pipeline", "version") if (v := run.get(k)))
@@ -671,7 +703,9 @@ def _judge(
         outcome.unsourced += verdict.dropped
         proposal = verdict.proposal
         if proposal is None:
-            outcome.rejected.append({"title": verdict.title, "reason": verdict.reason})
+            outcome.rejected.append(
+                {"title": verdict.title, "reason": verdict.reason, "by": "rule"}
+            )
             if verdict.kind == "source":
                 outcome.unsourced += 1
             else:
@@ -693,7 +727,7 @@ def _judge(
                 if key in seen
                 else f"beyond the {max_per_tab} figures a tab keeps"
             )
-            outcome.rejected.append({"title": verdict.title, "reason": reason})
+            outcome.rejected.append({"title": verdict.title, "reason": reason, "by": "rule"})
         else:
             seen.add(key)
             outcome.accepted.append(proposal)
@@ -706,89 +740,259 @@ def _number_or_none(value: Any) -> float | None:
     return float(value)
 
 
-def _check_annotate(raw: Any, tab: dict[str, Any]) -> tuple[dict[str, Any] | None, str, int]:
-    """One mark on a tile already on the tab: kept with its marks, or refused with why.
+#: Longest title a revision may give a tile, in characters.
+_TITLE_MAX = 90
+#: Longest reason kept with a revision, in characters.
+_REASON_MAX = 200
+#: A colour splits the reading only with a few groups: not one, not a legend as long as the data.
+_COLOUR_MIN, _COLOUR_MAX = 2, 20
+#: A config field that colours or groups the rows (besides ``color_col`` itself).
+_COLOUR_ROLE = re.compile(r"colou?r|group")
 
-    Returns ``(entry, reason, unsourced)``: ``unsourced`` counts the annotations
-    dropped for lack of a source, plus one when the entry is refused for it.
+
+def _colour_problem(column: Any, collection: dict[str, Any]) -> str | None:
+    """Why ``column`` cannot colour a tile of ``collection``, or ``None`` (2 to 20 values, not one per row)."""
+    tag = collection.get("tag") or "the collection"
+    columns = collection.get("columns") or {}
+    if not isinstance(column, str) or column not in columns:
+        return f"colour '{column}' is not a column of {tag} ({', '.join(list(columns)[:12])})"
+    n_unique = int(columns[column].get("n_unique") or 0)
+    n_rows = int(collection.get("n_rows") or 0)
+    if not _COLOUR_MIN <= n_unique <= _COLOUR_MAX:
+        return (
+            f"colour '{column}' has {n_unique} distinct values; a colour needs "
+            f"{_COLOUR_MIN} to {_COLOUR_MAX}"
+        )
+    if n_rows and n_unique >= n_rows:
+        return f"colour '{column}' holds one value per row, so it groups nothing"
+    return None
+
+
+def _is_colour_role(name: str) -> bool:
+    """A config field that picks the column a visualisation colours or groups by."""
+    return name.endswith("_col") and (name == "category_col" or bool(_COLOUR_ROLE.search(name)))
+
+
+def _simple_types(annotation: Any) -> list[Any]:
+    """The members of an optional or union annotation, without ``None``."""
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        out: list[Any] = []
+        for arg in typing.get_args(annotation):
+            if arg is not type(None):
+                out.extend(_simple_types(arg))
+        return out
+    return [annotation]
+
+
+def _is_display(name: str, annotation: Any) -> bool:
+    """A display option: a flag or a closed choice that does not bind a column."""
+    if name == "viz_kind" or name.endswith(("_col", "_cols")):
+        return False
+    members = _simple_types(annotation)
+    return bool(members) and all(
+        m is bool or typing.get_origin(m) is typing.Literal for m in members
+    )
+
+
+def _field_problem(model: type[BaseModel] | None, key: str, value: Any) -> str | None:
+    """Why ``value`` does not fit the config field ``key``, or ``None``."""
+    info = model.model_fields.get(key) if model is not None else None
+    if info is None:
+        return f"'{key}' is not a field of this visualisation"
+    try:
+        hint = Annotated[info.annotation, *info.metadata] if info.metadata else info.annotation
+        TypeAdapter(hint).validate_python(value)
+    except ValidationError as exc:
+        return f"{key}: {' '.join(str(exc).split())[:200]}"
+    return None
+
+
+def _revise_advanced(
+    raw: dict[str, Any],
+    tile: dict[str, Any],
+    collection: dict[str, Any],
+    entry: dict[str, Any],
+    annotations: list[dict[str, str]],
+) -> tuple[str, int]:
+    """Fill ``entry`` from an advanced visualisation's ``set``; ``(refusal, unsourced)``."""
+    kind = str(tile.get("kind"))
+    if raw.get("color") is not None:
+        return "an advanced visualisation takes its colour through 'set' (its colour role field)", 0
+    updates = raw.get("set")
+    if updates is not None and not isinstance(updates, dict):
+        return "'set' must be an object of config fields", 0
+    model = _kind_models().get(kind)
+    marks = _mark_fields(kind)
+    binds = tile.get("binds") or {}
+    kept: dict[str, Any] = {}
+    for key, value in (updates or {}).items():
+        info = model.model_fields.get(key) if model is not None else None
+        if info is None:
+            return f"'{key}' is not a field of {kind}", 0
+        if key in marks:
+            pass
+        elif _is_colour_role(key):
+            problem = _colour_problem(value, collection)
+            if problem:
+                return problem, 0
+        elif not _is_display(key, info.annotation):
+            return (
+                f"'{key}' is a data role of {kind}: only its mark fields "
+                f"({', '.join(marks) or 'none'}), colour roles and display options can be revised",
+                0,
+            )
+        if problem := _field_problem(model, key, value):
+            return problem, 0
+        if binds.get(key) != value:
+            kept[key] = value
+    unsourced = 0
+    if any(key in marks for key in kept):
+        if annotations:
+            entry["annotations"] = annotations
+        else:
+            # Unsourced marks go; the colour and display options stay.
+            kept = {k: v for k, v in kept.items() if k not in marks}
+            unsourced = 1
+    entry["set"] = kept
+    return "", unsourced
+
+
+def _revise_figure(
+    raw: dict[str, Any],
+    tile: dict[str, Any],
+    collection: dict[str, Any],
+    entry: dict[str, Any],
+    annotations: list[dict[str, str]],
+) -> tuple[str, int]:
+    """Fill ``entry`` from a figure's colour and line or band; ``(refusal, unsourced)``."""
+    if raw.get("set"):
+        return "a figure takes 'axis' and 'at', not 'set'", 0
+    colour = raw.get("color")
+    if colour is not None:
+        if problem := _colour_problem(colour, collection):
+            return problem, 0
+        if colour != tile.get("color"):
+            entry["color"] = colour
+    axis, at, to = raw.get("axis"), _number_or_none(raw.get("at")), raw.get("to")
+    asked = (
+        axis is not None
+        or raw.get("at") is not None
+        or to is not None
+        or (bool(raw.get("annotations")) and colour is None and raw.get("title") is None)
+    )
+    if not asked:
+        return "", 0
+    if axis not in ("x", "y") or at is None:
+        return "a figure is marked with 'axis' ('x' or 'y') and a numeric 'at'", 0
+    if to is not None and _number_or_none(to) is None:
+        return "'to' must be a number", 0
+    if not annotations:
+        return "", 1
+    entry.update(axis=axis, at=at, to=_number_or_none(to), annotations=annotations)
+    return "", 0
+
+
+def _check_revise(raw: Any, tab: dict[str, Any]) -> tuple[dict[str, Any] | None, str, int]:
+    """One revision of a tile already on the tab: kept with what it changes, or refused with why.
+
+    A revision changes display and marks only, never what is plotted: a figure's
+    colour, a title, a sourced line or band; an advanced visualisation's mark
+    fields, colour roles and display options. Returns ``(entry, reason,
+    unsourced)``: ``unsourced`` counts the annotations dropped for lack of a
+    source, plus one when a whole mark is dropped or refused for it.
     """
     if not isinstance(raw, dict):
-        return None, "an annotate entry must be a JSON object", 0
+        return None, "a revise entry must be a JSON object", 0
     catalog = {str(t["tag"]): t for t in tab.get("catalog") or [] if t.get("tag")}
     tag = str(raw.get("tag") or "").strip()
     tile = catalog.get(tag)
     if tile is None:
         return None, f"'{tag}' is not a tile of this tab", 0
+    ctype = tile.get("component_type")
+    if ctype not in ("figure", "advanced_viz"):
+        return None, f"a {ctype} tile cannot be revised", 0
+    collections = {str(c.get("tag")): c for c in tab.get("collections") or []}
+    collection = collections.get(str(tile.get("collection")), {})
     annotations, dropped = _annotations(raw.get("annotations"))
-    if not annotations:
-        return (
-            None,
-            "no annotation names its source ('data', a URL or doi, or '<Tool> default')",
-            dropped + 1,
+    entry: dict[str, Any] = {
+        "tag": tag,
+        "set": {},
+        "color": None,
+        "title": None,
+        "axis": None,
+        "at": None,
+        "to": None,
+        "annotations": [],
+        "reason": " ".join(str(raw.get("reason") or "").split())[:_REASON_MAX],
+        # Where a "<Tool> default" is stated, for a reader to follow.
+        "docs_url": collection.get("docs_url"),
+    }
+    title = raw.get("title")
+    if title is not None:
+        text = " ".join(title.split()) if isinstance(title, str) else ""
+        if not text or len(text) > _TITLE_MAX:
+            return None, f"a title is 1 to {_TITLE_MAX} characters", dropped
+        if text != str(tile.get("title") or ""):
+            entry["title"] = text
+    revise = _revise_figure if ctype == "figure" else _revise_advanced
+    refusal, unsourced = revise(raw, tile, collection, entry, annotations)
+    if refusal:
+        return None, refusal, dropped
+    unsourced += dropped
+    changed = any(entry[k] for k in ("set", "color", "title")) or entry["axis"] is not None
+    if not changed:
+        why = (
+            "no annotation names its source ('data', a URL or doi, or '<Tool> default')"
+            if unsourced > dropped
+            else "it changes nothing: name a colour, a title or a sourced mark that differs"
         )
-    docs = {str(c.get("tag")): c.get("docs_url") for c in tab.get("collections") or []}
-    entry: dict[str, Any] = {"tag": tag, "set": {}, "axis": None, "at": None, "to": None}
-    # Where a "<Tool> default" is stated, for a reader to follow.
-    entry["docs_url"] = docs.get(str(tile.get("collection")))
-    entry["annotations"] = annotations
-    if tile.get("component_type") == "advanced_viz":
-        updates = raw.get("set")
-        if not isinstance(updates, dict) or not updates:
-            return None, "an advanced visualisation is annotated through 'set'", dropped
-        model = _kind_models().get(str(tile.get("kind")))
-        allowed = _mark_fields(tile.get("kind"))
-        for key, value in updates.items():
-            if key not in allowed or model is None:
-                return (
-                    None,
-                    f"'{key}' is not a mark field of {tile.get('kind')} ({', '.join(allowed) or 'none'})",
-                    dropped,
-                )
-            info = model.model_fields[key]
-            try:
-                hint = (
-                    Annotated[info.annotation, *info.metadata] if info.metadata else info.annotation
-                )
-                TypeAdapter(hint).validate_python(value)
-            except ValidationError as exc:
-                return None, f"{key}: {' '.join(str(exc).split())[:200]}", dropped
-        entry["set"] = dict(updates)
-        return entry, "", dropped
-    if tile.get("component_type") != "figure":
-        return None, f"a {tile.get('component_type')} carries no mark", dropped
-    axis, at, to = raw.get("axis"), _number_or_none(raw.get("at")), raw.get("to")
-    if axis not in ("x", "y") or at is None:
-        return None, "a figure is annotated with 'axis' ('x' or 'y') and a numeric 'at'", dropped
-    if to is not None and _number_or_none(to) is None:
-        return None, "'to' must be a number", dropped
-    if raw.get("set"):
-        return None, "a figure takes 'axis' and 'at', not 'set'", dropped
-    entry.update(axis=axis, at=at, to=_number_or_none(to))
-    return entry, "", dropped
+        return None, why, unsourced
+    if not entry["reason"]:
+        if not entry["annotations"]:
+            return None, "give a short reason: why the tile reads better so", unsourced
+        entry["reason"] = "; ".join(f"{a['value']} ({a['source']})" for a in entry["annotations"])[
+            :_REASON_MAX
+        ]
+    return entry, "", unsourced
 
 
-def _annotate(
+def _change_summary(entry: dict[str, Any]) -> str:
+    parts = []
+    if entry.get("color"):
+        parts.append(f"colour {entry['color']}")
+    if entry.get("title"):
+        parts.append(f"title '{entry['title']}'")
+    parts.extend(f"{k} = {v}" for k, v in (entry.get("set") or {}).items())
+    if entry.get("axis") is not None:
+        parts.append(f"line on {entry['axis']} at {entry['at']}")
+    return ", ".join(parts)
+
+
+def _revise(
     answers: dict[str, Any], tab: dict[str, Any], run: _Run, model: str
 ) -> list[dict[str, Any]]:
-    """The marks the LLM put on existing tiles that pass the rules; the rest are traced."""
+    """The revisions the LLM made to existing tiles that pass the rules; the rest are traced."""
     kept: list[dict[str, Any]] = []
-    raws = answers.get("annotate") if isinstance(answers, dict) else None
+    raws = answers.get("revise") if isinstance(answers, dict) else None
+    if not isinstance(raws, list):
+        # The former key, while an older prompt or model still answers with it.
+        raws = answers.get("annotate") if isinstance(answers, dict) else None
     for raw in raws if isinstance(raws, list) else []:
-        entry, reason, unsourced = _check_annotate(raw, tab)
+        entry, reason, unsourced = _check_revise(raw, tab)
         run.unsourced += unsourced
         subject = (
             entry["tag"] if entry else str((raw or {}).get("tag") if isinstance(raw, dict) else "?")
         )
-        question = f"Does a sourced mark help read '{subject}' on tab '{tab['tab']}'?"
+        question = f"Does '{subject}' read better revised on tab '{tab['tab']}'?"
         if entry is None or any(e["tag"] == entry["tag"] for e in kept):
             run.decisions.append(
                 Decision(
                     step="figure",
                     subject=subject,
                     question=question,
-                    answer="annotation refused",
+                    answer="revision refused",
                     by="rule",
-                    reason=reason or "the tile is annotated twice",
+                    reason=reason or "the tile is revised twice",
                 )
             )
             continue
@@ -798,12 +1002,10 @@ def _annotate(
                 step="figure",
                 subject=entry["tag"],
                 question=question,
-                answer="annotated",
+                answer="revised",
                 by="llm",
                 model=model,
-                reason="; ".join(f"{a['value']} ({a['source']})" for a in entry["annotations"])[
-                    :500
-                ],
+                reason=f"{entry['reason']} ({_change_summary(entry)})"[:500],
             )
         )
     return kept
@@ -899,6 +1101,113 @@ def _arbitrate(tab: dict[str, Any], proposals: list[_Proposal], run: _Run, model
     for rank in range(max((len(v) for v in ordered.values()), default=0)):
         preferred.extend(ordered[f][rank] for f in forms if rank < len(ordered[f]))
     return preferred
+
+
+_KEEP, _SET_ASIDE = "keep", "set aside"
+
+
+def _judge_usefulness(tab: dict[str, Any], outcome: _Outcome, run: _Run, model: str) -> None:
+    """Jev's verdict on each accepted proposal: does it add to the tab's catalog tiles?
+
+    Only a sure "set aside" removes a proposal; it stays in ``outcome.rejected``
+    with its component, so the dashboard can list it and add it back. Below the
+    floor, or with Jev off, the LLM's proposal stands.
+    """
+    tiles = [str(t.get("title") or t.get("tag")) for t in tab.get("catalog") or []]
+    if not tiles or not decide.jev_enabled():
+        return
+    floor = settings.ai.jev_min_confidence
+    already = "The tab already shows: " + "; ".join(tiles) + "."
+    for proposal in list(outcome.accepted):
+        title = str(proposal.component.get("title") or proposal.tag)
+        criteria = (
+            f"Does '{title}' help answer '{tab.get('question') or tab['tab']}' "
+            "beyond the tiles already on the tab?"
+        )
+        before = agent_trace.last()
+        decision = decide.decide_choice(
+            _state(tab),
+            criteria,
+            [_KEEP, _SET_ASIDE],
+            keep_unsure=True,
+            descriptions=[
+                f"It adds a reading. {_describe(proposal)}",
+                f"It adds nothing. {already}",
+            ],
+        )
+        jev = agent_trace.last()
+        if jev is None or jev is before or jev.agent != "jev":
+            jev = None
+        else:
+            jev.role = f"usefulness of {title}"
+            jev.components = [proposal.tag]
+        if decision is None or str(decision.value) not in (_KEEP, _SET_ASIDE):
+            run.decisions.append(
+                Decision(
+                    step="figure",
+                    subject=proposal.tag,
+                    question=criteria,
+                    answer=_KEEP,
+                    by="llm",
+                    model=model,
+                    reason="the decision model was off; the LLM's proposal stands",
+                )
+            )
+            continue
+        if decision.confidence < floor:
+            run.decisions.append(
+                Decision(
+                    step="figure",
+                    subject=proposal.tag,
+                    question=criteria,
+                    answer=_KEEP,
+                    by="llm",
+                    model=model,
+                    reason=(
+                        f"the decision model was unsure ({decision.confidence:.2f}, below the "
+                        f"{floor:.2f} floor), so its answer was not used; the LLM's proposal stands"
+                    ),
+                )
+            )
+            continue
+        verdict = str(decision.value)
+        aside = verdict == _SET_ASIDE
+        reason = (
+            f"Jev: set aside ({decision.confidence:.2f}), it adds nothing the tab does not "
+            "already answer"
+            if aside
+            else f"Jev: kept ({decision.confidence:.2f}), it adds a reading the tab lacks"
+        )
+        run.decisions.append(
+            Decision(
+                step="figure",
+                subject=proposal.tag,
+                question=criteria,
+                answer=verdict,
+                by="jev",
+                options=[_KEEP, _SET_ASIDE],
+                model=str(settings.ai.jev_model),
+                confidence=decision.confidence,
+                probabilities=decision.probabilities,
+                reason=reason,
+            )
+        )
+        if not aside:
+            run.jev_kept += 1
+            continue
+        run.jev_set_aside += 1
+        outcome.accepted.remove(proposal)
+        run.used_tags.discard(proposal.tag)
+        outcome.rejected.append(
+            {
+                "title": title,
+                "reason": reason,
+                "by": "jev",
+                "confidence": decision.confidence,
+                "component": proposal.component,
+                "tag": proposal.tag,
+            }
+        )
 
 
 def _log_llm(
@@ -1054,8 +1363,9 @@ def _design_tab(
                 reason=r["reason"],
             )
         )
+    _judge_usefulness(tab, outcome, run, model)
     preferred = _arbitrate(tab, outcome.accepted, run, model)
-    annotated = _annotate(answers, tab, run, model)
+    revised = _revise(answers, tab, run, model)
 
     run.proposed += outcome.proposed
     run.kept += len(outcome.accepted)
@@ -1077,7 +1387,7 @@ def _design_tab(
         ],
         "rejected": outcome.rejected,
         "preferred": preferred,
-        "annotated": annotated,
+        "revised": revised,
     }
 
 
@@ -1126,11 +1436,13 @@ def _figure_step(
         decisions=list(run.decisions),
         calls=list(calls),
     )
-    annotated = {
-        t["tab"]: [e["tag"] for e in t["annotated"]] for t in out.tabs if t.get("annotated")
-    }
-    if annotated:
-        step.outputs["annotated"] = annotated
+    revised = {t["tab"]: [e["tag"] for e in t["revised"]] for t in out.tabs if t.get("revised")}
+    if revised:
+        step.outputs["revised"] = revised
+    if run.jev_kept or run.jev_set_aside:
+        step.outputs["judged"] = {"kept": run.jev_kept, "set_aside": run.jev_set_aside}
+        if run.jev_set_aside:
+            step.summary += f"; Jev set {run.jev_set_aside} aside"
     step.check(
         "every proposal fits its schema",
         not run.schema_failed,
