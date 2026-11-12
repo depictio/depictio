@@ -615,3 +615,23 @@ def test_adjusted_options_are_recorded_on_the_figure_design_step():
     ]
     assert "1 display option(s) adjusted" in step.summary
     assert any(c.name == "display options fit the rows" and c.passed for c in step.checks)
+
+
+def test_a_colour_per_row_is_dropped_and_the_tab_hue_takes_over():
+    component = {
+        "component_type": "advanced_viz",
+        "viz_kind": "scatter_xy",
+        "config": {"viz_kind": "scatter_xy", "x_col": "pc1", "y_col": "pc2", "color_col": "sample"},
+    }
+    fixes = compose_trace.tidy_display(component, _pca_rows(["a", "b", "c", "d"]))
+    assert "color_col" not in component["config"]
+    assert fixes == ["colour by sample off: every row had its own colour"]
+
+
+def test_a_colour_by_group_stays():
+    component = {
+        "component_type": "figure",
+        "dict_kwargs": {"x": "sample", "y": "pc1", "color": "group"},
+    }
+    assert compose_trace.tidy_display(component, _pca_rows(["a", "a", "b", "b"])) == []
+    assert component["dict_kwargs"]["color"] == "group"

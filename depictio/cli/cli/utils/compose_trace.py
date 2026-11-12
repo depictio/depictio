@@ -640,6 +640,15 @@ def _build_problem(component: Mapping[str, Any], frame: Any) -> str | None:
 MIN_CENTROID_GROUP = 3
 
 
+def _one_colour_per_row(column: Any, frame: Any) -> bool:
+    """A colour column that gives each row its own colour: a legend as long as the
+    data, and no grouping a reader can see. A small run has few rows, which is
+    when it happens: colouring by sample over 8 samples."""
+    if not isinstance(column, str) or column not in frame.columns or frame.height < 3:
+        return False
+    return frame.get_column(column).drop_nulls().n_unique() >= frame.height
+
+
 def tidy_display(component: dict[str, Any], frame: Any) -> list[str]:
     """Turn off display options the rows cannot support, in place; say what changed.
 
@@ -647,10 +656,19 @@ def tidy_display(component: dict[str, Any], frame: Any) -> list[str]:
     of one-sample groups put a second marker on every point. Each rule reads the
     rows, never a fixed cut-off about the domain.
     """
-    config = component.get("config")
-    if not isinstance(config, dict) or frame is None or frame.height == 0:
+    if frame is None or frame.height == 0:
         return []
     fixes: list[str] = []
+    kwargs = component.get("dict_kwargs")
+    if component.get("component_type") == "figure" and isinstance(kwargs, dict):
+        if _one_colour_per_row(kwargs.get("color"), frame):
+            fixes.append(f"colour by {kwargs.pop('color')} off: every row had its own colour")
+    config = component.get("config")
+    if not isinstance(config, dict):
+        return fixes
+    if _one_colour_per_row(config.get("color_col"), frame) and not config.get("show_centroids"):
+        # The tile then draws in the tab's hue, as every uncoloured figure does.
+        fixes.append(f"colour by {config.pop('color_col')} off: every row had its own colour")
     if config.get("viz_kind") == "embedding" and config.get("show_centroids"):
         colour = config.get("color_col")
         largest = 0
