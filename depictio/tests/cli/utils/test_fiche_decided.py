@@ -145,6 +145,16 @@ def test_assign_decided_gives_every_fiche_a_decision_and_attach_stamps_ai_source
     assert all(f.decided is not None for f in fiches)
 
 
+def test_a_set_aside_figure_carries_its_dropped_fiche():
+    placed, aside = _fiche("placed"), _fiche("aside")
+    aside.status = "dropped"
+    documents = [{"components": [{"tag": "aside"}], "set_aside": [{"tag": "aside"}]}]
+    attach_fiches(documents, [placed, aside])
+    assert "ai_source" not in documents[0]["components"][0]  # a dropped fiche marks no placed tile
+    assert documents[0]["set_aside"][0]["ai_source"]["fiche"]["status"] == "dropped"
+    assert documents[0]["set_aside"][0]["ai_source"]["fiche"]["tag"] == "aside"
+
+
 def test_attach_without_steps_leaves_decided_alone():
     fiches, _ = _trace()
     documents = [{"components": [{"tag": "by_rule"}]}]

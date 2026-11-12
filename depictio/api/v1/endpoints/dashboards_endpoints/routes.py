@@ -347,7 +347,12 @@ def _render_component(
     open the dashboard.
     """
     label = label or component_type.capitalize()
-    live = _find_component(dashboard_data.get("stored_metadata"), component_id, component_type)
+    # A figure set aside during composition renders too (the Construction view
+    # draws it, the editor offers it back); it is not on the grid, so it is
+    # found only when no placed component has the id.
+    live = _find_component(
+        dashboard_data.get("stored_metadata"), component_id, component_type
+    ) or _find_component(dashboard_data.get("set_aside_metadata"), component_id, component_type)
     version_id = _definition_version_id(request)
     if version_id is None:
         if live is None:

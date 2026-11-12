@@ -409,7 +409,7 @@ def test_an_advanced_viz_catalog_mark_lands_in_its_config_and_is_described():
     assert comp["config"]["score_threshold"] == 7.3
     _design([comp], stage="other")
     assert "95th percentile" not in comp["description"]
-    assert "- **7.3** on score threshold (line): the tool's floor of 90." in comp["description"]
+    assert "- **7.3** on complete pct (line): the tool's floor of 90." in comp["description"]
 
 
 def test_a_mark_appended_raw_before_the_design_is_drawn_and_described():
@@ -423,6 +423,9 @@ def test_a_mark_appended_raw_before_the_design_is_drawn_and_described():
     assert comp["config"]["reference_value"] == 5.0
     assert comp[CATALOG_MARKS_KEY][0]["source"] == f"Tool manual ({_DOC})"
     assert f"Source: [Tool manual]({_DOC})" in comp["description"]
+    # The line is named by the column it crosses, never by its config keys.
+    assert "- **5** on complete pct (line)" in comp["description"]
+    assert "reference value" not in comp["description"]
 
 
 def test_the_manhattan_p95_is_declared_as_a_data_threshold():

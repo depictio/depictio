@@ -120,6 +120,8 @@ function check(label, ok, detail) {
         judgement('cat-lead', 'Lead', 'keep', 0.9),
         judgement('cat-judged-aside', 'Judged aside', 'set aside', 0.75, 'does not answer the question'),
         { step: 'figure', subject: 'cat-rev', question: 'Revise?', answer: 'revised', by: 'llm', model: 'anthropic/claude-sonnet-5.5', reason: 'colour by likelihood' },
+        // A kept proposal asks "Does 'X' ...?" too: it is no usefulness judgement.
+        { step: 'figure', subject: 'ai-genome-1', question: "Does 'AI fig' answer the question of tab 'Genome'?", answer: 'kept', by: 'llm' },
       ],
     },
   ];
@@ -137,6 +139,7 @@ function check(label, ok, detail) {
   check('figures: set-aside figures are not on the grid', !genome.figures.some((f) => /dropped|aside/.test(f.tag)), genome.figures.map((f) => f.tag));
   check('revision: the field change is read', by('cat-rev')?.revisions.length === 1 && by('cat-rev').revisions[0].after === 'likelihood', by('cat-rev')?.revisions);
   check('revision line reads before → after', revisionLine(by('cat-rev').revisions) === 'color: none → likelihood', revisionLine(by('cat-rev').revisions));
+  check('revision line puts the title last', revisionLine([{ field: 'title', before: 'A', after: 'B' }, { field: 'color', before: 'x', after: 'y' }]) === 'color: x → y; title: A → B');
   check('revision line folds extra changes', revisionLine([{ field: 'a', before: 1, after: 2 }, { field: 'b', before: 1, after: 2 }, { field: 'c', before: 1, after: 2 }]) === 'a: 1 → 2; b: 1 → 2; +1 more');
   check('decider: the AI figure that won the duel is Jev, with its confidence', by('ai-genome-1')?.decider.engine === 'jev' && by('ai-genome-1').decider.confidence === 0.8, by('ai-genome-1')?.decider);
   check('decider: a revised figure is the language model', by('cat-rev')?.decider.engine === 'llm' && /Sonnet 5\.5/.test(by('cat-rev').decider.label), by('cat-rev')?.decider);

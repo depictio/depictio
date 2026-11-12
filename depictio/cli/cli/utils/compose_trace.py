@@ -443,11 +443,18 @@ def attach_fiches(
     if steps is not None:
         assign_decided(fiches, steps)
     by_tag = {f.tag: f for f in fiches if f.status != "dropped"}
+    # A figure set aside keeps its dropped fiche: the stored component has no tag,
+    # so the fiche is how the dashboard finds it again and says why it is out.
+    aside_by_tag = {f.tag: f for f in fiches if f.status == "dropped"}
     for document in documents:
-        for component in document.get("components") or []:
-            fiche = by_tag.get(str(component.get("tag")))
-            if fiche is not None:
-                component["ai_source"] = {**(component.get("ai_source") or {}), **fiche.ai_source()}
+        for key, fiches_of in (("components", by_tag), ("set_aside", aside_by_tag)):
+            for component in document.get(key) or []:
+                fiche = fiches_of.get(str(component.get("tag")))
+                if fiche is not None:
+                    component["ai_source"] = {
+                        **(component.get("ai_source") or {}),
+                        **fiche.ai_source(),
+                    }
 
 
 # ---------------------------------------------------------------------------

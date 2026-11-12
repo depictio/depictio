@@ -454,7 +454,7 @@ function readFigureSets(index: TraceIndex): Map<string, FigureSet> {
 
 /** A usefulness judgement ("Does 'X' help answer ...?" keep / set aside), not a choice among figures. */
 const isJudgement = (d: Decision): boolean =>
-  d.answer === 'keep' || d.answer === 'set aside' || /^Does '/.test(d.question ?? '');
+  d.answer === 'keep' || d.answer === 'set aside' || /^Does '.*' help answer /.test(d.question ?? '');
 
 /** The rows of a figure_design step's `revised` output: {tab: [row]} or a bare list. */
 function revisedRows(outputs: Record<string, unknown>): unknown[] {

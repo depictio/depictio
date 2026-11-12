@@ -117,7 +117,9 @@ const showValue = (v: unknown): string => {
 
 /** "colour: none → likelihood", for the first `max` changes, then "+2 more". */
 export function revisionLine(revisions: Revision[], max = 2): string {
-  const shown = revisions
+  // The title is last: the tile already shows the new one, the colour or mark is the news.
+  const shown = [...revisions]
+    .sort((a, b) => Number(a.field === 'title') - Number(b.field === 'title'))
     .slice(0, max)
     .map((r) => `${r.field.replace(/_/g, ' ')}: ${showValue(r.before)} → ${showValue(r.after)}`);
   const rest = revisions.length - shown.length;

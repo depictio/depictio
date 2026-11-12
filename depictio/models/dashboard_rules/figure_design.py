@@ -740,8 +740,22 @@ def _mark_on(component: Mapping[str, Any], mark: Mapping[str, Any]) -> str | Non
         x, y = axes(component)
         column = x if axis == "x" else y
         return _label(column) if column else f"the {axis} axis"
-    names = [_label(f) for f in mark.get("fields") or []]
-    return ", ".join(names) or None
+    # An advanced visualisation's line sits on the column of the axis it crosses,
+    # a cut-off (score_threshold...) on the column it cuts; config keys are never
+    # named to the reader.
+    config = component.get("config") or {}
+    fields = list(mark.get("fields") or [])
+    if "reference_line" in fields:
+        column = {"vertical": config.get("x_col"), "horizontal": config.get("y_col")}.get(
+            str(config.get("reference_line"))
+        )
+        return _label(column) if column else None
+    for name in fields:
+        if name.endswith("_threshold"):
+            column = config.get(f"{name[: -len('_threshold')]}_col")
+            if isinstance(column, str) and column:
+                return _label(column)
+    return None
 
 
 def _catalog_annotations(component: Mapping[str, Any]) -> list[Annotation]:
