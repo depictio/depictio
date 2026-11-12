@@ -129,11 +129,13 @@ const AiProvenance: React.FC<{ source: AiSourceLike; label: string }> = ({ sourc
                       const href = sourceHref(m.source);
                       return (
                         <span key={`${m.kind}-${i}`}>
-                          {m.kind}: {m.value} {'—'}{' '}
+                          {m.kind}: {m.value}. Source:{' '}
                           {href ? (
                             <Anchor href={href} target="_blank" rel="noreferrer noopener" size="sm">
                               {m.source}
                             </Anchor>
+                          ) : m.source === 'data' ? (
+                            "the run's own data"
                           ) : (
                             m.source
                           )}
