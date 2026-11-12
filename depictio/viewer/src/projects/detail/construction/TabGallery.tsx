@@ -118,7 +118,7 @@ export const TabGallery: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
             </Stack>
           </Group>
         )}
-        <ComponentStrip refs={onDashboard} onOpen={onOpen} limit={12} defaultOpen />
+        <ComponentStrip refs={onDashboard} onOpen={onOpen} limit={12} />
         {setAside.length > 0 && (
           <Disclosure title={`Set aside (${setAside.length})`}>
             <ComponentStrip refs={setAside} onOpen={onOpen} collapsible={false} />

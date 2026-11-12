@@ -556,9 +556,10 @@ export const RunStepper: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
   const active = useActiveStep(index.steps.length);
   // Every component strip follows this control: the version counter makes each
   // press count, even two in a row for the same direction.
+  // Strips start folded (each a live render, the page is long enough without them).
   const [fold, setFold] = useState<{ version: number; open: boolean | null }>({
     version: 0,
-    open: null,
+    open: false,
   });
   const allFolded = fold.open === false;
   const press = () => setFold((f) => ({ version: f.version + 1, open: allFolded }));

@@ -127,7 +127,7 @@ interface StripProps {
   limit?: number;
   /** Fold the strip under a "Components (N)" toggle. Off where a Disclosure already holds it. */
   collapsible?: boolean;
-  /** Open at first; defaults to open for 2 components or fewer, folded for more. */
+  /** Open at first; folded by default, opened by its toggle or "Expand all". */
   defaultOpen?: boolean;
 }
 
@@ -145,7 +145,7 @@ export const ComponentStrip: React.FC<StripProps> = ({
 }) => {
   const { ref, width } = useElementSize<HTMLDivElement>();
   const [all, setAll] = useState(false);
-  const [open, setOpen] = useStripOpen(defaultOpen ?? refs.length <= 2);
+  const [open, setOpen] = useStripOpen(defaultOpen ?? false);
   if (refs.length === 0) return null;
   const shown = all ? refs : refs.slice(0, limit);
   const body = (
