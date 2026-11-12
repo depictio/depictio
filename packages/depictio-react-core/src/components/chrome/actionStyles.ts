@@ -51,6 +51,18 @@ export const TILE_ACTION_STYLE = {
 
 export type TileActionStyleKey = keyof typeof TILE_ACTION_STYLE;
 
+/**
+ * The AI provenance badge (`AiProvenance`). Not in the table above: the Guide's
+ * row catalog must describe every key there, and this badge sits outside that
+ * row. Filled (`material-symbols:auto-awesome`, `variant="light"`, cyan) when an
+ * agent wrote or chose the tile, this outline in grey when the rules placed it.
+ */
+export const AI_ACTION_STYLE = {
+  icon: 'material-symbols:auto-awesome-outline',
+  color: 'cyan',
+  label: 'Authored with AI',
+} as const satisfies TileActionStyle;
+
 /** Second states of two of them: the icon a toggle swaps to while on. */
 export const FULLSCREEN_EXIT_ICON = 'mdi:fullscreen-exit';
 export const LOAD_ALL_ACTIVE_ICON = 'mdi:arrow-collapse-vertical';
