@@ -7376,7 +7376,11 @@ def _tag_derived_indices(lite: Any) -> set[str]:
     """
     scope = getattr(lite, "tag_scope", None)
     keep: set[str] = set()
-    for component in getattr(lite, "components", None) or []:
+    # Set-aside components live in the same id namespace as the placed ones.
+    for component in [
+        *(getattr(lite, "components", None) or []),
+        *(getattr(lite, "set_aside", None) or []),
+    ]:
         data = component if isinstance(component, dict) else component.model_dump()
         tag = data.get("tag")
         if tag:
@@ -7416,7 +7420,11 @@ def _regenerate_component_indices(
     layout_keys = ["left_panel_layout_data", "right_panel_layout_data", "stored_layout_data"]
     renamed: dict[str, str] = {}
 
-    for component in dashboard_dict["stored_metadata"]:
+    # Set-aside components have no layout item, but their ids follow the same rules.
+    for component in [
+        *dashboard_dict["stored_metadata"],
+        *(dashboard_dict.get("set_aside_metadata") or []),
+    ]:
         old_index = component.get("index", "")
         # Keep semantic indexes (e.g. "multiqc-sampling-date"); only replace UUID-like ones
         is_uuid_like = isinstance(old_index, str) and (
@@ -7805,6 +7813,25 @@ def _filter_unresolved_components(
             ]
 
     _remove_components(dashboard_dict, kept, dropped)
+
+
+def _resolve_set_aside_components(dashboard_dict: dict, project_id: Any) -> None:
+    """Resolve an import's set-aside components like the placed ones.
+
+    Tags become workflow / data collection ids and derived fields are rebuilt,
+    so the dashboard can draw them as thumbnails and the editor can add one back
+    as it stands. One whose data collection is absent or unpopulated is dropped,
+    as a placed component would be (there is no layout to re-pack).
+    """
+    set_aside = dashboard_dict.get("set_aside_metadata")
+    if not set_aside:
+        return
+    for component in set_aside:
+        _resolve_workflow_tags(component, project_id=project_id)
+        _resolve_text_value_tags(component, project_id)
+        _regenerate_component_fields(component, project_id=project_id)
+    dc_meta = _build_dc_meta(project_id)
+    dashboard_dict["set_aside_metadata"] = [c for c in set_aside if _component_has_data(c, dc_meta)]
 
 
 def _remove_components(dashboard_dict: dict, kept: list[dict], dropped: list[Any]) -> None:
@@ -8469,6 +8496,7 @@ def _import_multi_tab_dashboard(
         _resolve_workflow_tags(component, project_id=project_id)
         _resolve_text_value_tags(component, project_id)
         _regenerate_component_fields(component, project_id=project_id)
+    _resolve_set_aside_components(main_dashboard_dict, project_id)
     # Hide components whose DC is absent/unpopulated (self-adapting dashboard)
     _filter_unresolved_components(main_dashboard_dict, project_id=project_id)
     _regenerate_component_indices(main_dashboard_dict, keep_indices=_tag_derived_indices(main_lite))
@@ -8656,6 +8684,7 @@ def _import_family_tabs(
             _resolve_workflow_tags(component, project_id=project_id)
             _resolve_text_value_tags(component, project_id)
             _regenerate_component_fields(component, project_id=project_id)
+        _resolve_set_aside_components(tab_dashboard_dict, project_id)
         before_filtering = len(tab_dashboard_dict.get("stored_metadata") or [])
         _filter_unresolved_components(tab_dashboard_dict, project_id=project_id)
         was_pruned = len(tab_dashboard_dict.get("stored_metadata") or []) < before_filtering
@@ -9023,6 +9052,7 @@ def _persist_lite_dashboard(
         _resolve_text_value_tags(component, project_id)
         # Regenerate s3_base_folder, etc. after dc_config is populated
         _regenerate_component_fields(component, project_id=project_id)
+    _resolve_set_aside_components(dashboard_dict, project_id)
     _filter_unresolved_components(dashboard_dict, project_id=project_id)
     _regenerate_component_indices(dashboard_dict, keep_indices=_tag_derived_indices(lite))
     _resolve_auto_category_colors(

@@ -134,6 +134,11 @@ class TabSnapshot(BaseModel):
     # Label columns shared on the dashboard (main tab only, like the Guide):
     # what every reader sees as read-only groups. Plain dicts, as stored.
     shared_labels: list[dict[str, Any]] = Field(default_factory=list)
+    # Valid components the composer set aside instead of placing. Content, like
+    # `stored_metadata` (same shape, ObjectIds stringified, rehydrated on
+    # restore), with no layout item. Hashed only when non-empty, so a family
+    # that sets nothing aside keeps the hash it had before the field existed.
+    set_aside_metadata: list[dict[str, Any]] = Field(default_factory=list)
     # Identity, not content: never hashed and never written onto a live tab.
     # Kept so a tab a restore recreates is still the one its YAML refreshes.
     source_key: Optional[str] = None

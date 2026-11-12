@@ -831,6 +831,15 @@ class DashboardDataLite(BaseModel):
     components: list[LiteComponent | dict[str, Any]] = Field(
         default_factory=list, description="List of dashboard components"
     )
+    # Valid components the composer set aside instead of placing (a placement
+    # loser, a figure judged not useful). Same item type, same tag rules as
+    # `components`; they get no layout and no grid slot, so the dashboard shows
+    # them as thumbnails and the editor can add one back.
+    set_aside: list[LiteComponent | dict[str, Any]] = Field(
+        default_factory=list,
+        description="Components kept out of the grid: validated like `components`, "
+        "but with no layout, so the editor can offer them for adding back.",
+    )
 
     # Map component_type string → typed Lite model for domain validation
     _COMPONENT_TYPE_MAP: ClassVar[dict[str, type[BaseModel]]] = {
@@ -856,7 +865,7 @@ class DashboardDataLite(BaseModel):
         to dict[str, Any] which always succeeds. This validator catches those cases.
         """
         errors: list[str] = []
-        for i, comp in enumerate(self.components):
+        for i, comp in enumerate([*self.components, *self.set_aside]):
             if not isinstance(comp, dict):
                 # Already validated as a typed model — skip
                 continue
@@ -966,12 +975,14 @@ class DashboardDataLite(BaseModel):
     def validate_unique_tags(self) -> "DashboardDataLite":
         """Refuse two components sharing a tag on one tab.
 
+        Set-aside components count too: they share the tab's id namespace.
+
         A tag is a component's identity: its id is derived from it. Two
         components with one tag got one id, so the second tile rendered the
         first one's definition and a card value computed for one landed on both.
         """
         counts: dict[str, int] = {}
-        for comp in self.components:
+        for comp in [*self.components, *self.set_aside]:
             tag = comp.get("tag") if isinstance(comp, dict) else getattr(comp, "tag", None)
             tag = str(tag or "").strip()
             if tag:
@@ -998,20 +1009,25 @@ class DashboardDataLite(BaseModel):
         plain dict (text tiles do) gets its id here too, so every caller sees
         the one ``to_full`` writes.
         """
-        if not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        if not isinstance(data, dict):
             return data
         is_main = data.get("is_main_tab", True) is not False
         scope = None if is_main else (data.get("title") or None)
-        components = []
-        for comp in data["components"]:
-            if (
-                isinstance(comp, dict)
-                and str(comp.get("tag") or "").strip()
-                and not comp.get("index")
-            ):
-                comp = {**comp, "index": index_from_tag(str(comp["tag"]), scope)}
-            components.append(comp)
-        return {**data, "components": components}
+        scoped: dict[str, Any] = {}
+        for key in ("components", "set_aside"):
+            if not isinstance(data.get(key), list):
+                continue
+            items = []
+            for comp in data[key]:
+                if (
+                    isinstance(comp, dict)
+                    and str(comp.get("tag") or "").strip()
+                    and not comp.get("index")
+                ):
+                    comp = {**comp, "index": index_from_tag(str(comp["tag"]), scope)}
+                items.append(comp)
+            scoped[key] = items
+        return {**data, **scoped} if scoped else data
 
     def _component_dicts(self) -> list[dict[str, Any]]:
         return [c if isinstance(c, dict) else c.model_dump() for c in self.components]
@@ -1142,9 +1158,13 @@ class DashboardDataLite(BaseModel):
         # --- content ---
         if "components" in data:
             ordered["components"] = data["components"]
+        if "set_aside" in data:
+            ordered["set_aside"] = data["set_aside"]
 
         # Catch-all for any unexpected fields
-        known = {"title", "dashboard_id", "components"} | set(cls.OPTIONAL_DASHBOARD_FIELDS)
+        known = {"title", "dashboard_id", "components", "set_aside"} | set(
+            cls.OPTIONAL_DASHBOARD_FIELDS
+        )
         for key, val in data.items():
             if key not in known and key not in ordered:
                 ordered[key] = val
@@ -1167,6 +1187,13 @@ class DashboardDataLite(BaseModel):
             data["components"] = [
                 self._clean_component_for_yaml(comp, self.tag_scope) for comp in data["components"]
             ]
+        # Written only when the composer set something aside.
+        if data.get("set_aside"):
+            data["set_aside"] = [
+                self._clean_component_for_yaml(comp, self.tag_scope) for comp in data["set_aside"]
+            ]
+        else:
+            data.pop("set_aside", None)
 
         ordered = self._build_ordered_dashboard_dict(data)
 
@@ -1603,7 +1630,13 @@ class DashboardDataLite(BaseModel):
                         "h": layout_item.get("h", 4),
                     }
 
-        for idx, comp in enumerate(dashboard_data.get("stored_metadata", [])):
+        stored_components = list(dashboard_data.get("stored_metadata") or [])
+        set_aside_components = list(dashboard_data.get("set_aside_metadata") or [])
+        lite_set_aside: list[dict[str, Any]] = []
+        # Placed components first, then the set-aside ones: `seen_tags` makes a
+        # tag unique across both, as the tab's id namespace is shared.
+        for idx, comp in enumerate([*stored_components, *set_aside_components]):
+            is_set_aside = idx >= len(stored_components)
             comp_type = comp.get("component_type", "figure")
 
             # Extract workflow and data collection tags (mandatory fields)
@@ -1682,7 +1715,8 @@ class DashboardDataLite(BaseModel):
             comp_fit = comp.get("fit")
             if comp_fit in ("auto", "fixed"):
                 comp_layout = {**comp_layout, "fit": comp_fit}
-            lite_comp["layout"] = comp_layout
+            if not is_set_aside:
+                lite_comp["layout"] = comp_layout
 
             # Placement & grouping — the mirror of what `to_full` writes, so an
             # export round-trips the left panel's structure instead of flattening
@@ -2003,7 +2037,7 @@ class DashboardDataLite(BaseModel):
             if comp_index and comp_index != index_from_tag(tag, scope):
                 lite_comp["index"] = comp_index
 
-            lite_components.append(lite_comp)
+            (lite_set_aside if is_set_aside else lite_components).append(lite_comp)
 
         return cls.model_validate(
             dict(
@@ -2011,6 +2045,7 @@ class DashboardDataLite(BaseModel):
                 title=dashboard_data.get("title", "Untitled Dashboard"),
                 subtitle=dashboard_data.get("subtitle", ""),
                 components=lite_components,
+                set_aside=lite_set_aside,
                 # Section presentation, so an exported dashboard keeps its accordion
                 # order, icons and default collapse rather than falling back to
                 # "declared nowhere, sorted by first appearance".
@@ -2181,7 +2216,10 @@ class DashboardDataLite(BaseModel):
             full_dict["dashboard_id"] = self.dashboard_id
 
         full_components = []
-        for comp in self.components:
+        # Set-aside components go through the same conversion, after the placed
+        # ones so positions in `self.components` stay valid; they are split off
+        # below and get no layout item.
+        for comp in [*self.components, *self.set_aside]:
             comp_dict = comp if isinstance(comp, dict) else comp.model_dump()
 
             # Unpack nested layout dict (new format) into flat comp_dict fields
@@ -2504,6 +2542,9 @@ class DashboardDataLite(BaseModel):
 
             full_components.append(full_comp)
 
+        full_set_aside = full_components[len(self.components) :]
+        full_components = full_components[: len(self.components)]
+
         # A record card's `linked_component` is written as a tag, but selection
         # filters carry the emitting component's `index`, and a tag is not
         # stored at all. Rewrite it to the index now that every component has
@@ -2520,6 +2561,7 @@ class DashboardDataLite(BaseModel):
             }
 
         full_dict["stored_metadata"] = full_components
+        full_dict["set_aside_metadata"] = full_set_aside
 
         # Generate layout using split-panel system:
         # - interactive components → left_panel_layout_data (w=1, static=False)
@@ -2613,6 +2655,10 @@ class DashboardData(MongoModel):
     stored_layout_data: list = []
     stored_children_data: list = []
     stored_metadata: list = []
+    # Valid components the composer set aside instead of placing. Content, like
+    # `stored_metadata`, but with no layout item: the viewer shows them as
+    # thumbnails and the editor moves one into `stored_metadata` to add it back.
+    set_aside_metadata: list = []
     stored_edit_dashboard_mode_button: list = []
     # Dual-panel layout storage (for left/right grid layouts)
     left_panel_layout_data: list = []
@@ -2785,7 +2831,7 @@ class DashboardData(MongoModel):
     ) -> Optional[str]:
         return str(parent_dashboard_id) if parent_dashboard_id else None
 
-    @field_serializer("stored_metadata")
+    @field_serializer("stored_metadata", "set_aside_metadata")
     def serialize_stored_metadata(self, stored_metadata: list) -> list:
         return convert_objectid_to_str(stored_metadata)
 

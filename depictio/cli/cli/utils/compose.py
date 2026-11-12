@@ -3734,6 +3734,7 @@ def write_template(
         "renamed": {},
         "annotated": {},
         "unmarked": [],
+        "revised": {},
     }
     briefs: list[dict[str, Any]] = []
     if designer is not None:
@@ -3818,6 +3819,8 @@ def write_template(
             designer_trace["rejected"] += [(title, t, r) for t, r in outcome.rejected]
             designer_trace["annotated"][title] = list(outcome.annotated)
             designer_trace["unmarked"] += [(title, t, r) for t, r in outcome.unmarked]
+            if outcome.revised:
+                designer_trace["revised"][title] = list(outcome.revised)
         # Display options the rows cannot support go off, whoever chose them.
         for component in tab["components"]:
             dc = component.get("data_collection_tag")
@@ -3837,7 +3840,12 @@ def write_template(
             subject=draft.subject,
         )
         design.choices += outcome.dropped
-        for component in tab["components"]:
+        # Valid figures the placement or Jev left out keep their definition, so
+        # the dashboard can show them set aside and the editor can add one back.
+        set_aside = [*design.set_aside, *outcome.set_aside]
+        if set_aside:
+            tab["set_aside"] = set_aside
+        for component in [*tab["components"], *set_aside]:
             for private in (DESIGNED_KEY, CATALOG_MARKS_KEY, READING_KEY):
                 component.pop(private, None)  # private marks, never written
         designs[title] = design
@@ -3893,6 +3901,7 @@ def write_template(
                 adjusted=designer_trace.get("adjusted", []),
                 annotated=designer_trace["annotated"],
                 unmarked=designer_trace["unmarked"],
+                revised=designer_trace["revised"],
             )
             if briefs
             else StepRecord(

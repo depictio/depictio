@@ -83,7 +83,7 @@ def test_the_lead_bar_turns_sorted_with_the_cohort_median_dashed():
     assert bar["selection_enabled"] and bar["selection_column"] == "assembly_id"
     desc = bar["description"]
     assert desc.startswith("Does every assembly reach")
-    assert "How to read:" in desc and "Lines and annotations: The line is the cohort median" in desc
+    assert "How to read:" in desc and "Lines and annotations:\n- the cohort median of" in desc
     assert "not a published cut-off" in desc
     (choice,) = design.choices
     assert choice.status == "lead" and choice.annotations[0].source == "data"
@@ -231,7 +231,7 @@ def test_a_designed_tile_keeps_its_form_its_marks_and_who_decided():
         0.9,
     )
     assert [(a.kind, a.source) for a in choice.annotations] == [("line", "doi:10.1/x")]
-    assert "from doi:10.1/x" in tile["description"]
+    assert "Source: doi:10.1/x" in tile["description"]
     # The agent named its marks: the rules add none of their own (no diagonal here).
     assert "reference_line" not in tile["config"]
 
@@ -377,7 +377,10 @@ def test_a_catalog_figure_mark_becomes_code_with_its_line_and_its_source():
     _design([comp])
     desc = comp["description"]
     assert "How to read: Points under the floor fail." in desc
-    assert f"The line is the tool's floor of 90, from Tool manual ({_DOC})" in desc
+    assert (
+        f"- **90** on complete pct (line): the tool's floor of 90. Source: [Tool manual]({_DOC})"
+        in desc
+    )
     assert "not a published cut-off" not in desc
     assert desc.rstrip().endswith(f"Tool manual ({_DOC}), https://example.org/tool")
     assert "add_hline" in comp["code_content"] and "median" not in comp["code_content"]
@@ -406,7 +409,7 @@ def test_an_advanced_viz_catalog_mark_lands_in_its_config_and_is_described():
     assert comp["config"]["score_threshold"] == 7.3
     _design([comp], stage="other")
     assert "95th percentile" not in comp["description"]
-    assert "The line is the tool's floor of 90" in comp["description"]
+    assert "- **7.3** on score threshold (line): the tool's floor of 90." in comp["description"]
 
 
 def test_a_mark_appended_raw_before_the_design_is_drawn_and_described():
@@ -419,7 +422,7 @@ def test_a_mark_appended_raw_before_the_design_is_drawn_and_described():
     _design([comp], stage="benchmarking")
     assert comp["config"]["reference_value"] == 5.0
     assert comp[CATALOG_MARKS_KEY][0]["source"] == f"Tool manual ({_DOC})"
-    assert f"from Tool manual ({_DOC})" in comp["description"]
+    assert f"Source: [Tool manual]({_DOC})" in comp["description"]
 
 
 def test_the_manhattan_p95_is_declared_as_a_data_threshold():
@@ -438,7 +441,10 @@ def test_a_histogram_and_a_box_get_their_median_labelled_data():
     _design([hist, box])
     assert hist["mode"] == "code" and "fig.add_vline(x=med_0" in hist["code_content"]
     assert "fig.add_hline(y=med_0" in box["code_content"]
-    assert "The line is the median of complete pct (the run defines it" in hist["description"]
+    assert (
+        "- the median of complete pct (line): the run defines it, not a published cut-off."
+        in hist["description"]
+    )
 
 
 def test_a_scatter_of_two_measures_gets_median_crosshairs_from_ten_rows():
@@ -535,3 +541,112 @@ def test_the_generated_mark_code_runs_in_the_figure_sandbox():
         )
         assert ok, f"{comp['tag']}: {message}"
         assert len(fig.layout.shapes) == n_shapes, comp["tag"]
+
+
+# ---------------------------------------------------------------------------
+# The marks, one list item each
+# ---------------------------------------------------------------------------
+
+
+def _lines(description: str) -> list[str]:
+    block = description.split("Lines and annotations:", 1)[1].split("\n\n", 1)[0]
+    return [line for line in block.split("\n") if line.strip()]
+
+
+def test_the_marks_are_a_list_with_one_line_per_mark():
+    comp = _bar("m")
+    comp["visu_type"], comp["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(
+        comp, [_mark(), _mark(kind="band", at=80.0, to=90.0, value="the tool's warn band")]
+    )
+    _design([comp])
+    lines = _lines(comp["description"])
+    assert len(lines) == 2 and all(line.startswith("- ") for line in lines)
+    assert "(line)" in lines[0] and "(band)" in lines[1]
+
+
+def test_the_bold_value_is_the_marks_own_number_and_its_axis_is_named():
+    comp = _bar("m")
+    comp["visu_type"], comp["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(comp, [_mark(at=0.85, value="the tool's floor")])
+    _design([comp])
+    (line,) = _lines(comp["description"])
+    assert line.startswith("- **0.85** on complete pct (line): the tool's floor.")
+
+
+def test_a_band_is_bold_from_its_low_to_its_high_end():
+    comp = _bar("m")
+    comp["visu_type"], comp["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(comp, [_mark(kind="band", at=2.0, to=2.1, value="the warn band")])
+    _design([comp])
+    (line,) = _lines(comp["description"])
+    assert line.startswith("- **2-2.1** on complete pct (band)")
+
+
+def test_the_numbers_of_a_mark_without_one_are_bolded_in_its_text():
+    comp = _viz("m", "volcano", dc="busco")
+    comp[DESIGNED_KEY] = {
+        "form": "differential",
+        "annotations": [
+            {
+                "kind": "threshold",
+                "value": "adjusted p 0.05 and a 20% change, 2.0-2.1 fold, in log2 space",
+                "source": "data",
+            }
+        ],
+    }
+    _design([comp], stage="other")
+    (line,) = _lines(comp["description"])
+    assert line.startswith(
+        "- adjusted p **0.05** and a **20%** change, **2.0-2.1** fold, in log2 space (threshold)"
+    )
+
+
+def test_a_cited_source_is_a_markdown_link_and_a_url_cite_is_said_once():
+    comp = _bar("m")
+    comp["visu_type"], comp["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(comp, [_mark()])
+    _design([comp])
+    assert _lines(comp["description"])[0].endswith(f"Source: [Tool manual]({_DOC})")
+
+    bare = _bar("u")
+    bare["visu_type"], bare["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(bare, [_mark(source=MarkSource(type="literature", cite=_DOC, url=_DOC))])
+    _design([bare])
+    assert _lines(bare["description"])[0].endswith(f"Source: [{_DOC}]({_DOC})")
+    assert f"{_DOC} ({_DOC})" not in bare["description"]
+
+
+def test_a_rule_mark_names_the_run_as_its_source():
+    comp = _bar("h")
+    comp["visu_type"], comp["dict_kwargs"] = "histogram", {"x": "complete_pct"}
+    _design([comp])
+    (line,) = _lines(comp["description"])
+    assert line.endswith("Source: this run's data")
+
+
+# ---------------------------------------------------------------------------
+# What the design sets aside
+# ---------------------------------------------------------------------------
+
+
+def test_the_charts_the_placement_leaves_out_are_kept_as_set_aside_definitions():
+    comps = [
+        _bar("q1"),
+        *[_bar(f"extra{i}", data_collection_tag=f"other{i}") for i in range(8)],
+        {"component_type": "text", "tag": "intro", "title": "Intro"},
+    ]
+    for i, c in enumerate(comps[1:-1]):
+        c["title"], c["section"] = f"Extra {i}", "Somewhere"
+    design = _design(comps)
+    dropped = [c.tag for c in design.dropped]
+    assert dropped and [c["tag"] for c in design.set_aside] == dropped
+    assert all("section" not in c for c in design.set_aside)
+    assert not {c["tag"] for c in comps} & set(dropped) and "intro" in {c["tag"] for c in comps}
+
+
+def test_a_chart_the_data_cannot_draw_is_not_set_aside():
+    comps = [_bar("keep"), _bar("empty", y="empty")]
+    design = _design(comps)
+    assert [c.tag for c in design.dropped] == ["empty"]
+    assert design.set_aside == []

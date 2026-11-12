@@ -40,8 +40,9 @@ MAX_FOLDED = 4
 #: Private keys of a tile the composer built from a catalog render. Set while the tab is
 #: composed, read here, and removed before the dashboard is written: neither is a field of
 #: any component. ``_catalog_marks``: the marks the render draws, as ``{kind, value, source,
-#: reading, fields}`` (``source``: ``"<cite> (<url>)"`` or ``"data"``; ``fields``: the config
-#: fields a mark filled). ``_reading``: ``{text, url}``, the output's reading guide and the
+#: reading, fields, axis, number}`` (``source``: ``"<cite> (<url>)"`` or ``"data"``; ``fields``:
+#: the config fields a mark filled; ``axis``: ``x`` / ``y`` or None; ``number``: the mark's own
+#: value as text, or None). ``_reading``: ``{text, url}``, the output's reading guide and the
 #: tool's documentation page.
 CATALOG_MARKS_KEY = "_catalog_marks"
 READING_KEY = "_reading"
@@ -285,6 +286,8 @@ class Annotation:
     value: str
     source: str  # "data" (the run defines it), VIEWER_DEFAULT, or a citation
     reading: str | None = None  # how to read the figure against this mark, one sentence
+    number: str | None = None  # the mark's own value (``0.85``, ``80-90``), when it has one
+    on: str | None = None  # the axis label or column the mark sits on
 
 
 @dataclass
@@ -308,6 +311,10 @@ class FigureChoice:
 class TabDesign:
     question: str
     choices: list[FigureChoice] = field(default_factory=list)
+    # The chart tiles the design removed, as deep copies (``section`` popped), in
+    # their original order: valid definitions kept so the dashboard can show them
+    # as thumbnails and the editor can add one back.
+    set_aside: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def kept(self) -> list[FigureChoice]:
@@ -611,6 +618,26 @@ def _mark_source(mark: Any) -> str:
     return f"{source.cite} ({source.url})"
 
 
+def _number_text(value: Any) -> str | None:
+    """A plain number as it reads in prose (``0.85``, ``2``); None for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return f"{value:g}"
+
+
+def _mark_number(mark: Any) -> str | None:
+    """The numeric value a catalog mark carries: its ``at`` (to ``to``), else the first number of its ``set``."""
+    at = _number_text(mark.at)
+    if at is not None:
+        to = _number_text(mark.to)
+        return f"{at}-{to}" if to is not None and mark.kind == "band" else at
+    for value in (mark.set or {}).values():
+        found = _number_text(value)
+        if found is not None:
+            return found
+    return None
+
+
 def _mark_record(mark: Any, fields: Sequence[str] = ()) -> dict[str, Any]:
     return {
         "kind": mark.kind,
@@ -618,6 +645,8 @@ def _mark_record(mark: Any, fields: Sequence[str] = ()) -> dict[str, Any]:
         "source": _mark_source(mark),
         "reading": mark.reading,
         "fields": list(fields),
+        "axis": mark.axis,
+        "number": _mark_number(mark),
     }
 
 
@@ -704,9 +733,27 @@ def _explained_fields(component: Mapping[str, Any]) -> set[str]:
     return {str(f) for m in _catalog_marks(component) for f in m.get("fields") or []}
 
 
+def _mark_on(component: Mapping[str, Any], mark: Mapping[str, Any]) -> str | None:
+    """What a catalog mark sits on: its axis' column, else the config fields it filled."""
+    axis = mark.get("axis")
+    if axis in ("x", "y"):
+        x, y = axes(component)
+        column = x if axis == "x" else y
+        return _label(column) if column else f"the {axis} axis"
+    names = [_label(f) for f in mark.get("fields") or []]
+    return ", ".join(names) or None
+
+
 def _catalog_annotations(component: Mapping[str, Any]) -> list[Annotation]:
     return [
-        Annotation(str(m["kind"]), str(m["value"]), str(m["source"]), m.get("reading") or None)
+        Annotation(
+            str(m["kind"]),
+            str(m["value"]),
+            str(m["source"]),
+            m.get("reading") or None,
+            number=str(m["number"]) if m.get("number") else None,
+            on=_mark_on(component, m),
+        )
         for m in _catalog_marks(component)
         if m.get("kind") and m.get("value") and m.get("source")
     ]
@@ -848,7 +895,7 @@ def _distribution_median(
         f"The catalog's {component.get('visu_type')} of {label}, the median dashed: "
         "a reference the run defines (no published cut-off).",
     )
-    return Annotation("line", f"the median of {label}", "data")
+    return Annotation("line", f"the median of {label}", "data", on=label)
 
 
 def _scatter_crosshairs(
@@ -879,8 +926,8 @@ def _scatter_crosshairs(
         "defines (no published cut-off).",
     )
     return [
-        Annotation("line", f"the median of {_label(x)}", "data"),
-        Annotation("line", f"the median of {_label(y)}", "data"),
+        Annotation("line", f"the median of {_label(x)}", "data", on=_label(x)),
+        Annotation("line", f"the median of {_label(y)}", "data", on=_label(y)),
     ]
 
 
@@ -972,7 +1019,9 @@ def annotate(
                 component["code_content"] = _sorted_bar_code(x, y, group)
                 component["selection_enabled"] = True
                 component["selection_column"] = x
-                marks.append(Annotation("line", f"the cohort median of {_label(y)}", "data"))
+                marks.append(
+                    Annotation("line", f"the cohort median of {_label(y)}", "data", on=_label(y))
+                )
         elif form == "distribution" and visu in ("box", "violin", "strip", "histogram", "ecdf"):
             median = _distribution_median(component, profile)
             if median is not None:
@@ -1014,15 +1063,10 @@ def describe(
         else "."
     )
     if marks:
-        lines = "; ".join(
-            f"the {m.kind} is {m.value}"
-            + ("" if m.source == "data" else f", from {m.source}")
-            + (" (the run defines it, not a published cut-off)" if m.source == "data" else "")
-            for m in marks
-        )
-        lines = lines[0].upper() + lines[1:] + "."
+        # A list, one line per mark, under the label: the popover reads it as such.
+        lines = "\n" + "\n".join(_mark_line_text(m) for m in marks)
     else:
-        lines = "No line or cut-off is drawn, so the figure places each mark against the others, not against a verdict."
+        lines = " No line or cut-off is drawn, so the figure places each mark against the others, not against a verdict."
     cited = [m.source for m in marks if m.source not in _UNCITED]
     source = "; ".join(dict.fromkeys(cited)) if cited else (", ".join(tools) or "the run's files")
     reading = component.get(READING_KEY)
@@ -1035,12 +1079,66 @@ def describe(
     return (
         f"{question} {each}\n\n"
         f"How to read: {_how_to_read(form, reading, marks)}\n\n"
-        f"Lines and annotations: {lines}\n\n"
+        f"Lines and annotations:{lines}\n\n"
         f"Source: {cite}"
     )
 
 
 _UNCITED = frozenset({"data", VIEWER_DEFAULT})
+
+#: A number in a mark's text: a range (``2.0-2.1``), a percentage, an ordinal (``95th``). Not
+#: one inside a word (``log2``, ``p53``) or a longer number.
+_NUMBER_IN_TEXT = re.compile(
+    r"(?<![\w.])\d+(?:\.\d+)?(?:\s?[-\u2013]\s?\d+(?:\.\d+)?)?(?:%|st|nd|rd|th)?(?![\w])"
+)
+_CITE_WITH_URL = re.compile(r"(?P<cite>.*?) \((?P<url>https?://[^\s()]+)\)")
+_BARE_URL = re.compile(r"https?://[^\s()]+")
+
+
+def _bold_numbers(text: str) -> str:
+    return _NUMBER_IN_TEXT.sub(lambda m: f"**{m.group(0)}**", text)
+
+
+def _source_markdown(source: str) -> str:
+    """A mark's source as a line of markdown: ``cite (url)`` becomes ``[cite](url)``.
+
+    A cite that is its own URL stays said once (``[url](url)``), as a bare one is.
+    """
+    if source == "data":
+        return "this run's data"
+    found = _CITE_WITH_URL.fullmatch(source)
+    if found:
+        return f"[{found['cite']}]({found['url']})"
+    if _BARE_URL.fullmatch(source):
+        return f"[{source}]({source})"
+    return source
+
+
+def _mark_line_text(mark: Annotation) -> str:
+    """One mark as a list item: its value, where it sits, what it means, where it comes from.
+
+    ``- **0.85** on completeness (threshold): adjusted p 0.85. Source: [cite](url)``. The bold
+    value is the mark's own number; a mark without one has the numbers of its text bolded
+    in place.
+    """
+    value = mark.value.strip()
+    reading = (mark.reading or "").strip()
+    if mark.number:
+        head = f"**{mark.number}**"
+        meaning = f"{value.rstrip('.')}. {reading}" if reading else value
+    else:
+        head = _bold_numbers(value)
+        meaning = reading or (
+            "the run defines it, not a published cut-off" if mark.source == "data" else ""
+        )
+    # Left out when the value already names it ("the median of coverage").
+    on = f" on {mark.on}" if mark.on and mark.on.lower() not in value.lower() else ""
+    text = f"- {head}{on} ({mark.kind})"
+    if meaning:
+        text += f": {meaning if meaning.endswith(('.', '!', '?')) else meaning + '.'}"
+    else:
+        text += "."
+    return f"{text} Source: {_source_markdown(mark.source)}"
 
 
 def _sentences(text: str) -> int:
@@ -1173,6 +1271,7 @@ def design_tab(
         wanted = (subject, *(f for f in wanted if f != subject))
     candidates: list[tuple[dict[str, Any], str]] = []
     seen_keys: set[tuple[Any, ...]] = set()
+    broken: set[int] = set()  # tiles the data cannot draw: never set aside, nothing to add back
     for c in components:
         form = _form_of_tile(c, profiles)
         if form is None or c.get("viz_kind") == "record_card":
@@ -1180,6 +1279,7 @@ def design_tab(
         profile = profiles.get(str(c.get("data_collection_tag")))
         problem = substance_problem(c, profile)
         if problem:
+            broken.add(id(c))
             design.choices.append(
                 FigureChoice(
                     str(c.get("tag")),
@@ -1347,6 +1447,11 @@ def design_tab(
         for c in components
         if _form_of_tile(c, profiles) is not None and c.get("viz_kind") != "record_card"
     }
+    for c in components:
+        if str(c.get("tag")) in chart_tags and id(c) not in kept_ids and id(c) not in broken:
+            aside = copy.deepcopy(c)
+            aside.pop("section", None)
+            design.set_aside.append(aside)
     components[:] = [
         c for c in components if str(c.get("tag")) not in chart_tags or id(c) in kept_ids
     ]

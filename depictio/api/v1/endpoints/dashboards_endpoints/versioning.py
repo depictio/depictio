@@ -218,6 +218,7 @@ def build_tab_snapshots(family_docs: list[dict[str, Any]]) -> list[TabSnapshot]:
                 workflow_system=str(doc.get("workflow_system", "none") or "none"),
                 notes_content=str(doc.get("notes_content", "") or ""),
                 stored_metadata=_jsonify(doc.get("stored_metadata") or []),
+                set_aside_metadata=_jsonify(doc.get("set_aside_metadata") or []),
                 left_panel_layout_data=_jsonify(doc.get("left_panel_layout_data") or []),
                 right_panel_layout_data=_jsonify(doc.get("right_panel_layout_data") or []),
                 tab_group=doc.get("tab_group"),

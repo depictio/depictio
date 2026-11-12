@@ -579,6 +579,9 @@ SCHEMA_2_VALUES: dict[str, Any] = {
             "values": {"S1": "responder"},
         }
     ],
+    "set_aside_metadata": [
+        {"index": "aside-1", "component_type": "figure", "title": "Set aside", "dc_id": "dc-1"}
+    ],
 }
 
 
@@ -592,6 +595,38 @@ def test_snapshot_records_the_settings_added_since_schema_1(store) -> None:
     for field, value in SCHEMA_2_VALUES.items():
         assert tab[field] == value, f"{field} was not carried into the snapshot"
     assert record is not None and record.record_schema_version == 2
+
+
+def test_set_aside_components_are_content_and_are_hashed_only_when_present(store) -> None:
+    """A family that sets nothing aside keeps its hash; moving one back is an edit."""
+    from bson import ObjectId
+
+    from depictio.api.v1.endpoints.dashboards_endpoints import versioning
+    from depictio.api.v1.endpoints.dashboards_endpoints.versions_routes import (
+        _RESTORABLE_FIELDS,
+        _rehydrate_ids,
+    )
+
+    assert "set_aside_metadata" in _RESTORABLE_FIELDS
+
+    did = _make_dashboard(store, components=[{"index": "a"}])
+    before = versioning.compute_content_hash(
+        versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    )
+    dc_id = ObjectId()
+    store["dashboards"].update_one(
+        {"_id": did},
+        {"$set": {"set_aside_metadata": [{"index": "b", "dc_id": dc_id, "dc_config": {}}]}},
+    )
+    tabs = versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    assert versioning.compute_content_hash(tabs) != before
+    # ObjectIds are stringified like stored_metadata's, and restore undoes it.
+    assert tabs[0].set_aside_metadata[0]["dc_id"] == str(dc_id)
+    assert _rehydrate_ids(tabs[0].set_aside_metadata)[0]["dc_id"] == dc_id
+
+    store["dashboards"].update_one({"_id": did}, {"$set": {"set_aside_metadata": []}})
+    emptied = versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    assert versioning.compute_content_hash(emptied) == before
 
 
 def test_a_change_to_a_new_setting_alone_is_a_new_version(store) -> None:
