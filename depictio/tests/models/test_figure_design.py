@@ -20,6 +20,7 @@ from depictio.models.dashboard_rules.figure_design import (
     design_sections,
     design_tab,
     form_of,
+    substance_problem,
 )
 
 PROFILE = CollectionProfile(
@@ -188,8 +189,13 @@ def test_the_generated_code_runs_in_the_figure_sandbox():
         comps[0]["code_content"], frame, groups.code_group_globals()
     )
     assert ok, message
-    assert [t.type for t in fig.data] == ["bar"]
-    assert list(fig.data[0].x) == ["a", "c", "b"]  # sorted by the measure
+    # No group: one bar trace per side of the median, the bars sorted by the measure.
+    assert [t.type for t in fig.data] == ["bar", "bar"]
+    by_side = {t.name: list(t.x) for t in fig.data}
+    assert by_side == {
+        "at or below the cohort median": ["a", "c"],
+        "above the cohort median": ["b"],
+    }
     assert fig.layout.shapes  # the median line
 
 
@@ -653,3 +659,136 @@ def test_a_chart_the_data_cannot_draw_is_not_set_aside():
     design = _design(comps)
     assert [c.tag for c in design.dropped] == ["empty"]
     assert design.set_aside == []
+
+
+# --- Verdict colour of the sorted bar, and kinds that need several samples -------------------
+
+
+def _run_bar_code(code: str, frame: pl.DataFrame, group_by: list[str] | None = None):
+    import plotly.express as px
+
+    scope = {
+        "df": frame,
+        "pl": pl,
+        "px": px,
+        "depictio_group_by": group_by or [],
+        "depictio_group_kwargs": {},
+        "depictio_category_colors": {},
+    }
+    exec(code, scope)  # noqa: S102 - the code under test, run as the runtime does
+    return scope["fig"]
+
+
+def _sorted_bar_figure_code(group: str | None = None) -> str:
+    comps = [_bar("b")]
+    profile = CollectionProfile(
+        "busco",
+        n_rows=12,
+        columns=PROFILE.columns,
+        group_column=group,
+    )
+    design_tab(comps, stage="qc", question="q", profiles={"busco": profile}, tools=["BUSCO"])
+    return comps[0]["code_content"]
+
+
+def test_a_sorted_bar_without_a_group_is_coloured_by_its_side_of_the_median():
+    code = _sorted_bar_figure_code()
+    frame = pl.DataFrame(
+        {"assembly_id": ["a", "b", "c", "d", "e"], "complete_pct": [10.0, 20.0, 30.0, 40.0, 50.0]}
+    )
+    fig = _run_bar_code(code, frame)
+    names = {t.name for t in fig.data}
+    assert names == {"above the cohort median", "at or below the cohort median"}
+    assert fig.layout.legend.title.text == "vs cohort median"
+    by_name = {t.name: list(t.x) for t in fig.data}
+    assert by_name["above the cohort median"] == ["d", "e"]
+    assert by_name["at or below the cohort median"] == ["a", "b", "c"]
+    assert fig.layout.shapes and fig.layout.shapes[0].y0 == 30.0
+    assert "#" not in "\n".join(  # no hard-coded hex colour in the code lines
+        line for line in code.splitlines() if not line.startswith("#")
+    )
+
+
+def test_a_sorted_bar_with_a_group_keeps_the_group_colour():
+    code = _sorted_bar_figure_code(group="lineage")
+    frame = pl.DataFrame(
+        {
+            "assembly_id": ["a", "b", "c", "d"],
+            "complete_pct": [10.0, 20.0, 30.0, 40.0],
+            "lineage": ["x", "x", "y", "y"],
+        }
+    )
+    fig = _run_bar_code(code, frame)
+    assert {t.name for t in fig.data} == {"x", "y"}
+    # A group at render time (the dashboard's) wins over the side-of-median colour as well.
+    plain = _sorted_bar_figure_code()
+    grouped = frame.rename({"lineage": "__depictio_group__"})
+    fig = _run_bar_code(plain, grouped, group_by=["__depictio_group__"])
+    assert {t.name for t in fig.data} == {"x", "y"}
+
+
+def test_the_description_says_how_an_ungrouped_bar_is_coloured():
+    comps = [_bar("b")]
+    _design(comps)
+    desc = comps[0]["description"]
+    assert "coloured by its side of the cohort median" in desc
+    assert "—" not in desc
+
+
+ONE_SAMPLE = CollectionProfile(
+    "variants",
+    n_rows=40,
+    columns={
+        "sample_id": ColumnProfile("String", 1),
+        "gene": ColumnProfile("String", 30),
+        "mutation_type": ColumnProfile("String", 4),
+    },
+    sample_column="sample_id",
+)
+TWO_SAMPLES = CollectionProfile(
+    "variants",
+    n_rows=40,
+    columns={**ONE_SAMPLE.columns, "sample_id": ColumnProfile("String", 2)},
+    sample_column="sample_id",
+)
+
+
+def _oncoplot() -> dict:
+    return _viz(
+        "onco",
+        "oncoplot",
+        dc="variants",
+        sample_id_col="sample_id",
+        gene_col="gene",
+        mutation_type_col="mutation_type",
+    )
+
+
+def test_an_oncoplot_of_one_sample_is_dropped_and_not_set_aside():
+    comps = [_oncoplot()]
+    design = design_tab(
+        comps, stage="qc", question="q", profiles={"variants": ONE_SAMPLE}, tools=[]
+    )
+    (choice,) = design.choices
+    assert choice.status == "dropped"
+    assert choice.reason == "one sample: an oncoplot reads across samples"
+    assert design.set_aside == [] and comps == []
+
+
+def test_an_oncoplot_of_two_samples_is_kept():
+    comps = [_oncoplot()]
+    design = design_tab(
+        comps, stage="qc", question="q", profiles={"variants": TWO_SAMPLES}, tools=[]
+    )
+    assert [c.status for c in design.choices] == ["lead"]
+    assert len(comps) == 1
+
+
+def test_a_heatmap_reads_across_samples_only_when_its_rows_are_the_samples():
+    heat = _viz("h", "complex_heatmap", dc="variants", index_column="sample_id")
+    genes = _viz("g", "complex_heatmap", dc="variants", index_column="gene")
+    assert (
+        substance_problem(heat, ONE_SAMPLE) == "one sample: a complex heatmap reads across samples"
+    )
+    assert substance_problem(heat, TWO_SAMPLES) is None
+    assert substance_problem(genes, ONE_SAMPLE) is None

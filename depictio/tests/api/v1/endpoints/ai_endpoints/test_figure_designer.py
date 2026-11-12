@@ -732,3 +732,13 @@ def test_a_coverage_track_of_called_records_is_refused():
     out = run(FakeLLM(proposals(track)), request)
     (rejected,) = out.tabs[0]["rejected"]
     assert "one row per called record" in rejected["reason"] and "'gene_id'" in rejected["reason"]
+
+
+def test_a_single_colour_tile_is_flagged_for_revision():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["catalog"] = [CATALOG_VOLCANO]
+    fake = FakeLLM(proposals())
+    run(fake, request)
+    prompt = json.dumps(fake.calls[0])
+    hint = "single colour: revise if a column with 2-20 values would split the reading"
+    assert f"color: none ({hint})" in prompt

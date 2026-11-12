@@ -415,6 +415,39 @@ def _bound_columns(component: Mapping[str, Any]) -> list[str]:
     ]
 
 
+#: Advanced-viz kinds whose reading only exists across samples, with the config field naming
+#: the sample id column. An oncoplot is a samples x genes matrix whose point is the
+#: co-occurrence of mutations over samples: one sample leaves one column. A clustered
+#: heatmap is included when its row labels are the samples (``index_column`` is the
+#: collection's sample column): one row cannot be clustered or compared. Kinds that stay
+#: readable with one sample (a rarefaction curve, a stacked bar, a coverage track) are not.
+_ACROSS_SAMPLES: dict[str, str] = {
+    "oncoplot": "sample_id_col",
+    "complex_heatmap": "index_column",
+}
+_MIN_SAMPLES_ACROSS = 2
+
+
+def _across_samples_problem(component: Mapping[str, Any], profile: CollectionProfile) -> str | None:
+    """A kind that reads across samples, bound to a collection holding fewer than two."""
+    kind = component.get("viz_kind")
+    role = _ACROSS_SAMPLES.get(str(kind))
+    if component.get("component_type") != "advanced_viz" or role is None:
+        return None
+    config = component.get("config") or {}
+    column = config.get(role)
+    if kind == "complex_heatmap":
+        # Row labels that are not the samples (genes of a wide matrix) say nothing here.
+        if not isinstance(column, str) or column != profile.sample_column:
+            return None
+    named = profile.columns.get(column) if isinstance(column, str) else None
+    found = named or (profile.columns.get(profile.sample_column) if profile.sample_column else None)
+    if found is None or found.n_unique is None or found.n_unique >= _MIN_SAMPLES_ACROSS:
+        return None
+    what = str(kind).replace("_", " ")
+    return f"one sample: {'an' if what[:1] in 'aeiou' else 'a'} {what} reads across samples"
+
+
 def substance_problem(
     component: Mapping[str, Any], profile: CollectionProfile | None
 ) -> str | None:
@@ -423,6 +456,9 @@ def substance_problem(
         return None
     if profile.n_rows == 0:
         return f"{profile.tag} has no rows"
+    across = _across_samples_problem(component, profile)
+    if across:
+        return across
     for column in _bound_columns(component):
         col = profile.columns.get(column)
         if col is None:
@@ -826,22 +862,44 @@ def axes(component: Mapping[str, Any]) -> tuple[Any, Any]:
     return x, y
 
 
+#: Legend title and the two sides of the dashed cohort median a bar is coloured by when the
+#: run has no group column. The median is the run's own reference (RULES 17).
+_SIDE_TITLE = "vs cohort median"
+_SIDE_ABOVE = "above the cohort median"
+_SIDE_BELOW = "at or below the cohort median"
+
+
 def _sorted_bar_code(x: str, y: str, group: str | None) -> str:
-    """A bar per entity, sorted, coloured by the group, the cohort median dashed (RULES 17)."""
+    """A bar per entity, sorted, coloured by the group (else by its side of the median).
+
+    The cohort median is dashed (RULES 17). Without a group at render time the colour
+    carries the verdict: above the median, or at or below it. The two colours come from
+    the active Plotly template, since ``px`` takes them from its colorway.
+    """
     grp = repr(group) if group else "None"
     return "\n".join(
         [
-            f"# One bar per {_unit(x)}, sorted by {_label(y)}, coloured by the group; the dashed",
-            "# line is the cohort median, a reference the run defines (no published cut-off).",
+            f"# One bar per {_unit(x)}, sorted by {_label(y)}; coloured by the group, or with no group",
+            f"# by its side of the dashed cohort median ({_SIDE_TITLE}); the colours come from the",
+            "# template colorway. The median is a reference the run defines (no published cut-off).",
             f"d = df.filter(pl.col({y!r}).is_not_null()).sort({y!r})",
             f"by = depictio_group_by[0] if depictio_group_by else {grp}",
             "if by is not None and by not in d.columns:",
             "    by = None",
+            f"median = d[{y!r}].median() if not d.is_empty() else None",
+            f"orders = {{{x!r}: d[{x!r}].to_list()}}",
+            "if by is None and median is not None:",
+            f"    by = {_SIDE_TITLE!r}",
+            "    d = d.with_columns(",
+            f"        pl.when(pl.col({y!r}) > median).then(pl.lit({_SIDE_ABOVE!r}))"
+            f".otherwise(pl.lit({_SIDE_BELOW!r})).alias(by)",
+            "    )",
+            f"    orders[by] = [{_SIDE_ABOVE!r}, {_SIDE_BELOW!r}]",
             "colors = depictio_group_kwargs.get('color_discrete_map') or (depictio_category_colors.get(by) if by else None) or {}",
             f"fig = px.bar(d.to_pandas(), x={x!r}, y={y!r}, color=by, color_discrete_map=colors, "
-            f"category_orders={{{x!r}: d[{x!r}].to_list()}}, labels={{{x!r}: '', {y!r}: {_label(y).capitalize()!r}}}, text_auto='.3s')",
-            "if not d.is_empty():",
-            f"    fig.add_hline(y=d[{y!r}].median(), line_dash='dash', line_color='gray', "
+            f"category_orders=orders, labels={{{x!r}: '', {y!r}: {_label(y).capitalize()!r}}}, text_auto='.3s')",
+            "if median is not None:",
+            "    fig.add_hline(y=median, line_dash='dash', line_color='gray', "
             "annotation_text='cohort median', annotation_position='top left')",
             "fig.update_layout(margin=dict(t=10))",
             "fig.update_xaxes(tickangle=-45, automargin=True)",
@@ -1071,11 +1129,17 @@ def describe(
         else question
     )
     unit = _unit(x) if _is_sample_axis(x, profile) else "row of the table"
-    each = f"Each mark is one {unit}" + (
-        f", coloured by {_label(profile.group_column)}."
-        if profile is not None and profile.group_column
-        else "."
-    )
+    if profile is not None and profile.group_column:
+        colour = f", coloured by {_label(profile.group_column)}."
+    elif _SIDE_TITLE in str(component.get("code_content") or ""):
+        # No group: the bar's colour is its side of the dashed median, which the run defines.
+        colour = (
+            f". With no group column, a bar is coloured by its side of the cohort median "
+            f"({_SIDE_ABOVE} or {_SIDE_BELOW})."
+        )
+    else:
+        colour = "."
+    each = f"Each mark is one {unit}{colour}"
     if marks:
         # A list, one line per mark, under the label: the popover reads it as such.
         lines = "\n" + "\n".join(_mark_line_text(m) for m in marks)

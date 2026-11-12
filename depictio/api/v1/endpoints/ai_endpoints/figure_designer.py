@@ -375,11 +375,14 @@ def _mark_fields(kind: str | None) -> list[str]:
     return [name for name in model.model_fields if _MARK_KEY.search(name)] if model else []
 
 
+_SINGLE_COLOUR_HINT = "(single colour: revise if a column with 2-20 values would split the reading)"
+
+
 def _colour_line(tile: dict[str, Any], tab: dict[str, Any]) -> str:
     """The column a tile is coloured by now and how many values it holds, or ``color: none``."""
     column = tile.get("color")
     if not column:
-        return "color: none"
+        return f"color: none {_SINGLE_COLOUR_HINT}"
     collection = next(
         (c for c in tab.get("collections") or [] if c.get("tag") == tile.get("collection")), {}
     )
@@ -440,7 +443,8 @@ def _messages(
         "value (depth, QUAL, read support) along positions shows where records are, not "
         "whether they hold: propose nothing rather than that.\n"
         "- Revise the catalog tiles already on the tab when one reads badly: no colour where a "
-        "column with 2 to 20 distinct values would split the reading, a colour that says "
+        "column with 2 to 20 distinct values would split the reading (a tile listed as 'single "
+        "colour' is the first to check), a colour that says "
         "nothing, a missing sourced reference line. List each under 'revise' with the tile's "
         "[tag] and a 'reason' (one sentence: why it reads better so). A figure may take a "
         "'color' (a column of its collection with 2 to 20 distinct values, never one value per "
