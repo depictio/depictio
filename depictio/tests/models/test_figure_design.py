@@ -490,6 +490,13 @@ def test_a_doc_url_a_mark_already_cites_is_not_repeated():
     assert source == f"Tool manual ({_DOC})"
 
 
+def test_a_cite_that_is_its_own_url_is_said_once():
+    comp = _bar("u")
+    apply_catalog_marks(comp, [_mark(source=MarkSource(type="literature", cite=_DOC, url=_DOC))])
+    _design([comp])
+    assert f"{_DOC} ({_DOC})" not in comp["description"]
+
+
 def test_the_generated_mark_code_runs_in_the_figure_sandbox():
     executor_mod = pytest.importorskip("depictio.api.v1.services.figure.code_executor")
     groups = pytest.importorskip("depictio.api.v1.services.figure.groups")

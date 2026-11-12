@@ -824,3 +824,14 @@ def test_a_text_the_fill_wrote_reads_as_written_by_its_model(tmp_path):
         text["tag"]
     )
     assert fiche is not None and fiche.decided is not None and fiche.decided.by == "llm"
+
+
+def test_a_bare_link_as_source_is_cited_by_its_site():
+    from depictio.cli.cli.utils import compose_design
+
+    url = "https://gatk.broadinstitute.org/hc/en-us/articles/360035531572"
+    assert compose_design.mark_source(url) == {
+        "type": "literature",
+        "cite": "gatk.broadinstitute.org",
+        "url": url,
+    }

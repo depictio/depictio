@@ -430,7 +430,11 @@ def mark_source(text: str, fallback_url: str | None = None) -> dict[str, Any]:
         return {"type": "data", "cite": text.strip(), **({"url": url} if url else {})}
     kind = "tool_default" if "default" in low else "literature"
     found = url or fallback_url
-    return {"type": kind, "cite": text.strip(), **({"url": found} if found else {})}
+    cite = text.strip()
+    if url and cite.rstrip(").,;") == url:
+        # A bare link names its site, so the description does not print it twice.
+        cite = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+    return {"type": kind, "cite": cite, **({"url": found} if found else {})}
 
 
 def _apply_mark(

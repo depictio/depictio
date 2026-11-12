@@ -606,7 +606,9 @@ def _mark_source(mark: Any) -> str:
     source = mark.source
     if source.type == "data":
         return "data"
-    return f"{source.cite} ({source.url})" if source.url else str(source.cite)
+    if not source.url or source.url in source.cite:
+        return str(source.cite)
+    return f"{source.cite} ({source.url})"
 
 
 def _mark_record(mark: Any, fields: Sequence[str] = ()) -> dict[str, Any]:
