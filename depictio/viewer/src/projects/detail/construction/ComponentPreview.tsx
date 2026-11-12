@@ -412,6 +412,11 @@ interface ComponentPreviewProps {
   /** `tile`: shrunk into a fixed-height thumbnail, not interactive. `large`: full size. */
   mode: 'tile' | 'large';
   height?: number;
+  /**
+   * `large` only: draw the component at its dashboard size, then shrink it by
+   * this factor (`height` is the shrunk box). A strip of thumbnails, not a wall.
+   */
+  scale?: number;
 }
 
 /**
@@ -427,6 +432,7 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
   store,
   mode,
   height,
+  scale: largeScale = 1,
 }) => {
   const [visibleRef, visible] = useVisibleOnce<HTMLDivElement>();
   const [width, setWidth] = useState(0);
@@ -459,8 +465,8 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
   } else if (mode === 'tile' && TILE_PLACEHOLDER_TYPES.has(type)) {
     body = placeholder('Open to preview');
   } else if (width > 0) {
-    const vw = mode === 'large' ? width : VIRTUAL_WIDTH[type] ?? 640;
-    const scale = mode === 'large' ? 1 : Math.min(1, width / vw);
+    const vw = mode === 'large' ? width / largeScale : VIRTUAL_WIDTH[type] ?? 640;
+    const scale = mode === 'large' ? largeScale : Math.min(1, width / vw);
     const innerW = width / scale;
     body = (
       <PreviewBoundary fallback={placeholder()}>
@@ -470,7 +476,7 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
             height: boxHeight / scale,
             transform: scale === 1 ? undefined : `scale(${scale})`,
             transformOrigin: 'top left',
-            pointerEvents: mode === 'tile' ? 'none' : undefined,
+            pointerEvents: mode === 'tile' || scale < 1 ? 'none' : undefined,
             display: 'flex',
             flexDirection: 'column',
           }}

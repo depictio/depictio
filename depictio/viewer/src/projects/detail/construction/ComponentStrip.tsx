@@ -49,7 +49,10 @@ export const AttributionPill: React.FC<{ attribution: Attribution }> = ({ attrib
 };
 
 /** A set-aside component has no box on the dashboard: a small placeholder. */
-const SET_ASIDE_SIZE = { width: 280, height: 140 };
+const SET_ASIDE_SIZE = { width: 220, height: 110 };
+
+/** Strip thumbnails: each component laid out at its dashboard size, then shrunk. */
+const STRIP_SCALE = 0.55;
 
 const StripItem: React.FC<{
   item: ComponentRef;
@@ -66,7 +69,12 @@ const StripItem: React.FC<{
   const size =
     fiche.status === 'dropped'
       ? { width: Math.min(containerWidth, SET_ASIDE_SIZE.width), height: SET_ASIDE_SIZE.height }
-      : previewSize(fiche.component_type, live?.layout, containerWidth);
+      : (() => {
+          // The box it has on a dashboard as wide as this container, shrunk.
+          const full = previewSize(fiche.component_type, live?.layout, containerWidth);
+          return { width: full.width * STRIP_SCALE, height: full.height * STRIP_SCALE };
+        })();
+  const scale = fiche.status === 'dropped' ? 1 : STRIP_SCALE;
 
   return (
     <Stack
@@ -83,7 +91,14 @@ const StripItem: React.FC<{
           outlineOffset: 1,
         }}
       >
-        <ComponentPreview fiche={fiche} live={live} store={store} mode="large" height={size.height} />
+        <ComponentPreview
+          fiche={fiche}
+          live={live}
+          store={store}
+          mode="large"
+          height={size.height}
+          scale={scale}
+        />
         {/* The component is shown, not used: one click anywhere on it opens its sheet. */}
         <UnstyledButton
           aria-label={`Open ${title}`}

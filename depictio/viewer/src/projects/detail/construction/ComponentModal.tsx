@@ -75,7 +75,12 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
         )}
       </Box>
 
-      <FicheView fiche={fiche} />
+      <FicheView
+        fiche={fiche}
+        description={
+          typeof live?.metadata.description === 'string' ? live.metadata.description : undefined
+        }
+      />
 
       {diffs.length > 0 && (
         <Stack gap="xs">

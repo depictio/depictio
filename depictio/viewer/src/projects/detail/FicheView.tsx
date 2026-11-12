@@ -90,6 +90,8 @@ interface FicheViewProps {
   compact?: boolean;
   /** The component drawn live: beside the fields on a wide screen, above them on a narrow one. */
   preview?: React.ReactNode;
+  /** The component's description as the dashboard shows it (its info popover). */
+  description?: string;
 }
 
 /**
@@ -100,7 +102,13 @@ interface FicheViewProps {
  * run trace's copy does, the one on `ai_source` does not), come last.
  * Shared by the project's Construction tab and the Inspector's Fiche tab.
  */
-export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compact, preview }) => {
+export const FicheView: React.FC<FicheViewProps> = ({
+  fiche: f,
+  writtenBy,
+  compact,
+  preview,
+  description,
+}) => {
   const component = [f.component_type, f.kind].filter(Boolean).join(' · ');
   const decisions = f.decisions ?? [];
   return (
@@ -140,6 +148,13 @@ export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compa
           {f.form && (
             <Row label="Reading">
               <Text size="sm">{f.form.replace(/_/g, ' ')}</Text>
+            </Row>
+          )}
+          {description && (
+            <Row label="Description">
+              <Text size="sm" style={{ whiteSpace: 'pre-line' }}>
+                {description}
+              </Text>
             </Row>
           )}
           {f.interest && (
@@ -204,7 +219,14 @@ export const FicheView: React.FC<FicheViewProps> = ({ fiche: f, writtenBy, compa
           {writtenBy && <Row label="Written by">{writtenBy}</Row>}
         </Box>
       </SimpleGrid>
-      {(f.checks?.length ?? 0) > 0 && <ChecksList checks={f.checks} />}
+      {(f.checks?.length ?? 0) > 0 && (
+        <Stack gap={4}>
+          <Text size="sm" fw={600}>
+            Checks ({f.checks!.filter((c) => c.passed).length} of {f.checks!.length} passed)
+          </Text>
+          <ChecksList checks={f.checks} />
+        </Stack>
+      )}
       {decisions.length > 0 && (
         <Stack gap={4}>
           <Text size="sm" fw={600}>
