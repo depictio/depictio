@@ -455,7 +455,7 @@ export const CallNumber: React.FC<{ n: string; tone: Tone }> = ({ n, tone }) => 
  */
 export const DeciderIcon: React.FC<{ attribution: Attribution; size?: number }> = ({
   attribution,
-  size = 14,
+  size = 16,
 }) => {
   const meta = engineMeta(attribution.engine);
   const DeciderGlyph = attribution.engine === 'rule' ? Cog : meta.icon;
@@ -483,7 +483,7 @@ export const DeciderIcon: React.FC<{ attribution: Attribution; size?: number }> 
 };
 
 /** Where a figure came from: the catalog, the AI, or a catalog figure the AI revised. */
-export const OriginChip: React.FC<{ origin: Origin }> = ({ origin }) => (
+export const OriginChip: React.FC<{ origin: Origin; size?: number }> = ({ origin, size = 14 }) => (
   <Tooltip label={ORIGIN_TIPS[origin]} withArrow openDelay={120} zIndex={Z_LAYERS.tooltip}>
     <Box
       component="span"
@@ -494,16 +494,16 @@ export const OriginChip: React.FC<{ origin: Origin }> = ({ origin }) => (
     >
       {origin === 'ai' ? (
         <>
-          <Glyph icon={WandSparkles} size={12} />
+          <Glyph icon={WandSparkles} size={size} />
           AI
         </>
       ) : (
         <>
-          <Glyph icon={BookOpen} size={12} />
+          <Glyph icon={BookOpen} size={size} />
           Catalog
           {origin === 'revised' && (
             <>
-              <Glyph icon={PencilLine} size={12} />
+              <Glyph icon={PencilLine} size={size} />
               AI
             </>
           )}
@@ -530,9 +530,10 @@ export const OriginSwatch: React.FC<{ origin: Origin }> = ({ origin }) => (
 );
 
 /** The lead / folded mark of a figure; `compact` is the icon alone (the tooltip carries the words). */
-export const StatusChip: React.FC<{ status: MarkStatus; compact?: boolean }> = ({
+export const StatusChip: React.FC<{ status: MarkStatus; compact?: boolean; size?: number }> = ({
   status,
   compact,
+  size = 14,
 }) => (
   <Tooltip label={STATUS_TIPS[status]} withArrow openDelay={120} zIndex={Z_LAYERS.tooltip}>
     <Box
@@ -545,16 +546,16 @@ export const StatusChip: React.FC<{ status: MarkStatus; compact?: boolean }> = (
       role={compact ? 'img' : undefined}
       aria-label={compact ? STATUS_TIPS[status] : undefined}
     >
-      <Glyph icon={status === 'lead' ? Star : Layers} size={12} />
+      <Glyph icon={status === 'lead' ? Star : Layers} size={size} />
       {!compact && (status === 'lead' ? 'Lead' : 'Folded')}
     </Box>
   </Tooltip>
 );
 
 /** The set-aside mark: a greyed swatch with the crossed eye. */
-export const AsideMark: React.FC = () => (
+export const AsideMark: React.FC<{ size?: number }> = ({ size = 14 }) => (
   <Box component="span" className="cn-pill cn-origin" data-testid="aside-mark">
-    <Glyph icon={EyeOff} size={12} />
+    <Glyph icon={EyeOff} size={size} />
     Set aside
   </Box>
 );

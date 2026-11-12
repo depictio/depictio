@@ -193,12 +193,12 @@
   align-items: center;
   gap: 3px;
   flex: none;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
   justify-content: center;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   background: var(--cn-well);
@@ -215,10 +215,10 @@
 
 /* A small origin chip (Catalog / AI / Catalog + AI). */
 .cn-origin {
-  padding: 0 7px 0 5px;
+  padding: 0 8px 0 6px;
   border-radius: 999px;
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 24px;
 }
 
 /* "How it works": a strip of four steps that double as filters. */
@@ -312,24 +312,21 @@
 .cn-swatch {
   display: inline-block;
   flex: none;
-  width: 22px;
-  height: 16px;
+  width: 26px;
+  height: 18px;
 }
 
 /* A compact pill is its icon alone. */
 .cn-pill[data-compact] {
   padding: 0;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   justify-content: center;
 }
 
 /* The pinned legend. */
 .cn-legend {
-  position: sticky;
-  top: 80px;
-  z-index: 4;
-  padding: 8px 12px;
+  padding: 10px 14px;
 }
 .cn-legend-group {
   padding-right: 12px;
@@ -340,11 +337,6 @@
   border-right: 0;
   padding-right: 0;
   margin-right: 0;
-}
-@media (max-width: 48em) {
-  .cn-legend {
-    position: static;
-  }
 }
 
 /* The three columns: tab rail, mirror, drawer. */
@@ -427,10 +419,11 @@
 .cn-msection-title {
   letter-spacing: 0.04em;
 }
+/* The dashboard's own column grid: each tile spans the columns it has there. */
 .cn-mgrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 12px;
 }
 .cn-mtile {
   position: relative;
@@ -465,7 +458,7 @@
   gap: 8px;
 }
 .cn-aside-item {
-  width: 132px;
+  width: 180px;
   min-width: 0;
   padding: 6px;
   text-align: left;

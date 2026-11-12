@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Stack } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
 
-import { ConstructionLegend } from './ConstructionLegend';
+import { usePreviewStore, useTabStyles } from './ComponentPreview';
 import { FigureDrawer } from './FigureDrawer';
 import type { DrawerTarget } from './FigureDrawer';
 import { TabMirror } from './TabMirror';
@@ -16,8 +16,8 @@ const DOCK_FROM = 900;
 const RAIL_ROW_BELOW = 620;
 
 /**
- * The dashboard, mirrored: a pinned legend, then the tabs in a rail on the
- * left, the selected tab's figures in the middle (by section, framed by
+ * The dashboard, mirrored: the tabs in a rail on the left (with their
+ * dashboard icon and colour), the selected tab's figures in the middle (by section, framed by
  * origin) and, on a click, the figure's story in a side panel on the right.
  * `onOpen` opens the full-detail modal; `modalOpen` tells the panel it is up,
  * so Escape belongs to the modal.
@@ -31,6 +31,9 @@ export const TabExplorer: React.FC<{
   const { ref, width } = useElementSize<HTMLDivElement>();
   const [tab, setTab] = useState<string | null>(() => defaultTab(stories));
   const [target, setTarget] = useState<DrawerTarget | null>(null);
+  const store = usePreviewStore();
+  const tabNames = useMemo(() => stories.map((s) => s.tab), [stories]);
+  const styles = useTabStyles(store, tabNames);
 
   // The run can change under the page: fall back when the tab is gone.
   const story = stories.find((s) => s.tab === tab) ?? stories.find((s) => s.tab === defaultTab(stories));
@@ -60,17 +63,23 @@ export const TabExplorer: React.FC<{
 
   return (
     <Stack gap="sm" data-testid="construction-tabs">
-      <ConstructionLegend />
       <div
         ref={ref as React.RefObject<HTMLDivElement>}
         className="cn-explorer"
         data-docked={(docked && target !== null) || undefined}
         data-stacked={rowRail || undefined}
       >
-        <TabRail stories={stories} selected={story.tab} onSelect={selectTab} horizontal={rowRail} />
+        <TabRail
+          stories={stories}
+          selected={story.tab}
+          onSelect={selectTab}
+          horizontal={rowRail}
+          styles={styles}
+        />
         <TabMirror
           story={story}
           index={index}
+          tabStyle={styles.get(story.tab)}
           selectedTag={target?.kind === 'figure' ? target.tag : null}
           jevOpen={target?.kind === 'jev'}
           onSelect={select}

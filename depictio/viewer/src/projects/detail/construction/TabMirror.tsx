@@ -1,9 +1,13 @@
 import React, { useMemo } from 'react';
-import { Box, Group, Stack, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { Box, Group, Stack, Text, ThemeIcon, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { useElementSize } from '@mantine/hooks';
+import { Icon } from '@iconify/react';
 import { ChevronRight, EyeOff, Info, Scale } from 'lucide-react';
 import { Z_LAYERS } from 'depictio-react-core';
 
 import { usePreviewStore, useTabComponents, useTabSections } from './ComponentPreview';
+import type { GridBox, TabStyle } from './ComponentPreview';
+import { ConstructionLegend } from './ConstructionLegend';
 import { useFigureFilter } from './FigureFilter';
 import { FigureThumb, FigureTile } from './FigureTile';
 import { Glyph } from './shared';
@@ -11,6 +15,22 @@ import type { FigureEntry, SetAsideEntry, TabStory, TraceIndex } from './traceMo
 import { groupBySection, matchesFilter } from './tracePure';
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The dashboard's grid has 8 columns; the mirror keeps them. */
+const COLS = 8;
+
+/**
+ * How many of the mirror's columns a tile spans: its width on the dashboard,
+ * never under a quarter (a narrow card would be unreadable at this scale),
+ * half when the dashboard gave none, and wider as the mirror narrows.
+ */
+export function tileSpan(layout: GridBox | undefined, mirrorWidth: number): number {
+  const w = layout && layout.panel !== 'left' ? layout.w : COLS / 2;
+  const span = Math.min(COLS, Math.max(2, Math.round(w)));
+  if (mirrorWidth > 0 && mirrorWidth < 480) return COLS;
+  if (mirrorWidth > 0 && mirrorWidth < 760) return span <= COLS / 2 ? COLS / 2 : COLS;
+  return span;
+}
 
 /** Jev's side of a tab in a few words: "1 duel, 3 judgements". */
 export function jevSummary(story: TabStory): string {
@@ -46,8 +66,8 @@ const AsideItem: React.FC<{
         aria-label={`${entry.title}, set aside`}
         onClick={() => onSelect(entry.tag)}
       >
-        {entry.recoverable && fiche && <FigureThumb fiche={fiche} scale={0.16} maxHeight={60} />}
-        <Text size="10px" fw={600} lineClamp={2} mt={entry.recoverable ? 4 : 0}>
+        {entry.recoverable && fiche && <FigureThumb fiche={fiche} maxHeight={100} />}
+        <Text size="xs" fw={600} lineClamp={2} mt={entry.recoverable ? 4 : 0}>
           {entry.title}
         </Text>
       </UnstyledButton>
@@ -65,12 +85,15 @@ const AsideItem: React.FC<{
 export const TabMirror: React.FC<{
   story: TabStory;
   index: TraceIndex;
+  /** The tab's icon and colour, as its dashboard draws them. */
+  tabStyle: TabStyle | undefined;
   selectedTag: string | null;
   jevOpen: boolean;
   onSelect: (tag: string) => void;
   onOpenJev: () => void;
-}> = ({ story, index, selectedTag, jevOpen, onSelect, onOpenJev }) => {
+}> = ({ story, index, tabStyle, selectedTag, jevOpen, onSelect, onOpenJev }) => {
   const { filter } = useFigureFilter();
+  const { ref, width } = useElementSize<HTMLDivElement>();
   const store = usePreviewStore();
   const live = useTabComponents(store, story.tab);
   const declared = useTabSections(store, story.tab);
@@ -91,11 +114,22 @@ export const TabMirror: React.FC<{
   const jev = jevSummary(story);
 
   return (
-    <Stack gap="md" data-testid="tab-mirror" data-tab={story.tab} style={{ minWidth: 0 }}>
+    <Stack
+      gap="md"
+      ref={ref as React.RefObject<HTMLDivElement>}
+      data-testid="tab-mirror"
+      data-tab={story.tab}
+      style={{ minWidth: 0 }}
+    >
       <Stack gap={4}>
-        <Title order={4} style={{ wordBreak: 'break-word' }}>
-          {story.tab}
-        </Title>
+        <Group gap={10} wrap="nowrap" align="center">
+          <ThemeIcon size={34} radius="md" color={tabStyle?.color ?? 'gray'} style={{ flex: 'none' }}>
+            <Icon icon={tabStyle?.icon ?? 'mdi:tab'} width={22} height={22} />
+          </ThemeIcon>
+          <Title order={4} style={{ wordBreak: 'break-word' }}>
+            {story.tab}
+          </Title>
+        </Group>
         {story.question && (
           <Text size="sm" c="dimmed" data-testid="tab-question">
             {story.question}
@@ -117,6 +151,8 @@ export const TabMirror: React.FC<{
           </UnstyledButton>
         )}
       </Stack>
+
+      <ConstructionLegend />
 
       {story.figures.length === 0 && (
         <Text size="sm" c="dimmed">
@@ -146,6 +182,7 @@ export const TabMirror: React.FC<{
                   fiche={fiche}
                   dim={!matchesFilter(filter, entry)}
                   selected={selectedTag === entry.tag}
+                  span={tileSpan(live?.get(entry.tag)?.layout, width)}
                   onSelect={onSelect}
                 />
               ) : null;

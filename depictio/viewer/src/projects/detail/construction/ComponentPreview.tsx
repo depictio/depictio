@@ -17,10 +17,12 @@ import {
   gridBoxHeight,
   listDashboards,
 } from 'depictio-react-core';
+import { resolveTabColor, resolveTabIcon } from '../../../chrome/Sidebar';
 import type {
   BulkComputeResponse,
   ComponentFiche,
   DashboardData,
+  DashboardSummary,
   InteractiveFilter,
   StoredMetadata,
 } from 'depictio-react-core';
@@ -62,6 +64,14 @@ interface TabComponents {
   setAside: Map<string, LiveComponent>;
   /** The tab document's declared grid sections, in order. */
   sections: string[];
+  /** The tab's icon and colour, resolved as the dashboard's own tab bar does. */
+  style: TabStyle | null;
+}
+
+/** How the dashboard draws a tab: its Iconify icon and its Mantine colour. */
+export interface TabStyle {
+  icon: string;
+  color: string;
 }
 
 /** The tags a stored component answers to. */
@@ -145,9 +155,18 @@ export class PreviewStore {
         const live = new Map<string, LiveComponent>();
         const setAside = new Map<string, LiveComponent>();
         const sections: string[] = [];
+        let style: TabStyle | null = null;
         const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
         loaded.forEach((d, i) => {
           const boxes = layoutBoxes(d);
+          if (named.length > 0 && d && !style) {
+            const summary = d as unknown as DashboardSummary;
+            const parent = !d.parent_dashboard_id;
+            style = {
+              icon: resolveTabIcon(summary, parent),
+              color: resolveTabColor(summary, parent, null),
+            };
+          }
           if (named.length > 0) {
             for (const spec of d?.grid_sections ?? []) {
               if (spec?.name && !sections.includes(spec.name)) sections.push(spec.name);
@@ -166,7 +185,7 @@ export class PreviewStore {
           add(live, d?.stored_metadata);
           add(setAside, (d as { set_aside_metadata?: StoredMetadata[] } | null)?.set_aside_metadata);
         });
-        return { live, setAside, sections };
+        return { live, setAside, sections, style };
       });
       this.tabs.set(tab, p);
     }
@@ -180,6 +199,11 @@ export class PreviewStore {
   /** The figures the tab titled `tab` set aside, by tag. */
   setAside(tab: string): Promise<Map<string, LiveComponent>> {
     return this.load(tab).then((t) => t.setAside);
+  }
+
+  /** The icon and colour of the tab titled `tab`, as its dashboard draws them. */
+  tabStyle(tab: string): Promise<TabStyle | null> {
+    return this.load(tab).then((t) => t.style);
   }
 
   /** The grid sections the tab titled `tab` declares, in dashboard order. */
@@ -272,6 +296,29 @@ export function useTabSections(store: PreviewStore | null, tab: string | null): 
     };
   }, [store, tab]);
   return state && state.tab === tab ? state.names : null;
+}
+
+/** Each tab's icon and colour, over `tabs` (empty while loading). */
+export function useTabStyles(store: PreviewStore | null, tabs: string[]): Map<string, TabStyle> {
+  const key = tabs.join('\u0000');
+  const [styles, setStyles] = useState<Map<string, TabStyle>>(() => new Map());
+  useEffect(() => {
+    if (!store) return;
+    let alive = true;
+    Promise.all(tabs.map((t) => store.tabStyle(t).then((s) => [t, s] as const)))
+      .then((pairs) => {
+        if (!alive) return;
+        const out = new Map<string, TabStyle>();
+        for (const [t, s] of pairs) if (s) out.set(t, s);
+        setStyles(out);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, key]);
+  return styles;
 }
 
 /** The tags of every set-aside figure whose definition the dashboards kept, over `tabs`. */

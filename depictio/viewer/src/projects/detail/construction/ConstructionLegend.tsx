@@ -33,8 +33,8 @@ const Sample: React.FC<{ item: LegendItem }> = ({ item }) => {
     case 'jev':
       return (
         <Group gap={6} wrap="nowrap">
-          <DeciderIcon attribution={sampleDecider(item, item.key)} />
-          <Text size="xs">{item.label}</Text>
+          <DeciderIcon attribution={sampleDecider(item, item.key)} size={18} />
+          <Text size="sm">{item.label}</Text>
         </Group>
       );
     default:
@@ -52,13 +52,13 @@ const Sample: React.FC<{ item: LegendItem }> = ({ item }) => {
 /**
  * The key to the page: every origin frame, status mark and decider icon the
  * tiles draw, drawn by the same components, each with a one-sentence tooltip.
- * Pinned above the mirror while it scrolls.
+ * It sits under the tab's header, right above the figures it explains.
  */
 export const ConstructionLegend: React.FC = () => (
   <Paper radius="md" className="cn-card cn-legend" data-testid="construction-legend">
     <Group gap="xs" wrap="wrap" align="center" style={{ rowGap: 6 }}>
-      <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-        Legend
+      <Text size="sm" c="dimmed" fw={700}>
+        How to read the tiles
       </Text>
       {LEGEND_GROUPS.map((group) => (
         <Group
@@ -70,7 +70,7 @@ export const ConstructionLegend: React.FC = () => (
           data-group={group}
           style={{ rowGap: 4 }}
         >
-          <Text size="10px" c="dimmed" fw={700} tt="uppercase">
+          <Text size="xs" c="dimmed" fw={700} tt="uppercase">
             {group}
           </Text>
           {LEGEND_ITEMS.filter((i) => i.group === group).map((item) => (
