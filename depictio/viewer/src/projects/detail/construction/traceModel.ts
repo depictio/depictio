@@ -843,14 +843,18 @@ function ruleDecision(index: TraceIndex, tag: string): Decision | undefined {
  * How a component got where it is, in one plain sentence: who proposed it, who
  * put it first, or which rule placed it.
  */
-export function howItGotHere(index: TraceIndex, tag: string): string {
+export function howItGotHere(
+  index: TraceIndex,
+  tag: string,
+  { withRevision = true }: { withRevision?: boolean } = {},
+): string {
   const base = placementSentence(index, tag);
   if (!base) return '';
   const design = designOf(index);
   const revision = design.revised.get(tag);
   const judged = design.judged.get(tag);
   const more: string[] = [];
-  if (revision && !design.aiTags.has(tag)) {
+  if (withRevision && revision && !design.aiTags.has(tag)) {
     more.push(
       `Revised by ${modelLabel(revision.model) || 'the AI'}${revision.reason ? `: ${revision.reason}` : ''}`,
     );

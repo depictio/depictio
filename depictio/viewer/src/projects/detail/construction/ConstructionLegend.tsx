@@ -1,10 +1,20 @@
 import React from 'react';
 import { Group, Paper, Text, Tooltip } from '@mantine/core';
+import { BookOpen, EyeOff, Gavel, Shapes, Star } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Z_LAYERS } from 'depictio-react-core';
 
-import { AsideMark, DeciderIcon, OriginChip, OriginSwatch, StatusChip } from './shared';
+import { AsideMark, DeciderIcon, Glyph, Heading, OriginChip, OriginSwatch, StatusChip } from './shared';
 import type { Attribution } from './traceModel';
 import { LEGEND_GROUPS, LEGEND_ITEMS, type LegendItem } from './tracePure';
+
+/** The light icon before each legend group's name. */
+const GROUP_ICONS: Record<string, LucideIcon> = {
+  Origin: Shapes,
+  Status: Star,
+  'Decided by': Gavel,
+  'Left off': EyeOff,
+};
 
 /** A sample of each decider, worded as its tooltip: the icons are the ones the tiles draw. */
 const sampleDecider = (item: LegendItem, engine: string): Attribution => ({
@@ -57,9 +67,12 @@ const Sample: React.FC<{ item: LegendItem }> = ({ item }) => {
 export const ConstructionLegend: React.FC = () => (
   <Paper radius="md" className="cn-card cn-legend" data-testid="construction-legend">
     <Group gap="xs" wrap="wrap" align="center" style={{ rowGap: 6 }}>
-      <Text size="sm" c="dimmed" fw={700}>
-        How to read the tiles
-      </Text>
+      <Group gap={6} wrap="nowrap" align="center">
+        <Glyph icon={BookOpen} size={16} className="cn-muted-icon" />
+        <Text size="sm" c="dimmed" fw={700}>
+          How to read the tiles
+        </Text>
+      </Group>
       {LEGEND_GROUPS.map((group) => (
         <Group
           key={group}
@@ -70,9 +83,7 @@ export const ConstructionLegend: React.FC = () => (
           data-group={group}
           style={{ rowGap: 4 }}
         >
-          <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-            {group}
-          </Text>
+          <Heading icon={GROUP_ICONS[group] ?? Shapes}>{group}</Heading>
           {LEGEND_ITEMS.filter((i) => i.group === group).map((item) => (
             <span key={item.key} data-testid="legend-item" data-key={item.key}>
               <Sample item={item} />

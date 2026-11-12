@@ -19,6 +19,7 @@ import {
 } from 'depictio-react-core';
 import { resolveTabColor, resolveTabIcon } from '../../../chrome/Sidebar';
 import type {
+  FilterSectionSpec,
   BulkComputeResponse,
   ComponentFiche,
   DashboardData,
@@ -62,8 +63,10 @@ const NO_FILTERS: InteractiveFilter[] = [];
 interface TabComponents {
   live: Map<string, LiveComponent>;
   setAside: Map<string, LiveComponent>;
-  /** The tab document's declared grid sections, in order. */
-  sections: string[];
+  /** A revised tile as the catalog placed it, before the AI's revision, by the live tile's tag. */
+  before: Map<string, LiveComponent>;
+  /** The tab document's declared grid sections (name, icon, colour), in order. */
+  sections: FilterSectionSpec[];
   /** The tab's icon and colour, resolved as the dashboard's own tab bar does. */
   style: TabStyle | null;
 }
@@ -154,7 +157,8 @@ export class PreviewStore {
         const candidates = named.length > 0 ? named : entries;
         const live = new Map<string, LiveComponent>();
         const setAside = new Map<string, LiveComponent>();
-        const sections: string[] = [];
+        const before = new Map<string, LiveComponent>();
+        const sections: FilterSectionSpec[] = [];
         let style: TabStyle | null = null;
         const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
         loaded.forEach((d, i) => {
@@ -169,7 +173,7 @@ export class PreviewStore {
           }
           if (named.length > 0) {
             for (const spec of d?.grid_sections ?? []) {
-              if (spec?.name && !sections.includes(spec.name)) sections.push(spec.name);
+              if (spec?.name && !sections.some((x) => x.name === spec.name)) sections.push(spec);
             }
           }
           const add = (into: Map<string, LiveComponent>, rows: StoredMetadata[] | undefined) => {
@@ -184,8 +188,16 @@ export class PreviewStore {
           };
           add(live, d?.stored_metadata);
           add(setAside, (d as { set_aside_metadata?: StoredMetadata[] } | null)?.set_aside_metadata);
+          add(
+            before,
+            (d as { before_revision_metadata?: StoredMetadata[] } | null)?.before_revision_metadata,
+          );
         });
-        return { live, setAside, sections, style };
+        // The original holds no box of its own: it is drawn at its revised twin's size.
+        for (const [tag, b] of before) {
+          if (!b.layout) before.set(tag, { ...b, layout: live.get(tag)?.layout });
+        }
+        return { live, setAside, before, sections, style };
       });
       this.tabs.set(tab, p);
     }
@@ -201,13 +213,18 @@ export class PreviewStore {
     return this.load(tab).then((t) => t.setAside);
   }
 
+  /** The revised tiles of the tab titled `tab` as they were before the revision, by tag. */
+  before(tab: string): Promise<Map<string, LiveComponent>> {
+    return this.load(tab).then((t) => t.before);
+  }
+
   /** The icon and colour of the tab titled `tab`, as its dashboard draws them. */
   tabStyle(tab: string): Promise<TabStyle | null> {
     return this.load(tab).then((t) => t.style);
   }
 
   /** The grid sections the tab titled `tab` declares, in dashboard order. */
-  sections(tab: string): Promise<string[]> {
+  sections(tab: string): Promise<FilterSectionSpec[]> {
     return this.load(tab).then((t) => t.sections);
   }
 
@@ -257,6 +274,7 @@ function useTabMap(
 
 const readLive = (store: PreviewStore, tab: string) => store.tab(tab);
 const readSetAside = (store: PreviewStore, tab: string) => store.setAside(tab);
+const readBefore = (store: PreviewStore, tab: string) => store.before(tab);
 
 /** The live components of a tab, once they are read (`null` while loading). */
 export const useTabComponents = (
@@ -281,9 +299,24 @@ export function useFicheLive(
   return map && fiche ? (map.get(fiche.tag) ?? null) : undefined;
 }
 
+/**
+ * A revised tile's definition from before the AI revised it: `null` when the
+ * composition kept none (older runs), `undefined` while loading.
+ */
+export function useFicheBefore(
+  store: PreviewStore | null,
+  fiche: ComponentFiche | undefined,
+): LiveComponent | null | undefined {
+  const map = useTabMap(store, fiche?.tab ?? null, readBefore);
+  return map && fiche ? (map.get(fiche.tag) ?? null) : undefined;
+}
+
 /** The grid sections a tab declares, in order (`null` while loading, empty when it declares none). */
-export function useTabSections(store: PreviewStore | null, tab: string | null): string[] | null {
-  const [state, setState] = useState<{ tab: string; names: string[] } | null>(null);
+export function useTabSections(
+  store: PreviewStore | null,
+  tab: string | null,
+): FilterSectionSpec[] | null {
+  const [state, setState] = useState<{ tab: string; names: FilterSectionSpec[] } | null>(null);
   useEffect(() => {
     if (!store || tab == null) return;
     let alive = true;

@@ -1,10 +1,10 @@
 import React from 'react';
 import { Box, Group, List, Stack, Text, Title, UnstyledButton } from '@mantine/core';
-import { LibraryBig, PencilLine, Scale, WandSparkles } from 'lucide-react';
+import { Filter, LibraryBig, PencilLine, Scale, Sparkles, WandSparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { useFigureFilter } from './FigureFilter';
-import { Disclosure, Glyph } from './shared';
+import { Disclosure, Glyph, Heading } from './shared';
 import type { HowCounts } from './traceModel';
 import { FILTER_LABELS, type FilterKey } from './tracePure';
 
@@ -78,7 +78,10 @@ export const HowItWorks: React.FC<{ counts: HowCounts }> = ({ counts }) => {
   const jev = counts.duels + counts.judged;
   return (
     <Stack gap="sm" data-testid="how-it-works">
-      <Title order={4}>How the AI built this dashboard</Title>
+      <Group gap={8} wrap="nowrap" align="center">
+        <Glyph icon={Sparkles} size={18} className="cn-accent-icon" />
+        <Title order={4}>How the AI built this dashboard</Title>
+      </Group>
       <Box className="cn-how">
         <Step
           n={1}
@@ -112,9 +115,7 @@ export const HowItWorks: React.FC<{ counts: HowCounts }> = ({ counts }) => {
         />
       </Box>
       <Group gap={6} wrap="wrap" align="center" data-testid="figure-filter">
-        <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-          Show
-        </Text>
+        <Heading icon={Filter}>Show</Heading>
         {FILTERS.map((key) => (
           <UnstyledButton
             key={key}

@@ -347,7 +347,7 @@
   grid-template-columns: 200px minmax(0, 1fr);
 }
 .cn-explorer[data-docked] {
-  grid-template-columns: 200px minmax(0, 1fr) 360px;
+  grid-template-columns: 200px minmax(0, 1fr) minmax(420px, 34%);
 }
 .cn-explorer[data-stacked] {
   grid-template-columns: minmax(0, 1fr);

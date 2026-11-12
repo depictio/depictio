@@ -1,9 +1,27 @@
-import React, { useMemo } from 'react';
-import { Box, Group, Stack, Text, ThemeIcon, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import React, { useMemo, useState } from 'react';
+import {
+  Accordion,
+  Badge,
+  Box,
+  Group,
+  Stack,
+  Text,
+  ThemeIcon,
+  Title,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
 import { ChevronRight, EyeOff, Info, Scale } from 'lucide-react';
-import { Z_LAYERS } from 'depictio-react-core';
+import {
+  resolveSectionColor,
+  SectionAccordion,
+  SectionAccordionItem,
+  SectionHeader,
+  Z_LAYERS,
+} from 'depictio-react-core';
+import type { FilterSectionSpec } from 'depictio-react-core';
 
 import { usePreviewStore, useTabComponents, useTabSections } from './ComponentPreview';
 import type { GridBox, TabStyle } from './ComponentPreview';
@@ -96,7 +114,14 @@ export const TabMirror: React.FC<{
   const { ref, width } = useElementSize<HTMLDivElement>();
   const store = usePreviewStore();
   const live = useTabComponents(store, story.tab);
-  const declared = useTabSections(store, story.tab);
+  const specs = useTabSections(store, story.tab);
+  const declared = useMemo(() => (specs ?? []).map((x) => x.name), [specs]);
+  const specOf = useMemo(
+    () => new Map<string, FilterSectionSpec>((specs ?? []).map((x) => [x.name, x])),
+    [specs],
+  );
+  // Every section opens; a click on its header folds it, as on the dashboard.
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
   const groups = useMemo(
     () =>
@@ -106,10 +131,12 @@ export const TabMirror: React.FC<{
           section: (f) => live?.get(f.tag)?.metadata.section ?? index.byTag.get(f.tag)?.section,
           position: (f) => live?.get(f.tag)?.layout,
         },
-        declared ?? [],
+        declared,
       ),
     [story.figures, live, declared, index],
   );
+  const keyOf = (name: string | null): string => name ?? '\u0000none';
+  const keys = groups.map((g) => keyOf(g.name));
   const aside = story.setAside.length + story.rejected.length;
   const jev = jevSummary(story);
 
@@ -160,36 +187,56 @@ export const TabMirror: React.FC<{
         </Text>
       )}
 
-      {groups.map((group) => (
-        <Stack gap={6} key={group.name ?? '\u0000none'} data-testid="mirror-section" data-section={group.name ?? ''}>
-          {(group.name || groups.length > 1) && (
-            <Group gap={6} align="center">
-              <Text size="xs" c="dimmed" fw={700} tt="uppercase" className="cn-msection-title">
-                {group.name ?? 'Other figures'}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {group.items.length}
-              </Text>
-            </Group>
-          )}
-          <Box className="cn-mgrid">
-            {group.items.map((entry) => {
-              const fiche = index.byTag.get(entry.tag);
-              return fiche ? (
-                <FigureTile
-                  key={entry.tag}
-                  entry={entry}
-                  fiche={fiche}
-                  dim={!matchesFilter(filter, entry)}
-                  selected={selectedTag === entry.tag}
-                  span={tileSpan(live?.get(entry.tag)?.layout, width)}
-                  onSelect={onSelect}
-                />
-              ) : null;
-            })}
-          </Box>
-        </Stack>
-      ))}
+      {groups.length > 0 && (
+        <SectionAccordion
+          value={keys.filter((k) => !folded.has(k))}
+          onChange={(open) => setFolded(new Set(keys.filter((k) => !open.includes(k))))}
+        >
+          {groups.map((group) => {
+            const name = group.name ?? 'Other figures';
+            const spec = group.name ? specOf.get(group.name) : undefined;
+            return (
+              <SectionAccordionItem
+                key={keyOf(group.name)}
+                value={keyOf(group.name)}
+                color={resolveSectionColor(spec?.color, name)}
+                plain={spec?.appearance === 'plain'}
+                name={name}
+              >
+                <Accordion.Control data-testid="mirror-section-header">
+                  <SectionHeader
+                    spec={spec ?? { name, icon: 'mdi:shape-outline' }}
+                    name={name}
+                    badge={
+                      <Badge size="sm" variant="light" color="gray" radius="sm">
+                        {group.items.length}
+                      </Badge>
+                    }
+                  />
+                </Accordion.Control>
+                <Accordion.Panel>
+                  <Box className="cn-mgrid" data-testid="mirror-section" data-section={group.name ?? ''}>
+                    {group.items.map((entry) => {
+                      const fiche = index.byTag.get(entry.tag);
+                      return fiche ? (
+                        <FigureTile
+                          key={entry.tag}
+                          entry={entry}
+                          fiche={fiche}
+                          dim={!matchesFilter(filter, entry)}
+                          selected={selectedTag === entry.tag}
+                          span={tileSpan(live?.get(entry.tag)?.layout, width)}
+                          onSelect={onSelect}
+                        />
+                      ) : null;
+                    })}
+                  </Box>
+                </Accordion.Panel>
+              </SectionAccordionItem>
+            );
+          })}
+        </SectionAccordion>
+      )}
 
       {aside > 0 && (
         <Stack gap={6} data-testid="section-aside">

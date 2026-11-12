@@ -559,3 +559,16 @@ export const AsideMark: React.FC<{ size?: number }> = ({ size = 14 }) => (
     Set aside
   </Box>
 );
+
+/** A small uppercase heading led by a light icon: every titled block of the page uses it. */
+export const Heading: React.FC<{ icon: LucideIcon; children: React.ReactNode }> = ({
+  icon,
+  children,
+}) => (
+  <Group gap={6} wrap="nowrap" align="center">
+    <Glyph icon={icon} size={14} className="cn-muted-icon" />
+    <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+      {children}
+    </Text>
+  </Group>
+);

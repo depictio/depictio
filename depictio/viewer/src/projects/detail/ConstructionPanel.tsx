@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Group, Paper, Stack, Text, Title } from '@mantine/core';
-import { Cog, CircleDollarSign, LayoutDashboard, Timer } from 'lucide-react';
+import { Cog, CircleDollarSign, LayoutDashboard, ListOrdered, Timer } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { RunStepStatus, RunTrace, StepRecord } from 'depictio-react-core';
 
@@ -171,7 +171,10 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
                 <RunSetup trace={trace} status={traceStatus(steps)} />
                 {steps.length > 0 && (
                   <Stack gap="md" data-testid="construction-steps">
-                    <Title order={5}>Step by step</Title>
+                    <Group gap={8} wrap="nowrap" align="center">
+                      <Glyph icon={ListOrdered} size={16} className="cn-muted-icon" />
+                      <Title order={5}>Step by step</Title>
+                    </Group>
                     <RunStepper index={index} onOpen={setOpen} />
                   </Stack>
                 )}

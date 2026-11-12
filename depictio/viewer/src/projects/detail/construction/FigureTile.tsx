@@ -4,6 +4,7 @@ import { useElementSize } from '@mantine/hooks';
 import type { ComponentFiche } from 'depictio-react-core';
 
 import { ComponentPreview, previewSize, useFicheLive, usePreviewStore } from './ComponentPreview';
+import type { LiveComponent } from './ComponentPreview';
 import { DeciderIcon, OriginChip, StatusChip } from './shared';
 import type { FigureEntry } from './traceModel';
 import { ORIGIN_LABELS, revisionLine } from './tracePure';
@@ -22,6 +23,8 @@ interface ThumbProps {
   /** Shrink factor; without it, the thumbnail fills its container. */
   scale?: number;
   maxHeight?: number;
+  /** Draw this definition instead of the fiche's live one (a revised tile's original). */
+  override?: LiveComponent | null;
 }
 
 /**
@@ -32,9 +35,11 @@ export const FigureThumb: React.FC<ThumbProps> = ({
   fiche,
   scale: fixed,
   maxHeight = MAX_THUMB_HEIGHT,
+  override,
 }) => {
   const store = usePreviewStore();
-  const live = useFicheLive(store, fiche);
+  const current = useFicheLive(store, fiche);
+  const live = override ?? current;
   const { ref, width } = useElementSize<HTMLDivElement>();
   // The figure at the size it has on the dashboard, then shrunk to fill the container.
   const full = previewSize(fiche.component_type, live?.layout, DASHBOARD_WIDTH);

@@ -1,14 +1,35 @@
-import React, { useEffect, useMemo } from 'react';
-import { ActionIcon, Box, Button, Drawer, Group, Paper, Stack, Text } from '@mantine/core';
-import { Check, Crown, Scale, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Drawer,
+  Group,
+  Paper,
+  SegmentedControl,
+  Stack,
+  Text,
+} from '@mantine/core';
+import {
+  BookOpenText,
+  Check,
+  CircleHelp,
+  Crown,
+  FileText,
+  GitCompareArrows,
+  Lightbulb,
+  Route,
+  Scale,
+  X,
+} from 'lucide-react';
 import { DescriptionBody, Z_LAYERS, useBrandScopeAttributes } from 'depictio-react-core';
 
 import { FicheStatusBadge } from '../FicheView';
-import { useFicheLive, usePreviewStore } from './ComponentPreview';
+import { useFicheBefore, useFicheLive, usePreviewStore } from './ComponentPreview';
 import { Gauge } from './DuelCard';
 import { FigureThumb } from './FigureTile';
 import { JevPanel } from './JevPanel';
-import { DeciderIcon, Glyph, OriginChip, useConstructionScope } from './shared';
+import { DeciderIcon, Glyph, Heading, OriginChip, useConstructionScope } from './shared';
 import { duelOf, howItGotHere, provenanceOf } from './traceModel';
 import type { Duel, TabStory, TraceIndex } from './traceModel';
 import { revisionRows } from './tracePure';
@@ -18,11 +39,6 @@ export type DrawerTarget = { kind: 'figure'; tag: string } | { kind: 'jev' };
 
 const pct = (x: number): number => Math.round(x * 100);
 
-const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-    {children}
-  </Text>
-);
 
 /** The duel a figure stood in: who it was weighed against and how sure Jev was. */
 const DuelSummary: React.FC<{ duel: Duel; tag: string }> = ({ duel, tag }) => {
@@ -76,14 +92,21 @@ const FigureStory: React.FC<{
   const prov = useMemo(() => provenanceOf(index, tag), [index, tag]);
   const duel = useMemo(() => duelOf(index, tag), [index, tag]);
   const rows = useMemo(() => revisionRows(prov.revisions), [prov.revisions]);
-  const how = useMemo(() => howItGotHere(index, tag), [index, tag]);
+  const revised = rows.length > 0;
+  // A revised tile tells its revision in "Before and after", not twice.
+  const how = useMemo(
+    () => howItGotHere(index, tag, { withRevision: !revised }),
+    [index, tag, revised],
+  );
+  const before = useFicheBefore(store, revised ? fiche : undefined);
+  const [side, setSide] = useState<'after' | 'before'>('after');
   if (!fiche) return null;
   const description =
     typeof live?.metadata.description === 'string' ? live.metadata.description : undefined;
   return (
     <Stack gap="md" data-testid="drawer-figure" data-tag={tag}>
       <Stack gap={6}>
-        <Text fw={700} size="md" style={{ wordBreak: 'break-word' }} data-testid="drawer-title">
+        <Text fw={700} size="lg" style={{ wordBreak: 'break-word' }} data-testid="drawer-title">
           {fiche.title || tag}
         </Text>
         <Group gap={6} wrap="wrap" align="center">
@@ -98,21 +121,54 @@ const FigureStory: React.FC<{
         </Group>
       </Stack>
 
-      <FigureThumb fiche={fiche} />
+      {revised && before ? (
+        <Stack gap={6} data-testid="drawer-before-after">
+          <SegmentedControl
+            size="xs"
+            fullWidth
+            value={side}
+            onChange={(v) => setSide(v as 'after' | 'before')}
+            data={[
+              { value: 'before', label: 'Before: as the catalog placed it' },
+              { value: 'after', label: 'After: revised by the AI' },
+            ]}
+          />
+          <Box className="cn-frame" data-origin={side === 'after' ? 'revised' : 'catalog'} p={4}>
+            {side === 'after' ? (
+              <FigureThumb fiche={fiche} maxHeight={320} />
+            ) : (
+              <FigureThumb fiche={fiche} override={before} maxHeight={320} />
+            )}
+          </Box>
+        </Stack>
+      ) : (
+        <FigureThumb fiche={fiche} maxHeight={320} />
+      )}
 
       <Stack gap={2}>
-        <Heading>How it got here</Heading>
+        <Heading icon={Route}>How it got here</Heading>
         <Text size="sm">{how}</Text>
-        {prov.revisionReason && rows.length > 0 && !how.includes(prov.revisionReason) && (
-          <Text size="xs" c="dimmed">
-            {prov.revisionReason}
-          </Text>
-        )}
       </Stack>
 
       {rows.length > 0 && (
         <Stack gap={4} data-testid="drawer-revisions">
-          <Heading>Before and after</Heading>
+          <Heading icon={GitCompareArrows}>Before and after</Heading>
+          {prov.revisionReason && (
+            <Group gap={8} wrap="nowrap" align="flex-start" data-testid="drawer-revision-why">
+              <Glyph icon={Lightbulb} size={16} className="cn-accent-icon" style={{ marginTop: 2 }} />
+              <Text size="sm">
+                <Text span inherit fw={600}>
+                  What motivated it:
+                </Text>{' '}
+                {prov.revisionReason}
+              </Text>
+            </Group>
+          )}
+          {before === null && (
+            <Text size="xs" c="dimmed">
+              This run kept no copy of the original, so only the changes are listed.
+            </Text>
+          )}
           <Box
             style={{
               display: 'grid',
@@ -122,11 +178,11 @@ const FigureStory: React.FC<{
           >
             {rows.map((r) => (
               <React.Fragment key={r.field}>
-                <Text size="xs" c="dimmed" fw={600}>
+                <Text size="sm" c="dimmed" fw={600}>
                   {r.field}
                 </Text>
-                <Text size="xs" style={{ wordBreak: 'break-word' }}>
-                  <Text span size="xs" c="dimmed" td="line-through">
+                <Text size="sm" style={{ wordBreak: 'break-word' }}>
+                  <Text span size="sm" c="dimmed" td="line-through">
                     {r.before}
                   </Text>
                   {' → '}
@@ -140,7 +196,7 @@ const FigureStory: React.FC<{
 
       {(duel || prov.judged) && (
         <Stack gap={4} data-testid="drawer-jev">
-          <Heading>Jev</Heading>
+          <Heading icon={Scale}>Jev</Heading>
           {duel && <DuelSummary duel={duel} tag={tag} />}
           {prov.judged && (
             <Text size="sm" data-testid="drawer-judged">
@@ -154,14 +210,14 @@ const FigureStory: React.FC<{
 
       {fiche.question && (
         <Stack gap={2}>
-          <Heading>Question</Heading>
+          <Heading icon={CircleHelp}>Question</Heading>
           <Text size="sm">{fiche.question}</Text>
         </Stack>
       )}
 
       {description && (
         <Stack gap={2}>
-          <Heading>Description</Heading>
+          <Heading icon={FileText}>Description</Heading>
           <DescriptionBody text={description} />
         </Stack>
       )}
@@ -193,9 +249,9 @@ const DrawerContent: React.FC<BodyProps> = ({
 }) => (
   <Stack gap="md">
     <Group justify="space-between" wrap="nowrap" align="center">
-      <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+      <Heading icon={target.kind === 'jev' ? Scale : BookOpenText}>
         {target.kind === 'jev' ? `Jev arbitration in ${story.tab}` : 'Figure story'}
-      </Text>
+      </Heading>
       <ActionIcon
         variant="subtle"
         color="gray"
@@ -256,7 +312,7 @@ export const FigureDrawer: React.FC<DrawerProps & { open: boolean }> = ({
       opened={open && !suspended}
       onClose={onClose}
       position="right"
-      size="min(420px, 100vw)"
+      size="min(540px, 100vw)"
       withCloseButton={false}
       zIndex={Z_LAYERS.overlay}
       className={[brandScope?.className, scope.className].filter(Boolean).join(' ')}

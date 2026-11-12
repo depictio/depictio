@@ -11,7 +11,7 @@ import { defaultTab } from './traceModel';
 import type { TabStory, TraceIndex } from './traceModel';
 
 /** At least this wide, the side panel docks beside the mirror; under it, a drawer over the page. */
-const DOCK_FROM = 900;
+const DOCK_FROM = 1100;
 /** Under this width the tab rail becomes a row above the mirror. */
 const RAIL_ROW_BELOW = 620;
 
@@ -77,6 +77,7 @@ export const TabExplorer: React.FC<{
           styles={styles}
         />
         <TabMirror
+          key={story.tab}
           story={story}
           index={index}
           tabStyle={styles.get(story.tab)}
