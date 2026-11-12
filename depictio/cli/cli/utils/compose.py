@@ -3846,12 +3846,21 @@ def write_template(
         if set_aside:
             tab["set_aside"] = set_aside
         # A revised tile's earlier state, only while the tile itself is on the tab.
-        live = {str(c.get("tag")) for c in tab["components"]}
-        before_revision = [
-            b
-            for b in outcome.before_revision
-            if str(b.get("tag")).removesuffix(compose_trace.BEFORE_SUFFIX) in live
-        ]
+        # Rebuilt from the final tile, so the marks and code the placement added
+        # afterwards are on both and the pair differs only by the revision; the
+        # copy kept before the revision stands in when that cannot be done.
+        live = {str(c.get("tag")): c for c in tab["components"]}
+        before_revision = []
+        for kept in outcome.before_revision:
+            tag = str(kept.get("tag")).removesuffix(compose_trace.BEFORE_SUFFIX)
+            if tag not in live:
+                continue
+            rebuilt = compose_trace.revert_revision(
+                live[tag], compose_trace.first_changes(outcome.revised, tag)
+            )
+            if rebuilt is not None:
+                rebuilt.update(tag=kept["tag"], index=kept["index"])
+            before_revision.append(rebuilt if rebuilt is not None else kept)
         if before_revision:
             tab["before_revision"] = before_revision
         for component in [*tab["components"], *set_aside, *before_revision]:

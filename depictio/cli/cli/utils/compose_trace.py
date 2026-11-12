@@ -10,6 +10,7 @@ trace and in the tile's ``ai_source`` so the Inspector shows it.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -1129,3 +1130,60 @@ def figure_design_step(
     step.summary = f"{step.summary}; {local}" if step.summary else local
     step.settle()
     return step
+
+
+def first_changes(revised: Sequence[Mapping[str, Any]], tag: str) -> dict[str, Any]:
+    """Every field the revisions of ``tag`` changed, with the value it held first."""
+    merged: dict[str, Any] = {}
+    for row in revised:
+        if row.get("tag") != tag:
+            continue
+        for name, change in (row.get("changes") or {}).items():
+            merged.setdefault(name, change)
+    return merged
+
+
+def revert_revision(
+    component: Mapping[str, Any], changes: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The tile as the catalog placed it: the final tile with the revised fields put back.
+
+    Built from the final tile rather than kept from before the revision, so the
+    two differ only by the revision: the marks, the generated code and the
+    description the placement added afterwards are on both. ``None`` when the
+    revision cannot be undone this way (a line the AI added to a figure's code,
+    code not written by the composer).
+    """
+    before = copy.deepcopy(dict(component))
+    is_figure = before.get("component_type") == "figure"
+    for name, change in changes.items():
+        old = change.get("before") if isinstance(change, Mapping) else None
+        if name == "marks":
+            if is_figure:
+                return None  # a line drawn into the code cannot be taken back out
+            continue  # an advanced visualisation's mark fields are their own changes
+        if name == "title":
+            before["title"] = old
+        elif is_figure and name == "color":
+            kwargs = dict(before.get("dict_kwargs") or {})
+            if old is None:
+                kwargs.pop("color", None)
+            else:
+                kwargs["color"] = old
+            before["dict_kwargs"] = kwargs
+        else:
+            config = dict(before.get("config") or {})
+            if old is None:
+                config.pop(name, None)
+            else:
+                config[name] = old
+            before["config"] = config
+    if is_figure and before.get("mode") == "code":
+        code = str(before.get("code_content") or "")
+        line = f"kw = {dict(component.get('dict_kwargs') or {})!r}"
+        if line not in code:
+            return None
+        before["code_content"] = code.replace(
+            line, f"kw = {dict(before.get('dict_kwargs') or {})!r}", 1
+        )
+    return before
