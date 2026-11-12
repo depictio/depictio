@@ -1351,3 +1351,35 @@ def test_the_samples_get_their_groups_from_the_run_sheet_or_their_names(tmp_path
     }
     assert groups["replicate"]["KO_REP2"] == "2"
     assert sample_groups(bare, ["a", "b", "c", "d"]) == {}
+
+
+def test_a_catalog_render_with_marks_becomes_a_drawn_tile_that_carries_its_sources():
+    from depictio.cli.cli.utils.compose import Collection, _render_tile, _Tagger
+    from depictio.models.components.advanced_viz.catalog import (
+        CatalogMark,
+        MarkSource,
+        OutputReading,
+        Render,
+        load_catalog_entries,
+    )
+    from depictio.models.dashboard_rules.figure_design import CATALOG_MARKS_KEY, READING_KEY
+
+    entry = next(e for e in load_catalog_entries() if e.outputs)
+    output = entry.outputs[0].model_copy(
+        update={
+            "reading": OutputReading(text="Read it against the floor.", url="https://x.org/doc")
+        }
+    )
+    source = MarkSource(type="literature", cite="A paper", url="https://doi.org/10.1/abc")
+    figure = Render(
+        component="figure",
+        visu_type="box",
+        dict_kwargs={"y": "score"},
+        marks=[CatalogMark(kind="line", value="the floor of 5", source=source, axis="y", at=5.0)],
+    )
+    collection = Collection("dc", "raw", {}, "d", columns={"score": "Float64"})
+    tile = _render_tile(figure, output, entry, collection, "wf", _Tagger())
+    assert isinstance(tile, dict) and tile["mode"] == "code"
+    assert "fig.add_hline(y=5.0" in tile["code_content"]
+    assert tile[CATALOG_MARKS_KEY][0]["source"] == "A paper (https://doi.org/10.1/abc)"
+    assert tile[READING_KEY] == {"text": "Read it against the floor.", "url": "https://x.org/doc"}

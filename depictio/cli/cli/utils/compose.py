@@ -62,11 +62,15 @@ from depictio.models.components.advanced_viz.catalog import (
     load_catalog_entries,
 )
 from depictio.models.dashboard_rules.figure_design import (
+    CATALOG_MARKS_KEY,
     DESIGNED_KEY,
     FORM_SECTIONS,
     GENOME_KINDS,
+    READING_KEY,
     SUBJECT_TABS,
     TabDesign,
+    apply_catalog_marks,
+    attach_reading,
     design_sections,
     design_tab,
     form_of,
@@ -1824,6 +1828,22 @@ def _component(tagger: _Tagger, base: str, ctype: str, **fields: Any) -> dict[st
     }
 
 
+def _with_catalog_context(
+    component: dict[str, Any], render: Render, output: CatalogOutput, entry: CatalogEntry
+) -> dict[str, Any]:
+    """Draw the render's marks on its chart tile and carry what its description cites.
+
+    The marks (with their sources) and the output's reading guide travel under private keys
+    for ``design_tab``'s ``describe``; both are removed before the dashboard is written.
+    """
+    apply_catalog_marks(component, render.marks)
+    reading = output.reading
+    attach_reading(
+        component, reading.text if reading else None, reading.url if reading else entry.homepage
+    )
+    return component
+
+
 def _render_tile(
     render: Render,
     output: CatalogOutput,
@@ -1870,7 +1890,9 @@ def _render_tile(
             fields |= {"mode": "code", "code_content": render.code}
         else:
             fields |= {"visu_type": render.visu_type, "dict_kwargs": dict(render.dict_kwargs)}
-        return _component(tagger, stem, "figure", **base, **fields)
+        return _with_catalog_context(
+            _component(tagger, stem, "figure", **base, **fields), render, output, entry
+        )
     if kind == "interactive":
         assert render.column_name and render.interactive_type
         fields = {
@@ -1904,7 +1926,9 @@ def _render_tile(
         }
         if render.id:
             fields["use"] = f"{entry.id}/{render.id}"
-        return _component(tagger, stem, "advanced_viz", **base, **fields)
+        return _with_catalog_context(
+            _component(tagger, stem, "advanced_viz", **base, **fields), render, output, entry
+        )
     return f"{kind} tiles are not composed"
 
 
@@ -3708,6 +3732,8 @@ def write_template(
         "dropped": [],
         "rejected": [],
         "renamed": {},
+        "annotated": {},
+        "unmarked": [],
     }
     briefs: list[dict[str, Any]] = []
     if designer is not None:
@@ -3790,6 +3816,8 @@ def write_template(
                     models_by_tag[written] = models_by_tag[server_tag]
             designer_trace["dropped"] += [(title, d.title, d.reason) for d in outcome.dropped]
             designer_trace["rejected"] += [(title, t, r) for t, r in outcome.rejected]
+            designer_trace["annotated"][title] = list(outcome.annotated)
+            designer_trace["unmarked"] += [(title, t, r) for t, r in outcome.unmarked]
         # Display options the rows cannot support go off, whoever chose them.
         for component in tab["components"]:
             dc = component.get("data_collection_tag")
@@ -3810,7 +3838,8 @@ def write_template(
         )
         design.choices += outcome.dropped
         for component in tab["components"]:
-            component.pop(DESIGNED_KEY, None)  # a private mark, never written
+            for private in (DESIGNED_KEY, CATALOG_MARKS_KEY, READING_KEY):
+                component.pop(private, None)  # private marks, never written
         designs[title] = design
         held = {c.get("section") for c in tab["components"]}
         # Every section opens but Tables: what a tab holds is read, not hunted for.
@@ -3862,6 +3891,8 @@ def write_template(
                 rejected=designer_trace["rejected"],
                 renamed=designer_trace["renamed"],
                 adjusted=designer_trace.get("adjusted", []),
+                annotated=designer_trace["annotated"],
+                unmarked=designer_trace["unmarked"],
             )
             if briefs
             else StepRecord(
@@ -4029,6 +4060,11 @@ def write_template(
         layout_dashboard(document, heights)
     _check_dashboard(main, tabs)
 
+    for document in (main, *tabs):  # a tile no design placed carries no private mark either
+        for component in document.get("components", []):
+            for private in (DESIGNED_KEY, CATALOG_MARKS_KEY, READING_KEY):
+                component.pop(private, None)
+
     dashboard = {"main_dashboard": main, "tabs": tabs}
 
     unrecognised = [
@@ -4101,7 +4137,7 @@ def write_template(
             designed={tag for tags in designer_trace["accepted"].values() for tag in tags},
         )
     )
-    compose_trace.attach_fiches([main, *tabs], trace.fiches)
+    compose_trace.attach_fiches([main, *tabs], trace.fiches, trace.steps)
     (out / DASHBOARD_FILE).write_text(_dump(dashboard))
     (out / SLOTS_FILE).write_text(slot_set.to_yaml())
     (out / DECISIONS_FILE).write_text(decisions.to_yaml())

@@ -17,7 +17,7 @@ from typing import Any
 
 from depictio.models.dashboard_rules.figure_design import TabDesign, axes
 from depictio.models.models.decisions import Decision, DecisionLog
-from depictio.models.models.fiche import ComponentFiche, FicheCheck, FicheMark
+from depictio.models.models.fiche import ComponentFiche, FicheCheck, FicheDecision, FicheMark
 from depictio.models.models.run_trace import RunTrace, StepRecord
 
 RUN_TRACE_FILE = "run_trace.yaml"
@@ -303,8 +303,139 @@ def _count(values) -> dict[str, int]:
     return out
 
 
-def attach_fiches(documents: Sequence[dict[str, Any]], fiches: Sequence[ComponentFiche]) -> None:
-    """Put each tile's fiche in its ``ai_source``, keyed ``fiche``."""
+_MODEL_ENGINES = ("llm", "jev", "user")
+_DEFAULT_JEV_FLOOR = 0.7
+
+
+def _tag_resolver(tags: Collection[str], step: StepRecord):
+    """The fiche tag an id of ``step`` stands for: a tag, a diffed slot, a tab text path."""
+    known = set(tags)
+    via_diff: dict[str, str] = {}
+    for art in step.artefacts:
+        before = art.before if isinstance(art.before, Mapping) else {}
+        tag = before.get("tag")
+        if art.kind == "diff" and isinstance(tag, str) and tag in known:
+            via_diff[art.subject] = tag
+
+    def resolve(ident: str) -> str | None:
+        if ident in known:
+            return ident
+        if ident in via_diff:
+            return via_diff[ident]
+        parts = ident.split(".")
+        if parts[0] == "tab" and len(parts) >= 4:
+            middle = ".".join(parts[2:-1])
+            if middle in known:
+                return middle
+        for tag in known:
+            if ident.startswith(tag + "."):
+                return tag
+        return None
+
+    return resolve
+
+
+def _jev_floor(steps: Sequence[StepRecord], step: StepRecord) -> float:
+    """Jev's confidence floor of the run: the step's own config, else any step's, else 0.7."""
+    for candidate in (step, *steps):
+        config = candidate.inputs.get("config")
+        floor = config.get("jev_min_confidence") if isinstance(config, Mapping) else None
+        if isinstance(floor, int | float) and not isinstance(floor, bool) and 0 <= floor <= 1:
+            return float(floor)
+    return _DEFAULT_JEV_FLOOR
+
+
+def _from_decision(d: Decision, step: StepRecord, steps: Sequence[StepRecord]) -> FicheDecision:
+    if d.by == "jev":
+        return FicheDecision(
+            by="jev",
+            model=d.model,
+            confidence=d.confidence,
+            floor=_jev_floor(steps, step),
+            options=len(d.options) or None,
+            what="chosen",
+            reason=d.reason,
+        )
+    if d.by in ("llm", "user"):
+        texts = step.step == "fill" or d.step in ("slot", "gate")
+        return FicheDecision(
+            by=d.by,
+            model=d.model,
+            confidence=d.confidence,
+            what="texts" if texts else ("proposed" if d.by == "llm" else "chosen"),
+            reason=d.reason,
+        )
+    return FicheDecision(by=d.by, what="placed", reason=d.reason)
+
+
+def tile_decisions(
+    steps: Sequence[StepRecord], fiches: Sequence[ComponentFiche]
+) -> dict[str, FicheDecision]:
+    """Who put each tile where it is, from the whole trace.
+
+    The viewer's attribution: the last model (Jev, an LLM, a person) to decide on
+    a tile wins over a rule. A figure an LLM proposed and Jev then put first reads
+    as Jev's choice, whatever the order the steps ran in.
+    """
+    tags = {f.tag for f in fiches}
+    found: dict[str, FicheDecision] = {}
+
+    def offer(tag: str, new: FicheDecision) -> None:
+        known = found.get(tag)
+        if known is None:
+            found[tag] = new
+            return
+        known_model = known.by in _MODEL_ENGINES
+        new_model = new.by in _MODEL_ENGINES
+        if known_model and not new_model:
+            return
+        if known.by == "jev" and new.by == "llm" and new.what == "proposed":
+            return
+        found[tag] = new
+
+    for step in steps:
+        resolve = _tag_resolver(tags, step)
+        for d in step.decisions:
+            tag = resolve(d.subject)
+            if tag:
+                offer(tag, _from_decision(d, step, steps))
+        for call in step.calls:
+            if call.agent == "jev":
+                continue  # a Jev call is recorded by its decision, with the options
+            ids = call.components or call.filled
+            for ident in ids:
+                tag = resolve(ident)
+                if tag and call.outcome in ("kept", "partly_kept"):
+                    offer(
+                        tag,
+                        FicheDecision(
+                            by="llm",
+                            model=call.model,
+                            what="texts" if step.step == "fill" else "proposed",
+                            reason=call.reason,
+                        ),
+                    )
+    return found
+
+
+def assign_decided(fiches: Sequence[ComponentFiche], steps: Sequence[StepRecord]) -> None:
+    """Set ``fiche.decided`` on every fiche from the trace's steps (idempotent)."""
+    decided = tile_decisions(steps, fiches)
+    for fiche in fiches:
+        fiche.decided = decided.get(fiche.tag) or FicheDecision(by="rule", what="placed")
+
+
+def attach_fiches(
+    documents: Sequence[dict[str, Any]],
+    fiches: Sequence[ComponentFiche],
+    steps: Sequence[StepRecord] | None = None,
+) -> None:
+    """Put each tile's fiche in its ``ai_source``, keyed ``fiche``.
+
+    ``steps``: the run's steps, so each fiche says who decided it (:func:`assign_decided`).
+    """
+    if steps is not None:
+        assign_decided(fiches, steps)
     by_tag = {f.tag: f for f in fiches if f.status != "dropped"}
     for document in documents:
         for component in document.get("components") or []:
@@ -782,6 +913,8 @@ def figure_design_step(
     rejected: Sequence[tuple[str, str, str]] = (),
     renamed: Mapping[str, str] | None = None,
     adjusted: Sequence[tuple[str, str, str]] = (),
+    annotated: Mapping[str, Sequence[str]] | None = None,
+    unmarked: Sequence[tuple[str, str, str]] = (),
     error: str = "",
 ) -> StepRecord:
     """The ``figure_design`` step: the server's record, with the local checks added.
@@ -790,6 +923,8 @@ def figure_design_step(
     check or the tab's cap removed. ``rejected``: what the server itself set aside.
     ``adjusted``: ``(tab, tag, change)`` display options the rows could not support,
     turned off (:func:`tidy_display`).
+    ``annotated``: catalog tiles that took a designer's sourced mark, by tab;
+    ``unmarked``: ``(tab, tag, reason)`` marks the local data check refused.
     ``error``: set when the designer did not answer; the catalog's figures then stand.
     """
     if error:
@@ -837,6 +972,20 @@ def figure_design_step(
             else {}
         ),
         **(
+            {"annotated": {tab: list(tags) for tab, tags in annotated.items() if tags}}
+            if annotated and any(annotated.values())
+            else {}
+        ),
+        **(
+            {
+                "marks_refused_locally": [
+                    {"tab": tab, "figure": tag, "reason": reason} for tab, tag, reason in unmarked
+                ]
+            }
+            if unmarked
+            else {}
+        ),
+        **(
             {
                 "adjusted_locally": [
                     {"tab": tab, "figure": tag, "change": change} for tab, tag, change in adjusted
@@ -851,6 +1000,12 @@ def figure_design_step(
         not dropped,
         detail="; ".join(f"{tab} / {title}: {reason}" for tab, title, reason in dropped),
     )
+    if unmarked:
+        step.check(
+            "every designer mark fits the data",
+            False,
+            detail="; ".join(f"{tab} / {tag}: {reason}" for tab, tag, reason in unmarked),
+        )
     if adjusted:
         step.check(
             "display options fit the rows",
@@ -861,6 +1016,11 @@ def figure_design_step(
     local = (
         f"{len(kept)} figure(s) kept"
         + (f", {len(dropped)} dropped by the local check" if dropped else "")
+        + (
+            f", {sum(len(t) for t in annotated.values())} catalog tile(s) annotated"
+            if annotated and any(annotated.values())
+            else ""
+        )
         + (f", {len(adjusted)} display option(s) adjusted" if adjusted else "")
     )
     step.summary = f"{step.summary}; {local}" if step.summary else local

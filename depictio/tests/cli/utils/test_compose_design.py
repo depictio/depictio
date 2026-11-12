@@ -168,7 +168,8 @@ def test_the_designer_is_asked_once_for_the_whole_run(designed):
     assert tab["question"].endswith("?")
     assert {c["kind"] for c in tab["catalog"]} == {"coverage_track"}
     (entry,) = tab["catalog"]
-    assert set(entry) == {"tag", "title", "component_type", "kind", "form", "collection"}
+    assert set(entry) == {"tag", "title", "component_type", "kind", "form", "collection", "binds"}
+    assert entry["binds"]  # the columns the tile draws, for the agent to place a mark on
     assert entry["form"] == "depth" and entry["collection"] == DC
 
 
@@ -635,3 +636,191 @@ def test_a_colour_by_group_stays():
     }
     assert compose_trace.tidy_display(component, _pca_rows(["a", "a", "b", "b"])) == []
     assert component["dict_kwargs"]["color"] == "group"
+
+
+# ---------------------------------------------------------------------------
+# The designer marks tiles the catalog placed
+# ---------------------------------------------------------------------------
+
+
+def _marked(component: dict[str, Any], *entries: dict[str, Any]):
+    from depictio.cli.cli.utils import compose_design
+    from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
+
+    frame = pl.DataFrame({"start": [1, 50, 100, 200], "coverage": [10.0, 300.0, 3216.0, 5000.0]})
+    profile = CollectionProfile(
+        DC,
+        n_rows=4,
+        columns={
+            "start": ColumnProfile("Int64", 4, min=1, max=200),
+            "coverage": ColumnProfile("Float64", 4, min=10.0, max=5000.0, median=1758.0),
+        },
+    )
+    components = [component]
+    outcome = compose_design.apply_answer(
+        TAB,
+        components,
+        {"proposals": [], "annotated": list(entries)},
+        profiles={DC: profile},
+        frame_of_tag=lambda tag: frame,
+        validate=lambda c: None,
+        new_tag=lambda base: base,
+        workflow="whatever",
+    )
+    return outcome, components[0]
+
+
+def _bar() -> dict[str, Any]:
+    return {
+        "component_type": "figure",
+        "tag": "coverage-bar",
+        "data_collection_tag": DC,
+        "visu_type": "bar",
+        "dict_kwargs": {"x": "start", "y": "coverage"},
+    }
+
+
+def _line(**extra: Any) -> dict[str, Any]:
+    return {
+        "annotations": [{"kind": "line", "value": "median coverage", "source": "data"}],
+        **extra,
+    }
+
+
+def test_the_brief_says_where_a_catalog_tile_draws_and_where_its_tool_is_documented():
+    from depictio.cli.cli.utils import compose_design
+
+    bindings = compose_design._tile_bindings(
+        {**_scatter(), "_catalog_marks": [{"value": "median coverage"}]}
+    )
+    assert bindings == {
+        "binds": {"x_col": "start", "y_col": "coverage"},
+        "marks": ["median coverage"],
+    }
+    assert compose_design._tile_bindings(_bar()) == {"axes": {"x": "start", "y": "coverage"}}
+    reading = SimpleNamespace(url="https://tool.example/docs#reading")
+    collection = SimpleNamespace(outputs=[SimpleNamespace(reading=reading)], tool=None)
+    assert compose_design.docs_url(collection) == "https://tool.example/docs#reading"
+    tool = SimpleNamespace(homepage="https://tool.example")
+    assert compose_design.docs_url(SimpleNamespace(outputs=[], tool=tool)) == "https://tool.example"
+
+
+def test_a_figure_takes_a_sourced_line_on_its_axis():
+    outcome, bar = _marked(_bar(), _line(tag="coverage-bar", axis="y", at=1758.0))
+    assert outcome.annotated == ["coverage-bar"] and outcome.unmarked == []
+    (mark,) = bar["_catalog_marks"]
+    assert mark["axis"] == "y" and mark["at"] == 1758.0
+    assert mark["source"] == {"type": "data", "cite": "data"}
+
+
+def test_an_advanced_viz_takes_its_mark_fields_into_the_config():
+    scatter = _scatter()
+    outcome, tile = _marked(
+        scatter,
+        _line(
+            tag="start-vs-coverage",
+            set={"reference_line": "horizontal", "reference_value": 3216},
+        ),
+    )
+    assert outcome.annotated == ["start-vs-coverage"]
+    assert tile["config"]["reference_value"] == 3216
+    assert tile["_catalog_marks"][0]["set"]["reference_value"] == 3216
+
+
+def test_a_tool_default_cites_the_tools_doc():
+    entry = {
+        "tag": "coverage-bar",
+        "axis": "y",
+        "at": 30.0,
+        "annotations": [{"kind": "line", "value": "30x", "source": "Tool default minimum depth"}],
+        "docs_url": "https://tool.example/docs",
+    }
+    _, bar = _marked(_bar(), entry)
+    assert bar["_catalog_marks"][0]["source"] == {
+        "type": "tool_default",
+        "cite": "Tool default minimum depth",
+        "url": "https://tool.example/docs",
+    }
+    outcome, bar = _marked(_bar(), {**entry, "docs_url": None})
+    assert "url" in outcome.unmarked[0][1] and "_catalog_marks" not in bar
+
+
+@pytest.mark.parametrize(
+    ("entry", "why"),
+    [
+        (_line(tag="coverage-bar", axis="y", at=10**9), "outside coverage"),
+        (_line(tag="coverage-bar", axis="z", at=1), "bound axis"),
+        (_line(tag="nope", axis="y", at=1), "not a tile"),
+        ({"tag": "coverage-bar", "axis": "y", "at": 1, "annotations": []}, "RULES 17"),
+    ],
+)
+def test_a_mark_off_the_data_or_without_source_leaves_the_tile_as_it_was(entry, why):
+    outcome, bar = _marked(_bar(), entry)
+    assert outcome.annotated == [] and why in outcome.unmarked[0][1]
+    assert "_catalog_marks" not in bar
+
+
+def test_a_p_threshold_must_be_a_probability():
+    volcano = {
+        "component_type": "advanced_viz",
+        "tag": "v",
+        "data_collection_tag": DC,
+        "viz_kind": "volcano",
+        "config": {"viz_kind": "volcano"},
+    }
+    outcome, tile = _marked(volcano, _line(tag="v", set={"significance_threshold": 5}))
+    assert "probability" in outcome.unmarked[0][1]
+    assert "significance_threshold" not in tile["config"]
+
+
+def test_a_designer_mark_on_a_catalog_tile_is_traced(tmp_path, designed):
+    _, first = designed
+    (track,) = next(t for t in first.requests[0]["tabs"] if t["tab"] == TAB)["catalog"]
+    answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
+    answer["tabs"][0]["annotated"] = [
+        {
+            "tag": track["tag"],
+            "set": {"no_such_field": 1},
+            "annotations": [{"kind": "line", "value": "v", "source": "data"}],
+        }
+    ]
+    result = _compose(tmp_path, Designer(answer))
+    step = result.trace.get("figure_design")
+    assert step is not None
+    (refused,) = step.outputs["marks_refused_locally"]
+    assert refused["figure"] == track["tag"] and refused["tab"] == TAB
+    assert not next(c for c in step.checks if c.name == "every designer mark fits the data").passed
+    assert "annotated" not in step.outputs
+
+
+def test_a_text_the_fill_wrote_reads_as_written_by_its_model(tmp_path):
+    result = _compose(tmp_path, None)
+    path = result.template_dir / "dashboards/composed.yaml"
+    filled = _dashboard(result)
+    text = next(
+        c
+        for t in [filled["main_dashboard"], *filled["tabs"]]
+        for c in t.get("components") or []
+        if c.get("component_type") == "text" and (c.get("ai_source") or {}).get("fiche")
+    )
+    assert text["ai_source"]["fiche"]["decided"]["by"] == "rule"
+    step = {
+        "step": "fill",
+        "summary": "texts written",
+        "calls": [
+            {"agent": "llm", "model": "claude-sonnet", "role": "texts", "components": [text["tag"]]}
+        ],
+    }
+    api_calls._merge_fill_step(result.template_dir, step, yaml.safe_dump(filled), path)
+    written = _dashboard(result)
+    again = next(
+        c
+        for t in [written["main_dashboard"], *written["tabs"]]
+        for c in t.get("components") or []
+        if c.get("tag") == text["tag"]
+    )
+    assert again["ai_source"]["fiche"]["decided"]["by"] == "llm"
+    fiche = RunTrace.from_yaml((result.template_dir / "run_trace.yaml").read_text()).fiche(
+        text["tag"]
+    )
+    assert fiche is not None and fiche.decided is not None and fiche.decided.by == "llm"

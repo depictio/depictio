@@ -859,6 +859,8 @@ class FigureCollectionIn(BaseModel):
     group_column: str | None = None
     columns: dict[str, FigureColumnIn] = Field(default_factory=dict)
     suggested_kinds: list[FigureKindHintIn] = Field(default_factory=list)
+    #: The tool's documentation page, which a mark's source may cite.
+    docs_url: str | None = None
 
 
 class FigureCatalogTileIn(BaseModel):
@@ -870,6 +872,12 @@ class FigureCatalogTileIn(BaseModel):
     kind: str | None = None
     form: str | None = None
     collection: str = ""
+    #: A figure's axes (``x``/``y`` -> column), where a line would sit.
+    axes: dict[str, str] = Field(default_factory=dict)
+    #: An advanced visualisation's bound columns (config key -> column).
+    binds: dict[str, str] = Field(default_factory=dict)
+    #: The marks it already draws, in words with their source.
+    marks: list[str] = Field(default_factory=list)
 
 
 class FigureTabIn(BaseModel):
@@ -915,9 +923,25 @@ class FigureRejectedOut(BaseModel):
     reason: str
 
 
+class FigureAnnotatedOut(BaseModel):
+    """Sourced marks the LLM adds to a tile already on the tab."""
+
+    tag: str
+    #: An advanced visualisation's own mark fields (``score_threshold``...).
+    set: dict[str, Any] = Field(default_factory=dict)
+    #: A figure's line or band: on which axis, from ``at`` (to ``to``).
+    axis: Literal["x", "y"] | None = None
+    at: float | None = None
+    to: float | None = None
+    annotations: list[dict[str, str]] = Field(default_factory=list)
+    #: The tile's tool documentation, where a "<Tool> default" is stated.
+    docs_url: str | None = None
+
+
 class FigureTabOut(BaseModel):
     tab: str
     proposals: list[FigureProposalOut] = Field(default_factory=list)
+    annotated: list[FigureAnnotatedOut] = Field(default_factory=list)
     rejected: list[FigureRejectedOut] = Field(default_factory=list)
     #: Component tags (proposal or catalog tile), most preferred first.
     preferred: list[str] = Field(default_factory=list)

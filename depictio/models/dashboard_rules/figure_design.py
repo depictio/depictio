@@ -30,11 +30,28 @@ import copy
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 MAX_OPEN_SECTIONS = 3
 MAX_TILES_PER_SECTION = 2
 MAX_FOLDED = 4
+
+#: Private keys of a tile the composer built from a catalog render. Set while the tab is
+#: composed, read here, and removed before the dashboard is written: neither is a field of
+#: any component. ``_catalog_marks``: the marks the render draws, as ``{kind, value, source,
+#: reading, fields}`` (``source``: ``"<cite> (<url>)"`` or ``"data"``; ``fields``: the config
+#: fields a mark filled). ``_reading``: ``{text, url}``, the output's reading guide and the
+#: tool's documentation page.
+CATALOG_MARKS_KEY = "_catalog_marks"
+READING_KEY = "_reading"
+
+#: The source of a cut-off the viewer draws by default and nobody published.
+VIEWER_DEFAULT = "the viewer's default display cut-off, not a published one"
+
+_BH_SOURCE = (
+    "a 5% false discovery rate (Benjamini and Hochberg, doi:10.1111/j.2517-6161.1995.tb02031.x)"
+)
 
 #: Forms, in the words of RULES 21, with the section a tab shows them in.
 FORM_SECTIONS: dict[str, str] = {
@@ -266,7 +283,8 @@ class Annotation:
 
     kind: str  # "line", "band", "diagonal", "threshold"
     value: str
-    source: str  # "data" (the run defines it), or a citation
+    source: str  # "data" (the run defines it), VIEWER_DEFAULT, or a citation
+    reading: str | None = None  # how to read the figure against this mark, one sentence
 
 
 @dataclass
@@ -338,7 +356,11 @@ def form_of(component: Mapping[str, Any], profile: CollectionProfile | None = No
         return _VIZ_FORMS.get(str(component.get("viz_kind") or ""), "detail")
     if ctype != "figure":
         return None
-    if component.get("mode") == "code":
+    if component.get("mode") == "code" and not (
+        component.get(CATALOG_MARKS_KEY) and component.get("visu_type")
+    ):
+        # A catalog figure that was turned into code only to draw its marks keeps its
+        # chart type, so it keeps the question it answers.
         return "detail"
     visu = str(component.get("visu_type") or "")
     kw = _kwargs(component)
@@ -406,6 +428,312 @@ def substance_problem(
         n_unique = profile.columns[y].n_unique
         if n_unique is not None and n_unique <= 1 and form_of(component, profile) != "composition":
             return f"{y} holds a single value in {profile.tag}: the figure would be flat"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Reference marks drawn in code (RULES 14, 17)
+# ---------------------------------------------------------------------------
+
+#: Plotly-express charts a reference line or band can be drawn on.
+MARKABLE_VISU: frozenset[str] = frozenset(
+    {
+        "scatter",
+        "line",
+        "area",
+        "bar",
+        "box",
+        "violin",
+        "strip",
+        "histogram",
+        "ecdf",
+        "density_heatmap",
+    }
+)
+_NUMERIC_PREFIXES = ("Int", "UInt", "Float", "Decimal")
+
+
+@dataclass(frozen=True)
+class LineSpec:
+    """One mark of a code figure.
+
+    ``kind``: ``line`` (at ``at`` on ``axis``), ``band`` (``at`` to ``to``), ``median``
+    (of ``column``, read from the rows when the figure runs) or ``diagonal`` (x = y over the
+    range of the ``x`` and ``y`` columns).
+    """
+
+    kind: str
+    axis: str | None = None
+    at: float | None = None
+    to: float | None = None
+    label: str = ""
+    column: str | None = None
+    x: str | None = None
+    y: str | None = None
+
+
+def _as_mark(mark: Any) -> Any:
+    """A catalog mark as an object: a ``CatalogMark``, or its ``model_dump()`` dict."""
+    if not isinstance(mark, Mapping):
+        return mark
+    src = mark.get("source")
+    src = src if isinstance(src, Mapping) else {"type": "data", "cite": str(src or "data")}
+    return SimpleNamespace(
+        kind=mark.get("kind"),
+        value=str(mark.get("value") or ""),
+        source=SimpleNamespace(
+            type=src.get("type", "data"), cite=src.get("cite", ""), url=src.get("url")
+        ),
+        reading=mark.get("reading"),
+        set=dict(mark.get("set") or {}),
+        axis=mark.get("axis"),
+        at=mark.get("at"),
+        to=mark.get("to"),
+    )
+
+
+def short_label(text: str, limit: int = 36) -> str:
+    """A mark's value, shortened to what fits beside a line on the plot."""
+    head = re.split(r"\s+\(|[,;:]", str(text), maxsplit=1)[0].strip() or str(text).strip()
+    if len(head) <= limit:
+        return head
+    cut = head[:limit].rsplit(" ", 1)[0].rstrip()
+    return cut or head[:limit]
+
+
+def line_statements(lines: Sequence[LineSpec]) -> list[str]:
+    """Python statements drawing the marks on ``fig`` (a code figure with ``df`` bound)."""
+    out: list[str] = []
+    for i, ln in enumerate(lines):
+        label = repr(ln.label)
+        horizontal = ln.axis == "y"
+        pos = "top left" if horizontal else "top right"
+        style = "line_dash='dash', line_color='gray'"
+        text = f"annotation_text={label}, annotation_position={pos!r}"
+        if ln.kind == "median":
+            name = f"med_{i}"
+            out += [
+                f"{name} = df[{ln.column!r}].median()",
+                f"if {name} is not None:",
+                f"    fig.add_{'h' if horizontal else 'v'}line({ln.axis}={name}, {style}, {text})",
+            ]
+        elif ln.kind == "line":
+            out.append(
+                f"fig.add_{'h' if horizontal else 'v'}line({ln.axis}={ln.at!r}, {style}, {text})"
+            )
+        elif ln.kind == "band":
+            lo, hi = f"{ln.axis}0", f"{ln.axis}1"
+            out.append(
+                f"fig.add_{'h' if horizontal else 'v'}rect({lo}={ln.at!r}, {hi}={ln.to!r}, "
+                f"fillcolor='gray', opacity=0.15, line_width=0, {text})"
+            )
+        elif ln.kind == "diagonal":
+            out += [
+                f"lo = df.select(pl.min_horizontal(pl.col({ln.x!r}).min(), pl.col({ln.y!r}).min())).item()",
+                f"hi = df.select(pl.max_horizontal(pl.col({ln.x!r}).max(), pl.col({ln.y!r}).max())).item()",
+                "fig.add_shape(type='line', x0=lo, y0=lo, x1=hi, y1=hi, "
+                "line=dict(color='gray', dash='dash'))",
+            ]
+    return out
+
+
+def figure_code(
+    visu_type: str, dict_kwargs: Mapping[str, Any], lines: Sequence[LineSpec], header: str
+) -> str:
+    """A plotly-express chart as code, with its marks: what a UI-mode figure draws, plus them.
+
+    Same conventions as :func:`_sorted_bar_code`: ``df`` is the polars frame, the group
+    kwargs (colour by selection group) are spread in, and the margin leaves the tile's title
+    band alone.
+    """
+    return "\n".join(
+        [
+            f"# {header}",
+            f"kw = {dict(dict_kwargs)!r}",
+            "kw.update(depictio_group_kwargs)",
+            f"fig = px.{visu_type}(df.to_pandas(), **kw)",
+            *line_statements(lines),
+            "fig.update_layout(margin=dict(t=10))",
+        ]
+    )
+
+
+def _mark_line(
+    mark: Any, visu_type: str | None, dict_kwargs: Mapping[str, Any], code_mode: bool
+) -> LineSpec | None:
+    """The figure line a catalog mark asks for, or None when this figure cannot draw it."""
+    label = short_label(mark.value)
+    if mark.kind == "diagonal":
+        x, y = dict_kwargs.get("x"), dict_kwargs.get("y")
+        if code_mode or visu_type != "scatter" or not isinstance(x, str) or not isinstance(y, str):
+            return None
+        return LineSpec("diagonal", label=label, x=x, y=y)
+    if mark.axis is None or mark.at is None:
+        return None
+    if mark.kind == "band":
+        return None if mark.to is None else LineSpec("band", mark.axis, mark.at, mark.to, label)
+    return LineSpec("line", mark.axis, mark.at, label=label)
+
+
+def figure_mark_lines(
+    marks: Sequence[Any], visu_type: str | None, dict_kwargs: Mapping[str, Any], code_mode: bool
+) -> list[tuple[Any, LineSpec]]:
+    """Each catalog mark a figure of this chart type can draw, with the line that draws it."""
+    if not code_mode and visu_type not in MARKABLE_VISU:
+        return []
+    marks = [_as_mark(m) for m in marks]
+    found = [(m, _mark_line(m, visu_type, dict_kwargs, code_mode)) for m in marks]
+    return [(m, line) for m, line in found if line is not None]
+
+
+def config_from_marks(viz_kind: str | None, marks: Sequence[Any]) -> dict[str, Any]:
+    """The advanced-viz config fields a render's marks fill (``set``, or a scatter's diagonal)."""
+    config: dict[str, Any] = {}
+    for mark in marks:
+        config.update(_mark_fields(viz_kind, _as_mark(mark)))
+    return config
+
+
+def _mark_fields(viz_kind: str | None, mark: Any) -> dict[str, Any]:
+    if mark.set:
+        return copy.deepcopy(dict(mark.set))
+    if mark.kind == "diagonal" and viz_kind == "scatter_xy":
+        return {"reference_line": "diagonal"}
+    return {}
+
+
+def _mark_source(mark: Any) -> str:
+    source = mark.source
+    if source.type == "data":
+        return "data"
+    return f"{source.cite} ({source.url})" if source.url else str(source.cite)
+
+
+def _mark_record(mark: Any, fields: Sequence[str] = ()) -> dict[str, Any]:
+    return {
+        "kind": mark.kind,
+        "value": mark.value,
+        "source": _mark_source(mark),
+        "reading": mark.reading,
+        "fields": list(fields),
+    }
+
+
+def apply_catalog_marks(component: dict[str, Any], marks: Sequence[Any]) -> None:
+    """Draw a catalog render's marks on the component it became, in place (RULES 17).
+
+    An advanced viz takes each mark's config fields. A figure draws them: a UI-mode figure
+    becomes code (the same chart, plus the lines), a code figure gets the lines appended.
+    The marks drawn are recorded under ``CATALOG_MARKS_KEY`` for :func:`describe`; a mark
+    the component cannot draw is left out, so a description never explains a line that is
+    not there.
+    """
+    if not marks:
+        return
+    marks = [_as_mark(m) for m in marks]
+    ctype = component.get("component_type")
+    recorded: list[dict[str, Any]] = []
+    if ctype == "advanced_viz":
+        config = component.setdefault("config", {})
+        for mark in marks:
+            fields = _mark_fields(component.get("viz_kind"), mark)
+            if fields:
+                config.update(fields)
+                recorded.append(_mark_record(mark, list(fields)))
+    elif ctype == "figure":
+        code_mode = component.get("mode") == "code"
+        kw = _kwargs(component)
+        visu = component.get("visu_type")
+        drawn = figure_mark_lines(marks, str(visu) if visu else None, kw, code_mode)
+        if drawn:
+            lines = [line for _, line in drawn]
+            if code_mode:
+                code = str(component.get("code_content") or "").rstrip()
+                component["code_content"] = "\n".join([code, *line_statements(lines)])
+            else:
+                component["mode"] = "code"
+                component["code_content"] = figure_code(
+                    str(visu),
+                    kw,
+                    lines,
+                    f"The catalog's {visu}, with its reference marks drawn; the description "
+                    "gives each mark's value and source.",
+                )
+            recorded = [_mark_record(m) for m, _ in drawn]
+    if recorded:
+        component[CATALOG_MARKS_KEY] = recorded
+
+
+def attach_reading(component: dict[str, Any], text: str | None, url: str | None) -> None:
+    """Carry an output's reading guide and its documentation URL to :func:`describe`."""
+    if text or url:
+        component[READING_KEY] = {"text": text, "url": url}
+
+
+def _realize_catalog_marks(component: dict[str, Any]) -> None:
+    """Draw the marks a caller appended raw under ``CATALOG_MARKS_KEY``, in place.
+
+    A raw entry is a ``CatalogMark.model_dump()`` (its ``source`` a dict); once drawn it
+    becomes a recorded one (``source`` a string, ``fields`` set). Idempotent.
+    """
+    found = component.get(CATALOG_MARKS_KEY)
+    if not isinstance(found, list):
+        return
+    raw = [m for m in found if isinstance(m, Mapping) and isinstance(m.get("source"), Mapping)]
+    if not raw:
+        return
+    kept = [m for m in found if m not in raw]
+    if kept:
+        component[CATALOG_MARKS_KEY] = kept
+    else:
+        component.pop(CATALOG_MARKS_KEY, None)
+    apply_catalog_marks(component, raw)
+    if kept:
+        component[CATALOG_MARKS_KEY] = [*kept, *(component.get(CATALOG_MARKS_KEY) or [])]
+
+
+def _catalog_marks(component: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    found = component.get(CATALOG_MARKS_KEY)
+    return [m for m in found if isinstance(m, Mapping)] if isinstance(found, list) else []
+
+
+def _explained_fields(component: Mapping[str, Any]) -> set[str]:
+    """The config fields a catalog mark fills (and describes), so no rule claims them."""
+    return {str(f) for m in _catalog_marks(component) for f in m.get("fields") or []}
+
+
+def _catalog_annotations(component: Mapping[str, Any]) -> list[Annotation]:
+    return [
+        Annotation(str(m["kind"]), str(m["value"]), str(m["source"]), m.get("reading") or None)
+        for m in _catalog_marks(component)
+        if m.get("kind") and m.get("value") and m.get("source")
+    ]
+
+
+def _is_numeric(profile: CollectionProfile | None, column: Any) -> bool:
+    if profile is None or not profile.n_rows:
+        return False
+    col = profile.columns.get(str(column))
+    return col is not None and col.dtype.startswith(_NUMERIC_PREFIXES)
+
+
+def _value_axis(component: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Where a distribution chart reads its values: ``(axis, column)``, or None when unclear."""
+    kw = _kwargs(component)
+    x, y = kw.get("x"), kw.get("y")
+    visu = component.get("visu_type")
+    if visu in ("histogram", "ecdf"):
+        if isinstance(x, str) and y is None:
+            return "x", x
+        if isinstance(y, str) and x is None:
+            return "y", y
+        return None
+    if visu in ("box", "violin", "strip"):
+        horizontal = kw.get("orientation") == "h"
+        if isinstance(y, str) and not horizontal:
+            return "y", y
+        if isinstance(x, str) and (horizontal or y is None):
+            return "x", x
     return None
 
 
@@ -485,41 +813,172 @@ def _same_measure(x: Any, y: Any) -> bool:
     return bool(shared) and len(shared) >= max(1, min(len(words(x)), len(words(y))) - 1)
 
 
-def annotate(
-    component: dict[str, Any], form: str, profile: CollectionProfile | None
+#: Kinds whose adjusted-p cut-off (config field) the viewer draws at 0.05 by default: the
+#: false discovery rate Benjamini and Hochberg define (RULES 17).
+_FDR_FIELDS: dict[str, str] = {
+    "ma": "significance_threshold",
+    "da_barplot": "significance_threshold",
+    "enrichment": "padj_threshold",
+    "group_compare": "fdr_threshold",
+}
+#: The fold-change line a kind draws by default, with nobody's source: off unless sourced.
+_UNSOURCED_EFFECT_FIELDS: dict[str, str] = {
+    "ma": "fold_change_threshold",
+    "group_compare": "log2fc_threshold",
+}
+_MIN_ROWS_FOR_CROSSHAIRS = 10
+
+
+def _distribution_median(
+    component: dict[str, Any], profile: CollectionProfile | None
+) -> Annotation | None:
+    """A UI box, violin or histogram becomes code with the median dashed on it."""
+    found = _value_axis(component)
+    if found is None or not _is_numeric(profile, found[1]):
+        return None
+    axis, column = found
+    label = _label(column)
+    component["mode"] = "code"
+    component["code_content"] = figure_code(
+        str(component.get("visu_type")),
+        _kwargs(component),
+        [LineSpec("median", axis, label="median", column=column)],
+        f"The catalog's {component.get('visu_type')} of {label}, the median dashed: "
+        "a reference the run defines (no published cut-off).",
+    )
+    return Annotation("line", f"the median of {label}", "data")
+
+
+def _scatter_crosshairs(
+    component: dict[str, Any], profile: CollectionProfile | None
 ) -> list[Annotation]:
-    """Draw the reference marks the rules allow, in place; return what was drawn."""
+    """A UI scatter of two different measures gets the median of each, dashed."""
+    kw = _kwargs(component)
+    x, y = kw.get("x"), kw.get("y")
+    if (
+        not isinstance(x, str)
+        or not isinstance(y, str)
+        or profile is None
+        or (profile.n_rows or 0) < _MIN_ROWS_FOR_CROSSHAIRS
+        or not _is_numeric(profile, x)
+        or not _is_numeric(profile, y)
+        or _same_measure(x, y)
+    ):
+        return []
+    component["mode"] = "code"
+    component["code_content"] = figure_code(
+        "scatter",
+        kw,
+        [
+            LineSpec("median", "x", label=f"median {_label(x)}", column=x),
+            LineSpec("median", "y", label=f"median {_label(y)}", column=y),
+        ],
+        "The catalog's scatter, the median of each measure dashed: references the run "
+        "defines (no published cut-off).",
+    )
+    return [
+        Annotation("line", f"the median of {_label(x)}", "data"),
+        Annotation("line", f"the median of {_label(y)}", "data"),
+    ]
+
+
+def _viz_annotations(
+    component: dict[str, Any], profile: CollectionProfile | None
+) -> list[Annotation]:
+    """The rules' marks of an advanced viz, set in its config; a mark a catalog mark fills is its."""
     marks: list[Annotation] = []
-    ctype = component.get("component_type")
-    if ctype == "figure" and form == "qc_pass" and component.get("visu_type") == "bar":
-        kw = _kwargs(component)
-        x, y = kw.get("x"), kw.get("y")
-        group = profile.group_column if profile is not None else None
-        if isinstance(x, str) and isinstance(y, str) and _one_bar_per_entity(kw, profile, group):
-            component.pop("visu_type", None)
-            component.pop("dict_kwargs", None)
-            component["mode"] = "code"
-            component["code_content"] = _sorted_bar_code(x, y, group)
-            component["selection_enabled"] = True
-            component["selection_column"] = x
-            marks.append(Annotation("line", f"the cohort median of {_label(y)}", "data"))
-    elif ctype == "advanced_viz":
-        kind = component.get("viz_kind")
-        config = component.setdefault("config", {})
-        if kind == "scatter_xy" and _same_measure(config.get("x_col"), config.get("y_col")):
+    kind = component.get("viz_kind")
+    config = component.setdefault("config", {})
+    explained = _explained_fields(component)
+    if kind == "scatter_xy":
+        x_col, y_col = config.get("x_col"), config.get("y_col")
+        if "reference_line" in explained:
+            return marks
+        if _same_measure(x_col, y_col):
             config["reference_line"] = "diagonal"
             marks.append(Annotation("diagonal", "x = y, where both readings agree", "data"))
-        elif kind == "volcano":
-            config.setdefault("significance_threshold", 0.05)
+        elif (
+            config.get("reference_line", "none") == "none"
+            and profile is not None
+            and (profile.n_rows or 0) >= _MIN_ROWS_FOR_CROSSHAIRS
+            and y_col in profile.columns
+            and profile.columns[y_col].median is not None
+        ):
+            # The config holds one guide line, so one median: the other axis is left alone.
+            config["reference_line"] = "horizontal"
+            config["reference_value"] = profile.columns[y_col].median
+            config["reference_label"] = f"median {_label(y_col)}"
+            marks.append(Annotation("line", f"the median of {_label(y_col)}", "data"))
+    elif kind == "volcano":
+        config.setdefault("significance_threshold", 0.05)
+        if "effect_threshold" not in explained:
             config["effect_threshold"] = 0.0
+        if "significance_threshold" not in explained:
+            marks.append(Annotation("threshold", "adjusted p 0.05", _BH_SOURCE))
+    elif kind in ("manhattan", "genome_view"):
+        # The catalog preview draws the data's 95th percentile as the cut-off: a reference
+        # the run defines, which the description must say.
+        if config.get("score_threshold") is not None and "score_threshold" not in explained:
+            score = _label(config.get("score_col") or "the score")
+            marks.append(Annotation("threshold", f"95th percentile of {score} in this run", "data"))
+    elif kind == "cnv_profile":
+        if not {"gain_threshold", "loss_threshold"} & explained:
+            gain = config.get("gain_threshold", 0.3)
+            loss = config.get("loss_threshold", -0.3)
             marks.append(
                 Annotation(
                     "threshold",
-                    "adjusted p 0.05",
-                    "a 5% false discovery rate (Benjamini and Hochberg, "
-                    "doi:10.1111/j.2517-6161.1995.tb02031.x)",
+                    f"gain above log2 {gain:g} and loss below log2 {loss:g}",
+                    VIEWER_DEFAULT,
                 )
             )
+    elif kind in _FDR_FIELDS or (kind == "dot_plot" and config.get("view") == "enrichment"):
+        key = _FDR_FIELDS.get(str(kind), "padj_threshold")
+        effect = _UNSOURCED_EFFECT_FIELDS.get(str(kind))
+        if effect and effect not in explained:
+            config.setdefault(effect, 0.0)
+        if key not in explained and config.get(key, 0.05) == 0.05:
+            marks.append(Annotation("threshold", "adjusted p 0.05", _BH_SOURCE))
+    return marks
+
+
+def annotate(
+    component: dict[str, Any], form: str, profile: CollectionProfile | None
+) -> list[Annotation]:
+    """Draw the reference marks the rules allow, in place; return what was drawn.
+
+    Every mark is the run's own (a median, a quantile: ``"data"``), one with a citation, or
+    a default the viewer draws that nobody published (``VIEWER_DEFAULT``), and says so.
+    A mark a catalog render declared is not drawn again here: ``_marks_of`` lists it.
+    """
+    marks: list[Annotation] = []
+    ctype = component.get("component_type")
+    if ctype == "figure" and component.get("mode") != "code":
+        kw = _kwargs(component)
+        visu = component.get("visu_type")
+        if form == "qc_pass" and visu == "bar":
+            x, y = kw.get("x"), kw.get("y")
+            group = profile.group_column if profile is not None else None
+            if (
+                isinstance(x, str)
+                and isinstance(y, str)
+                and _one_bar_per_entity(kw, profile, group)
+            ):
+                component.pop("visu_type", None)
+                component.pop("dict_kwargs", None)
+                component["mode"] = "code"
+                component["code_content"] = _sorted_bar_code(x, y, group)
+                component["selection_enabled"] = True
+                component["selection_column"] = x
+                marks.append(Annotation("line", f"the cohort median of {_label(y)}", "data"))
+        elif form == "distribution" and visu in ("box", "violin", "strip", "histogram", "ecdf"):
+            median = _distribution_median(component, profile)
+            if median is not None:
+                marks.append(median)
+        elif form == "relation" and visu == "scatter":
+            marks += _scatter_crosshairs(component, profile)
+    elif ctype == "advanced_viz":
+        marks += _viz_annotations(component, profile)
     return marks
 
 
@@ -562,14 +1021,38 @@ def describe(
         lines = lines[0].upper() + lines[1:] + "."
     else:
         lines = "No line or cut-off is drawn, so the figure places each mark against the others, not against a verdict."
-    cited = [m.source for m in marks if m.source != "data"]
-    source = "; ".join(cited) if cited else (", ".join(tools) or "the run's files")
+    cited = [m.source for m in marks if m.source not in _UNCITED]
+    source = "; ".join(dict.fromkeys(cited)) if cited else (", ".join(tools) or "the run's files")
+    reading = component.get(READING_KEY)
+    reading = reading if isinstance(reading, Mapping) else {}
+    url = str(reading.get("url") or "")
     return (
         f"{question} {each}\n\n"
-        f"How to read: {_FORM_HOW_TO_READ.get(form, _FORM_HOW_TO_READ['detail'])}\n\n"
+        f"How to read: {_how_to_read(form, reading, marks)}\n\n"
         f"Lines and annotations: {lines}\n\n"
-        f"Source: {source}."
+        f"Source: {source + ', ' + url if url else source + '.'}"
     )
+
+
+_UNCITED = frozenset({"data", VIEWER_DEFAULT})
+
+
+def _sentences(text: str) -> int:
+    return len(re.findall(r"[.!?](?:\s|$)", text.strip() + " ")) or 1
+
+
+def _how_to_read(form: str, reading: Mapping[str, Any], marks: Sequence[Annotation]) -> str:
+    """The output's own reading guide when the catalog has one, else the form's sentence.
+
+    The first mark's reading follows when the paragraph stays within three sentences.
+    """
+    text = str(reading.get("text") or "").strip()
+    text = (text if text.endswith((".", "!", "?")) else text + ".") if text else ""
+    text = text or _FORM_HOW_TO_READ.get(form, _FORM_HOW_TO_READ["detail"])
+    extra = next((m.reading.strip() for m in marks if m.reading and m.reading.strip()), "")
+    if extra and _sentences(text) + _sentences(extra) <= 3:
+        text = f"{text} {extra}"
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -611,18 +1094,22 @@ def _form_of_tile(
 def _marks_of(
     component: dict[str, Any], form: str, profile: CollectionProfile | None
 ) -> list[Annotation]:
-    """The marks a kept tile draws: its proposer's (each with its source), else the rules'.
+    """The marks a kept tile draws: its proposer's (each with its source), else the catalog's, then the rules'.
 
-    An agent's annotations stand for the marks it put in the tile's config; the rules' own
-    marks (cohort median, diagonal, FDR line) are added only when it named none, so a
-    tile never carries a mark without a source (RULES 17).
+    An agent's annotations stand for the marks it put in the tile's config; the catalog's
+    own marks (each with its source) and the rules' (median, diagonal, FDR line, each
+    labelled for what it is) are added only when it named none, so a tile never carries a
+    mark without a source (RULES 17).
     """
     named = [
         Annotation(str(a["kind"]), str(a["value"]), str(a["source"]))
         for a in _designed(component).get("annotations") or []
         if isinstance(a, Mapping) and a.get("kind") and a.get("value") and a.get("source")
     ]
-    return named or annotate(component, form, profile)
+    if named:
+        return named
+    _realize_catalog_marks(component)
+    return [*_catalog_annotations(component), *annotate(component, form, profile)]
 
 
 def _kept_choice(

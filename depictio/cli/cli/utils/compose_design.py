@@ -22,12 +22,15 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from depictio.cli.cli.utils import compose_trace
+from depictio.models.components.advanced_viz.catalog import CatalogMark
 from depictio.models.dashboard_rules.figure_design import (
+    CATALOG_MARKS_KEY,
     DESIGNED_KEY,
     FORM_SECTIONS,
     CollectionProfile,
@@ -46,6 +49,10 @@ EXAMPLE_CHARS = 40
 MAX_SUGGESTED_KINDS = 3
 
 _TEXT_DTYPES = frozenset({"String", "Utf8", "Categorical", "Enum"})
+
+#: How far past a column's range a mark may sit, as a share of that range.
+MARK_SLACK = 0.5
+_LINK = re.compile(r"(https?://\S+|\b10\.\d{4,9}/\S+)", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +113,16 @@ def suggested_kinds(profile: CollectionProfile) -> list[dict[str, Any]]:
     ]
 
 
+def docs_url(collection: Any) -> str | None:
+    """Where the agent reads how the tool's output is read: the output's reading, else the tool's page."""
+    for output in getattr(collection, "outputs", None) or []:
+        reading = getattr(output, "reading", None)
+        if reading is not None and getattr(reading, "url", None):
+            return str(reading.url)
+    tool = getattr(collection, "tool", None)
+    return str(tool.homepage) if tool is not None and getattr(tool, "homepage", None) else None
+
+
 def collection_brief(collection: Any, workflow: str, profile: CollectionProfile) -> dict[str, Any]:
     """One collection as the agent reads it."""
     suggestions = suggested_kinds(profile)
@@ -117,6 +134,7 @@ def collection_brief(collection: Any, workflow: str, profile: CollectionProfile)
         "workflow_tag": workflow,
         "tool": collection.tool.name if getattr(collection, "tool", None) else None,
         "description": collection.description or "",
+        "docs_url": docs_url(collection),
         "n_rows": profile.n_rows or 0,
         "sample_column": profile.sample_column,
         "group_column": profile.group_column,
@@ -162,6 +180,7 @@ def tab_brief(
                 "kind": compose_trace._kind(component),
                 "form": form,
                 "collection": dc,
+                **_tile_bindings(component),
             }
         )
     return {
@@ -172,6 +191,31 @@ def tab_brief(
         "collections": [collection_brief(c, workflow, p) for c, p in collections],
         "catalog": catalog,
     }
+
+
+def _tile_bindings(component: Mapping[str, Any]) -> dict[str, Any]:
+    """What a catalog tile draws on, for the agent to place a mark on the right column."""
+    out: dict[str, Any] = {}
+    kwargs = component.get("dict_kwargs") or {}
+    axes = {a: kwargs[a] for a in ("x", "y") if isinstance(kwargs.get(a), str) and kwargs[a]}
+    if axes:
+        out["axes"] = axes
+    config = component.get("config") or {}
+    binds = {
+        k: v
+        for k, v in config.items()
+        if k.endswith(("_col", "_column")) and isinstance(v, str) and v
+    }
+    if binds:
+        out["binds"] = binds
+    marks = [
+        str(m.get("value"))
+        for m in component.get(CATALOG_MARKS_KEY) or []
+        if isinstance(m, Mapping) and m.get("value")
+    ]
+    if marks:
+        out["marks"] = marks
+    return out
 
 
 def build_request(
@@ -203,6 +247,8 @@ class TabOutcome:
     rejected: list[tuple[str, str]] = field(default_factory=list)  # (title, reason) by the server
     preferred: list[str] = field(default_factory=list)  # tags, in the server's order
     renamed: dict[str, str] = field(default_factory=dict)  # server tag -> the tag written
+    annotated: list[str] = field(default_factory=list)  # existing tiles that took a designer mark
+    unmarked: list[tuple[str, str]] = field(default_factory=list)  # (tag, why the mark was refused)
 
 
 def unsourced_marks(component: Mapping[str, Any]) -> list[str]:
@@ -339,7 +385,114 @@ def apply_answer(
     for item in answer.get("rejected") or []:
         if isinstance(item, Mapping):
             outcome.rejected.append((str(item.get("title") or ""), str(item.get("reason") or "")))
+    by_tag = {str(c.get("tag")): c for c in components}
+    for entry in answer.get("annotated") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        tag = final_tags.get(str(entry.get("tag")), str(entry.get("tag")))
+        component = by_tag.get(tag)
+        if component is None:
+            outcome.unmarked.append((tag, "not a tile of this tab"))
+            continue
+        problem = _apply_mark(component, entry, profiles, frame_of_tag)
+        if problem:
+            outcome.unmarked.append((tag, problem))
+        else:
+            outcome.annotated.append(tag)
     return outcome
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _within(value: float, column: str, profile: CollectionProfile | None) -> str | None:
+    """Why ``value`` cannot sit on ``column``'s axis, or ``None``."""
+    col = profile.columns.get(column) if profile is not None else None
+    if col is None or col.min is None or col.max is None:
+        return None
+    span = (col.max - col.min) or abs(col.max) or 1.0
+    if col.min - MARK_SLACK * span <= value <= col.max + MARK_SLACK * span:
+        return None
+    return f"{value:g} is outside {column} ({col.min:g} to {col.max:g})"
+
+
+def mark_source(text: str, fallback_url: str | None = None) -> dict[str, Any]:
+    """A designer's source string as a catalog mark source: data, a tool's default, or literature."""
+    link = _LINK.search(text)
+    url = link.group(1).rstrip(").,;") if link else ""
+    if url.startswith("10."):
+        url = f"https://doi.org/{url}"
+    low = text.strip().lower()
+    if low == "data" or low.startswith(("data:", "data ", "data-")):
+        return {"type": "data", "cite": text.strip(), **({"url": url} if url else {})}
+    kind = "tool_default" if "default" in low else "literature"
+    found = url or fallback_url
+    return {"type": kind, "cite": text.strip(), **({"url": found} if found else {})}
+
+
+def _apply_mark(
+    component: dict[str, Any],
+    entry: Mapping[str, Any],
+    profiles: Mapping[str, CollectionProfile],
+    frame_of_tag: Callable[[str], Any],
+) -> str | None:
+    """Put a designer's mark on a tile the catalog placed, after the same data checks as a proposal."""
+    annotations = [a for a in entry.get("annotations") or [] if isinstance(a, Mapping)]
+    first = next((a for a in annotations if a.get("source") and a.get("value")), None)
+    if first is None:
+        return "no sourced annotation (RULES 17)"
+    dc = str(component.get("data_collection_tag"))
+    profile = profiles.get(dc)
+    updates = entry.get("set") if isinstance(entry.get("set"), Mapping) else {}
+    axis, at, to = entry.get("axis"), _number(entry.get("at")), _number(entry.get("to"))
+    if component.get("component_type") == "advanced_viz":
+        if not updates:
+            return "an advanced visualisation is marked through its config"
+        for key, value in updates.items():
+            if key in compose_trace._P_THRESHOLDS and not (
+                _number(value) is not None and 0 < float(value) < 1
+            ):
+                return f"{key} = {value} is not a probability between 0 and 1"
+        trial = copy.deepcopy(component)
+        trial["config"] = {
+            "viz_kind": component.get("viz_kind"),
+            **(trial.get("config") or {}),
+            **updates,
+        }
+        frame = frame_of_tag(dc)
+        problem = compose_trace.data_problem(trial, frame) if frame is not None else None
+        if problem:
+            return problem
+        config = trial["config"]
+    elif component.get("component_type") == "figure":
+        column = (component.get("dict_kwargs") or {}).get(axis) if axis in ("x", "y") else None
+        if not isinstance(column, str) or at is None:
+            return "a figure is marked on a bound axis ('x' or 'y') at a number"
+        for value in (at, to):
+            if value is not None and (problem := _within(value, column, profile)):
+                return problem
+    else:
+        return f"a {component.get('component_type')} carries no mark"
+    kind = str(first.get("kind") or "line")
+    mark: dict[str, Any] = {
+        "kind": kind if kind in ("line", "band", "threshold", "diagonal") else "line",
+        "value": "; ".join(str(a.get("value")) for a in annotations if a.get("value")),
+        "source": mark_source(str(first["source"]), entry.get("docs_url")),
+        "set": dict(updates),
+    }
+    if component.get("component_type") == "figure":
+        mark.update(axis=axis, at=at, to=to)
+    try:
+        mark = CatalogMark.model_validate(mark).model_dump(exclude_none=True)
+    except ValueError as exc:
+        return " ".join(str(exc).split())[:300]
+    if component.get("component_type") == "advanced_viz":
+        component["config"] = config
+    component.setdefault(CATALOG_MARKS_KEY, []).append(mark)
+    return None
 
 
 def _admit(

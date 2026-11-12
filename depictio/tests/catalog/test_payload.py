@@ -272,3 +272,44 @@ def test_a_kind_without_a_column_menu_stays_on_its_roles() -> None:
     assert dc_id not in payload["data"]["schemas"]
     bound = {v for k, v in render["config"].items() if k.endswith("_col")}
     assert set(payload["data"]["advancedVizData"][dc_id]["rows"]) == bound
+
+
+def _mark(**kw):
+    from depictio.models.components.advanced_viz.catalog import CatalogMark, MarkSource
+
+    return CatalogMark(
+        **{
+            "kind": "line",
+            "value": "the tool's cut-off of 3",
+            "source": MarkSource(
+                type="tool_default", cite="Tool manual", url="https://example.org/d"
+            ),
+            **kw,
+        }
+    )
+
+
+def test_a_manhattan_mark_replaces_the_data_p95_threshold() -> None:
+    output = _get_output("ivar_variants_long")
+    render = next(r for r in output.renders_as if r.kind == "manhattan")
+    bare = advanced_viz_persist_config(output, render)
+    marked = render.model_copy(update={"marks": [_mark(set={"score_threshold": 3.0})]})
+    config = advanced_viz_persist_config(output, marked)
+    assert bare is not None and config is not None
+    assert config["score_threshold"] == 3.0
+    assert bare["score_threshold"] != 3.0  # the data's 95th percentile stands in without a mark
+
+
+def test_a_figure_mark_is_drawn_on_the_preview() -> None:
+    from depictio.catalog.payload import _figure_payload
+    from depictio.models.components.advanced_viz.catalog import Render
+
+    render = Render(
+        component="figure",
+        visu_type="box",
+        dict_kwargs={"y": "value"},
+        marks=[_mark(axis="y", at=3.0)],
+    )
+    frame = pl.DataFrame({"value": [1.0, 3.0, 5.0]})
+    shapes = _figure_payload(frame, render)["figure"]["layout"]["shapes"]
+    assert len(shapes) == 1 and shapes[0]["y0"] == 3.0

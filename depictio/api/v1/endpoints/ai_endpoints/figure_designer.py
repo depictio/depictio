@@ -33,9 +33,9 @@ import re
 import time
 import typing
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.ai_endpoints import (
@@ -69,6 +69,26 @@ _SCHEMA_BUDGET = 6000
 _MARK_KEY = re.compile(
     r"threshold|cutoff|cut_off|reference_(line|value|x|position|highlight)|shaded_bands"
 )
+
+#: A source a reader can follow: the run's data, a link or doi, or a tool's named default.
+_LINK = re.compile(r"https?://|\bdoi\.org/|\b10\.\d{4,9}/\S+", re.IGNORECASE)
+
+
+def _sourced(source: str) -> bool:
+    """Whether a mark's source says where its value comes from (RULES 17).
+
+    ``data`` (a reference the run's rows define), a URL or doi of the tool's doc
+    or the paper, or a tool's documented default named as such. "Common
+    practice", "typical" or a bare tool name is no source.
+    """
+    text = source.strip()
+    low = text.lower()
+    if low == "data" or low.startswith(("data:", "data ", "data-")):
+        return True
+    if _LINK.search(text):
+        return True
+    return "default" in low and len(text) >= 12
+
 
 #: Each form of question and the visualisations that answer it (RULES 21).
 FORMS_TABLE = """\
@@ -107,7 +127,7 @@ _DTYPES: dict[str, str] = {
 
 @dataclass
 class Designed:
-    #: One entry per requested tab: ``{tab, proposals, rejected, preferred}``.
+    #: One entry per requested tab: ``{tab, proposals, rejected, preferred, annotated}``.
     tabs: list[dict[str, Any]]
     cost_usd: float = 0.0
     #: The run trace's ``figure_design`` step: every agent call, the decisions, the checks.
@@ -338,13 +358,38 @@ def _profile(collection: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _mark_fields(kind: str | None) -> list[str]:
+    """An advanced visualisation's own fields that draw a line, a cut-off or a band."""
+    model = _kind_models().get(str(kind))
+    return [name for name in model.model_fields if _MARK_KEY.search(name)] if model else []
+
+
 def _catalog_lines(tab: dict[str, Any]) -> str:
-    lines = [
-        f"- {t.get('title') or t.get('tag')} ({t.get('kind') or t.get('component_type')}"
-        f", form {t.get('form') or 'none'}, collection {t.get('collection') or '?'})"
-        for t in tab.get("catalog") or []
-    ]
+    lines = []
+    for t in tab.get("catalog") or []:
+        line = (
+            f"- [{t.get('tag')}] {t.get('title') or t.get('tag')} "
+            f"({t.get('kind') or t.get('component_type')}, form {t.get('form') or 'none'}, "
+            f"collection {t.get('collection') or '?'})"
+        )
+        if t.get("axes"):
+            line += "; axes " + ", ".join(f"{a}={c}" for a, c in t["axes"].items())
+        if t.get("binds"):
+            line += "; binds " + ", ".join(f"{k}={c}" for k, c in t["binds"].items())
+        if t.get("component_type") == "advanced_viz" and (fields := _mark_fields(t.get("kind"))):
+            line += "; mark fields " + ", ".join(fields)
+        if t.get("marks"):
+            line += "; already draws " + "; ".join(t["marks"])
+        lines.append(line)
     return "\n".join(lines) or "(none)"
+
+
+def _docs_lines(tab: dict[str, Any]) -> str:
+    seen: dict[str, str] = {}
+    for c in tab.get("collections") or []:
+        if c.get("docs_url") and c.get("tool"):
+            seen.setdefault(str(c["tool"]), str(c["docs_url"]))
+    return "\n".join(f"- {tool}: {url}" for tool, url in seen.items()) or "(none listed)"
 
 
 def _messages(
@@ -359,10 +404,19 @@ def _messages(
         "- Bind only columns that exist in the collection you name, with a fitting dtype; use "
         "the exact config keys of the kind's schema and bind every required role. Nothing else "
         "is accepted.\n"
-        "- A reference line, threshold, cut-off or band is a mark and needs a source: a cited "
-        "consensus, or the tool's documented default (name the tool), or 'data' for a "
-        "data-defined reference (a median, the diagonal). Never invent a cut-off. List every "
-        "mark in 'annotations'; leave a threshold field null or unset when you cannot source it.\n"
+        "- A reference line, threshold, cut-off or band is a mark and needs a source: 'data' for "
+        "a data-defined reference (a median, the diagonal), or the URL or doi of the tool's "
+        "documentation or of the paper that states the value, or '<Tool> default' when it is the "
+        "tool's documented default. 'Common practice', 'typical' or a bare tool name is no "
+        "source and the mark is dropped. Never invent a cut-off. List every mark in "
+        "'annotations'; leave a threshold field null or unset when you cannot source it.\n"
+        "- Annotate the tiles already on the tab too: when a tile reads better against a sourced "
+        "reference (the tool's documented cut-off, a published expected value, the cohort "
+        "median), add it under 'annotate' with the tile's [tag]. A figure takes 'axis' ('x' or "
+        "'y') and 'at' (and 'to' for a band), on the column of that axis; an advanced "
+        "visualisation takes 'set' with only its listed mark fields. Values in the column's "
+        "units and within reach of its range. Annotate as many tiles as have a sourced "
+        "reference; none when none has.\n"
         "- Prefer the kinds that answer the question; each form of question has its figures:\n"
         f"{FORMS_TABLE}\n"
         "- Count the samples first. Below 10 samples, a scatter, an embedding or parallel "
@@ -374,19 +428,23 @@ def _messages(
         "or en dashes, no numbers from the data.\n"
         f"Propose at most {max_per_tab} figures, fewer when fewer earn their place, none when "
         "the catalog tiles already answer the question. Always reply with JSON only, never "
-        'prose; when nothing earns its place reply {"proposals": [], "why": "<one sentence>"}. '
-        "Otherwise: "
+        'prose; when no figure earns its place say why in "why". The shape: '
         '{"proposals":[{"viz_kind":"...","title":"...","data_collection_tag":"...",'
         '"config":{"viz_kind":"...", ...},"form":"<one of the forms above>",'
         '"interest":"...","annotations":[{"kind":"line|band|diagonal|threshold",'
-        '"value":"...","source":"..."}]}]}.'
+        '"value":"...","source":"..."}]}],'
+        '"annotate":[{"tag":"<tile tag>","axis":"y","at":0.0,'
+        '"annotations":[{"kind":"line","value":"...","source":"..."}]},'
+        '{"tag":"<tile tag>","set":{"<mark field>":0.0},"annotations":[...]}],'
+        '"why":"<one sentence when proposals is empty>"}.'
     )
     run_line = ", ".join(f"{k}: {v}" for k in ("title", "pipeline", "version") if (v := run.get(k)))
     user = (
         f"Run: {run_line or 'unknown'}\n"
         f"Tab: {tab['tab']} (stage: {tab.get('stage') or 'other'})\n"
         f"Question: {tab.get('question') or '(none given)'}\n"
-        f"Tools: {', '.join(tab.get('tools') or []) or 'unknown'}\n\n"
+        f"Tools: {', '.join(tab.get('tools') or []) or 'unknown'}\n"
+        "Tool documentation (cite these for a tool's default):\n" + _docs_lines(tab) + "\n\n"
         "Already on the tab:\n"
         + _catalog_lines(tab)
         + "\n\nCollections:\n"
@@ -461,7 +519,7 @@ def _annotations(raw: Any) -> tuple[list[dict[str, str]], int]:
             k: str(item.get(k) if item.get(k) is not None else "").strip()
             for k in ("kind", "value", "source")
         }
-        if all(mark.values()):
+        if all(mark.values()) and _sourced(mark["source"]):
             kept.append(mark)
         else:
             dropped += 1
@@ -605,6 +663,115 @@ def _judge(
             seen.add(key)
             outcome.accepted.append(proposal)
     return outcome
+
+
+def _number_or_none(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _check_annotate(raw: Any, tab: dict[str, Any]) -> tuple[dict[str, Any] | None, str, int]:
+    """One mark on a tile already on the tab: kept with its marks, or refused with why.
+
+    Returns ``(entry, reason, unsourced)``: ``unsourced`` counts the annotations
+    dropped for lack of a source, plus one when the entry is refused for it.
+    """
+    if not isinstance(raw, dict):
+        return None, "an annotate entry must be a JSON object", 0
+    catalog = {str(t["tag"]): t for t in tab.get("catalog") or [] if t.get("tag")}
+    tag = str(raw.get("tag") or "").strip()
+    tile = catalog.get(tag)
+    if tile is None:
+        return None, f"'{tag}' is not a tile of this tab", 0
+    annotations, dropped = _annotations(raw.get("annotations"))
+    if not annotations:
+        return (
+            None,
+            "no annotation names its source ('data', a URL or doi, or '<Tool> default')",
+            dropped + 1,
+        )
+    docs = {str(c.get("tag")): c.get("docs_url") for c in tab.get("collections") or []}
+    entry: dict[str, Any] = {"tag": tag, "set": {}, "axis": None, "at": None, "to": None}
+    # Where a "<Tool> default" is stated, for a reader to follow.
+    entry["docs_url"] = docs.get(str(tile.get("collection")))
+    entry["annotations"] = annotations
+    if tile.get("component_type") == "advanced_viz":
+        updates = raw.get("set")
+        if not isinstance(updates, dict) or not updates:
+            return None, "an advanced visualisation is annotated through 'set'", dropped
+        model = _kind_models().get(str(tile.get("kind")))
+        allowed = _mark_fields(tile.get("kind"))
+        for key, value in updates.items():
+            if key not in allowed or model is None:
+                return (
+                    None,
+                    f"'{key}' is not a mark field of {tile.get('kind')} ({', '.join(allowed) or 'none'})",
+                    dropped,
+                )
+            info = model.model_fields[key]
+            try:
+                hint = (
+                    Annotated[info.annotation, *info.metadata] if info.metadata else info.annotation
+                )
+                TypeAdapter(hint).validate_python(value)
+            except ValidationError as exc:
+                return None, f"{key}: {' '.join(str(exc).split())[:200]}", dropped
+        entry["set"] = dict(updates)
+        return entry, "", dropped
+    if tile.get("component_type") != "figure":
+        return None, f"a {tile.get('component_type')} carries no mark", dropped
+    axis, at, to = raw.get("axis"), _number_or_none(raw.get("at")), raw.get("to")
+    if axis not in ("x", "y") or at is None:
+        return None, "a figure is annotated with 'axis' ('x' or 'y') and a numeric 'at'", dropped
+    if to is not None and _number_or_none(to) is None:
+        return None, "'to' must be a number", dropped
+    if raw.get("set"):
+        return None, "a figure takes 'axis' and 'at', not 'set'", dropped
+    entry.update(axis=axis, at=at, to=_number_or_none(to))
+    return entry, "", dropped
+
+
+def _annotate(
+    answers: dict[str, Any], tab: dict[str, Any], run: _Run, model: str
+) -> list[dict[str, Any]]:
+    """The marks the LLM put on existing tiles that pass the rules; the rest are traced."""
+    kept: list[dict[str, Any]] = []
+    raws = answers.get("annotate") if isinstance(answers, dict) else None
+    for raw in raws if isinstance(raws, list) else []:
+        entry, reason, unsourced = _check_annotate(raw, tab)
+        run.unsourced += unsourced
+        subject = (
+            entry["tag"] if entry else str((raw or {}).get("tag") if isinstance(raw, dict) else "?")
+        )
+        question = f"Does a sourced mark help read '{subject}' on tab '{tab['tab']}'?"
+        if entry is None or any(e["tag"] == entry["tag"] for e in kept):
+            run.decisions.append(
+                Decision(
+                    step="figure",
+                    subject=subject,
+                    question=question,
+                    answer="annotation refused",
+                    by="rule",
+                    reason=reason or "the tile is annotated twice",
+                )
+            )
+            continue
+        kept.append(entry)
+        run.decisions.append(
+            Decision(
+                step="figure",
+                subject=entry["tag"],
+                question=question,
+                answer="annotated",
+                by="llm",
+                model=model,
+                reason="; ".join(f"{a['value']} ({a['source']})" for a in entry["annotations"])[
+                    :500
+                ],
+            )
+        )
+    return kept
 
 
 def _settle_call(call: Any, outcome: _Outcome) -> None:
@@ -853,6 +1020,7 @@ def _design_tab(
             )
         )
     preferred = _arbitrate(tab, outcome.accepted, run, model)
+    annotated = _annotate(answers, tab, run, model)
 
     run.proposed += outcome.proposed
     run.kept += len(outcome.accepted)
@@ -874,6 +1042,7 @@ def _design_tab(
         ],
         "rejected": outcome.rejected,
         "preferred": preferred,
+        "annotated": annotated,
     }
 
 
@@ -922,6 +1091,11 @@ def _figure_step(
         decisions=list(run.decisions),
         calls=list(calls),
     )
+    annotated = {
+        t["tab"]: [e["tag"] for e in t["annotated"]] for t in out.tabs if t.get("annotated")
+    }
+    if annotated:
+        step.outputs["annotated"] = annotated
     step.check(
         "every proposal fits its schema",
         not run.schema_failed,

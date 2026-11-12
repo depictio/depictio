@@ -22,6 +22,11 @@ from typing import Any
 import yaml
 
 from depictio.models.components.advanced_viz.catalog import CATALOG_DIR, role_config_key
+from depictio.models.dashboard_rules.figure_design import (
+    config_from_marks,
+    figure_mark_lines,
+    line_statements,
+)
 
 # Prebuilt single-file viewer bundle (`pnpm run build:catalog-preview`).
 TEMPLATE_PATH = CATALOG_DIR.parent / "viewer" / "dist-catalog-preview" / "catalog-preview.html"
@@ -92,6 +97,22 @@ def _apply_template(fig) -> None:
     )
 
 
+def _draw_marks(fig, df, render) -> None:
+    """Draw the render's declared marks on the preview, the way a composed dashboard does."""
+    drawn = figure_mark_lines(
+        render.marks, render.visu_type, render.dict_kwargs, code_mode=bool(render.code)
+    )
+    if not drawn:
+        return
+    import polars as pl
+
+    statements = "\n".join(line_statements([line for _, line in drawn]))
+    try:
+        exec(statements, {"fig": fig, "df": df, "pl": pl})  # noqa: S102 — generated above
+    except Exception as exc:
+        raise CatalogPayloadError(f"drawing the marks failed: {exc}") from exc
+
+
 def _figure_payload(df, render) -> dict[str, Any]:
     import plotly.express as px
     import plotly.graph_objects as go  # noqa: F401 — exposed to catalog code
@@ -122,6 +143,7 @@ def _figure_payload(df, render) -> dict[str, Any]:
             raise CatalogPayloadError(f"unknown plotly-express visu_type {render.visu_type!r}")
         fig = fn(df.to_pandas(), **render.dict_kwargs)
 
+    _draw_marks(fig, df, render)
     _apply_template(fig)
     return {
         "figure": fig.to_plotly_json(),
@@ -711,7 +733,13 @@ _FIXTURE_PREVIEW_ROWS = 50
 
 
 def _advanced_viz_defaults(df, render, config: dict[str, Any]) -> None:
-    """Set sensible default viz params so the plot isn't bare on first open."""
+    """Set sensible default viz params so the plot isn't bare on first open.
+
+    The render's own marks go first (RULES.md 17: a drawn cut-off has a source); the data's
+    95th percentile only stands in for a manhattan threshold that none of them sets, and the
+    composed description names it as a reference the run defines.
+    """
+    config.update(config_from_marks(render.kind, render.marks))
     if render.kind == "manhattan":
         score_col = (render.roles or {}).get("score")
         if score_col and score_col in df.columns and "score_threshold" not in config:

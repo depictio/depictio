@@ -1613,12 +1613,19 @@ def _refresh_fiche_questions(trace: Any, dashboard_yaml: str) -> bool:
     return changed
 
 
-def _merge_fill_step(root: Path, step: dict | None, dashboard_yaml: str | None = None) -> None:
+def _merge_fill_step(
+    root: Path,
+    step: dict | None,
+    dashboard_yaml: str | None = None,
+    dashboard_path: Path | None = None,
+) -> None:
     """Put the server's fill step into the template's ``run_trace.yaml``, in its place.
 
     A template update fills only its new slots: its fill step replaces the
     previous one. An older server sends no step and the trace is left as is.
     ``dashboard_yaml``: the filled dashboard; the fiches' questions follow its tab subtitles.
+    ``dashboard_path``: where it is written; its tiles' fiches are stamped again, so a
+    text the fill wrote reads as written by its model, not placed by a rule.
     """
     from depictio.models.models.run_trace import RunTrace, StepRecord
 
@@ -1633,8 +1640,28 @@ def _merge_fill_step(root: Path, step: dict | None, dashboard_yaml: str | None =
         changed = True
     if dashboard_yaml:
         changed = _refresh_fiche_questions(trace, dashboard_yaml) or changed
-    if changed:
-        path.write_text(trace.to_yaml())
+    if not changed:
+        return
+    from depictio.cli.cli.utils import compose_trace
+
+    compose_trace.assign_decided(trace.fiches, trace.steps)
+    path.write_text(trace.to_yaml())
+    if step and dashboard_yaml and dashboard_path is not None and trace.fiches:
+        import yaml as _yaml
+
+        from depictio.cli.cli.utils.compose import _dump
+
+        try:
+            dashboard = _yaml.safe_load(dashboard_yaml) or {}
+        except _yaml.YAMLError:
+            return
+        documents = [
+            d
+            for d in [dashboard.get("main_dashboard"), *(dashboard.get("tabs") or [])]
+            if isinstance(d, dict)
+        ]
+        compose_trace.attach_fiches(documents, trace.fiches)
+        dashboard_path.write_text(_dump(dashboard))
 
 
 def api_design_figures(CLI_config: CLIConfig, request: dict) -> dict | None:
@@ -1722,7 +1749,7 @@ def api_author_template(
     log.decisions = [d for d in log.decisions if not (d.step == "slot" and d.subject in answered)]
     log.decisions.extend(Decision.model_validate(d) for d in body.get("decisions") or [])
     decisions_path.write_text(log.to_yaml())
-    _merge_fill_step(root, body.get("trace_step"), body["dashboard_yaml"])
+    _merge_fill_step(root, body.get("trace_step"), body["dashboard_yaml"], dashboard_path)
     return {
         "filled": body.get("filled", 0),
         "kept": body.get("kept", 0),

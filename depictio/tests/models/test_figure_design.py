@@ -5,14 +5,18 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from depictio.models.components.advanced_viz.catalog import CatalogMark, MarkSource
 from depictio.models.components.advanced_viz.schemas import CANONICAL_SCHEMAS
 from depictio.models.dashboard_rules.figure_design import (
     _VIZ_FORMS,
+    CATALOG_MARKS_KEY,
     DESIGNED_KEY,
     MAX_FOLDED,
     MAX_OPEN_SECTIONS,
+    READING_KEY,
     CollectionProfile,
     ColumnProfile,
+    apply_catalog_marks,
     design_sections,
     design_tab,
     form_of,
@@ -86,7 +90,14 @@ def test_the_lead_bar_turns_sorted_with_the_cohort_median_dashed():
 
 
 def test_nothing_drawn_is_said():
-    comps = [{**_bar("h"), "visu_type": "histogram", "dict_kwargs": {"x": "complete_pct"}}]
+    # A pie draws no reference; a histogram now carries its median (see below).
+    comps = [
+        {
+            **_bar("h"),
+            "visu_type": "pie",
+            "dict_kwargs": {"names": "lineage", "values": "complete_pct"},
+        }
+    ]
     _design(comps)
     assert "No line or cut-off is drawn" in comps[0]["description"]
 
@@ -330,3 +341,181 @@ def test_a_subject_tab_leads_with_its_form_even_when_a_designer_ranks_a_bar_firs
         subject="concordance",
     )
     assert [c.tag for c in design.choices if c.status == "lead"] == ["dots"]
+
+
+# ---------------------------------------------------------------------------
+# Marks the catalog declares, and the rules' labelled ones
+# ---------------------------------------------------------------------------
+
+_DOC = "https://example.org/tool/docs#cutoff"
+
+
+def _mark(**kw) -> CatalogMark:
+    return CatalogMark(
+        **{
+            "kind": "line",
+            "value": "the tool's floor of 90",
+            "source": MarkSource(type="tool_default", cite="Tool manual", url=_DOC),
+            "axis": "y",
+            "at": 90.0,
+            **kw,
+        }
+    )
+
+
+def test_a_catalog_figure_mark_becomes_code_with_its_line_and_its_source():
+    comp = _bar("m")
+    comp["visu_type"], comp["dict_kwargs"] = "box", {"y": "complete_pct"}
+    apply_catalog_marks(comp, [_mark()])
+    assert comp["mode"] == "code" and "px.box(df.to_pandas(), **kw)" in comp["code_content"]
+    assert (
+        "fig.add_hline(y=90.0" in comp["code_content"]
+        and "depictio_group_kwargs" in comp["code_content"]
+    )
+    assert comp[CATALOG_MARKS_KEY][0]["source"] == f"Tool manual ({_DOC})"
+    comp[READING_KEY] = {"text": "Points under the floor fail.", "url": "https://example.org/tool"}
+    _design([comp])
+    desc = comp["description"]
+    assert "How to read: Points under the floor fail." in desc
+    assert f"The line is the tool's floor of 90, from Tool manual ({_DOC})" in desc
+    assert "not a published cut-off" not in desc
+    assert desc.rstrip().endswith(f"Tool manual ({_DOC}), https://example.org/tool")
+    assert "add_hline" in comp["code_content"] and "median" not in comp["code_content"]
+
+
+def test_a_code_figure_gets_the_catalog_band_appended_and_a_pie_none():
+    comp = {**_bar("c"), "mode": "code", "code_content": "fig = px.bar(df.to_pandas())"}
+    comp.pop("visu_type"), comp.pop("dict_kwargs")
+    apply_catalog_marks(comp, [_mark(kind="band", at=80.0, to=90.0, axis="x")])
+    assert (
+        comp["code_content"].startswith("fig = px.bar")
+        and "add_vrect(x0=80.0, x1=90.0" in comp["code_content"]
+    )
+    pie = {
+        **_bar("p"),
+        "visu_type": "pie",
+        "dict_kwargs": {"names": "lineage", "values": "complete_pct"},
+    }
+    apply_catalog_marks(pie, [_mark()])
+    assert pie.get("mode") != "code" and CATALOG_MARKS_KEY not in pie  # not drawn, so not described
+
+
+def test_an_advanced_viz_catalog_mark_lands_in_its_config_and_is_described():
+    comp = _viz("m", "manhattan", dc="busco", score_col="complete_pct", score_threshold=7.3)
+    apply_catalog_marks(comp, [_mark(set={"score_threshold": 7.3}, axis=None, at=None)])
+    assert comp["config"]["score_threshold"] == 7.3
+    _design([comp], stage="other")
+    assert "95th percentile" not in comp["description"]
+    assert "The line is the tool's floor of 90" in comp["description"]
+
+
+def test_a_mark_appended_raw_before_the_design_is_drawn_and_described():
+    comp = _viz("m", "scatter_xy", x_col="complete_pct", y_col="complete_pct")
+    comp[CATALOG_MARKS_KEY] = [
+        _mark(
+            set={"reference_line": "horizontal", "reference_value": 5.0}, axis=None, at=None
+        ).model_dump()
+    ]
+    _design([comp], stage="benchmarking")
+    assert comp["config"]["reference_value"] == 5.0
+    assert comp[CATALOG_MARKS_KEY][0]["source"] == f"Tool manual ({_DOC})"
+    assert f"from Tool manual ({_DOC})" in comp["description"]
+
+
+def test_the_manhattan_p95_is_declared_as_a_data_threshold():
+    comp = _viz("m", "manhattan", dc="busco", score_col="complete_pct", score_threshold=7.3)
+    design = _design([comp], stage="other")
+    (mark,) = design.kept[0].annotations
+    assert (mark.kind, mark.source) == ("threshold", "data")
+    assert mark.value == "95th percentile of complete pct in this run"
+    assert "No line or cut-off is drawn" not in comp["description"]
+    assert "the run defines it, not a published cut-off" in comp["description"]
+
+
+def test_a_histogram_and_a_box_get_their_median_labelled_data():
+    hist = {**_bar("h"), "visu_type": "histogram", "dict_kwargs": {"x": "complete_pct"}}
+    box = {**_bar("b"), "title": "Box", "visu_type": "box", "dict_kwargs": {"y": "complete_pct"}}
+    _design([hist, box])
+    assert hist["mode"] == "code" and "fig.add_vline(x=med_0" in hist["code_content"]
+    assert "fig.add_hline(y=med_0" in box["code_content"]
+    assert "The line is the median of complete pct (the run defines it" in hist["description"]
+
+
+def test_a_scatter_of_two_measures_gets_median_crosshairs_from_ten_rows():
+    scatter = {
+        **_bar("s"),
+        "visu_type": "scatter",
+        "dict_kwargs": {"x": "complete_pct", "y": "n_contigs"},
+    }
+    profile = CollectionProfile(
+        "busco",
+        n_rows=12,
+        columns={
+            "complete_pct": ColumnProfile("Float64", 11),
+            "n_contigs": ColumnProfile("Float64", 11),
+        },
+    )
+    design = design_tab(
+        [scatter], stage="benchmarking", question="q", profiles={"busco": profile}, tools=["BUSCO"]
+    )
+    assert scatter["code_content"].count("fig.add_") == 2
+    assert [a.source for a in design.kept[0].annotations] == ["data", "data"]
+
+
+def test_the_fdr_cut_off_cites_benjamini_hochberg_and_cnv_defaults_are_not_called_published():
+    de = _viz("e", "enrichment", dc="de")
+    cnv = _viz("c", "cnv_profile", dc="cn")
+    design = _design([de], stage="differential")
+    assert "Benjamini" in design.kept[0].annotations[0].source
+    design = _design([cnv], stage="other")
+    (mark,) = design.kept[0].annotations
+    assert mark.source == "the viewer's default display cut-off, not a published one"
+    assert "Source: BUSCO." in cnv["description"]
+
+
+def test_the_source_line_ends_with_the_documentation_url():
+    comp = _bar("u")
+    comp[READING_KEY] = {"text": None, "url": "https://example.org/busco"}
+    _design([comp])
+    assert comp["description"].rstrip().endswith("Source: BUSCO, https://example.org/busco")
+    assert "bars well below the dashed median" in comp["description"]  # the form's sentence
+
+
+def test_the_generated_mark_code_runs_in_the_figure_sandbox():
+    executor_mod = pytest.importorskip("depictio.api.v1.services.figure.code_executor")
+    groups = pytest.importorskip("depictio.api.v1.services.figure.groups")
+    frame = pl.DataFrame(
+        {"complete_pct": [91.0, 99.0, 95.5, 90.0], "n_contigs": [3.0, 1.0, 2.0, 5.0]}
+    )
+    hist = {**_bar("h"), "visu_type": "histogram", "dict_kwargs": {"x": "complete_pct"}}
+    scatter = {
+        **_bar("s"),
+        "visu_type": "scatter",
+        "dict_kwargs": {"x": "complete_pct", "y": "n_contigs"},
+    }
+    banded = {**_bar("b"), "visu_type": "box", "dict_kwargs": {"y": "complete_pct"}}
+    diag = {
+        **_bar("d"),
+        "visu_type": "scatter",
+        "dict_kwargs": {"x": "complete_pct", "y": "n_contigs"},
+    }
+    apply_catalog_marks(
+        banded, [_mark(), _mark(kind="band", at=80.0, to=90.0, value="the tool's warn band")]
+    )
+    apply_catalog_marks(diag, [_mark(kind="diagonal", axis=None, at=None, value="the identity")])
+    profile = CollectionProfile(
+        "busco",
+        n_rows=12,
+        columns={
+            "complete_pct": ColumnProfile("Float64", 11),
+            "n_contigs": ColumnProfile("Float64", 11),
+        },
+    )
+    design_tab([hist], stage="qc", question="q", profiles={"busco": profile})
+    design_tab([scatter], stage="benchmarking", question="q", profiles={"busco": profile})
+    for comp, n_shapes in ((hist, 1), (scatter, 2), (banded, 2), (diag, 1)):
+        ok, fig, message = executor_mod.SimpleCodeExecutor().execute_code(
+            comp["code_content"], frame, groups.code_group_globals()
+        )
+        assert ok, f"{comp['tag']}: {message}"
+        assert len(fig.layout.shapes) == n_shapes, comp["tag"]

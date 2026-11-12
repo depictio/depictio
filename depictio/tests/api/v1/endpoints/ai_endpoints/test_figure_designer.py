@@ -357,3 +357,104 @@ def test_the_request_model_accepts_the_contract_and_refuses_nonsense():
     # The dumped model is what the route hands the designer.
     out = figure_designer.design_figures(parsed.model_dump(), complete=FakeLLM(proposals(VOLCANO)))
     assert len(out.tabs[0]["proposals"]) == 1
+
+
+CATALOG_VOLCANO = {
+    "tag": "deseq2-volcano",
+    "title": "Volcano",
+    "component_type": "advanced_viz",
+    "kind": "volcano",
+    "form": "differential",
+    "collection": "deseq2",
+}
+
+
+def _annotating(*entries):
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["catalog"] = [CATALOG_BAR, CATALOG_VOLCANO]
+    return run(FakeLLM({"proposals": [], "annotate": list(entries)}), request)
+
+
+def test_a_source_names_data_a_link_or_a_tools_default():
+    sourced = figure_designer._sourced
+    assert sourced("data") and sourced("data: cohort median")
+    assert sourced("https://bioconductor.org/packages/DESeq2") and sourced(
+        "doi:10.1186/s13059-014-0550-8"
+    )
+    assert sourced("DESeq2 default alpha")
+    assert not sourced("common practice") and not sourced("DESeq2") and not sourced("default")
+
+
+def test_the_prompt_lists_tool_docs_and_the_tiles_mark_fields():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["collections"][0]["docs_url"] = "https://bioconductor.org/packages/DESeq2"
+    request["tabs"][0]["catalog"] = [CATALOG_VOLCANO]
+    fake = FakeLLM(proposals())
+    run(fake, request)
+    prompt = json.dumps(fake.calls[0])
+    assert "DESeq2: https://bioconductor.org/packages/DESeq2" in prompt
+    assert "[deseq2-volcano]" in prompt and "significance_threshold" in prompt
+    assert '\\"annotate\\"' in prompt
+
+
+def test_an_existing_tile_takes_a_sourced_mark():
+    out = _annotating(
+        {
+            "tag": "deseq2-volcano",
+            "set": {"significance_threshold": 0.1},
+            "annotations": [
+                {"kind": "threshold", "value": "padj = 0.1", "source": "DESeq2 default alpha"}
+            ],
+        },
+        {
+            "tag": "deseq2-bar",
+            "axis": "y",
+            "at": 1.0,
+            "annotations": [
+                {"kind": "line", "value": "log2FC = 1", "source": "data: cohort median"}
+            ],
+        },
+    )
+    volcano, bar = out.tabs[0]["annotated"]
+    assert volcano["set"] == {"significance_threshold": 0.1} and volcano["axis"] is None
+    assert bar["axis"] == "y" and bar["at"] == 1.0 and bar["set"] == {}
+    answers = [
+        d.answer for d in out.step.decisions if d.subject in ("deseq2-volcano", "deseq2-bar")
+    ]
+    assert answers == ["annotated", "annotated"]
+    assert out.step.outputs["annotated"] == {
+        "Differential expression": ["deseq2-volcano", "deseq2-bar"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("entry", "why"),
+    [
+        ({"tag": "nope", "set": {"significance_threshold": 0.1}}, "not a tile"),
+        ({"tag": "deseq2-volcano", "set": {"feature_id_col": "padj"}}, "not a mark field"),
+        ({"tag": "deseq2-volcano", "set": {"fold_change_threshold": -1}}, "fold_change_threshold"),
+        ({"tag": "deseq2-bar", "axis": "z", "at": 1}, "axis"),
+        ({"tag": "deseq2-bar", "set": {"x": 1}, "axis": "y", "at": 1}, "not 'set'"),
+    ],
+)
+def test_a_mark_off_the_schema_is_refused(entry, why):
+    entry["annotations"] = [{"kind": "line", "value": "v", "source": "data"}]
+    out = _annotating(entry)
+    assert out.tabs[0]["annotated"] == []
+    (refused,) = [d for d in out.step.decisions if d.answer == "annotation refused"]
+    assert why in refused.reason
+
+
+def test_a_mark_without_a_source_is_refused_and_counted():
+    out = _annotating(
+        {
+            "tag": "deseq2-volcano",
+            "set": {"significance_threshold": 0.1},
+            "annotations": [
+                {"kind": "threshold", "value": "padj = 0.1", "source": "common practice"}
+            ],
+        }
+    )
+    assert out.tabs[0]["annotated"] == []
+    check = next(c for c in out.step.checks if c.name == "every mark has a source")
+    assert not check.passed
