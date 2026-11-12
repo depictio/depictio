@@ -33,6 +33,7 @@ StepName = Literal[
     "capture",  # the run's files become collections (catalog, unknown files)
     "skeleton",  # the dashboard laid out by the rules, with its slots
     "figures",  # each tab's figures picked, annotated and described
+    "figure_design",  # agents propose richer figures per tab question, Jev arbitrates
     "render_check",  # each kept figure drawn on the run's own data
     "fill",  # the AI fills the slots (key figures, texts)
     "ingest",  # the template ingested into a project
@@ -46,6 +47,7 @@ STEP_ORDER: tuple[str, ...] = (
     "capture",
     "skeleton",
     "figures",
+    "figure_design",
     "render_check",
     "fill",
     "ingest",
@@ -127,6 +129,20 @@ STEP_ABOUT: dict[str, StepAbout] = {
         why="A figure earns its place by the question it answers, not because a file allows "
         "it; an unsourced cut-off would mislead a reader.",
     ),
+    "figure_design": StepAbout(
+        label="Figure design",
+        title="Design figures with agents",
+        purpose="For each tab's question, propose richer figures than the catalog's renders "
+        "(volcano, embedding, heatmap, scatter with references...) on the run's real columns.",
+        engines=["llm", "jev", "rule"],
+        how="The LLM reads the tab's question, the profile of its columns and the schema of "
+        "the visualisations that fit, and proposes a few figures, each mark with its source. "
+        "Rules validate every proposal (schema, columns, data range); Jev arbitrates when a "
+        "proposal and a catalog render compete for the same reading.",
+        why="Choosing a figure for a question needs judgement over the data a rule table "
+        "cannot encode; a closed choice between valid candidates is what Jev answers with a "
+        "confidence; the rules keep anything unsourced or undrawable out.",
+    ),
     "render_check": StepAbout(
         label="Render check",
         title="Check the rendering",
@@ -137,7 +153,7 @@ STEP_ABOUT: dict[str, StepAbout] = {
         why="A figure that draws nothing is caught here, not by a reader facing an empty chart.",
     ),
     "fill": StepAbout(
-        label="Write",
+        label="Texts",
         title="Write the content",
         purpose="Fill the slots: which measure each key figure shows, and the texts.",
         engines=["jev", "llm", "rule"],
@@ -210,6 +226,12 @@ class AgentCall(BaseModel):
     cached: bool = Field(default=False, description="Answered from the gateway's cache")
     filled: list[str] = Field(
         default_factory=list, description="Slot ids or component tags this call wrote"
+    )
+    components: list[str] = Field(
+        default_factory=list, description="Tags of the components this call wrote or chose"
+    )
+    tabs: list[str] = Field(
+        default_factory=list, description="Tabs whose own fields (subtitle...) this call wrote"
     )
 
     @classmethod
