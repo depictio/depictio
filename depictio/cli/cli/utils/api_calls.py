@@ -1586,21 +1586,80 @@ def api_generate_ai_dashboard(
     }
 
 
-def _merge_fill_step(root: Path, step: dict | None) -> None:
+def _refresh_fiche_questions(trace: Any, dashboard_yaml: str) -> bool:
+    """Set each fiche's ``question`` to its tab's subtitle as the filled dashboard has it.
+
+    The fill rewrites ``tab.<slug>.subtitle``; a fiche written before it still holds the
+    skeleton's question. Returns whether any fiche changed.
+    """
+    import yaml as _yaml
+
+    try:
+        dashboard = _yaml.safe_load(dashboard_yaml) or {}
+    except _yaml.YAMLError:
+        return False
+    documents = [dashboard.get("main_dashboard"), *(dashboard.get("tabs") or [])]
+    questions = {
+        str(d.get("title")): str(d.get("subtitle"))
+        for d in documents
+        if isinstance(d, dict) and d.get("title") and d.get("subtitle")
+    }
+    changed = False
+    for fiche in trace.fiches:
+        question = questions.get(fiche.tab)
+        if question and fiche.question != question:
+            fiche.question = question
+            changed = True
+    return changed
+
+
+def _merge_fill_step(root: Path, step: dict | None, dashboard_yaml: str | None = None) -> None:
     """Put the server's fill step into the template's ``run_trace.yaml``, in its place.
 
     A template update fills only its new slots: its fill step replaces the
     previous one. An older server sends no step and the trace is left as is.
+    ``dashboard_yaml``: the filled dashboard; the fiches' questions follow its tab subtitles.
     """
     from depictio.models.models.run_trace import RunTrace, StepRecord
 
-    if not step:
-        return
     path = root / "run_trace.yaml"
+    if not step and not (dashboard_yaml and path.exists()):
+        return
     trace = RunTrace.from_yaml(path.read_text()) if path.exists() else RunTrace()
-    trace.steps = [s for s in trace.steps if s.step != "fill"]
-    trace.add_step(StepRecord.model_validate(step))
-    path.write_text(trace.to_yaml())
+    changed = False
+    if step:
+        trace.steps = [s for s in trace.steps if s.step != "fill"]
+        trace.add_step(StepRecord.model_validate(step))
+        changed = True
+    if dashboard_yaml:
+        changed = _refresh_fiche_questions(trace, dashboard_yaml) or changed
+    if changed:
+        path.write_text(trace.to_yaml())
+
+
+def api_design_figures(CLI_config: CLIConfig, request: dict) -> dict | None:
+    """Ask the server's agents to propose figures for the tabs of a composed run.
+
+    ``request`` is the composer's brief (``compose_design.build_request``); the answer
+    is ``{"tabs": [{tab, proposals, rejected, preferred}], "trace_step": ...}``. Raises
+    ``RuntimeError`` with the server's reason when the feature is off or the call fails;
+    the composer then keeps the catalog's figures. None when the body is not an object.
+    """
+    response = get_http_client().post(
+        f"{CLI_config.api_base_url}/depictio/api/v1/ai/design-figures",
+        headers=generate_api_headers(CLI_config),
+        json=request,
+        timeout=600.0,
+    )
+    if response.status_code == 404:
+        raise RuntimeError(
+            "AI figure design is not enabled on this server "
+            "(DEPICTIO_AI_ENABLED and DEPICTIO_AI_GENERATE_DASHBOARD_ENABLED)."
+        )
+    if response.status_code != 200:
+        raise RuntimeError(f"AI figure design failed ({response.status_code}): {response.text}")
+    body = response.json()
+    return body if isinstance(body, dict) else None
 
 
 def api_author_template(
@@ -1663,7 +1722,7 @@ def api_author_template(
     log.decisions = [d for d in log.decisions if not (d.step == "slot" and d.subject in answered)]
     log.decisions.extend(Decision.model_validate(d) for d in body.get("decisions") or [])
     decisions_path.write_text(log.to_yaml())
-    _merge_fill_step(root, body.get("trace_step"))
+    _merge_fill_step(root, body.get("trace_step"), body["dashboard_yaml"])
     return {
         "filled": body.get("filled", 0),
         "kept": body.get("kept", 0),

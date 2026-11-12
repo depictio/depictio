@@ -5,7 +5,10 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from depictio.models.components.advanced_viz.schemas import CANONICAL_SCHEMAS
 from depictio.models.dashboard_rules.figure_design import (
+    _VIZ_FORMS,
+    DESIGNED_KEY,
     MAX_FOLDED,
     MAX_OPEN_SECTIONS,
     CollectionProfile,
@@ -150,3 +153,46 @@ def test_the_generated_code_runs_in_the_figure_sandbox():
     assert [t.type for t in fig.data] == ["bar"]
     assert list(fig.data[0].x) == ["a", "c", "b"]  # sorted by the measure
     assert fig.layout.shapes  # the median line
+
+
+def test_every_viz_kind_of_the_schemas_has_a_form():
+    missing = [k for k in CANONICAL_SCHEMAS if k not in _VIZ_FORMS]
+    assert missing == []
+
+
+def test_preferred_tags_sort_before_the_rules_score():
+    comps = [_bar("q1"), _viz("r1", "scatter_xy", x_col="complete_pct", y_col="complete_pct")]
+    design = _design(comps)
+    assert design.kept[0].tag == "q1"  # the qc stage asks for a verdict per sample first
+    comps = [_bar("q1"), _viz("r1", "scatter_xy", x_col="complete_pct", y_col="complete_pct")]
+    design = design_tab(
+        comps,
+        stage="qc",
+        question="How good is each assembly?",
+        profiles={"busco": PROFILE},
+        preferred=["r1", "q1"],
+    )
+    lead = design.choices[0]
+    assert lead.tag == "r1" and lead.status == "lead" and lead.form == "relation"
+
+
+def test_a_designed_tile_keeps_its_form_its_marks_and_who_decided():
+    tile = _viz("d1", "scatter_xy", x_col="complete_pct", y_col="complete_pct")
+    tile[DESIGNED_KEY] = {
+        "form": "distribution",
+        "interest": "Shows the spread.",
+        "annotations": [{"kind": "line", "value": "a published cut-off", "source": "doi:10.1/x"}],
+        "decided_by": "jev",
+        "confidence": 0.9,
+    }
+    design = _design([tile])
+    (choice,) = design.choices
+    assert choice.form == "distribution" and choice.section == "Distributions"
+    assert choice.reason == "Shows the spread." and (choice.decided_by, choice.confidence) == (
+        "jev",
+        0.9,
+    )
+    assert [(a.kind, a.source) for a in choice.annotations] == [("line", "doi:10.1/x")]
+    assert "from doi:10.1/x" in tile["description"]
+    # The agent named its marks: the rules add none of their own (no diagonal here).
+    assert "reference_line" not in tile["config"]

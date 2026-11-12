@@ -108,6 +108,30 @@ _VIZ_FORMS: dict[str, str] = {
     "damage_profile": "profile",
     "knee_plot": "profile",
     "parallel_coordinates": "qc_pass",
+    # The kinds below the first group were drawn by the generic "detail" fallback;
+    # naming them keeps a designer's proposal of one of them in a section that says
+    # what it answers (the test lists every kind of the schemas).
+    "allele_grid": "genome",
+    "contact_map": "genome",
+    "domain_architecture": "detail",
+    "fusion_structure": "genome",
+    "gene_arrow_track": "genome",
+    "gsea_running_score": "differential",
+    "hmm_logo": "detail",
+    "metric_ci_bars": "ranking",
+    "molecule_3d": "detail",
+    "msa": "detail",
+    "pae_matrix": "detail",
+    "pedigree": "detail",
+    "phylogenetic": "similarity",
+    "ramachandran": "detail",
+    "roc_pr_curve": "relation",
+    "sashimi": "genome",
+    "secondary_structure": "detail",
+    "sequence_track": "detail",
+    "signal_matrix": "profile",
+    "spatial_cells": "detail",
+    "transcript_structure": "genome",
 }
 
 #: The forms a tab of each stage answers with, most telling first (RULES 21).
@@ -128,7 +152,25 @@ STAGE_FORMS: dict[str, tuple[str, ...]] = {
 
 #: Tiles that need the whole row (RULES 8, 10).
 WIDE_KINDS = frozenset(
-    {"complex_heatmap", "genome_view", "upset_plot", "coverage_track", "manhattan", "oncoplot"}
+    {
+        "complex_heatmap",
+        "genome_view",
+        "upset_plot",
+        "coverage_track",
+        "manhattan",
+        "oncoplot",
+        # Drawn along a coordinate axis, a lane or a row per feature: they need the width.
+        "sashimi",
+        "transcript_structure",
+        "gene_arrow_track",
+        "fusion_structure",
+        "allele_grid",
+        "signal_matrix",
+        "msa",
+        "sequence_track",
+        "domain_architecture",
+        "secondary_structure",
+    }
 )
 
 _SAMPLE_WORDS = frozenset({"sample", "samples", "sample_id", "library", "run", "id", "name"})
@@ -184,6 +226,13 @@ class ColumnProfile:
     dtype: str
     n_unique: int | None = None
     n_null: int = 0
+    # What a figure designer reads to place a cut-off or choose an axis (the composer
+    # fills them only when an agent asks): the range of a numeric column, a few
+    # values of a text one.
+    min: float | None = None
+    max: float | None = None
+    median: float | None = None
+    examples: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -219,6 +268,8 @@ class FigureChoice:
     reason: str = ""
     annotations: list[Annotation] = field(default_factory=list)
     alternatives: list[str] = field(default_factory=list)
+    decided_by: str = "rule"  # "rule", or "llm" / "jev" for a figure an agent proposed
+    confidence: float | None = None
 
 
 @dataclass
@@ -504,6 +555,68 @@ def _score(choice_form: str, wanted: Sequence[str], component: Mapping[str, Any]
     return (rank, not catalog, not is_viz)
 
 
+#: Private key of a tile an agent proposed (``form``, ``interest``, ``annotations``,
+#: ``decided_by``, ``confidence``, ``rank``). Set by the composer, read here, and removed
+#: before the dashboard is written: it is not a field of any component.
+DESIGNED_KEY = "_designed"
+
+
+def _designed(component: Mapping[str, Any]) -> Mapping[str, Any]:
+    found = component.get(DESIGNED_KEY)
+    return found if isinstance(found, Mapping) else {}
+
+
+def _form_of_tile(
+    component: Mapping[str, Any], profiles: Mapping[str, CollectionProfile]
+) -> str | None:
+    """The form of a chart tile: the one an agent proposed it for, else the rules' reading."""
+    proposed = _designed(component).get("form")
+    if proposed in FORM_SECTIONS:
+        return str(proposed)
+    return form_of(component, profiles.get(str(component.get("data_collection_tag"))))
+
+
+def _marks_of(
+    component: dict[str, Any], form: str, profile: CollectionProfile | None
+) -> list[Annotation]:
+    """The marks a kept tile draws: its proposer's (each with its source), else the rules'.
+
+    An agent's annotations stand for the marks it put in the tile's config; the rules' own
+    marks (cohort median, diagonal, FDR line) are added only when it named none, so a
+    tile never carries a mark without a source (RULES 17).
+    """
+    named = [
+        Annotation(str(a["kind"]), str(a["value"]), str(a["source"]))
+        for a in _designed(component).get("annotations") or []
+        if isinstance(a, Mapping) and a.get("kind") and a.get("value") and a.get("source")
+    ]
+    return named or annotate(component, form, profile)
+
+
+def _kept_choice(
+    c: dict[str, Any],
+    form: str,
+    status: str,
+    section: str,
+    reason: str,
+    marks: list[Annotation],
+) -> FigureChoice:
+    designed = _designed(c)
+    confidence = designed.get("confidence")
+    return FigureChoice(
+        str(c.get("tag")),
+        str(c.get("title") or ""),
+        form,
+        c.get("data_collection_tag"),
+        status,
+        section=section,
+        reason=str(designed.get("interest") or "") or reason,
+        annotations=marks,
+        decided_by=str(designed.get("decided_by") or "rule"),
+        confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
+    )
+
+
 def design_tab(
     components: list[dict[str, Any]],
     *,
@@ -512,6 +625,7 @@ def design_tab(
     profiles: Mapping[str, CollectionProfile],
     tools: Sequence[str] = (),
     chooser: Chooser | None = None,
+    preferred: Sequence[str] = (),
 ) -> TabDesign:
     """Pick, annotate, describe and place the chart tiles of one tab, in place.
 
@@ -520,13 +634,17 @@ def design_tab(
     open sections named after their form, a few more to a collapsed section,
     the rest are removed. Cards, tables, filters and texts are left as they are.
     Returns every choice, for the run's decisions and the components' fiches.
+
+    ``preferred``: tags a figure designer ranked first, in its order; they sort before
+    the rules' score, so the first of them leads the tab. A tile an agent proposed
+    carries ``DESIGNED_KEY``: it keeps the form and the annotations its proposer gave.
     """
     design = TabDesign(question=question)
     wanted = STAGE_FORMS.get(stage, STAGE_FORMS["other"])
     candidates: list[tuple[dict[str, Any], str]] = []
     seen_keys: set[tuple[Any, ...]] = set()
     for c in components:
-        form = form_of(c, profiles.get(str(c.get("data_collection_tag"))))
+        form = _form_of_tile(c, profiles)
         if form is None or c.get("viz_kind") == "record_card":
             continue
         profile = profiles.get(str(c.get("data_collection_tag")))
@@ -548,6 +666,7 @@ def design_tab(
             c.get("viz_kind") or c.get("visu_type") or c.get("mode"),
             c.get("data_collection_tag"),
             c.get("title"),
+            bool(_designed(c)),  # a proposal never stands in for a catalog render, nor the reverse
         )
         if key in seen_keys:
             design.choices.append(
@@ -563,7 +682,13 @@ def design_tab(
             continue
         seen_keys.add(key)
         candidates.append((c, form))
-    candidates.sort(key=lambda cf: _score(cf[1], wanted, cf[0]))
+    ranked = {tag: i for i, tag in enumerate(dict.fromkeys(preferred))}
+    candidates.sort(
+        key=lambda cf: (
+            ranked.get(str(cf[0].get("tag")), len(ranked)),
+            *_score(cf[1], wanted, cf[0]),
+        )
+    )
 
     if chooser is not None and candidates:
         picked = chooser(question, [c for c, _ in candidates])
@@ -605,22 +730,20 @@ def design_tab(
             c["section"] = name
             profile = profiles.get(str(c.get("data_collection_tag")))
             xy = axes(c)
-            marks = annotate(c, form, profile)
+            marks = _marks_of(c, form, profile)
             c["description"] = describe(c, form, marks, tools, profile, xy)
             design.choices.append(
-                FigureChoice(
-                    str(c.get("tag")),
-                    str(c.get("title") or ""),
+                _kept_choice(
+                    c,
                     form,
-                    c.get("data_collection_tag"),
                     "lead" if first else "kept",
-                    section=name,
-                    reason=(
+                    name,
+                    (
                         f"answers '{question}' as {name.lower()}"
                         if first
                         else f"the tab's {name.lower()}, a reading the lead does not give"
                     ),
-                    annotations=marks,
+                    marks,
                 )
             )
             first = False
@@ -632,16 +755,15 @@ def design_tab(
         c["section"] = folded_name
         profile = profiles.get(str(c.get("data_collection_tag")))
         xy = axes(c)
-        c["description"] = describe(c, form, annotate(c, form, profile), tools, profile, xy)
+        c["description"] = describe(c, form, _marks_of(c, form, profile), tools, profile, xy)
         design.choices.append(
-            FigureChoice(
-                str(c.get("tag")),
-                str(c.get("title") or ""),
+            _kept_choice(
+                c,
                 form,
-                c.get("data_collection_tag"),
                 "folded",
-                section=folded_name,
-                reason="another reading of a question an open section already answers",
+                folded_name,
+                "another reading of a question an open section already answers",
+                [],
             )
         )
     for c, form in folded[MAX_FOLDED:]:
@@ -659,8 +781,7 @@ def design_tab(
     chart_tags = {
         str(c.get("tag"))
         for c in components
-        if form_of(c, profiles.get(str(c.get("data_collection_tag")))) is not None
-        and c.get("viz_kind") != "record_card"
+        if _form_of_tile(c, profiles) is not None and c.get("viz_kind") != "record_card"
     }
     components[:] = [
         c for c in components if str(c.get("tag")) not in chart_tags or id(c) in kept_ids

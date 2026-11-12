@@ -1,0 +1,531 @@
+"""The optional figure designer of the composer: its brief, and its answer checked locally.
+
+A fake designer stands in for ``POST /ai/design-figures``; no model and no server is
+called. The run is the catalog conformance run: its "Alignment & coverage" tab reads
+mosdepth's amplicon coverage (``start``, ``end``, ``coverage``...).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import polars as pl
+import pytest
+import yaml
+
+from depictio.cli.cli.utils import api_calls, compose_trace
+from depictio.cli.cli.utils.compose import ComposedTemplate, compose_template
+from depictio.models.models.run_trace import STEP_ORDER, RunTrace
+
+REPO = Path(__file__).resolve().parents[4]
+CONFORMANCE = REPO / "depictio" / "projects" / "init" / "catalog_conformance" / "run_1"
+TAB = "Alignment & coverage"
+DC = "mosdepth_amplicon_coverage"
+
+
+def _scatter(tag: str = "start-vs-coverage", **config: Any) -> dict[str, Any]:
+    return {
+        "component_type": "advanced_viz",
+        "tag": tag,
+        "title": "Coverage along the amplicons",
+        "workflow_tag": "whatever",
+        "data_collection_tag": DC,
+        "viz_kind": "scatter_xy",
+        "config": {"x_col": "start", "y_col": "coverage", **config},
+    }
+
+
+def _proposal(component: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "component": component,
+        "form": "relation",
+        "interest": "Coverage against position shows which amplicons dropped out.",
+        "annotations": [],
+        "decided_by": "llm",
+        "confidence": 0.82,
+        **extra,
+    }
+
+
+def _answer(*proposals: dict[str, Any], preferred=(), rejected=()) -> dict[str, Any]:
+    return {
+        "tabs": [
+            {
+                "tab": TAB,
+                "proposals": list(proposals),
+                "rejected": list(rejected),
+                "preferred": list(preferred),
+            }
+        ],
+        "trace_step": {
+            "step": "figure_design",
+            "summary": "1 figure proposed",
+            "calls": [
+                {
+                    "agent": "llm",
+                    "model": "claude-sonnet",
+                    "role": "figure proposals",
+                    "components": ["start-vs-coverage"],
+                }
+            ],
+        },
+    }
+
+
+class Designer:
+    """Records the request, answers with what it was given."""
+
+    def __init__(self, answer: dict[str, Any] | Exception | None):
+        self.answer = answer
+        self.requests: list[dict[str, Any]] = []
+
+    def __call__(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        self.requests.append(request)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def _compose(tmp_path: Path, designer) -> ComposedTemplate:
+    result = compose_template(CONFORMANCE, out_dir=tmp_path, designer=designer)
+    assert isinstance(result, ComposedTemplate)
+    return result
+
+
+def _dashboard(result: ComposedTemplate) -> dict:
+    return yaml.safe_load((result.template_dir / "dashboards/composed.yaml").read_text())
+
+
+def _tab(dashboard: dict, title: str = TAB) -> dict:
+    return next(t for t in dashboard["tabs"] if t["title"] == title)
+
+
+def _private_keys(node: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.startswith("_"):
+                found.append(key)
+            found += _private_keys(value)
+    elif isinstance(node, list):
+        for item in node:
+            found += _private_keys(item)
+    return found
+
+
+@pytest.fixture(scope="module")
+def baseline(tmp_path_factory) -> ComposedTemplate:
+    return _compose(tmp_path_factory.mktemp("baseline"), None)
+
+
+@pytest.fixture(scope="module")
+def designed(tmp_path_factory):
+    designer = Designer(
+        _answer(
+            _proposal(_scatter()),
+            _proposal(
+                _scatter("ghost", y_col="not_a_column"), interest="a column that is not there"
+            ),
+            preferred=["start-vs-coverage"],
+            rejected=[{"title": "A pie of coverage", "reason": "a pie says nothing here"}],
+        )
+    )
+    return _compose(tmp_path_factory.mktemp("designed"), designer), designer
+
+
+# ---------------------------------------------------------------------------
+# Without a designer
+# ---------------------------------------------------------------------------
+
+
+def test_without_a_designer_there_is_no_figure_design_step(baseline):
+    assert baseline.trace.get("figure_design") is None
+    assert all(not f.tag.startswith("start-vs") for f in baseline.trace.fiches)
+    assert _private_keys(_dashboard(baseline)) == []
+
+
+# ---------------------------------------------------------------------------
+# The brief
+# ---------------------------------------------------------------------------
+
+
+def test_the_designer_is_asked_once_for_the_whole_run(designed):
+    _, designer = designed
+    assert len(designer.requests) == 1
+    request = designer.requests[0]
+    assert request["run"] == {
+        "title": "run_1 (catalog_conformance)",
+        "pipeline": None,
+        "version": None,
+    }
+    assert request["max_per_tab"] == 3
+    tabs = {t["tab"]: t for t in request["tabs"]}
+    assert TAB in tabs and "Other data" not in tabs and "MultiQC" not in tabs
+    tab = tabs[TAB]
+    assert tab["stage"] == "alignment" and tab["tools"] == ["mosdepth"]
+    assert tab["question"].endswith("?")
+    assert {c["kind"] for c in tab["catalog"]} == {"coverage_track"}
+    (entry,) = tab["catalog"]
+    assert set(entry) == {"tag", "title", "component_type", "kind", "form", "collection"}
+    assert entry["form"] == "depth" and entry["collection"] == DC
+
+
+def test_the_brief_profiles_columns_with_range_examples_and_suggestions(designed):
+    _, designer = designed
+    tab = next(t for t in designer.requests[0]["tabs"] if t["tab"] == TAB)
+    (collection,) = tab["collections"]
+    assert collection["tag"] == DC and collection["tool"] == "mosdepth"
+    assert collection["description"] and collection["n_rows"] == 4508
+    assert collection["sample_column"] == "sample" and collection["group_column"] is None
+    columns = collection["columns"]
+    assert len(columns) <= 40
+    coverage = columns["coverage"]
+    assert coverage["dtype"] == "Int64" and coverage["n_unique"] > 1 and coverage["n_null"] == 0
+    assert coverage["min"] == 0.0 and coverage["max"] > coverage["median"] > coverage["min"]
+    assert coverage["examples"] == []
+    region = columns["region"]
+    assert region["min"] is None and 0 < len(region["examples"]) <= 5
+    assert all(len(v) <= 40 for v in region["examples"])
+    kinds = {s["viz_kind"]: s for s in collection["suggested_kinds"]}
+    assert "coverage_track" in kinds and len(kinds) <= 3
+    suggestion = kinds["coverage_track"]
+    assert set(suggestion) == {"viz_kind", "score", "role_candidates"}
+    assert suggestion["score"] >= 0.8 and "position" in suggestion["role_candidates"]
+
+
+# ---------------------------------------------------------------------------
+# The answer
+# ---------------------------------------------------------------------------
+
+
+def test_a_valid_proposal_lands_in_the_dashboard_and_a_missing_column_is_dropped(designed):
+    result, _ = designed
+    dashboard = _dashboard(result)
+    tab = _tab(dashboard)
+    tiles = {c["tag"]: c for c in tab["components"]}
+    tile = tiles["start-vs-coverage"]
+    assert tile["workflow_tag"] == "results" and tile["section"] == "Relationships"
+    assert {"Relationships"} <= {s["name"] for s in tab["grid_sections"]}
+    assert "How to read:" in tile["description"] and "Lines and annotations:" in tile["description"]
+    assert tile["index"] and "ghost" not in tiles
+    assert _private_keys(dashboard) == []
+
+    step = result.trace.get("figure_design")
+    assert step is not None and step.status == "warn"
+    check = next(c for c in step.checks if c.name == "every proposal passes the local data check")
+    assert not check.passed and "not_a_column" in check.detail
+    (dropped,) = step.outputs["dropped_locally"]
+    assert dropped["tab"] == TAB and "not_a_column" in dropped["reason"]
+    assert step.outputs["kept"] == {TAB: ["start-vs-coverage"]}
+    assert step.outputs["rejected_by_server"][0]["figure"] == "A pie of coverage"
+    # The server's record is kept, with its calls.
+    assert step.calls and step.calls[0].model == "claude-sonnet"
+    steps = [s.step for s in result.trace.steps]
+    assert steps.index("figures") < steps.index("figure_design") < steps.index("render_check")
+    assert steps == sorted(steps, key=STEP_ORDER.index)
+    reloaded = RunTrace.from_yaml((result.template_dir / "run_trace.yaml").read_text())
+    assert reloaded.get("figure_design") is not None
+
+
+def test_a_preferred_proposal_leads_its_tab(designed):
+    result, _ = designed
+    design_choices = {f.tag: f for f in result.trace.fiches}
+    fiche = design_choices["start-vs-coverage"]
+    assert fiche.status == "lead" and fiche.form == "relation"
+    assert fiche.interest.startswith("Coverage against position")
+    assert fiche.question and fiche.section == "Relationships"
+    assert any(c.name == "passes the local data check" and c.passed for c in fiche.checks)
+    sections = [
+        s["name"]
+        for s in _tab(_dashboard(result))["grid_sections"]
+        if not s["name"].endswith("at a glance")
+    ]
+    assert sections[0] == "Relationships"
+    # The dropped proposal is a dropped fiche with its reason.
+    ghost = next(f for f in result.trace.fiches if f.status == "dropped" and "ghost" in f.tag)
+    assert "not_a_column" in ghost.interest
+
+
+def test_who_decided_a_designed_figure_is_in_the_decisions(designed):
+    result, _ = designed
+    decisions = [d for d in result.decisions.by_step("figure") if d.subject == "start-vs-coverage"]
+    (decision,) = decisions
+    assert decision.by == "llm" and decision.confidence == 0.82
+    assert decision.model == "claude-sonnet" and decision.answer.startswith("lead in")
+    dropped = [
+        d for d in result.decisions.by_step("figure") if d.answer == "dropped" and d.by == "llm"
+    ]
+    assert dropped and "not_a_column" in dropped[0].reason
+    assert {
+        d.by for d in result.decisions.by_step("figure") if d.subject != "start-vs-coverage"
+    } <= {
+        "rule",
+        "llm",
+    }
+
+
+def test_without_preferred_a_proposal_competes_by_the_rules(tmp_path):
+    result = _compose(tmp_path, Designer(_answer(_proposal(_scatter()))))
+    fiche = result.trace.fiche("start-vs-coverage")
+    assert fiche is not None and fiche.status != "lead"
+    lead = next(f for f in result.trace.fiches if f.tab == TAB and f.status == "lead")
+    assert lead.tag == "mosdepth-amplicon-coverage-advanced-viz"
+
+
+def test_annotations_with_a_source_become_the_marks_of_the_tile(tmp_path):
+    median = 3216
+    scatter = _scatter(reference_line="horizontal", reference_value=median)
+    proposal = _proposal(
+        scatter,
+        annotations=[{"kind": "line", "value": "the median coverage", "source": "data"}],
+    )
+    result = _compose(tmp_path, Designer(_answer(proposal, preferred=["start-vs-coverage"])))
+    tile = next(
+        c for c in _tab(_dashboard(result))["components"] if c["tag"] == "start-vs-coverage"
+    )
+    assert "The line is the median coverage (the run defines it" in tile["description"]
+    fiche = result.trace.fiche("start-vs-coverage")
+    assert fiche is not None
+    assert [(m.kind, m.source) for m in fiche.marks] == [("line", "data")]
+
+
+def test_a_line_with_no_source_is_refused(tmp_path):
+    proposal = _proposal(_scatter(reference_line="horizontal", reference_value=3216))
+    result = _compose(tmp_path, Designer(_answer(proposal)))
+    step = result.trace.get("figure_design")
+    assert step is not None
+    (dropped,) = step.outputs["dropped_locally"]
+    assert "RULES 17" in dropped["reason"]
+    assert result.trace.fiche("start-vs-coverage") is None
+
+
+def test_a_cut_off_outside_the_data_is_refused(tmp_path):
+    proposal = _proposal(
+        _scatter(reference_line="horizontal", reference_value=10**9),
+        annotations=[{"kind": "line", "value": "far above", "source": "data"}],
+    )
+    result = _compose(tmp_path, Designer(_answer(proposal)))
+    step = result.trace.get("figure_design")
+    assert step is not None
+    (dropped,) = step.outputs["dropped_locally"]
+    assert "reference_value" in dropped["reason"] and "outside coverage" in dropped["reason"]
+
+
+def test_only_max_per_tab_proposals_are_kept(tmp_path):
+    proposals = [
+        _proposal(_scatter(f"s{i}", x_col="start", y_col="end") | {"title": f"Scatter {i}"})
+        for i in range(5)
+    ]
+    result = _compose(tmp_path, Designer(_answer(*proposals)))
+    step = result.trace.get("figure_design")
+    assert step is not None and len(step.outputs["kept"][TAB]) == 3
+    assert len(step.outputs["dropped_locally"]) == 2
+    assert "at most 3" in step.outputs["dropped_locally"][0]["reason"]
+
+
+# ---------------------------------------------------------------------------
+# The designer fails
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("answer", [RuntimeError("server unreachable"), None])
+def test_a_designer_that_fails_leaves_the_catalog_figures(tmp_path, baseline, answer):
+    result = _compose(tmp_path, Designer(answer))
+    step = result.trace.get("figure_design")
+    assert step is not None and step.status == "warn"
+    assert step.summary == "the figure designer did not answer; the catalog's figures stand"
+    assert _dashboard(result) == _dashboard(baseline)
+    assert [d.model_dump() for d in result.decisions.by_step("figure")] == [
+        d.model_dump() for d in baseline.decisions.by_step("figure")
+    ]
+
+
+def test_an_answer_that_is_not_ours_changes_nothing(tmp_path, baseline):
+    junk = {
+        "tabs": ["x", {"tab": "No such tab", "proposals": [_proposal(_scatter())]}],
+        "trace_step": 3,
+    }
+    result = _compose(tmp_path, Designer(junk))
+    assert _dashboard(result) == _dashboard(baseline)
+    step = result.trace.get("figure_design")
+    assert step is not None and step.status == "ok" and step.outputs["kept"] == {}
+
+
+# ---------------------------------------------------------------------------
+# The local data check
+# ---------------------------------------------------------------------------
+
+FRAME = pl.DataFrame(
+    {
+        "id": ["a", "b", "c", "d"],
+        "x": [1.0, 2.0, 3.0, 4.0],
+        "y": [10.0, 20.0, 15.0, 5.0],
+        "flat": [1.0, 1.0, 1.0, 1.0],
+        "empty": [None, None, None, None],
+        "p": [0.001, 0.02, 0.2, 0.9],
+        "lfc": [-2.0, -0.5, 0.5, 3.0],
+    },
+    schema_overrides={"empty": pl.Float64},
+)
+
+
+def _viz(kind: str, **config: Any) -> dict[str, Any]:
+    return {
+        "component_type": "advanced_viz",
+        "tag": "t",
+        "title": "T",
+        "workflow_tag": "w",
+        "data_collection_tag": "dc",
+        "viz_kind": kind,
+        "config": {"viz_kind": kind, **config},
+    }
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        (_viz("scatter_xy", x_col="x", y_col="y"), None),
+        (_viz("scatter_xy", x_col="x", y_col="nope"), "nope"),
+        (_viz("scatter_xy", x_col="x", y_col="empty"), "empty"),
+        (_viz("scatter_xy", x_col="x", y_col="flat"), "single value"),
+        (_viz("scatter_xy", x_col="x", y_col="y", color_col="id", size_col="flat"), None),
+        (_viz("scatter_xy", x_col="x", y_col="y", hover_cols=["id", "missing"]), "missing"),
+        (
+            _viz("scatter_xy", x_col="x", y_col="y", reference_line="vertical", reference_value=9),
+            "reference_value",
+        ),
+        (
+            _viz(
+                "scatter_xy", x_col="x", y_col="y", reference_line="vertical", reference_value=2.5
+            ),
+            None,
+        ),
+        (_viz("profile", x_col="x", y_col="y", series_col="id", shaded_bands=[[1, 2, "a"]]), None),
+        (
+            _viz("profile", x_col="x", y_col="y", series_col="id", shaded_bands=[[0, 50, "a"]]),
+            "outside x",
+        ),
+        (_viz("volcano", feature_id_col="id", effect_size_col="lfc", significance_col="p"), None),
+        (
+            _viz(
+                "volcano",
+                feature_id_col="id",
+                effect_size_col="lfc",
+                significance_col="p",
+                effect_threshold=9,
+            ),
+            None,  # nothing passes it: a finding, not a reason to drop the figure
+        ),
+        (
+            _viz(
+                "volcano",
+                feature_id_col="id",
+                effect_size_col="lfc",
+                significance_col="p",
+                effect_threshold=-1,
+            ),
+            "effect_threshold",
+        ),
+        (
+            _viz(
+                "volcano",
+                feature_id_col="id",
+                effect_size_col="lfc",
+                significance_col="p",
+                significance_threshold=0.95,
+            ),
+            None,  # above every p: every row passes, which the figure shows
+        ),
+        (
+            _viz(
+                "volcano",
+                feature_id_col="id",
+                effect_size_col="lfc",
+                significance_col="p",
+                significance_threshold=5,
+            ),
+            "not a p-value",
+        ),
+        (
+            _viz(
+                "volcano",
+                feature_id_col="id",
+                effect_size_col="lfc",
+                significance_col="p",
+                significance_threshold=0.05,
+            ),
+            None,
+        ),
+        (_viz("complex_heatmap", index_column="id", value_columns=["x", "y"]), None),
+        (_viz("complex_heatmap", index_column="id", value_columns=["x", "empty"]), "empty"),
+        (
+            _viz("complex_heatmap", index_column="id", value_columns_pattern="^zz"),
+            "matches no column",
+        ),
+    ],
+)
+def test_the_data_check(component, expected):
+    problem = compose_trace.data_problem(component, FRAME)
+    if expected is None:
+        assert problem is None, problem
+    else:
+        assert problem is not None and expected in problem
+
+
+def test_an_upset_plot_of_non_binary_columns_is_refused():
+    problem = compose_trace.data_problem(_viz("upset_plot", set_columns=["x", "y"]), FRAME)
+    assert problem is not None  # the binding check or the build says so
+
+
+# ---------------------------------------------------------------------------
+# The API call and the fill step
+# ---------------------------------------------------------------------------
+
+
+def test_api_design_figures_posts_the_brief(monkeypatch):
+    seen: dict[str, Any] = {}
+
+    def post(url, headers=None, json=None, timeout=None):
+        seen.update(url=url, json=json, timeout=timeout)
+        return SimpleNamespace(status_code=200, text="", json=lambda: {"tabs": []})
+
+    monkeypatch.setattr(api_calls, "get_http_client", lambda: SimpleNamespace(post=post))
+    monkeypatch.setattr(api_calls, "generate_api_headers", lambda _c: {})
+    out = api_calls.api_design_figures(SimpleNamespace(api_base_url="http://server"), {"tabs": []})
+    assert out == {"tabs": []}
+    assert seen["url"] == "http://server/depictio/api/v1/ai/design-figures"
+    assert seen["json"] == {"tabs": []} and seen["timeout"] == 600.0
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_api_design_figures_raises_when_the_server_refuses(monkeypatch, status):
+    monkeypatch.setattr(
+        api_calls,
+        "get_http_client",
+        lambda: SimpleNamespace(
+            post=lambda *a, **k: SimpleNamespace(status_code=status, text="no")
+        ),
+    )
+    monkeypatch.setattr(api_calls, "generate_api_headers", lambda _c: {})
+    with pytest.raises(RuntimeError):
+        api_calls.api_design_figures(SimpleNamespace(api_base_url="http://server"), {})
+
+
+def test_the_fill_refreshes_each_fiches_question(designed):
+    result, _ = designed
+    path = result.template_dir / "run_trace.yaml"
+    filled = _dashboard(result)
+    _tab(filled)["subtitle"] = "Which amplicons lost their reads?"
+    api_calls._merge_fill_step(
+        result.template_dir,
+        {"step": "fill", "summary": "texts written"},
+        yaml.safe_dump(filled),
+    )
+    trace = RunTrace.from_yaml(path.read_text())
+    assert trace.get("fill") is not None
+    in_tab = [f for f in trace.fiches if f.tab == TAB]
+    assert in_tab and {f.question for f in in_tab} == {"Which amplicons lost their reads?"}
+    others = [f for f in trace.fiches if f.tab != TAB and f.question]
+    assert others and all(f.question != "Which amplicons lost their reads?" for f in others)

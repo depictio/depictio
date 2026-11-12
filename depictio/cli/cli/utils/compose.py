@@ -32,14 +32,14 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
-from depictio.cli.cli.utils import compose_trace
+from depictio.cli.cli.utils import compose_design, compose_trace
 from depictio.cli.cli.utils.compose_layout import (
     fit_open_sections,
     layout_dashboard,
@@ -62,6 +62,7 @@ from depictio.models.components.advanced_viz.catalog import (
     load_catalog_entries,
 )
 from depictio.models.dashboard_rules.figure_design import (
+    DESIGNED_KEY,
     TabDesign,
     design_sections,
     design_tab,
@@ -85,7 +86,7 @@ from depictio.models.dashboard_rules.skeleton import (
 )
 from depictio.models.dashboard_rules.slots import Slot, SlotSet
 from depictio.models.models.decisions import DecisionLog
-from depictio.models.models.run_trace import RunTrace
+from depictio.models.models.run_trace import RunTrace, StepRecord
 
 DASHBOARD_FILE = "dashboards/composed.yaml"
 SLOTS_FILE = "slots.yaml"
@@ -2525,11 +2526,31 @@ class ComposedTemplate:
     trace: RunTrace = field(default_factory=RunTrace)
 
 
+@dataclass
+class _StageDraft:
+    """A stage tab laid out up to its figures: the design waits for the designer's answer."""
+
+    stage: str
+    title: str
+    tab: dict[str, Any]
+    members: list[Collection]
+    tools: list[str]
+    tool_infos: list[ToolInfo]
+    sections: list[dict[str, Any]]
+    filters: list[dict[str, Any]]
+    filter_section: str
+    extra_filters: list[dict[str, Any]]
+
+
 _GROUP_WORDS = ("group", "condition", "treatment", "population", "cohort", "status", "type")
 
 
-def _profile(collection: Collection, frame_of, sample_column: str = "sample"):
-    """A collection's rows and columns, for the figure design (RULES 21)."""
+def _profile(collection: Collection, frame_of, sample_column: str = "sample", detail: bool = False):
+    """A collection's rows and columns, for the figure design (RULES 21).
+
+    ``detail``: also the range of each numeric column and a few values of each text one,
+    which a figure designer (an agent) reads to place a cut-off or choose an axis.
+    """
     from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
 
     frame = frame_of(collection)
@@ -2538,6 +2559,9 @@ def _profile(collection: Collection, frame_of, sample_column: str = "sample"):
     columns = {}
     for name, dtype in frame.schema.items():
         series = frame.get_column(name)
+        if detail:
+            columns[name] = compose_design.column_profile(series)
+            continue
         try:
             n_unique = series.n_unique()
         except Exception:  # unhashable (lists, structs)
@@ -2570,8 +2594,15 @@ def write_template(
     pipeline_name: str | None = None,
     pipeline_version: str | None = None,
     engine: str | None = None,
+    designer: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> ComposedTemplate:
-    """Write ``template.yaml`` and ``dashboards/composed.yaml`` for a composition."""
+    """Write ``template.yaml`` and ``dashboards/composed.yaml`` for a composition.
+
+    ``designer``: an optional agent asked, once for the run, to propose richer figures
+    for each stage tab (``POST /ai/design-figures``'s request in, its answer out). Its
+    proposals are checked on the run's rows and join the catalog's candidates in
+    ``design_tab``; without it, or when it fails, the catalog's figures stand.
+    """
     from depictio.models.models.templates import UnrecognisedFile
 
     out = Path(out_dir).resolve()
@@ -2725,6 +2756,7 @@ def write_template(
         return components, sections, filter_sections
 
     stages = set(by_stage) | (set(placed) - {"other"})
+    drafts: list[_StageDraft] = []
     for stage in sorted(stages, key=_stage_rank):
         members = by_stage.get(stage, [])
         components: list[dict[str, Any]] = []
@@ -2806,14 +2838,116 @@ def write_template(
             "grid_sections": sections,
             "components": components + extra + tables + filters,
         }
+        drafts.append(
+            _StageDraft(
+                stage,
+                title,
+                tab,
+                members,
+                tools,
+                tool_infos,
+                sections,
+                filters,
+                filter_section,
+                extra_filters,
+            )
+        )
+
+    # An agent may propose richer figures than the catalog's, one call for the whole run.
+    designer_step: StepRecord | None = None
+    answers: dict[str, Mapping[str, Any]] = {}
+    profile_of: dict[str, dict[str, Any]] = {}  # tab title -> its collections' profiles
+    models_by_tag: dict[str, str] = {}  # figure tag -> the model that proposed it
+    designer_trace: dict[str, Any] = {"server": None, "accepted": {}, "dropped": [], "rejected": []}
+    briefs: list[dict[str, Any]] = []
+    if designer is not None:
+        for draft in drafts:
+            profile_of[draft.title] = {
+                c.tag: _profile(c, frame_of, detail=True) for c in draft.members
+            }
+            if draft.members:
+                briefs.append(
+                    compose_design.tab_brief(
+                        tab=draft.title,
+                        stage=draft.stage,
+                        question=STAGE_QUESTIONS.get(draft.stage, STAGE_QUESTIONS["other"]),
+                        tools=draft.tools,
+                        collections=[(c, profile_of[draft.title][c.tag]) for c in draft.members],
+                        components=draft.tab["components"],
+                        workflow=workflow,
+                    )
+                )
+        designer_error = ""
+        response: Mapping[str, Any] = {}
+        if briefs:
+            try:
+                reply = designer(
+                    compose_design.build_request(
+                        {"title": name, "pipeline": pipeline_name, "version": pipeline_version},
+                        briefs,
+                    )
+                )
+                if not isinstance(reply, Mapping):
+                    raise RuntimeError("no answer")
+                response = reply
+            except Exception as exc:  # noqa: BLE001, the catalog's figures stand
+                designer_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+                logger.warning(f"Figure designer: {designer_error}")
+        answers = {
+            str(t.get("tab")): t for t in response.get("tabs") or [] if isinstance(t, Mapping)
+        }
+        server_step = response.get("trace_step")
+        if isinstance(server_step, Mapping):
+            for call in server_step.get("calls") or []:
+                if isinstance(call, Mapping) and call.get("model"):
+                    for tag in call.get("components") or []:
+                        models_by_tag[str(tag)] = str(call["model"])
+        designer_step = (
+            compose_trace.figure_design_step(
+                server_step=None, accepted={}, dropped=[], error=designer_error
+            )
+            if designer_error
+            else None
+        )
+        designer_trace["server"] = server_step if isinstance(server_step, Mapping) else None
+
+    for draft in drafts:
+        stage, title, tab, members = draft.stage, draft.title, draft.tab, draft.members
+        tools, tool_infos, sections = draft.tools, draft.tool_infos, draft.sections
+        filters, filter_section, extra_filters = (
+            draft.filters,
+            draft.filter_section,
+            draft.extra_filters,
+        )
+        question = STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"])
+        profiles = profile_of.get(title) or {c.tag: _profile(c, frame_of) for c in members}
+        outcome = compose_design.TabOutcome()
+        if designer is not None and title in answers:
+            outcome = compose_design.apply_answer(
+                title,
+                tab["components"],
+                answers[title],
+                profiles=profiles,
+                frame_of_tag=frame_of_tag,
+                validate=lambda component: _validate(component, models),
+                new_tag=tagger,
+                workflow=workflow,
+            )
+            designer_trace["accepted"][title] = list(outcome.accepted)
+            designer_trace["dropped"] += [(title, d.title, d.reason) for d in outcome.dropped]
+            designer_trace["rejected"] += [(title, t, r) for t, r in outcome.rejected]
         # The figures answer the tab's question (RULES 21): pick, annotate, describe.
         design = design_tab(
             tab["components"],
             stage=stage,
-            question=STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"]),
-            profiles={c.tag: _profile(c, frame_of) for c in members},
+            question=question,
+            profiles=profiles,
             tools=tools,
+            preferred=outcome.preferred,
         )
+        design.choices += outcome.dropped
+        for component in tab["components"]:
+            component.pop(DESIGNED_KEY, None)  # a private mark, never written
         designs[title] = design
         held = {c.get("section") for c in tab["components"]}
         tool_sections = [
@@ -2849,6 +2983,22 @@ def write_template(
         if filter_sections:
             tab["filter_sections"] = filter_sections
         tabs.append(tab)
+
+    if designer is not None and designer_step is None:
+        designer_step = (
+            compose_trace.figure_design_step(
+                server_step=designer_trace["server"],
+                accepted=designer_trace["accepted"],
+                dropped=designer_trace["dropped"],
+                rejected=designer_trace["rejected"],
+            )
+            if briefs
+            else StepRecord(
+                step="figure_design",
+                status="skipped",
+                summary="no stage tab with a collection to design figures for",
+            )
+        )
 
     labels = distinct_labels([c.files[0] for c in multiqc])
     for collection, label in zip(multiqc, labels):
@@ -3040,7 +3190,7 @@ def write_template(
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
     slot_set = SlotSet(slots=slots)
-    decisions = _decisions(composition, ordered, slot_set, designs)
+    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag)
     trace = compose_trace.build_trace(
         run={
             k: v
@@ -3062,11 +3212,14 @@ def write_template(
         lint=lint_dashboard(dashboard),
     )
     trace.fiches = compose_trace.build_fiches([main, *tabs], designs, by_tag, decisions)
+    if designer_step is not None:
+        trace.add_step(designer_step)
     trace.add_step(
         compose_trace.render_check(
             [main, *tabs],
             lambda tag: frame_of(by_tag[tag]) if tag in by_tag else None,
             trace.fiches,
+            designed={tag for tags in designer_trace["accepted"].values() for tag in tags},
         )
     )
     compose_trace.attach_fiches([main, *tabs], trace.fiches)
@@ -3092,6 +3245,7 @@ def _decisions(
     tabs: Sequence[TabInfo],
     slots: SlotSet,
     designs: Mapping[str, TabDesign] | None = None,
+    models: Mapping[str, str] | None = None,
 ) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
@@ -3141,8 +3295,11 @@ def _decisions(
         reason="One tab per catalog stage in stage order, the MultiQC report first in Data & QC; "
         "included tables of unknown tools last",
     )
-    for subject, question, answer, reason, _tab in compose_trace.figure_decisions(designs or {}):
-        log.add("figure", subject, question, answer, by="rule", reason=reason)
+    for fd in compose_trace.figure_decisions(designs or {}):
+        agent = {"by": fd.by, "confidence": fd.confidence}
+        if fd.by != "rule" and models and fd.subject in models:
+            agent["model"] = models[fd.subject]
+        log.add("figure", fd.subject, fd.question, fd.answer, reason=fd.reason, **agent)
     for slot in slots.slots:
         log.add(
             "slot",
@@ -3210,11 +3367,13 @@ def compose_template(
     pipeline_name: str | None = None,
     pipeline_version: str | None = None,
     engine: str | None = None,
+    designer: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> ComposedTemplate | Composition:
     """Compose and write a template for ``data_root``.
 
     Returns the written template, or the bare composition when nothing in the
-    directory was recognised (nothing is written then).
+    directory was recognised (nothing is written then). ``designer``: see
+    :func:`write_template`.
     """
     composition = compose_run(data_root, include_unknown=include_unknown, include=include)
     if not composition.recognised and not any(c.kind == "unknown" for c in composition.collections):
@@ -3226,6 +3385,7 @@ def compose_template(
         pipeline_name=pipeline_name,
         pipeline_version=pipeline_version,
         engine=engine,
+        designer=designer,
     )
 
 

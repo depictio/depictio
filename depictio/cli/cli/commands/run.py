@@ -1529,6 +1529,17 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             f"{reason}: composing the dashboard from the files the catalog recognises",
             "info",
         )
+
+        # With --ai the server's agents also propose richer figures for each stage tab,
+        # one call for the whole run; the config is read when it is made, so a failure
+        # there keeps the catalog's figures like any other failure of the call.
+        def design_figures(request: dict) -> dict | None:
+            from depictio.cli.cli.utils.api_calls import api_design_figures
+
+            ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
+            return api_design_figures(ai_config, request)
+
+        designer = design_figures if opts.ai and not dry_run and not skip_dashboard_import else None
         result = compose_template(
             data_root,
             include_unknown=include_unknown,
@@ -1537,6 +1548,7 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             pipeline_name=detected_info.pipeline_name if detected_info else None,
             pipeline_version=detected_info.pipeline_version if detected_info else None,
             engine=detected_info.engine if detected_info else None,
+            designer=designer,
         )
         print_report(result)
         if not isinstance(result, ComposedTemplate):

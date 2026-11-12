@@ -286,11 +286,29 @@ def _default_template_id(run_dir: Path, pipeline_name: str | None) -> str:
     return f"custom/{slug(name)}"
 
 
+def _figure_designer(server: str | None):
+    """The agent that proposes figures for a composed run: one call to the server.
+
+    The config is read when the call is made, so a failure there (no config, server
+    off) keeps the catalog's figures like any other failure of the call.
+    """
+
+    def designer(request: dict) -> dict | None:
+        from depictio.cli.cli.utils.api_calls import api_design_figures
+        from depictio.cli.cli.utils.common import load_depictio_config
+
+        cli_config = load_depictio_config(yaml_config_path=resolve_server(server))
+        return api_design_figures(cli_config, request)
+
+    return designer
+
+
 def _compose_run_dir(
     run_dir: Path,
     out_dir: Path,
     include_unknown: bool = False,
     include: list[str] | None = None,
+    designer=None,
 ):
     """Compose ``run_dir`` into ``out_dir``: the written template, or None when nothing is recognised."""
     from depictio.cli.cli.utils.compose import ComposedTemplate, compose_template
@@ -305,6 +323,7 @@ def _compose_run_dir(
         pipeline_name=info.pipeline_name if info else None,
         pipeline_version=info.pipeline_version if info else None,
         engine=info.engine if info else None,
+        designer=designer,
     )
     return (result if isinstance(result, ComposedTemplate) else None), result, info
 
@@ -403,7 +422,9 @@ def create(
             f"'{template_id}' is not a template id: use 'owner/name', e.g. my-lab/bacass", "error"
         )
         raise typer.Exit(code=1)
-    composed, result, info = _compose_run_dir(run_dir, output, include_unknown, include)
+    composed, result, info = _compose_run_dir(
+        run_dir, output, include_unknown, include, designer=_figure_designer(server) if ai else None
+    )
     if composed is None:
         print_report(result)
         rich_print_checked_statement(
