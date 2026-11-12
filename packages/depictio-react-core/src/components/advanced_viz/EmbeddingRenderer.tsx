@@ -629,7 +629,9 @@ const EmbeddingRenderer: React.FC<Props> = ({
         if (actuallyRender3D && z3) trace.z = idx.map((i) => z3[i]);
         traces.push(trace);
 
-        if (showCentroids && idx.length > 0) {
+        // A one-point group has no centroid worth drawing: its cross would sit
+        // on the point and read as a second marker type.
+        if (showCentroids && idx.length > 1) {
           const cx = idx.reduce((s, i) => s + x[i], 0) / idx.length;
           const cy = idx.reduce((s, i) => s + y[i], 0) / idx.length;
           const cz =

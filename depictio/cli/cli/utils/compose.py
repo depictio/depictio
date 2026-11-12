@@ -2946,6 +2946,14 @@ def write_template(
                     models_by_tag[written] = models_by_tag[server_tag]
             designer_trace["dropped"] += [(title, d.title, d.reason) for d in outcome.dropped]
             designer_trace["rejected"] += [(title, t, r) for t, r in outcome.rejected]
+        # Display options the rows cannot support go off, whoever chose them.
+        for component in tab["components"]:
+            dc = component.get("data_collection_tag")
+            frame = frame_of_tag(str(dc)) if dc else None
+            for fix in compose_trace.tidy_display(component, frame):
+                designer_trace.setdefault("adjusted", []).append(
+                    (title, str(component.get("tag")), fix)
+                )
         # The figures answer the tab's question (RULES 21): pick, annotate, describe.
         design = design_tab(
             tab["components"],
@@ -3002,6 +3010,7 @@ def write_template(
                 dropped=designer_trace["dropped"],
                 rejected=designer_trace["rejected"],
                 renamed=designer_trace["renamed"],
+                adjusted=designer_trace.get("adjusted", []),
             )
             if briefs
             else StepRecord(

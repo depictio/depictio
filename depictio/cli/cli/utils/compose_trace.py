@@ -635,6 +635,42 @@ def _build_problem(component: Mapping[str, Any], frame: Any) -> str | None:
     return None if _points(fig) or kind != "embedding" else "the embedding draws nothing"
 
 
+#: The fewest rows a colour group needs before its centroid says anything: the
+#: centroid of one row sits on it, of two on the midpoint of the pair.
+MIN_CENTROID_GROUP = 3
+
+
+def tidy_display(component: dict[str, Any], frame: Any) -> list[str]:
+    """Turn off display options the rows cannot support, in place; say what changed.
+
+    A figure can bind valid columns and still draw something misleading: centroids
+    of one-sample groups put a second marker on every point. Each rule reads the
+    rows, never a fixed cut-off about the domain.
+    """
+    config = component.get("config")
+    if not isinstance(config, dict) or frame is None or frame.height == 0:
+        return []
+    fixes: list[str] = []
+    if config.get("viz_kind") == "embedding" and config.get("show_centroids"):
+        colour = config.get("color_col")
+        largest = 0
+        if isinstance(colour, str) and colour in frame.columns:
+            counts = frame.get_column(colour).drop_nulls().value_counts()
+            largest = int(counts.get_column(counts.columns[-1]).max() or 0) if counts.height else 0
+        if largest < MIN_CENTROID_GROUP:
+            config["show_centroids"] = False
+            fixes.append(
+                "centroids off: "
+                + (
+                    f"no {colour} group holds {MIN_CENTROID_GROUP} rows or more, so each "
+                    "centroid would sit on its own points"
+                    if isinstance(colour, str) and colour in frame.columns
+                    else "no colour group to take them from"
+                )
+            )
+    return fixes
+
+
 def data_problem(component: Mapping[str, Any], frame: Any) -> str | None:
     """Why ``component`` cannot be drawn on ``frame``, or None when it can.
 
@@ -727,12 +763,15 @@ def figure_design_step(
     dropped: Sequence[tuple[str, str, str]],
     rejected: Sequence[tuple[str, str, str]] = (),
     renamed: Mapping[str, str] | None = None,
+    adjusted: Sequence[tuple[str, str, str]] = (),
     error: str = "",
 ) -> StepRecord:
     """The ``figure_design`` step: the server's record, with the local checks added.
 
     ``accepted``: tags kept, by tab. ``dropped``: ``(tab, title, reason)`` the local data
     check or the tab's cap removed. ``rejected``: what the server itself set aside.
+    ``adjusted``: ``(tab, tag, change)`` display options the rows could not support,
+    turned off (:func:`tidy_display`).
     ``error``: set when the designer did not answer; the catalog's figures then stand.
     """
     if error:
@@ -779,14 +818,32 @@ def figure_design_step(
             if rejected
             else {}
         ),
+        **(
+            {
+                "adjusted_locally": [
+                    {"tab": tab, "figure": tag, "change": change} for tab, tag, change in adjusted
+                ]
+            }
+            if adjusted
+            else {}
+        ),
     }
     step.check(
         "every proposal passes the local data check",
         not dropped,
         detail="; ".join(f"{tab} / {title}: {reason}" for tab, title, reason in dropped),
     )
-    local = f"{len(kept)} figure(s) kept" + (
-        f", {len(dropped)} dropped by the local check" if dropped else ""
+    if adjusted:
+        step.check(
+            "display options fit the rows",
+            True,
+            detail="adjusted: "
+            + "; ".join(f"{tab} / {tag}: {change}" for tab, tag, change in adjusted),
+        )
+    local = (
+        f"{len(kept)} figure(s) kept"
+        + (f", {len(dropped)} dropped by the local check" if dropped else "")
+        + (f", {len(adjusted)} display option(s) adjusted" if adjusted else "")
     )
     step.summary = f"{step.summary}; {local}" if step.summary else local
     step.settle()

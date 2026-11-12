@@ -552,3 +552,66 @@ def test_the_trace_names_a_retagged_proposal_by_the_tag_it_was_written_under(tmp
 def _kept(result: ComposedTemplate) -> dict:
     step = next(s for s in result.trace.steps if s.step == "figure_design")
     return step.outputs["kept"]
+
+
+# ---------------------------------------------------------------------------
+# Display options the rows cannot support (tidy_display)
+# ---------------------------------------------------------------------------
+
+
+def _embedding(**config: Any) -> dict[str, Any]:
+    base = {
+        "viz_kind": "embedding",
+        "sample_id_col": "sample",
+        "dim_1_col": "pc1",
+        "dim_2_col": "pc2",
+        "color_col": "group",
+        "show_centroids": True,
+    }
+    return {"component_type": "advanced_viz", "viz_kind": "embedding", "config": {**base, **config}}
+
+
+def _pca_rows(groups: list[str]) -> pl.DataFrame:
+    n = len(groups)
+    return pl.DataFrame(
+        {
+            "sample": [f"s{i}" for i in range(n)],
+            "pc1": [float(i) for i in range(n)],
+            "pc2": [float(-i) for i in range(n)],
+            "group": groups,
+        }
+    )
+
+
+def test_centroids_of_one_sample_groups_are_turned_off():
+    component = _embedding()
+    fixes = compose_trace.tidy_display(component, _pca_rows(["a", "b", "c", "d"]))
+    assert component["config"]["show_centroids"] is False
+    assert fixes and "centroids off" in fixes[0]
+
+
+def test_centroids_of_real_groups_stay():
+    component = _embedding()
+    fixes = compose_trace.tidy_display(component, _pca_rows(["a", "a", "a", "b", "b", "b"]))
+    assert component["config"]["show_centroids"] is True
+    assert fixes == []
+
+
+def test_centroids_with_no_colour_column_are_turned_off():
+    component = _embedding(color_col=None)
+    assert compose_trace.tidy_display(component, _pca_rows(["a", "a", "a"]))
+    assert component["config"]["show_centroids"] is False
+
+
+def test_adjusted_options_are_recorded_on_the_figure_design_step():
+    step = compose_trace.figure_design_step(
+        server_step=None,
+        accepted={"Quantification": ["pca"]},
+        dropped=[],
+        adjusted=[("Quantification", "pca", "centroids off: one sample per group")],
+    )
+    assert step.outputs["adjusted_locally"] == [
+        {"tab": "Quantification", "figure": "pca", "change": "centroids off: one sample per group"}
+    ]
+    assert "1 display option(s) adjusted" in step.summary
+    assert any(c.name == "display options fit the rows" and c.passed for c in step.checks)
