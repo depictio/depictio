@@ -339,6 +339,14 @@ def _with_default_first(slot: Slot) -> Slot:
     return slot.model_copy(update={"candidates": [slot.default, *rest]})
 
 
+def _unsure_reason(confidence: float) -> str:
+    floor = settings.ai.jev_min_confidence
+    return (
+        f"the decision model was unsure ({confidence:.2f}, below the {floor:.2f} floor), "
+        "so its answer was not used; the LLM chose"
+    )
+
+
 def fill_cards(
     doc: dict[str, Any],
     slots: list[Slot],
@@ -350,6 +358,7 @@ def fill_cards(
         return doc
     slots = [_with_default_first(s) for s in slots]
     fixed: dict[str, int] = {}
+    unsure: dict[str, str] = {}  # slot id -> why Jev's answer was set aside
     taken: list[str] = []  # columns the key figures asked before this one show
     for slot in slots:
         # One question per key figure, without the measures an earlier one shows:
@@ -388,7 +397,11 @@ def fill_cards(
             if jev is not None:
                 jev.filled.append(slot.id)
         else:
+            # Below the floor the answer is not used, so it is no decision: the
+            # call keeps it (outcome "unsure") and the LLM's decision says why.
             taken.append(_column(slot.default))
+            unsure[slot.id] = _unsure_reason(decision.confidence)
+            continue
         log.add(
             "slot",
             slot.id,
@@ -399,11 +412,7 @@ def fill_cards(
             options=options,
             confidence=decision.confidence,
             probabilities=decision.probabilities,
-            reason=(
-                "closed choice settled by the decision model"
-                if sure
-                else "the decision model was unsure; the LLM chose"
-            ),
+            reason="closed choice settled by the decision model",
         )
     model = llm_client.model_for("prose")
     answers = _ask(
@@ -426,7 +435,7 @@ def fill_cards(
                     by="llm",
                     model=model,
                     options=[candidate_label(c) for c in slot.candidates],
-                    reason="the decision model was off or unsure",
+                    reason=unsure.get(slot.id, "the decision model was off"),
                 )
         usable = choice is not None and 0 <= choice < len(slot.candidates)
         if not usable:

@@ -290,8 +290,9 @@ def test_an_unsure_jev_leaves_the_llms_order(jev):
     assert proposal["decided_by"] == "llm" and proposal["confidence"] is None
     jev_call = next(c for c in out.step.calls if c.agent == "jev")
     assert jev_call.outcome == "unsure" and jev_call.components == []
-    by = [d.by for d in out.step.decisions if d.reason.startswith("the decision model")]
-    assert by == ["jev", "llm"]
+    decided = [d for d in out.step.decisions if d.reason.startswith("the decision model")]
+    assert [d.by for d in decided] == ["llm"]
+    assert "unsure (0.40, below the 0.70 floor)" in decided[0].reason
 
 
 def test_forms_that_nobody_competes_for_are_not_put_to_jev(jev):

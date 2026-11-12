@@ -747,7 +747,19 @@ def _jev_first(
     if decision is None or str(decision.value) not in options:
         _log_llm(run, candidates, form, model, "the decision model was off; the LLM's order stands")
         return candidates
-    sure = decision.confidence >= settings.ai.jev_min_confidence
+    if decision.confidence < settings.ai.jev_min_confidence:
+        # Below the floor the answer is not used, so it is no decision: the call
+        # keeps it (outcome "unsure") and the LLM's decision says why.
+        floor = settings.ai.jev_min_confidence
+        _log_llm(
+            run,
+            candidates,
+            form,
+            model,
+            f"the decision model was unsure ({decision.confidence:.2f}, below the "
+            f"{floor:.2f} floor), so its answer was not used; the LLM's order stands",
+        )
+        return candidates
     picked = candidates[options.index(str(decision.value))]
     run.decisions.append(
         Decision(
@@ -760,18 +772,9 @@ def _jev_first(
             model=str(settings.ai.jev_model),
             confidence=decision.confidence,
             probabilities=decision.probabilities,
-            reason=(
-                "closed choice settled by the decision model"
-                if sure
-                else "the decision model was unsure; the LLM's order stands"
-            ),
+            reason="closed choice settled by the decision model",
         )
     )
-    if not sure:
-        _log_llm(
-            run, candidates, form, model, "the decision model was unsure; the LLM's order stands"
-        )
-        return candidates
     if jev is not None:
         jev.components = [picked[0]]
     if picked[3] is not None:

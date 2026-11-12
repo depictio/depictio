@@ -197,7 +197,7 @@ def test_a_key_figures_own_caption_slot_is_left_to_the_card_pass():
     assert not any("overview.key_figures.1.caption" in call for call in fake.calls)
 
 
-def test_an_unsure_jev_answer_is_recorded_and_the_llm_chooses(monkeypatch):
+def test_an_unsure_jev_answer_is_not_a_decision_and_the_llm_chooses(monkeypatch):
     monkeypatch.setattr(
         decide,
         "decide_choice",
@@ -211,9 +211,11 @@ def test_an_unsure_jev_answer_is_recorded_and_the_llm_chooses(monkeypatch):
     )
     out = run(fake, only=["overview.key_figures.1"])
     assert out.doc["main_dashboard"]["components"][1]["column_name"] == "n50"
-    jev, llm = [d for d in out.log.decisions if d.subject == "overview.key_figures.1"]
-    assert (jev.by, jev.confidence, jev.needs_review) == ("jev", 0.4, True)
+    # Below the floor Jev's pick is not used, so the only decision is the LLM's,
+    # and it says why Jev's answer was set aside.
+    (llm,) = [d for d in out.log.decisions if d.subject == "overview.key_figures.1"]
     assert llm.by == "llm"
+    assert "unsure (0.40, below the 0.70 floor)" in llm.reason
     assert "choice fixed" not in fake.calls[0]
 
 
