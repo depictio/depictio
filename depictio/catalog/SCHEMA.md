@@ -82,6 +82,7 @@ existence-checking validates against the vendored nf-core index.
 | `filename` | str | Glob on the basename, e.g. `*.pangolin.csv`. |
 | `path_glob` | str | Glob on the path under the run root, `**`-aware. |
 | `path_glob_alt` | list[str] | Extra path globs tried after `path_glob` (which it requires) for layouts the canonical glob cannot reach. The path matcher reads `**` as a single segment, so a nested report dir such as `multiqc/star_salmon/multiqc_report_data/` needs its own literal-depth entry. |
+| `requires` | list[str] | Path globs of which at least one must match a file of the run for this output to be recognised. For a file every pipeline of a family writes (nf-core's `pipeline_info/software_versions.yml`): it is the tool's only beside the tool's own outputs. |
 
 ### Render — one render target
 

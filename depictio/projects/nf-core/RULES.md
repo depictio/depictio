@@ -186,7 +186,9 @@ main_dashboard:
   ```
   A highlight cannot show a MultiQC panel, a card or a table. Four highlights, one per
   analysis tab and never the MultiQC tab, each captioned "One point per <unit>, coloured by
-  <column>; <where to look>" ("short and damaged, top left, is ancient").
+  <column>; <where to look>" ("short and damaged, top left, is ancient"). Each is the lead
+  of its tab in reading order (the first figure of its first open section); a dashboard
+  with one analysis tab highlights the lead of its next section too, so the pair stays.
 - **A highlight draws an advanced viz exactly as its tab does**, in a w4 tile. Pick
   sources that read at that width, and set them up on their tab so they do:
   - Point labels only where the label says something, a gene or a taxon name. Peak, interval
@@ -245,6 +247,12 @@ main_dashboard:
   to a tab of that subject (`Sample space`, `Agreement`, `Genome`) with its own question, when
   the subject has 2 figures or more and the stage tab keeps 3. The subject's form leads its
   tab, one figure per collection first; its wide views stack instead of folding.
+- **Entity links**: a text column several collections share, named for a thing (gene,
+  fusion, target, guide, dataset, entity, caller...) and holding values they actually share,
+  is a key. A tab with a collection holding it gets one search filter on it (on its
+  collection with the most values), first in its panel, and links (`direct`) from that
+  collection to every other one naming the key; a filter the tab already has on such a
+  column is linked the same way. Samples stay the hub's.
 - A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
   collections stay ingested), and compose nothing from a collection whose recipe fails on the
   run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).

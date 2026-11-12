@@ -140,12 +140,32 @@ def _tab(tagger: Tagger, title: str, stage: str, n_cards: int, kind: str = "stag
     return doc, info, {c["tag"] for c in cards[:2]}
 
 
-def _family(group: bool = True):
+def _family(group: bool = True, specs=None, second_section: bool = False):
     tagger = Tagger()
-    specs = [("Quality control", "qc", 5), ("Alignment", "alignment", 4), ("Taxa", "taxonomy", 2)]
+    specs = specs or [
+        ("Quality control", "qc", 5),
+        ("Alignment", "alignment", 4),
+        ("Taxa", "taxonomy", 2),
+    ]
     docs, infos, headline = [], [], {}
     for title, stage, n in specs:
         doc, info, tags = _tab(tagger, title, stage, n)
+        if second_section:
+            dc = f"{title.lower().replace(' ', '_')}_table"
+            doc["grid_sections"].insert(1, {"name": "Spread", "icon": "x", "color": "x"})
+            doc["components"].append(
+                _comp(
+                    tagger,
+                    f"{dc}-box",
+                    "figure",
+                    workflow_tag="demo",
+                    data_collection_tag=dc,
+                    section="Spread",
+                    title=f"{title} spread",
+                    visu_type="box",
+                    dict_kwargs={"y": "metric_1"},
+                )
+            )
         docs.append(doc)
         infos.append(info)
         headline[title] = tags
@@ -747,3 +767,15 @@ def test_the_fallback_skips_percentage_columns_and_the_composed_tab_lints_clean(
     document = {"main_dashboard": overview.main, "tabs": docs}
     _no_errors(document)
     assert [v for v in lint_dashboard(document) if v.rule_id.startswith("cards.")] == []
+
+
+def test_one_tab_of_findings_still_highlights_two_figures() -> None:
+    """With one analysis tab, its next section's lead makes the pair (in reading order)."""
+    overview, docs, _, _ = _family(specs=[("Taxa", "taxonomy", 2)], second_section=True)
+    highlights = [c for c in overview.main["components"] if c["component_type"] == "highlight"]
+    figures = {c["index"]: c.get("title") for c in docs[0]["components"]}
+    assert [figures[h["source_component"]] for h in highlights] == [
+        "Taxa per sample",
+        "Taxa spread",
+    ]
+    assert len({h["tag"] for h in highlights}) == 2

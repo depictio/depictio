@@ -19,7 +19,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -594,18 +594,38 @@ def strip_size(available: int) -> int:
     return 2 if available >= 2 else available
 
 
+def _highlightable(c: Mapping[str, Any]) -> bool:
+    if c.get("component_type") == "figure":
+        return True
+    return c.get("component_type") == "advanced_viz" and (
+        str(c.get("viz_kind") or "") not in NOT_HIGHLIGHTABLE
+    )
+
+
+def section_leads(tab: dict[str, Any]) -> list[dict[str, Any]]:
+    """The first figure that reads at w4 of each open section, in reading order."""
+    comps = [c for c in tab.get("components") or [] if _highlightable(c)]
+    leads: list[dict[str, Any]] = []
+    for section in tab.get("grid_sections") or []:
+        if section.get("collapsed"):
+            continue
+        first = next((c for c in comps if c.get("section") == section.get("name")), None)
+        if first is not None:
+            leads.append(first)
+    return leads
+
+
 def lead_figure(tab: dict[str, Any]) -> dict[str, Any] | None:
-    """The tab's lead figure: the first plotly figure, else the first advanced viz that reads at w4."""
+    """The tab's lead figure: the first that reads at w4 in its sections' order, else
+    its first plotly figure, else its first advanced viz that reads at w4."""
+    leads = section_leads(tab)
+    if leads:
+        return leads[0]
     comps = tab.get("components") or []
     for c in comps:
         if c.get("component_type") == "figure":
             return c
-    for c in comps:
-        if c.get("component_type") == "advanced_viz" and (
-            str(c.get("viz_kind") or "") not in NOT_HIGHLIGHTABLE
-        ):
-            return c
-    return None
+    return next((c for c in comps if _highlightable(c)), None)
 
 
 def _tab_context(tab: TabInfo, collection: str | None = None) -> dict[str, Any]:
@@ -1443,12 +1463,19 @@ def build_overview(
             section="Findings",
         )
     highlights: list[dict[str, Any]] = []
-    for t in tabs:
-        if t.kind == "multiqc":
-            continue
+    picks: list[tuple[TabInfo, dict[str, Any]]] = []
+    analysis = [t for t in tabs if t.kind != "multiqc"]
+    for t in analysis:
         lead = lead_figure(docs[t.title])
-        if lead is None:
-            continue
+        if lead is not None and len(picks) < 4:
+            picks.append((t, lead))
+    if len(picks) < 2:
+        # One tab of findings: its next section's lead makes the pair.
+        for t in analysis:
+            for figure in section_leads(docs[t.title]):
+                if len(picks) < 2 and all(figure is not f for _, f in picks):
+                    picks.append((t, figure))
+    for t, lead in picks:
         highlights.append(
             _component(
                 tagger,
@@ -1462,8 +1489,6 @@ def build_overview(
                 ),
             )
         )
-        if len(highlights) == 4:
-            break
     if len(highlights) == 3:
         highlights = highlights[:2]
     if findings_text is not None or highlights:

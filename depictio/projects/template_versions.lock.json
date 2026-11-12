@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "2.2.0",
-      "content_hash": "866ed746ccb77a8bcf2cedd00d583d2de928d1c37948676d3058a870ae5a8a88",
+      "version": "2.3.0",
+      "content_hash": "c710b2712c8f3208f0d30b7eb586dff9ec474d3934133c8863c78f11d0872f79",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
@@ -52,7 +52,7 @@
         "famsa": "1.0.0",
         "fcsadaptor": "1.0.0",
         "fcsgx": "1.0.0",
-        "funcscan": "1.1.0",
+        "funcscan": "1.2.0",
         "fusioncatcher": "1.0.0",
         "fusioninspector": "1.0.0",
         "fusionreport": "1.0.0",
@@ -328,13 +328,13 @@
       }
     },
     "nf-core/funcscan/4.0.0": {
-      "version": "2.0.0",
-      "content_hash": "684a4371f598f3b43223549060cefafbf76cc9187ef25e3a8d2fc1126768c54e",
+      "version": "2.1.0",
+      "content_hash": "33f0c1d1f81b937780e8a153be44893b6cfea89ecb1e9e8d37dddccac21f2de3",
       "catalog": {
         "ampcombi": "1.1.0",
         "combgc": "1.0.0",
         "dbcan": "1.0.0",
-        "funcscan": "1.1.0",
+        "funcscan": "1.2.0",
         "hamronization": "1.0.0"
       }
     },

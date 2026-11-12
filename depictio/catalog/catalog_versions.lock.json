@@ -175,8 +175,8 @@
       "content_hash": "782c6b6e163bfa878d8d0fefc5e1e5c131cbd98354616d9e4a8c961e01b6a5d9"
     },
     "funcscan": {
-      "version": "1.1.0",
-      "content_hash": "7ab5a11e6e36ff3382485422be2901803dc411d913fdd388a5978848545bf762"
+      "version": "1.2.0",
+      "content_hash": "8e95d2166517100e724282e5a3212168ca0ee08a760168839bd06055c8697d32"
     },
     "fusioncatcher": {
       "version": "1.0.0",

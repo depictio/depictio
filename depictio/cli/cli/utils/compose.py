@@ -237,11 +237,21 @@ def match_files(
     by_suffix: dict[str, list[str]] = {}
     for path in files:
         by_suffix.setdefault(PurePosixPath(path).suffix.lower(), []).append(path)
+    present: dict[str, bool] = {}
+
+    def holds(glob: str) -> bool:
+        if glob not in present:
+            regex = re.compile(glob_regex(glob))
+            present[glob] = any(regex.match(path) for path in files)
+        return present[glob]
+
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
             patterns = find_regexes(output)
             if not patterns:
                 continue
+            if output.find.requires and not any(holds(g) for g in output.find.requires):
+                continue  # a file of the family, without this tool's own outputs
             regex = re.compile("|".join(f"(?:{r})" for r in patterns))
             renders = [
                 f"{r.component}:{r.kind}" if r.kind else str(r.component) for r in output.renders_as
@@ -2342,7 +2352,8 @@ def general_statistics(
 # ---------------------------------------------------------------------------
 
 SAMPLES_FILE = "samples.tsv"
-MAX_SAMPLE_VALUES = 5000
+#: A CRISPR screen names thousands of samples; past this, a column holds something else.
+MAX_SAMPLE_VALUES = 20000
 MAX_SAMPLE_NAME = 80
 HUB_SAMPLE_COLUMNS = tuple(c for c in SAMPLE_COLUMNS if c != "id")
 
@@ -2368,11 +2379,12 @@ def canonical_samples(values: Iterable[str]) -> dict[str, str]:
     base = {v: strip_stage_suffixes(v) for v in values}
     keys = sorted(set(base.values()), key=lambda k: (len(k), k))
     canon: dict[str, str] = {}
-    for i, key in enumerate(keys):
+    for key in keys:
         canon[key] = key
-        for shorter in keys[:i]:
-            if len(shorter) < len(key) and key.startswith(shorter) and key[len(shorter)] in "_-. ":
-                canon[key] = canon[shorter]
+        # The shortest value this one extends at a separator: its prefixes there.
+        for i, char in enumerate(key):
+            if char in "_-. " and 0 < i and key[:i] in canon:
+                canon[key] = canon[key[:i]]
                 break
     return {v: canon[b] for v, b in base.items()}
 
@@ -2812,6 +2824,136 @@ FILTER_BAR_FROM = 5
 FILTER_BAR_SIZE = 2
 
 
+#: A tab gets one search filter on a shared entity (a gene, a fusion, a target).
+MAX_ENTITY_FILTERS = 1
+_ENTITY_KEY_WORDS = frozenset(
+    "gene transcript isoform fusion protein target entity dataset guide sgrna contig "
+    "scaffold peptide allele orf cluster family accession label caller".split()
+)
+
+
+@dataclass
+class EntityKey:
+    """A text column several collections share, naming the same things in each."""
+
+    column: str
+    holders: dict[str, int]  # collection tag -> distinct values
+
+
+def entity_keys(collections: Sequence[Collection], frame_of) -> list[EntityKey]:
+    """Columns that name one kind of thing across collections, like the reference
+    templates' links on ``gene_id``, ``fusion`` or ``target``: an entity word in the
+    name, text values (not paths), and values the collections actually share. A
+    filter on one then narrows the others. Samples are the hub's."""
+    import polars as pl
+
+    found: dict[str, dict[str, set[str]]] = {}
+    for collection in collections:
+        if collection.kind not in ("raw", "recipe"):
+            continue
+        frame = None
+        for column, dtype in collection.columns.items():
+            words = set(re.split(r"[^a-z0-9]+", column.lower()))
+            if (
+                column.lower() in HUB_SAMPLE_COLUMNS
+                or column_type(dtype) not in ("object", "category")
+                or not words & _ENTITY_KEY_WORDS
+            ):
+                continue
+            frame = frame if frame is not None else frame_of(collection)
+            if frame is None or column not in frame.columns:
+                continue
+            values = set(frame[column].drop_nulls().cast(pl.String).unique().head(5000).to_list())
+            if len(values) < 2 or any(_FILE_VALUE.search(v) for v in list(values)[:20]):
+                continue
+            found.setdefault(column, {})[collection.tag] = values
+    keys = []
+    for column, holders in found.items():
+        if len(holders) < 2:
+            continue
+        master = max(holders, key=lambda t: len(holders[t]))
+        shared = {
+            tag: len(vals)
+            for tag, vals in holders.items()
+            if tag == master or vals & holders[master]
+        }
+        if len(shared) >= 2:
+            keys.append(EntityKey(column, shared))
+    keys.sort(key=lambda k: (-len(k.holders), k.column))
+    return keys
+
+
+def _unique_links(links: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[tuple[str, str, str]] = set()
+    out = []
+    for link in links:
+        key = (link["source_dc_tag"], link["source_column"], link["target_dc_tag"])
+        if key not in seen:
+            seen.add(key)
+            out.append(link)
+    return out
+
+
+def _entity_filters(
+    members: Sequence[Collection],
+    keys: Sequence[EntityKey],
+    existing: Sequence[Mapping[str, Any]],
+    workflow: str,
+    tagger: _Tagger,
+    section: str,
+    models: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A tab's search filter on a shared entity, and the links that carry it (or a
+    filter the tab already has on such a column) to the other collections naming it."""
+    tags = {c.tag: c for c in members}
+    filters: list[dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
+
+    def carry(source: str, key: EntityKey) -> None:
+        links.extend(
+            {
+                "source_dc_tag": source,
+                "source_column": key.column,
+                "target_dc_tag": target,
+                "target_type": "table",
+                "link_config": {"resolver": "direct", "target_field": key.column},
+                "description": f"The {pretty(key.column)} filter narrows {target}",
+                "enabled": True,
+            }
+            for target in key.holders
+            if target != source
+        )
+
+    on = {str(f.get("column_name")): str(f.get("data_collection_tag")) for f in existing}
+    for key in keys:
+        if key.column in on:
+            if on[key.column] in key.holders:
+                carry(on[key.column], key)
+            continue
+        here = [t for t in key.holders if t in tags]
+        if not here or len(filters) >= MAX_ENTITY_FILTERS:
+            continue
+        source = max(here, key=lambda t: key.holders[t])
+        component = _component(
+            tagger,
+            f"{source}-{slug(key.column)}-filter",
+            "interactive",
+            workflow_tag=workflow,
+            data_collection_tag=source,
+            section=section,
+            title=pretty(key.column),
+            interactive_component_type="MultiSelect",
+            column_name=key.column,
+            column_type=column_type(tags[source].columns[key.column]),
+        )
+        if _validate(component, models) is not None:
+            continue
+        filters.append(component)
+        on[key.column] = source
+        carry(source, key)
+    return filters, links
+
+
 def _tab_filters(
     found: list[dict[str, Any]],
     collections: Sequence[Collection],
@@ -3183,6 +3325,8 @@ def write_template(
     hub = sample_hub(collections, root, out, frame_of)
     if hub is not None:
         collections.append(hub.collection)
+    keys = entity_keys(collections, frame_of)
+    entity_links: list[dict[str, Any]] = []
 
     multiqc = [c for c in collections if c.kind == "multiqc"]
     # The samples every tab can be filtered by: the hub's table, else the MultiQC
@@ -3360,6 +3504,19 @@ def write_template(
         )
         _group_filters(filters, {c.tag: c.tool.name for c in members if c.tool is not None})
         bar = _filter_bar(filters, filter_values, f"{title} quick filters", stage)
+        # The things this tab's collections share with others (a gene, a fusion): a
+        # search filter each, first in the panel, linked to every collection naming them.
+        found, linked = _entity_filters(
+            members,
+            keys,
+            filters,
+            workflow,
+            tagger,
+            filter_section,
+            models,
+        )
+        filters = found + filters
+        entity_links += linked
         # A section per tool that has something to show besides its tables.
         shown = {c["section"] for c in components}
         sections = [
@@ -3758,7 +3915,11 @@ def write_template(
         },
         "name": name,
         "project_type": "advanced",
-        **({"links": hub.links} if hub is not None else {}),
+        **(
+            {"links": [*(hub.links if hub is not None else []), *_unique_links(entity_links)]}
+            if hub is not None or entity_links
+            else {}
+        ),
         "workflows": [
             {
                 "name": workflow,

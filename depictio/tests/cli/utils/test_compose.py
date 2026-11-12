@@ -1215,3 +1215,73 @@ def test_a_crowded_stage_tab_splits_by_subject_and_keeps_the_rest():
     small = {"calls": viz("manhattan", 3), "overlap": viz("upset_plot", 2), "summary": bars(2)}
     split = dict(_subject_split([calls, overlap, summary], small))
     assert set(split) == {None, "genome"}
+
+
+def test_collections_naming_the_same_things_are_linked_through_one_search_filter():
+    """The reference templates link fusion, gene or target tables on their shared key: a
+    filter on one narrows the others. Only values the collections share make a key."""
+    import polars as pl
+
+    from depictio.cli.cli.utils.compose import (
+        Collection,
+        _entity_filters,
+        _lite_models,
+        _Tagger,
+        entity_keys,
+    )
+
+    frames = {
+        "calls": pl.DataFrame({"fusion": ["A--B", "C--D", "E--F"], "reads": [3, 4, 5]}),
+        "evidence": pl.DataFrame({"fusion": ["A--B", "C--D"], "caller": ["arriba", "star"]}),
+        "other": pl.DataFrame({"fusion": ["X--Y", "Z--W"], "reads": [1, 2]}),
+        "sheet": pl.DataFrame({"sample": ["s1", "s2"], "gene": ["g1", "g2"]}),
+    }
+    collections = [
+        Collection(
+            tag=tag,
+            kind="raw",
+            config={},
+            description="",
+            columns={k: str(v) for k, v in frame.schema.items()},
+        )
+        for tag, frame in frames.items()
+    ]
+    keys = entity_keys(collections, lambda c: frames[c.tag])
+    assert [(k.column, sorted(k.holders)) for k in keys] == [("fusion", ["calls", "evidence"])]
+
+    found, links = _entity_filters(
+        collections[1:2], keys, [], "wf", _Tagger(), "Fusions filters", _lite_models()
+    )
+    assert [(f["data_collection_tag"], f["column_name"]) for f in found] == [("evidence", "fusion")]
+    assert [(link["source_dc_tag"], link["target_dc_tag"]) for link in links] == [
+        ("evidence", "calls")
+    ]
+    # A tab already filtering on the key carries that filter instead of adding one.
+    existing = [{"column_name": "fusion", "data_collection_tag": "calls"}]
+    found, links = _entity_filters(
+        collections[:1], keys, existing, "wf", _Tagger(), "s", _lite_models()
+    )
+    assert found == [] and [link["target_dc_tag"] for link in links] == ["evidence"]
+
+
+def test_canonical_samples_folds_extended_names_on_a_large_screen():
+    from depictio.cli.cli.utils.compose import canonical_samples
+
+    names = [f"SRR{i}" for i in range(8000)] + ["SRR1_trimmed", "SRR10"]
+    canon = canonical_samples(names)
+    assert canon["SRR1_trimmed"] == "SRR1" and canon["SRR10"] == "SRR10"
+    assert len(set(canon.values())) == 8000
+
+
+def test_a_file_every_pipeline_writes_is_a_tool_s_only_beside_its_own_outputs():
+    """nf-core's software_versions.yml is in every run: funcscan's versions output needs
+    one of funcscan's screen reports beside it (``find.requires``)."""
+    from depictio.cli.cli.utils.compose import match_files
+
+    versions = "pipeline_info/software_versions.yml"
+    alone = {m.output_id for m in match_files([versions, "star/sample.Log.final.out"])}
+    assert "funcscan_software_versions" not in alone
+    beside = match_files(
+        [versions, "reports/hamronization_summarize/hamronization_combined_report.tsv"]
+    )
+    assert "funcscan_software_versions" in {m.output_id for m in beside}

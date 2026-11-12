@@ -245,6 +245,10 @@ class CatalogFind(BaseModel):
     # segment (`full_match` is 3.13-only), so a nested report dir such as
     # `multiqc/star_salmon/multiqc_report_data/` needs its own literal-depth glob.
     path_glob_alt: list[str] = Field(default_factory=list)
+    # Path globs of which at least one must match a file of the run for this output
+    # to be the tool's: a file every pipeline of a family writes (nf-core's
+    # `pipeline_info/software_versions.yml`) is a tool's only beside its own outputs.
+    requires: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -995,6 +999,8 @@ def match_run_dir(
             continue  # tool not in the run's software_versions.yml
         for output in entry.outputs:
             f = output.find
+            if f.requires and not any(p.is_file() for g in f.requires for p in run_dir.glob(g)):
+                continue  # a file of the family, without this tool's own outputs
             if f.path_glob:
                 # Every glob is tried; a file two of them reach (an alt overlapping
                 # the canonical glob) is reported once, in glob order.

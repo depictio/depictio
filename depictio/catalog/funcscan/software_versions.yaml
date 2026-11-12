@@ -15,6 +15,11 @@ description: >-
 find:
   path_glob: "**/pipeline_info/*software_versions.yml"
   path_glob_alt: ["**/pipeline_info/*software_versions.yaml"]
+  # Every nf-core pipeline writes this file: it is funcscan's beside a screen report.
+  requires:
+    - "**/hamronization_summarize/*combined_report.tsv"
+    - "**/hamronization/*combined_report.tsv"
+    - "**/ampcombi2/Ampcombi_summary.tsv"
 recipe: funcscan/software_versions.py
 fixture: software_versions.tsv
 renders_as:

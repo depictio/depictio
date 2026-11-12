@@ -34,6 +34,13 @@
           },
           "title": "Path Glob Alt",
           "type": "array"
+        },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Requires",
+          "type": "array"
         }
       },
       "title": "CatalogFind",
