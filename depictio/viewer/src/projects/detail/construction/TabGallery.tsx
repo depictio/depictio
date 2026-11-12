@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Button, Group, Stack, Text, Title } from '@mantine/core';
-import { Icon } from '@iconify/react';
+import { CircleQuestionMark, LayoutDashboard, PanelTop } from 'lucide-react';
 import type { ComponentFiche } from 'depictio-react-core';
 
 import { ComponentStrip, type ComponentRef } from './ComponentStrip';
-import { cardId, CountPill, Disclosure } from './shared';
+import { cardId, CountPill, Disclosure, Glyph } from './shared';
 import { RULE_ATTRIBUTION, type TraceIndex } from './traceModel';
 
 const FICHE_ORDER: Record<string, number> = {
@@ -65,8 +65,10 @@ export const TabGallery: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
   if (fiches.length === 0 || tab === null) return null;
   return (
     <Stack gap="sm" id={cardId.fiches} data-testid="construction-fiches" style={{ scrollMarginTop: 80 }}>
-      <Group gap="xs" align="center">
-        <Icon icon="mdi:view-dashboard-outline" width={22} aria-hidden />
+      <Group gap="sm" align="center">
+        <span className="cn-chip" data-tone="paper" style={{ width: 32, height: 32 }}>
+          <Glyph icon={LayoutDashboard} size={18} />
+        </span>
         <Title order={5}>The dashboard, by tab</Title>
         <CountPill>{fiches.length}</CountPill>
       </Group>
@@ -77,9 +79,19 @@ export const TabGallery: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
             size="compact-sm"
             radius="xl"
             variant={t === tab ? 'light' : 'default'}
+            // The open tab is lit in the page's accent, not Mantine's primary.
+            style={
+              t === tab
+                ? ({
+                    '--button-bg': 'var(--cn-accent-soft)',
+                    '--button-hover': 'var(--cn-accent-soft)',
+                    '--button-color': 'var(--cn-accent-fg)',
+                  } as React.CSSProperties)
+                : undefined
+            }
             onClick={() => setPicked(t)}
             aria-pressed={t === tab}
-            leftSection={<Icon icon="mdi:tab" width={16} aria-hidden />}
+            leftSection={<Glyph icon={PanelTop} size={15} />}
             rightSection={
               <CountPill active={t === tab}>
                 {fiches.filter((f) => f.tab === t).length}
@@ -93,12 +105,9 @@ export const TabGallery: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
       <Stack gap="md" key={tab} data-testid="tab-section">
         {question && (
           <Group gap="xs" wrap="nowrap" align="flex-start">
-            <Icon
-              icon="mdi:help-circle-outline"
-              width={22}
-              aria-hidden
-              style={{ flex: '0 0 auto', marginTop: 2, color: 'var(--mantine-color-blue-6)' }}
-            />
+            <span className="cn-chip" data-tone="accent" data-size="sm" style={{ width: 30, height: 30 }}>
+              <Glyph icon={CircleQuestionMark} size={17} />
+            </span>
             <Stack gap={2} style={{ minWidth: 0 }}>
               <Text size="xs" c="dimmed" fw={700} tt="uppercase">
                 Question of this tab

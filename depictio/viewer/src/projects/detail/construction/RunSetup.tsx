@@ -7,28 +7,37 @@ import {
   SimpleGrid,
   Stack,
   Text,
-  ThemeIcon,
   Title,
   Tooltip,
 } from '@mantine/core';
-import { Icon } from '@iconify/react';
+import {
+  Bot,
+  Calendar,
+  CircleDollarSign,
+  Cog,
+  FileText,
+  Folder,
+  GitBranch,
+  LayoutDashboard,
+  ListOrdered,
+  Puzzle,
+  Server,
+  Timer,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { RunStepStatus, RunTrace } from 'depictio-react-core';
 
 import { formatCost } from '../DecisionsPanel';
 import { engineMeta } from './engines';
 import {
   buildRunSetup,
-  PROVIDER_OPENROUTER,
-  PROVIDER_REFRACT,
   type ModelUse,
   type RunSetupInfo,
 } from './setupModel';
-import { cssColor, duration, IconPill, StatusBadge } from './shared';
+import { duration, Glyph, IconPill, StatusBadge } from './shared';
 
-const PROVIDER_COLORS: Record<string, string> = {
-  [PROVIDER_OPENROUTER]: 'indigo',
-  [PROVIDER_REFRACT]: 'cyan',
-};
+// The provider is a fact about the model, not a status: both wear the neutral
+// pill; the name says which.
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -37,7 +46,7 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 // ---------------------------------------------------------------------------
 
 const MetaItem: React.FC<{
-  icon: string;
+  icon: LucideIcon;
   label: string;
   children: React.ReactNode;
   grow?: boolean;
@@ -50,7 +59,7 @@ const MetaItem: React.FC<{
     title={title}
     style={{ minWidth: 0, flex: grow ? '1 1 240px' : '0 1 auto' }}
   >
-    <Icon icon={icon} width={18} aria-label={label} role="img" style={{ flex: '0 0 auto', opacity: 0.7 }} />
+    <Glyph icon={icon} size={16} label={label} className="cn-muted-icon" />
     {children}
   </Group>
 );
@@ -58,7 +67,7 @@ const MetaItem: React.FC<{
 const SourceLine: React.FC<{ setup: RunSetupInfo }> = ({ setup }) => (
   <Group gap="lg" align="center" style={{ rowGap: 6 }}>
     {setup.folder && (
-      <MetaItem icon="mdi:folder-outline" label="Source folder" grow>
+      <MetaItem icon={Folder} label="Source folder" grow>
         <Tooltip label={setup.folder} multiline maw={420} openDelay={200}>
           <Text size="sm" ff="monospace" truncate="start" style={{ minWidth: 0 }}>
             {setup.folder}
@@ -68,7 +77,7 @@ const SourceLine: React.FC<{ setup: RunSetupInfo }> = ({ setup }) => (
     )}
     {setup.templateMode && (
       <MetaItem
-        icon={setup.templateMode === 'composed' ? 'mdi:puzzle-outline' : 'mdi:file-document-outline'}
+        icon={setup.templateMode === 'composed' ? Puzzle : FileText}
         label="Template"
         title={setup.templateNote}
       >
@@ -84,7 +93,7 @@ const SourceLine: React.FC<{ setup: RunSetupInfo }> = ({ setup }) => (
       </MetaItem>
     )}
     {setup.date && (
-      <MetaItem icon="mdi:calendar-outline" label="Run date">
+      <MetaItem icon={Calendar} label="Run date">
         <Text size="sm">{setup.date}</Text>
       </MetaItem>
     )}
@@ -106,18 +115,22 @@ const Tile: React.FC<{
   const meta = engineMeta(engine);
   return (
     <Paper
-      withBorder
       radius="md"
       p="sm"
+      className="cn-card"
       data-testid="model-tile"
       data-engine={engine}
-      style={{ minWidth: 0, borderLeft: `4px solid ${cssColor(meta.color)}` }}
+      style={{ minWidth: 0 }}
     >
       <Stack gap={8}>
         <Group gap="sm" wrap="nowrap" align="center">
-          <ThemeIcon variant="light" color={meta.color} size={38} radius="md">
-            <Icon icon={meta.icon} width={22} aria-hidden />
-          </ThemeIcon>
+          <span
+            className="cn-chip"
+            data-tone={meta.tone}
+            style={{ width: 40, height: 40 }}
+          >
+            <Glyph icon={meta.icon} size={20} />
+          </span>
           <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed" fw={700} tt="uppercase">
               {kind}
@@ -140,8 +153,8 @@ const ProviderChip: React.FC<{ provider: string | null }> = ({ provider }) =>
   provider ? (
     <Box>
       <IconPill
-        icon="mdi:server-network-outline"
-        color={PROVIDER_COLORS[provider] ?? 'gray'}
+        icon={Server}
+        color="neutral"
         title={`Served by ${provider}`}
       >
         {provider}
@@ -183,7 +196,7 @@ const ModelTile: React.FC<{ use: ModelUse }> = ({ use }) => {
             size={48}
             thickness={6}
             roundCaps
-            sections={[{ value: pct, color: cssColor('violet') }]}
+            sections={[{ value: pct, color: 'var(--cn-accent)' }]}
             label={
               <Text ta="center" size="10px" fw={700} lh={1}>
                 {pct}%
@@ -210,7 +223,7 @@ const ModelTile: React.FC<{ use: ModelUse }> = ({ use }) => {
 // KPI row
 // ---------------------------------------------------------------------------
 
-const Kpi: React.FC<{ icon: string; label: string; value: React.ReactNode; sub?: string }> = ({
+const Kpi: React.FC<{ icon: LucideIcon; label: string; value: React.ReactNode; sub?: string }> = ({
   icon,
   label,
   value,
@@ -223,14 +236,14 @@ const Kpi: React.FC<{ icon: string; label: string; value: React.ReactNode; sub?:
     data-testid="construction-stat"
     style={{ flex: '1 1 130px', minWidth: 0 }}
   >
-    <ThemeIcon variant="light" color="gray" size={32} radius="md">
-      <Icon icon={icon} width={18} aria-hidden />
-    </ThemeIcon>
+    <span className="cn-chip" data-tone="accent" data-size="sm" style={{ width: 32, height: 32 }}>
+      <Glyph icon={icon} size={17} />
+    </span>
     <Stack gap={0} style={{ minWidth: 0 }}>
-      <Text fz={20} fw={700} lh={1.1}>
+      <Text fz={22} fw={700} lh={1.1} style={{ letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </Text>
-      <Text size="xs" c="dimmed" truncate title={sub ? `${label}, ${sub}` : label}>
+      <Text size="xs" fw={600} c="dimmed" truncate title={sub ? `${label}, ${sub}` : label}>
         {label}
         {sub ? ` · ${sub}` : ''}
       </Text>
@@ -269,12 +282,12 @@ export const RunSetup: React.FC<{ trace: RunTrace; status: RunStepStatus | null 
   const jev = setup.models.filter((m) => m.engine === 'jev');
 
   return (
-    <Paper withBorder radius="md" p="md" data-testid="run-setup" style={{ minWidth: 0 }}>
+    <Paper radius="md" p="md" className="cn-card" data-testid="run-setup" style={{ minWidth: 0 }}>
       <Stack gap="md">
         <Group gap="sm" align="center" wrap="nowrap">
-          <ThemeIcon variant="light" color="blue" size={42} radius="md">
-            <Icon icon="mdi:cog-play-outline" width={26} aria-hidden />
-          </ThemeIcon>
+          <span className="cn-chip" data-tone="accent" style={{ width: 46, height: 46 }}>
+            <Glyph icon={Cog} size={22} />
+          </span>
           <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
             <Text size="xs" c="dimmed" fw={700} tt="uppercase">
               Run setup
@@ -321,17 +334,17 @@ export const RunSetup: React.FC<{ trace: RunTrace; status: RunStepStatus | null 
         </Stack>
 
         <Group gap="md" align="flex-start" style={{ rowGap: 12 }} data-testid="run-kpis">
-          <Kpi icon="mdi:stairs" label="Steps" value={stats.steps} />
-          <Kpi icon="mdi:robot" label="Agent calls" value={stats.calls} />
-          <Kpi icon="mdi:source-branch" label="Decisions" value={stats.decisions} />
+          <Kpi icon={ListOrdered} label="Steps" value={stats.steps} />
+          <Kpi icon={Bot} label="Agent calls" value={stats.calls} />
+          <Kpi icon={GitBranch} label="Decisions" value={stats.decisions} />
           <Kpi
-            icon="mdi:view-dashboard-outline"
+            icon={LayoutDashboard}
             label="Components"
             value={stats.onDashboard}
             sub={stats.setAside > 0 ? `${stats.setAside} set aside` : undefined}
           />
-          <Kpi icon="mdi:currency-usd" label="AI cost" value={stats.cost > 0 ? formatCost(stats.cost) : '$0'} />
-          {stats.time > 0 && <Kpi icon="mdi:timer-outline" label="Time" value={duration(stats.time)} />}
+          <Kpi icon={CircleDollarSign} label="AI cost" value={stats.cost > 0 ? formatCost(stats.cost) : '$0'} />
+          {stats.time > 0 && <Kpi icon={Timer} label="Time" value={duration(stats.time)} />}
         </Group>
       </Stack>
     </Paper>

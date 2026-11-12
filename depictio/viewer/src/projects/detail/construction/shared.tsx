@@ -1,6 +1,29 @@
 import React, { useState } from 'react';
 import { Badge, Box, Code, Collapse, Group, Stack, Text, UnstyledButton } from '@mantine/core';
-import { Icon } from '@iconify/react';
+import {
+  BadgeCheck,
+  ChartColumn,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  CircleMinus,
+  CircleQuestionMark,
+  CircleX,
+  Contrast,
+  DatabaseZap,
+  FileText,
+  HeartPulse,
+  LayoutGrid,
+  PencilLine,
+  ScanSearch,
+  TriangleAlert,
+  Upload,
+  WandSparkles,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { useBrandAccents } from 'depictio-react-core';
 import type {
   AgentCall,
   ComponentFiche,
@@ -8,10 +31,54 @@ import type {
   StepRecord,
 } from 'depictio-react-core';
 
+import { STROKE, useGlassPages } from '../../../chrome/variants/glass/pages';
+import './construction.css';
+
 // ---------------------------------------------------------------------------
 // Look-up tables. Colours are Mantine palette names or CSS variables, so the
-// whole tab follows the theme in light and dark.
+// whole tab follows the theme in light and dark. Hue is kept for what it
+// says: a step's status (green / orange / red), a call's outcome. Everything
+// else is the page's accent or a neutral (see construction.css).
 // ---------------------------------------------------------------------------
+
+/** Who is lit: the page's accent, or a quiet neutral. */
+export type Tone = 'accent' | 'neutral';
+
+/**
+ * The tab's scope: the class that defines its tokens (construction.css) and,
+ * outside Glass, the accent the project page uses for its own controls (the
+ * brand's secondary), so the tab matches in the classic chrome too. Put both on
+ * the panel and on the modal, which is portaled out of it.
+ */
+export function useConstructionScope(): { className: string; style: React.CSSProperties } {
+  const glass = useGlassPages();
+  const { secondary } = useBrandAccents();
+  if (glass) return { className: 'cn-scope', style: {} };
+  const style = {
+    '--cn-accent': `var(--mantine-color-${secondary}-6)`,
+    '--cn-accent-soft': `var(--mantine-color-${secondary}-light)`,
+    '--cn-accent-fg': `var(--mantine-color-${secondary}-light-color)`,
+    '--cn-on-accent': 'var(--mantine-color-white)',
+  } as React.CSSProperties;
+  return { className: 'cn-scope', style };
+}
+
+/** A lucide icon at the page's stroke. */
+export const Glyph: React.FC<{
+  icon: LucideIcon;
+  size?: number;
+  className?: string;
+  style?: React.CSSProperties;
+  label?: string;
+}> = ({ icon: I, size = 16, className, style, label }) => (
+  <I
+    size={size}
+    strokeWidth={STROKE}
+    className={className}
+    style={style}
+    {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+  />
+);
 
 const STEP_NAMES: Record<string, string> = {
   detect: 'Detect',
@@ -52,27 +119,27 @@ export const cssColor = (name: string, shade = 6): string =>
 export const statusVar = (s: RunStepStatus | undefined): string =>
   cssColor(STATUS_COLORS[s ?? 'ok'] ?? 'gray');
 
-/** One icon per step of the run (mdi ids are written out so the icon subset bundles them). */
-const STEP_ICONS: Record<string, string> = {
-  detect: 'mdi:magnify-scan',
-  template: 'mdi:file-document-outline',
-  capture: 'mdi:database-import-outline',
-  skeleton: 'mdi:view-grid-outline',
-  figures: 'mdi:chart-box-outline',
-  figure_design: 'mdi:creation',
-  render_check: 'mdi:check-decagram-outline',
-  fill: 'mdi:pencil-outline',
-  ingest: 'mdi:upload-outline',
-  live_check: 'mdi:heart-pulse',
+/** One icon per step of the run. */
+const STEP_ICONS: Record<string, LucideIcon> = {
+  detect: ScanSearch,
+  template: FileText,
+  capture: DatabaseZap,
+  skeleton: LayoutGrid,
+  figures: ChartColumn,
+  figure_design: WandSparkles,
+  render_check: BadgeCheck,
+  fill: PencilLine,
+  ingest: Upload,
+  live_check: HeartPulse,
 };
 
-export const stepIcon = (step: string): string => STEP_ICONS[step] ?? 'mdi:circle-outline';
+export const stepIcon = (step: string): LucideIcon => STEP_ICONS[step] ?? Circle;
 
-export const STATUS_ICONS: Record<RunStepStatus, string> = {
-  ok: 'mdi:check-circle',
-  warn: 'mdi:alert',
-  fail: 'mdi:close-circle',
-  skipped: 'mdi:minus-circle-outline',
+export const STATUS_ICONS: Record<RunStepStatus, LucideIcon> = {
+  ok: CircleCheck,
+  warn: TriangleAlert,
+  fail: CircleX,
+  skipped: CircleMinus,
 };
 
 export const callKept = (c: AgentCall): boolean =>
@@ -92,12 +159,12 @@ export const outcomeColor = (c: AgentCall): string =>
 /** The outcomes of an agent call, in the order they are drawn, with their icon and theme colour. */
 export const OUTCOME_ORDER = ['kept', 'partly_kept', 'unsure', 'rejected', 'failed'] as const;
 
-export const OUTCOME_ICONS: Record<string, string> = {
-  kept: 'mdi:check-circle',
-  partly_kept: 'mdi:circle-half-full',
-  rejected: 'mdi:close-circle',
-  unsure: 'mdi:help-circle',
-  failed: 'mdi:alert-circle',
+export const OUTCOME_ICONS: Record<string, LucideIcon> = {
+  kept: CircleCheck,
+  partly_kept: Contrast,
+  rejected: CircleX,
+  unsure: CircleQuestionMark,
+  failed: CircleAlert,
 };
 
 export const OUTCOME_COLORS: Record<string, string> = {
@@ -181,8 +248,8 @@ export function revealAndFlash(id: string): void {
   el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   el.animate?.(
     [
-      { boxShadow: '0 0 0 3px var(--mantine-color-blue-5)' },
-      { boxShadow: '0 0 0 3px var(--mantine-color-blue-5)', offset: 0.6 },
+      { boxShadow: '0 0 0 3px var(--cn-ring)' },
+      { boxShadow: '0 0 0 3px var(--cn-ring)', offset: 0.6 },
       { boxShadow: '0 0 0 3px transparent' },
     ],
     { duration: 1800, easing: 'ease-out' },
@@ -225,15 +292,14 @@ export const Disclosure: React.FC<{
   const [open, setOpen] = useState(defaultOpen);
   return (
     <Stack gap={6}>
-      <UnstyledButton onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <UnstyledButton
+        className="cn-disclosure-btn"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
         <Group gap={4} wrap="nowrap" align="center">
-          <Icon
-            icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'}
-            width={18}
-            aria-hidden
-            style={{ color: 'var(--mantine-color-blue-6)', flex: '0 0 auto' }}
-          />
-          <Text size="sm" fw={600} c="blue">
+          <Glyph icon={open ? ChevronDown : ChevronRight} size={16} className="cn-accent-icon" />
+          <Text size="sm" fw={600} style={{ color: 'var(--cn-accent-fg)' }}>
             {title}
           </Text>
         </Group>
@@ -300,37 +366,44 @@ export const StatusBadge: React.FC<{ status?: RunStepStatus }> = ({ status = 'ok
   </Badge>
 );
 
-/** An icon and a short text in a tinted pill, in a theme colour. (Not a Mantine badge: its status dot would sit beside the icon.) */
+/**
+ * An icon and a short text in a tinted pill. `color` is the page's accent or a
+ * neutral (`Tone`), or a Mantine palette name when the hue is the message (an
+ * outcome). (Not a Mantine badge: its status dot would sit beside the icon.)
+ */
 export const IconPill: React.FC<{
-  icon: string;
-  color: string;
+  icon: LucideIcon;
+  color: Tone | string;
   children: React.ReactNode;
   title?: string;
   muted?: boolean;
-}> = ({ icon, color, children, title, muted }) => (
-  <Box
-    component="span"
-    title={title}
-    style={{
-      display: 'inline-flex',
-      alignItems: 'center',
-      gap: 4,
-      maxWidth: '100%',
-      padding: '1px 8px 1px 5px',
-      borderRadius: 999,
-      fontSize: 12,
-      fontWeight: 600,
-      lineHeight: '18px',
-      whiteSpace: 'nowrap',
-      opacity: muted ? 0.6 : 1,
-      background: `var(--mantine-color-${color}-light)`,
-      color: `var(--mantine-color-${color}-light-color)`,
-    }}
-  >
-    <Icon icon={icon} width={14} aria-hidden style={{ flex: '0 0 auto' }} />
-    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</span>
-  </Box>
-);
+}> = ({ icon, color, children, title, muted }) => {
+  const tone = color === 'accent' || color === 'neutral';
+  return (
+    <Box
+      component="span"
+      className="cn-pill"
+      data-tone={tone ? color : undefined}
+      title={title}
+      style={{
+        padding: '1px 8px 1px 5px',
+        borderRadius: 999,
+        fontSize: 12,
+        lineHeight: '18px',
+        opacity: muted ? 0.6 : 1,
+        ...(tone
+          ? {}
+          : {
+              background: `var(--mantine-color-${color}-light)`,
+              color: `var(--mantine-color-${color}-light-color)`,
+            }),
+      }}
+    >
+      <Glyph icon={icon} size={14} style={{ flex: '0 0 auto' }} />
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</span>
+    </Box>
+  );
+};
 
 /** A count in a pill. (Mantine badges carry a status dot in this theme, which would hide the number.) */
 export const CountPill: React.FC<{ children: React.ReactNode; active?: boolean }> = ({
@@ -348,31 +421,17 @@ export const CountPill: React.FC<{ children: React.ReactNode; active?: boolean }
       fontWeight: 700,
       lineHeight: '18px',
       textAlign: 'center',
-      background: active ? 'var(--mantine-color-blue-filled)' : 'var(--mantine-color-default-hover)',
-      color: active ? 'var(--mantine-color-white)' : 'var(--mantine-color-dimmed)',
-      border: active ? undefined : '1px solid var(--mantine-color-default-border)',
+      background: active ? 'var(--cn-accent)' : 'var(--cn-well)',
+      color: active ? 'var(--cn-on-accent)' : 'var(--cn-muted)',
     }}
   >
     {children}
   </Box>
 );
 
-/** A call's number ("7.5"), in its engine's colour. */
-export const CallNumber: React.FC<{ n: string; color: string }> = ({ n, color }) => (
-  <Box
-    component="span"
-    style={{
-      display: 'inline-block',
-      padding: '0 8px',
-      borderRadius: 6,
-      fontFamily: 'var(--mantine-font-family-monospace)',
-      fontSize: 12,
-      fontWeight: 700,
-      lineHeight: '22px',
-      background: `var(--mantine-color-${color}-filled)`,
-      color: 'var(--mantine-color-white)',
-    }}
-  >
+/** A call's number ("7.5"): the accent for an agent, a neutral for a rule. */
+export const CallNumber: React.FC<{ n: string; tone: Tone }> = ({ n, tone }) => (
+  <Box component="span" className="cn-callnum" data-tone={tone}>
     {n}
   </Box>
 );

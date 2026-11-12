@@ -22,28 +22,25 @@ export interface ComponentRef {
   diffs: TraceArtefact[];
 }
 
-/** "written by Sonnet 5.5", "chosen by Jev (0.82)", "rule", in the colour of its engine. */
+/** "written by Sonnet 5.5", "chosen by Jev (0.82)", "rule": the accent for an agent, a neutral for the rest. */
 export const AttributionPill: React.FC<{ attribution: Attribution }> = ({ attribution }) => {
-  const color = engineMeta(attribution.engine).color;
+  const { tone } = engineMeta(attribution.engine);
   return (
     <Box
       component="span"
+      className="cn-pill"
+      data-tone={tone}
       data-testid="attribution-pill"
       data-engine={attribution.engine}
       title={attribution.label}
       style={{
         display: 'inline-block',
-        maxWidth: '100%',
         padding: '0 8px',
         borderRadius: 10,
         fontSize: 11,
-        fontWeight: 600,
         lineHeight: '18px',
-        whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
-        background: `var(--mantine-color-${color}-light)`,
-        color: `var(--mantine-color-${color}-light-color)`,
       }}
     >
       {attribution.label}
@@ -82,7 +79,7 @@ const StripItem: React.FC<{
         style={{
           position: 'relative',
           borderRadius: 'var(--mantine-radius-md)',
-          outline: hovered ? '2px solid var(--mantine-color-blue-5)' : '2px solid transparent',
+          outline: hovered ? '2px solid var(--cn-ring)' : '2px solid transparent',
           outlineOffset: 1,
         }}
       >
@@ -162,7 +159,13 @@ export const ComponentStrip: React.FC<StripProps> = ({ refs, onOpen, limit = 8 }
           variant="subtle"
           size="compact-sm"
           onClick={() => setAll((a) => !a)}
-          style={{ alignSelf: 'flex-start' }}
+          style={
+            {
+              alignSelf: 'flex-start',
+              '--button-color': 'var(--cn-accent-fg)',
+              '--button-hover': 'var(--cn-accent-soft)',
+            } as React.CSSProperties
+          }
         >
           {all ? 'Show fewer' : `Show all ${refs.length} components`}
         </Button>

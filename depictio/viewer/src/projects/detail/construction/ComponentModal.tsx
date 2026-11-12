@@ -15,7 +15,7 @@ import {
 } from './ComponentPreview';
 import { AttributionPill } from './ComponentStrip';
 import { DiffRow } from './Diff';
-import { stepTitle } from './shared';
+import { stepTitle, useConstructionScope } from './shared';
 import {
   componentDiffs,
   producersOf,
@@ -127,6 +127,7 @@ interface ModalProps {
  */
 export const ComponentModal: React.FC<ModalProps> = ({ index, tag, onClose }) => {
   const brandScope = useBrandScopeAttributes();
+  const scope = useConstructionScope();
   const narrow = useMediaQuery(NARROW_QUERY, false, { getInitialValueInEffect: false });
   const [ready, setReady] = useState(false);
   // Keep the last sheet drawn while the modal fades out.
@@ -148,7 +149,8 @@ export const ComponentModal: React.FC<ModalProps> = ({ index, tag, onClose }) =>
       size="90%"
       fullScreen={narrow}
       zIndex={Z_LAYERS.overlay}
-      className={brandScope?.className}
+      className={[brandScope?.className, scope.className].filter(Boolean).join(' ')}
+      style={scope.style}
       data-mantine-color-scheme={brandScope?.['data-mantine-color-scheme']}
       onEnterTransitionEnd={() => setReady(true)}
       title={

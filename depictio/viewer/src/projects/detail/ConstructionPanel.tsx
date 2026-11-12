@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Group, Paper, Stack, Title } from '@mantine/core';
-import { Icon } from '@iconify/react';
+import { Route } from 'lucide-react';
 import type { RunStepStatus, RunTrace, StepRecord } from 'depictio-react-core';
 
 import { DecisionsPanel } from './DecisionsPanel';
@@ -9,6 +9,7 @@ import { ComponentModal } from './construction/ComponentModal';
 import { RunSetup } from './construction/RunSetup';
 import { RunStepper } from './construction/RunStepper';
 import { TabGallery } from './construction/TabGallery';
+import { Glyph, useConstructionScope } from './construction/shared';
 import { buildTraceIndex } from './construction/traceModel';
 
 function readTrace(templateOrigin: unknown): RunTrace | null {
@@ -44,20 +45,29 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
   const store = useStoreFor(projectId);
   const index = useMemo(() => buildTraceIndex(steps, fiches), [steps, fiches]);
   const [open, setOpen] = useState<string | null>(null);
+  const scope = useConstructionScope();
 
   if (!trace) return <DecisionsPanel templateOrigin={templateOrigin} />;
 
   return (
     <PreviewStoreProvider value={store}>
       {/* A Paper, not a Card: a Card clips its overflow, which would stop the step index sticking. */}
-      <Paper withBorder radius="md" p="lg" data-testid="construction-panel" style={{ minWidth: 0 }}>
+      <Paper
+        radius="md"
+        p="lg"
+        className={`${scope.className} cn-card`}
+        data-testid="construction-panel"
+        style={{ minWidth: 0, ...scope.style }}
+      >
         <Stack gap="xl">
           <RunSetup trace={trace} status={traceStatus(steps)} />
 
           {steps.length > 0 && (
             <Stack gap="md" data-testid="construction-steps">
-              <Group gap="xs" align="center">
-                <Icon icon="mdi:stairs" width={22} aria-hidden />
+              <Group gap="sm" align="center">
+                <span className="cn-chip" data-tone="paper" style={{ width: 32, height: 32 }}>
+                  <Glyph icon={Route} size={18} />
+                </span>
                 <Title order={5}>Step by step</Title>
               </Group>
               <RunStepper index={index} onOpen={setOpen} />

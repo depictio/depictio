@@ -1,0 +1,188 @@
+/* The Construction tab, drawn with the project page's own tokens.
+ *
+ * One accent (the page's primary in Glass, the brand's secondary otherwise,
+ * set inline by `useConstructionScope`), calm neutral chips, hairline cards.
+ * The `--gl-*` variables are the Glass page's; each has a Mantine fallback so
+ * the tab still reads in the classic chrome. Status colours (ok / warn / fail)
+ * and outcome colours stay Mantine palette colours, and appear only where
+ * they say a status or an outcome.
+ *
+ * `.cn-scope` sits on the panel and on the component modal (which is portaled
+ * out of the panel). */
+
+.cn-scope {
+  --cn-accent: var(--gl-accent, var(--mantine-primary-color-filled));
+  --cn-accent-soft: var(--gl-accent-soft, var(--mantine-primary-color-light));
+  --cn-accent-fg: var(--gl-accent-fg, var(--mantine-primary-color-light-color));
+  --cn-ring: var(--gl-ring, color-mix(in srgb, var(--cn-accent) 55%, transparent));
+  --cn-on-accent: var(--mantine-primary-color-contrast, var(--mantine-color-white));
+  --cn-paper: var(--gl-paper, var(--mantine-color-body));
+  --cn-well: var(--gl-well, var(--mantine-color-default-hover));
+  --cn-hair: var(--gl-hair, var(--mantine-color-default-border));
+  --cn-faint: var(--gl-faint, var(--mantine-color-default-border));
+  --cn-muted: var(--gl-muted, var(--mantine-color-dimmed));
+  --cn-radius: var(--mantine-radius-md);
+}
+:root[data-chrome='glass'] .cn-scope {
+  --cn-radius: 16px;
+}
+
+/* A card: the workflow card's paper and hairline (no border, a ring). */
+.cn-card.cn-card {
+  border-radius: var(--cn-radius);
+  background: var(--cn-paper);
+  box-shadow: 0 0 0 1px var(--cn-hair);
+  border: 0;
+}
+
+/* An icon chip: a rounded square, as the page's workflow and tab chips. */
+.cn-chip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 12px;
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-chip[data-tone='accent'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+/* Small chips (KPI tiles) take the stat-chip radius. */
+.cn-chip[data-size='sm'] {
+  border-radius: 9px;
+}
+/* A section head's chip: paper, hairline ring, accent icon (the page's part icon). */
+.cn-chip[data-tone='paper'] {
+  background: var(--cn-paper);
+  color: var(--cn-accent-fg);
+  box-shadow: 0 0 0 1px var(--cn-hair);
+  border-radius: 10px;
+}
+
+/* A pill: engine, outcome, attribution, counts. */
+.cn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-pill[data-tone='accent'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+.cn-pill[data-dimmed] {
+  background: transparent;
+  border: 1px dashed var(--cn-faint);
+  opacity: 0.75;
+}
+
+/* The numeral of an agent call. */
+.cn-callnum {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 22px;
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-callnum[data-tone='accent'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+
+/* The stepper: a chip per step, a hairline between them. */
+.cn-step-badge {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+.cn-step-badge[data-status='skipped'] {
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-step-badge[data-status='warn'] {
+  background: var(--mantine-color-orange-light);
+  color: var(--mantine-color-orange-light-color);
+}
+.cn-step-badge[data-status='fail'] {
+  background: var(--mantine-color-red-light);
+  color: var(--mantine-color-red-light-color);
+}
+.cn-step-num {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--cn-paper);
+  color: var(--cn-fg, var(--mantine-color-text));
+  box-shadow: 0 0 0 1px var(--cn-faint);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.cn-rail {
+  flex: 1;
+  width: 2px;
+  min-height: 16px;
+  margin-top: 4px;
+  border-radius: 1px;
+  background: var(--cn-hair);
+}
+.cn-rail[data-agents] {
+  background: color-mix(in srgb, var(--cn-accent) 45%, transparent);
+}
+
+/* The step index at the side. */
+.cn-index-item {
+  padding: 5px 8px;
+  border-radius: 10px;
+  color: var(--mantine-color-text);
+  background: transparent;
+}
+.cn-index-item:hover {
+  background: var(--cn-well);
+}
+.cn-index-item[aria-current='step'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+.cn-index-item:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 1px;
+}
+.cn-index-icon {
+  flex: none;
+  color: var(--cn-muted);
+}
+.cn-index-item[aria-current='step'] .cn-index-icon {
+  color: var(--cn-accent-fg);
+}
+
+/* Small labelled sections and quiet icons. */
+.cn-muted-icon {
+  flex: none;
+  color: var(--cn-muted);
+}
+.cn-accent-icon {
+  flex: none;
+  color: var(--cn-accent-fg);
+}
+.cn-disclosure-btn:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

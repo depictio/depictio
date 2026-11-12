@@ -1,7 +1,11 @@
 import React from 'react';
 import { Box } from '@mantine/core';
-import { Icon } from '@iconify/react';
+import { Bot, Circle, RotateCcw, Ruler, Scale, User, Workflow } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { AgentCall, Decision, RunEngine, StepRecord } from 'depictio-react-core';
+
+import { STROKE } from '../../../chrome/variants/glass/pages';
+import type { Tone } from './shared';
 
 /** Who can decide: the five engines of `StepAbout.engines`, plus `default`,
  *  which is not an engine but the answer a decision falls back to. */
@@ -11,25 +15,27 @@ export const ENGINE_ORDER: EngineKey[] = ['rule', 'jev', 'llm', 'subagent', 'use
 
 export interface EngineMeta {
   label: string;
-  /** Mantine palette name. */
-  color: string;
+  /** Agents (Jev, LLM, subagent) carry the page's accent; the rest stay neutral. The icon and the label tell them apart. */
+  tone: Tone;
   /** What the legend says it is. */
   gloss: string;
-  /** Iconify id. */
-  icon: string;
+  icon: LucideIcon;
 }
 
 export const ENGINES: Record<EngineKey, EngineMeta> = {
-  rule: { label: 'Rule', color: 'gray', gloss: 'deterministic', icon: 'mdi:ruler-square' },
-  jev: { label: 'Jev', color: 'violet', gloss: 'decision model', icon: 'mdi:scale-balance' },
-  llm: { label: 'LLM', color: 'blue', gloss: 'language model', icon: 'mdi:robot-outline' },
-  subagent: { label: 'Subagent', color: 'cyan', gloss: 'agent', icon: 'mdi:robot-happy-outline' },
-  user: { label: 'User', color: 'teal', gloss: 'a person', icon: 'mdi:account-outline' },
-  default: { label: 'Default', color: 'orange', gloss: 'fallback kept', icon: 'mdi:backup-restore' },
+  rule: { label: 'Rule', tone: 'neutral', gloss: 'deterministic', icon: Ruler },
+  jev: { label: 'Jev', tone: 'accent', gloss: 'decision model', icon: Scale },
+  llm: { label: 'LLM', tone: 'accent', gloss: 'language model', icon: Bot },
+  subagent: { label: 'Subagent', tone: 'accent', gloss: 'agent', icon: Workflow },
+  user: { label: 'User', tone: 'neutral', gloss: 'a person', icon: User },
+  default: { label: 'Default', tone: 'neutral', gloss: 'fallback kept', icon: RotateCcw },
 };
 
 export const engineMeta = (e: string): EngineMeta =>
-  ENGINES[e as EngineKey] ?? { label: e, color: 'gray', gloss: '', icon: 'mdi:circle-outline' };
+  ENGINES[e as EngineKey] ?? { label: e, tone: 'neutral', gloss: '', icon: Circle };
+
+/** Engines that call a model: the ones the rail and the step index mark with the accent. */
+export const isAgentEngine = (e: string): boolean => engineMeta(e).tone === 'accent';
 
 export interface EngineUse {
   engine: EngineKey;
@@ -96,29 +102,23 @@ interface EngineChipProps {
 export const EngineChip: React.FC<EngineChipProps> = ({ engine, detail, dimmed, size = 'sm' }) => {
   const meta = engineMeta(engine);
   const px = size === 'xs' ? 11 : 12;
+  const EngineIcon = meta.icon;
   return (
     <Box
       component="span"
+      className="cn-pill"
       data-engine={engine}
       data-used={dimmed ? 'false' : 'true'}
+      data-tone={meta.tone}
+      data-dimmed={dimmed || undefined}
       style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        maxWidth: '100%',
         padding: size === 'xs' ? '0 7px 0 5px' : '1px 9px 1px 6px',
         borderRadius: 999,
         fontSize: px,
-        fontWeight: 600,
         lineHeight: size === 'xs' ? '18px' : '20px',
-        whiteSpace: 'nowrap',
-        background: dimmed ? 'transparent' : `var(--mantine-color-${meta.color}-light)`,
-        color: `var(--mantine-color-${meta.color}-light-color)`,
-        border: dimmed ? `1px dashed var(--mantine-color-${meta.color}-light-color)` : '1px solid transparent',
-        opacity: dimmed ? 0.65 : 1,
       }}
     >
-      <Icon icon={meta.icon} width={px + 2} aria-hidden style={{ flex: '0 0 auto' }} />
+      <EngineIcon size={px + 2} strokeWidth={STROKE} aria-hidden style={{ flex: '0 0 auto' }} />
       {meta.label}
       {detail ? ` · ${detail}` : ''}
     </Box>

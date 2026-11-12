@@ -1,19 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Group, SimpleGrid, Stack, Table, Text, Title, UnstyledButton } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { Icon } from '@iconify/react';
+import { CircleCheck, CircleDollarSign, CircleX, FoldVertical, Timer } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { AgentCall, Decision, StepRecord, TraceCheck } from 'depictio-react-core';
 
 import { formatCost } from '../DecisionsPanel';
 import { CallBlock } from './CallBlock';
 import { ComponentStrip, type ComponentRef } from './ComponentStrip';
 import { DiffRow, TabTextBlock } from './Diff';
-import { chainEngines, EngineChip, engineMeta, isUsed, stepEngineUse } from './engines';
+import { chainEngines, EngineChip, isAgentEngine, isUsed, stepEngineUse } from './engines';
 import {
   cardId,
   cssColor,
   Disclosure,
   duration,
+  Glyph,
   IconPill,
   KeyValues,
   OUTCOME_COLORS,
@@ -108,15 +110,14 @@ const CheckRows: React.FC<{ checks: TraceCheck[] }> = ({ checks }) => (
   <Stack gap={4} data-testid="step-checks">
     {checks.map((c, i) => (
       <Group key={`${c.name}-${i}`} gap={6} wrap="nowrap" align="flex-start">
-        <Icon
-          icon={c.passed ? 'mdi:check-circle' : 'mdi:close-circle'}
-          width={18}
-          role="img"
-          aria-label={c.passed ? 'Passed' : 'Failed'}
+        <Glyph
+          icon={c.passed ? CircleCheck : CircleX}
+          size={17}
+          label={c.passed ? 'Passed' : 'Failed'}
           style={{
             flex: '0 0 auto',
-            marginTop: 1,
-            color: cssColor(c.passed ? 'teal' : 'red'),
+            marginTop: 2,
+            color: cssColor(c.passed ? 'green' : 'red'),
           }}
         />
         <Text size="sm" style={{ minWidth: 0, wordBreak: 'break-word' }}>
@@ -201,26 +202,26 @@ const FigureCounts: React.FC<{ index: TraceIndex }> = ({ index }) => {
   if (kept + folded + dropped === 0) return null;
   return (
     <Group gap={6} data-testid="figure-counts">
-      <IconPill icon="mdi:check-circle-outline" color="teal">
+      <IconPill icon={CircleCheck} color="accent">
         {kept} kept
       </IconPill>
-      <IconPill icon="mdi:arrow-collapse-vertical" color="yellow" muted={folded === 0}>
+      <IconPill icon={FoldVertical} color="neutral" muted={folded === 0}>
         {folded} folded
       </IconPill>
-      <IconPill icon="mdi:close-circle-outline" color="red" muted={dropped === 0}>
+      <IconPill icon={CircleX} color="neutral" muted={dropped === 0}>
         {dropped} dropped
       </IconPill>
     </Group>
   );
 };
 
-const SmallFact: React.FC<{ icon: string; label: string; children: React.ReactNode }> = ({
+const SmallFact: React.FC<{ icon: LucideIcon; label: string; children: React.ReactNode }> = ({
   icon,
   label,
   children,
 }) => (
   <Group gap={3} wrap="nowrap" align="center">
-    <Icon icon={icon} width={14} role="img" aria-label={label} style={{ opacity: 0.7 }} />
+    <Glyph icon={icon} size={14} label={label} className="cn-muted-icon" />
     <Text size="xs" c="dimmed">
       {children}
     </Text>
@@ -232,45 +233,23 @@ const SmallFact: React.FC<{ icon: string; label: string; children: React.ReactNo
 // ---------------------------------------------------------------------------
 
 const StepBadge: React.FC<{ n: number; step: StepRecord; size: number }> = ({ n, step, size }) => {
-  const color = statusVar(step.status);
   const mark = Math.round(size * 0.46);
   return (
     <Box
+      className="cn-step-badge"
       role="img"
       aria-label={`Step ${n}, ${stepLabel(step)}, ${STATUS_LABELS[step.status ?? 'ok']}`}
-      style={{
-        position: 'relative',
-        flex: '0 0 auto',
-        width: size,
-        height: size,
-        borderRadius: '50%',
-        background: color,
-        color: 'var(--mantine-color-white)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        opacity: step.status === 'skipped' ? 0.7 : 1,
-      }}
+      data-status={step.status ?? 'ok'}
+      style={{ width: size, height: size }}
     >
-      <Icon icon={stepIcon(step.step)} width={Math.round(size * 0.55)} aria-hidden />
+      <Glyph icon={stepIcon(step.step)} size={Math.round(size * 0.5)} />
       <Box
         aria-hidden
+        className="cn-step-num"
         style={{
-          position: 'absolute',
-          right: -3,
-          bottom: -3,
           width: mark,
           height: mark,
-          borderRadius: '50%',
-          background: 'var(--mantine-color-body)',
-          border: `1.5px solid ${color}`,
-          color,
           fontSize: Math.max(9, Math.round(size * 0.27)),
-          fontWeight: 700,
-          lineHeight: 1,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
         }}
       >
         {n}
@@ -279,15 +258,9 @@ const StepBadge: React.FC<{ n: number; step: StepRecord; size: number }> = ({ n,
   );
 };
 
-/** Grey when only rules ran; the colour of the agents that did, a gradient for several. */
-function railBackground(step: StepRecord): string {
-  const agents = stepEngineUse(step)
-    .filter((u) => isUsed(u) && (u.engine === 'jev' || u.engine === 'llm' || u.engine === 'subagent'))
-    .map((u) => cssColor(engineMeta(u.engine).color));
-  if (agents.length === 0) return 'var(--mantine-color-default-border)';
-  if (agents.length === 1) return agents[0];
-  return `linear-gradient(to bottom, ${agents.join(', ')})`;
-}
+/** The hairline to the next step takes the accent when an agent worked in this one. */
+const usedAgent = (step: StepRecord): boolean =>
+  stepEngineUse(step).some((u) => isUsed(u) && isAgentEngine(u.engine));
 
 // ---------------------------------------------------------------------------
 // One step
@@ -368,14 +341,8 @@ const StepRow: React.FC<RowProps> = ({ index, i, last, badge, gap, onOpen }) => 
           <Box
             aria-hidden
             data-testid="rail-segment"
-            style={{
-              flex: 1,
-              width: 3,
-              minHeight: 16,
-              marginTop: 4,
-              borderRadius: 2,
-              background: railBackground(s),
-            }}
+            className="cn-rail"
+            data-agents={usedAgent(s) || undefined}
           />
         )}
       </Box>
@@ -391,12 +358,12 @@ const StepRow: React.FC<RowProps> = ({ index, i, last, badge, gap, onOpen }) => 
           {(s.duration_ms || cost > 0) && (
             <Group gap="sm" ml="auto" wrap="nowrap">
               {!!s.duration_ms && (
-                <SmallFact icon="mdi:timer-outline" label="Duration">
+                <SmallFact icon={Timer} label="Duration">
                   {duration(s.duration_ms)}
                 </SmallFact>
               )}
               {cost > 0 && (
-                <SmallFact icon="mdi:currency-usd" label="Cost">
+                <SmallFact icon={CircleDollarSign} label="Cost">
                   {formatCost(cost)}
                 </SmallFact>
               )}
@@ -548,28 +515,17 @@ const StepIndex: React.FC<{ steps: StepRecord[]; active: number }> = ({ steps, a
           onClick={() => revealAndFlash(cardId.step(i))}
           aria-current={on ? 'step' : undefined}
           aria-label={`Go to step ${i + 1}, ${stepLabel(s)}`}
-          style={{
-            padding: '5px 8px',
-            borderRadius: 'var(--mantine-radius-md)',
-            background: on ? 'var(--mantine-color-blue-light)' : 'transparent',
-            color: on ? 'var(--mantine-color-blue-light-color)' : 'var(--mantine-color-text)',
-          }}
+          className="cn-index-item"
         >
           <Group gap={8} wrap="nowrap" align="center">
-            <Icon
-              icon={stepIcon(s.step)}
-              width={18}
-              aria-hidden
-              style={{ flex: '0 0 auto', color: statusVar(s.status) }}
-            />
+            <Glyph icon={stepIcon(s.step)} size={17} className="cn-index-icon" />
             <Text size="sm" fw={on ? 700 : 500} truncate style={{ flex: 1, minWidth: 0 }}>
               {stepLabel(s)}
             </Text>
             {(s.status === 'warn' || s.status === 'fail') && (
-              <Icon
+              <Glyph
                 icon={STATUS_ICONS[s.status]}
-                width={14}
-                aria-hidden
+                size={14}
                 style={{ flex: '0 0 auto', color: statusVar(s.status) }}
               />
             )}

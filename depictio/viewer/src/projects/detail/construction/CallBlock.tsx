@@ -1,5 +1,6 @@
 import React from 'react';
 import { Badge, Group, Paper, SimpleGrid, Stack, Text, Tooltip } from '@mantine/core';
+import { CircleQuestionMark } from 'lucide-react';
 import type { AgentCall } from 'depictio-react-core';
 
 import { formatCost } from '../DecisionsPanel';
@@ -7,7 +8,6 @@ import { EngineChip, engineMeta } from './engines';
 import {
   CallNumber,
   cardId,
-  cssColor,
   Disclosure,
   duration,
   IconPill,
@@ -61,22 +61,22 @@ export const CallBlock: React.FC<CallBlockProps> = ({
   const n = `${stepIndex + 1}.${callIndex + 1}`;
   return (
     <Paper
-      withBorder
       radius="md"
       p="sm"
+      className="cn-card"
       id={anchor ? cardId.call(stepIndex, callIndex) : undefined}
       data-testid="construction-call-block"
-      style={{ borderLeft: `4px solid ${cssColor(meta.color)}`, scrollMarginTop: 80, minWidth: 0 }}
+      style={{ scrollMarginTop: 80, minWidth: 0 }}
     >
       <Stack gap="xs">
         <Group gap="xs" wrap="wrap">
-          <CallNumber n={n} color={meta.color} />
+          <CallNumber n={n} tone={meta.tone} />
           <EngineChip engine={c.agent} />
           <Text size="sm" fw={600} style={{ wordBreak: 'break-word' }}>
             {c.role}
           </Text>
           <IconPill
-            icon={OUTCOME_ICONS[outcomeOf(c)] ?? 'mdi:help-circle'}
+            icon={OUTCOME_ICONS[outcomeOf(c)] ?? CircleQuestionMark}
             color={OUTCOME_COLORS[outcomeOf(c)] ?? 'gray'}
           >
             {OUTCOME_LABELS[outcomeOf(c)] ?? c.outcome}
