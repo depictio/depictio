@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -2130,7 +2131,11 @@ CHART_TYPES = frozenset({"figure", "advanced_viz", "multiqc", "jbrowse", "map", 
 
 
 def _has_chart(tab: dict[str, Any]) -> bool:
-    return any(c.get("component_type") in CHART_TYPES for c in tab.get("components") or [])
+    """A figure of some kind; a record card reads one row, it charts nothing."""
+    return any(
+        c.get("component_type") in CHART_TYPES and c.get("viz_kind") != "record_card"
+        for c in tab.get("components") or []
+    )
 
 
 def _collection_frame(
@@ -2458,6 +2463,145 @@ def _chart_count(tab: Mapping[str, Any], section: Mapping[str, Any]) -> int:
         if c.get("section") == section.get("name")
         and c.get("component_type") in ("figure", "advanced_viz")
     )
+
+
+#: A record card needs a row worth reading as a page: an id and enough fields.
+EXPLORER_MIN_COLUMNS = 6
+EXPLORER_MAX_FIELDS = 40
+_ENTITY_WORDS = frozenset(
+    "id name key gene transcript isoform variant contig scaffold bin peptide fusion protein "
+    "feature sample cluster family allele guide orf peak region locus asv otu taxon".split()
+)
+
+
+def _entity_column(frame: Any) -> str | None:
+    """The column naming each row once (a text column unique per row), entity words first."""
+    import polars as pl
+
+    if frame is None or frame.height < 2:
+        return None
+    best: tuple[tuple[int, int], str] | None = None
+    for i, (name, dtype) in enumerate(frame.schema.items()):
+        if dtype not in (pl.String, pl.Categorical):
+            continue
+        column = frame[name]
+        if column.null_count() or column.n_unique() != frame.height:
+            continue
+        if _FILE_VALUE.search(str(column[0])):
+            continue  # a path names a file, not the record
+        words = set(re.split(r"[^a-z0-9]+", name.lower()))
+        rank = (0 if words & _ENTITY_WORDS else 1, i)
+        if best is None or rank < best[0]:
+            best = (rank, name)
+    return best[1] if best else None
+
+
+def _record_sections(frame: Any, id_col: str) -> dict[str, list[str]]:
+    """The record's fields: its text first, then measures grouped by the word they
+    share (three columns or more), then the yes/no flags."""
+    import polars as pl
+
+    text, numbers, flags = [], [], []
+    for name, dtype in frame.schema.items():
+        if name.startswith("_"):
+            continue  # a recipe's own plumbing (`_col_annotations_json`), not a field
+        if dtype == pl.Boolean:
+            flags.append(name)
+        elif dtype.is_numeric():
+            numbers.append(name)
+        else:
+            text.append(name)
+    first = Counter(n.split("_")[0].lower() for n in numbers)
+    sections: dict[str, list[str]] = {"Record": [id_col, *[t for t in text if t != id_col]]}
+    for name in numbers:
+        word = name.split("_")[0].lower()
+        key = pretty(word) if first[word] >= 3 else "Measures"
+        sections.setdefault(key, []).append(name)
+    if flags:
+        sections["Flags"] = flags
+    budget, out = EXPLORER_MAX_FIELDS, {}
+    for key, names in sections.items():
+        if budget <= 0:
+            break
+        out[key] = names[:budget]
+        budget -= len(out[key])
+    return out
+
+
+def _explorer(
+    tab: dict[str, Any],
+    by_tag: Mapping[str, Collection],
+    frame_of: Callable[[Collection], Any],
+    tagger: Any,
+    models: dict[str, Any],
+    hue: str,
+) -> dict[str, Any] | None:
+    """One master/detail section per tab, as the reference templates hold: the
+    table of the tab's widest collection that names each row once, and beside it
+    a record card of the row the reader picks. Folded, like the tables."""
+    best: tuple[int, dict[str, Any], str, Any] | None = None
+    for table in [c for c in tab.get("components") or [] if c.get("component_type") == "table"]:
+        collection = by_tag.get(str(table.get("data_collection_tag")))
+        if collection is None or collection.kind in ("general_stats", "multiqc"):
+            continue
+        frame = frame_of(collection)
+        if frame is None or frame.width < EXPLORER_MIN_COLUMNS:
+            continue
+        id_col = _entity_column(frame)
+        if id_col is not None and (best is None or frame.width > best[0]):
+            best = (frame.width, table, id_col, frame)
+    if best is None:
+        return None
+    _, table, id_col, frame = best
+    label = _output_label_of(table)
+    owner = by_tag.get(str(table.get("data_collection_tag")))
+    tool = owner.tool.name if owner is not None and owner.tool is not None else "the run's files"
+    name = f"{label} detail"
+    card = _component(
+        tagger,
+        f"{table['tag']}-record",
+        "advanced_viz",
+        workflow_tag=table.get("workflow_tag"),
+        data_collection_tag=table.get("data_collection_tag"),
+        section=name,
+        title=f"{label}: the picked row",
+        viz_kind="record_card",
+        config={
+            "viz_kind": "record_card",
+            "id_col": id_col,
+            "linked_component": table["tag"],
+            "selection_source": "table_selection",
+            "sections": _record_sections(frame, id_col),
+        },
+        description=(
+            f"One row of {label.lower()}, read field by field.\n\n"
+            f"How to read: pick a row in the table beside it; the card shows that row, "
+            f"its fields grouped. Rows are named by {id_col}.\n\n"
+            f"Source: {tool}."
+        ),
+    )
+    if _validate(card, models) is not None:
+        return None
+    table |= {
+        "section": name,
+        "row_selection_enabled": True,
+        "row_selection_column": id_col,
+        "layout": {"x": 0, "y": 0, "w": 5, "h": 6},
+    }
+    card["layout"] = {"x": 5, "y": 0, "w": 3, "h": 6}
+    tab["components"].append(card)
+    return {
+        "name": name,
+        "icon": "mdi:card-account-details-outline",
+        "color": hue,
+        "description": "Pick a row to read its record",
+        "collapsed": True,
+    }
+
+
+def _output_label_of(table: Mapping[str, Any]) -> str:
+    title = str(table.get("title") or table.get("data_collection_tag") or "Records")
+    return title.split(":")[0].strip() or "Records"
 
 
 def _chart_kind(component: Mapping[str, Any]) -> str:
@@ -3250,11 +3394,13 @@ def write_template(
                 section["display"] = "linked"
                 _vary_linked(tab, section, opened)
         bar = tab.pop("_filter_bar", None)
+        explorer = _explorer(tab, by_tag, frame_of, tagger, models, STAGE_STYLE[stage][1])
         tab["grid_sections"] = [
             *([bar] if bar else []),
             *opened,
             *[s for s in tool_sections if s["name"] != "Tables"],
             *folded_sections,
+            *([explorer] if explorer else []),
             *[s for s in tool_sections if s["name"] == "Tables"],
         ]
         infos[title] = TabInfo(

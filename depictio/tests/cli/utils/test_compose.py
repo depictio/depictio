@@ -182,6 +182,11 @@ def test_the_composed_dashboard_imports(conformance):
         DashboardDataLite.model_validate(document)
         grid = {s["name"] for s in document.get("grid_sections", [])}
         filters = {s["name"] for s in document.get("filter_sections", [])}
+        linked = {
+            c["config"].get("linked_component")
+            for c in document["components"]
+            if c.get("viz_kind") == "record_card"
+        }
         for component in document["components"]:
             kind = component["component_type"]
             if kind == "text" and "section" not in component:
@@ -193,7 +198,8 @@ def test_the_composed_dashboard_imports(conformance):
             if kind == "text":
                 TextLiteComponent.model_validate(component)
             if kind == "table":
-                assert component["layout"]["w"] == 8
+                # Full width, or w5 beside the record card of its picked row.
+                assert component["layout"]["w"] == (5 if component["tag"] in linked else 8)
             assert set(component["layout"]) == {"x", "y", "w", "h"}
 
 
@@ -1109,3 +1115,28 @@ def test_general_statistics_keeps_one_column_per_card_title(tmp_path):
     stats = general_statistics([collection], tiles, tmp_path, lambda c: frame)
     assert stats is not None
     assert stats.columns == ["sample", "DESeq2: Peptide key count"]
+
+
+def test_a_tab_gets_a_detail_section_a_table_and_the_record_of_its_picked_row(conformance):
+    """The reference templates' master/detail: the table of a collection that names
+    each row once, and beside it a record card that follows the row picked."""
+    doc = yaml.safe_load((conformance.template_dir / "dashboards" / "composed.yaml").read_text())
+    found = 0
+    for tab in doc["tabs"]:
+        comps = {c["tag"]: c for c in tab["components"]}
+        for card in [c for c in tab["components"] if c.get("viz_kind") == "record_card"]:
+            if "linked_component" not in card["config"]:
+                continue  # a catalog render of its own
+            found += 1
+            table = comps[card["config"]["linked_component"]]
+            assert table["component_type"] == "table" and table["section"] == card["section"]
+            assert table["row_selection_enabled"] is True
+            assert table["row_selection_column"] == card["config"]["id_col"]
+            assert (table["layout"]["w"], card["layout"]["w"]) == (5, 3)
+            section = next(s for s in tab["grid_sections"] if s["name"] == card["section"])
+            assert section["collapsed"] is True
+            fields = [f for group in card["config"]["sections"].values() for f in group]
+            assert card["config"]["id_col"] in fields and not any(f.startswith("_") for f in fields)
+            assert "How to read:" in card["description"]
+        assert sum(1 for c in tab["components"] if c.get("config", {}).get("linked_component")) <= 1
+    assert found

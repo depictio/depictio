@@ -228,6 +228,12 @@ main_dashboard:
   per-sample section with two figures or more is `display: linked`, so they sit side by side;
   bars only there read one way, so it takes the tab's relationship scatter too. No empty
   section, no second figure of a collection an open section already draws.
+- **Master/detail**: a tab whose widest collection names each row once (a text column unique
+  per row: sample, gene, contig, variant...) and has 6 columns or more gets one folded
+  `<Output> detail` section before the tables: that table w5 with row selection on the id,
+  and beside it a `record_card` w3 linked to it (`linked_component`, `table_selection`), its
+  fields grouped (the text, then measures by the word three or more share, then flags). One
+  per tab; a record card is not a figure.
 - A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
   collections stay ingested), and compose nothing from a collection whose recipe fails on the
   run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).
