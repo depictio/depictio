@@ -14,3 +14,7 @@ renders_as:
   - { component: figure, visu_type: bar, dict_kwargs: {x: caller, y: ts_tv, color: sample, barmode: group} }
   - { component: card, column: ts_tv, aggregation: average, aggregations: [box_plot_stats], secondary_layout: box_plot }
   - { component: table }
+reading:
+  text: For a human germline call set, GATK expects a Ts/Tv of about 2.0 to 2.1 on whole genomes and 3.0
+    to 3.3 on exomes; random substitutions would give 0.5, so a low ratio points to false positives.
+  url: https://gatk.broadinstitute.org/hc/en-us/articles/360035531572-Evaluating-the-quality-of-a-germline-short-variant-callset

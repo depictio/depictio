@@ -212,7 +212,7 @@ main_dashboard:
       - ![](icon:mdi:account-group-outline) **Patients** {{subjects}}, in {{n_groups}} analysis groups
       - ![](icon:mdi:test-tube) **Samples** {{samples}}: {{tumours}} tumor and {{normals}} normal
       - ![](icon:mdi:dna) **Sequencing** {{n_dna}} DNA samples
-      - ![](icon:mdi:rna) **Transcriptome** {{n_rna}} RNA samples
+      - ![](icon:mdi:molecule) **Transcriptome** {{n_rna}} RNA samples
       - ![](icon:mdi:file-table-outline) **Samplesheet** [one row per sample](section:Sample sheet), its path in [the run parameters](params:input)
       - ![](icon:mdi:shape-outline) **{GROUP_COL_DISPLAY}** {{legend:{GROUP_COL}}}
       - ![](icon:mdi:palette-outline) **QC status** {{legend:qc_status}}

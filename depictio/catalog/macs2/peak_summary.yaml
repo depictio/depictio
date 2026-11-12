@@ -19,3 +19,7 @@ renders_as:
   - { component: card, column: width_median, aggregation: median, aggregations: [box_plot_stats], secondary_layout: box_plot }
   - { component: card, column: fold_enrichment_median, aggregation: average, secondary_layout: threshold, threshold_value: 5.0 }
   - { component: table }
+reading:
+  text: The ENCODE guidelines scrutinise a ChIP-seq experiment whose fraction of reads in peaks (FRiP)
+    is below 1%; for ATAC-seq ENCODE asks for above 0.3, with above 0.2 acceptable.
+  url: https://pmc.ncbi.nlm.nih.gov/articles/PMC3431496/

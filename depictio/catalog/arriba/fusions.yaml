@@ -25,3 +25,8 @@ renders_as:
   - { component: card, column: split_reads, aggregation: sum, secondary_layout: donut, breakdown_col: fusion_type }
   - { component: card, column: support_fraction, aggregation: average, secondary_layout: histogram }
   - { component: table, row_selection_enabled: true, row_selection_column: fusion }
+reading:
+  text: 'Arriba''s confidence: about two thirds of high-confidence calls, a third of medium and 5 to 10%
+    of low ones match a genomic rearrangement, so read low calls with scepticism unless another caller
+    supports them.'
+  url: https://github.com/suhrig/arriba/blob/master/documentation/08-Interpretation-of-results.md

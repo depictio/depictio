@@ -27,3 +27,8 @@ renders_as:
       roles: {chr: chrom, pos: pos, score: vaf, feature: gene} }
   - { component: figure, visu_type: histogram, dict_kwargs: {x: vaf, color: impact} }
   - { component: table }
+reading:
+  text: 'SnpEff''s impact classes: HIGH is assumed disruptive (truncation, loss of function), MODERATE
+    may change protein effectiveness, LOW is mostly harmless and MODIFIER is usually non-coding. SnpEff
+    warns the classes only simplify filtering.'
+  url: https://pcingola.github.io/SnpEff/snpeff/inputoutput/

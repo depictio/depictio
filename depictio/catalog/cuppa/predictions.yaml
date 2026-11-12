@@ -14,3 +14,7 @@ renders_as:
   - { id: cancer_type_bar, component: figure, visu_type: bar, dict_kwargs: {x: cancer_type, y: probability, color: classifier} }
   - { id: classifier_filter, component: interactive, interactive_type: MultiSelect, column_name: classifier }
   - { id: prediction_table, component: table }
+reading:
+  text: 'CUPPA''s probabilities are calibrated: above 0.8 is the threshold for a diagnosis, lower ones
+    rank the candidate cancer types.'
+  url: https://github.com/hartwigmedical/hmftools/blob/master/cuppa/README.md#L739

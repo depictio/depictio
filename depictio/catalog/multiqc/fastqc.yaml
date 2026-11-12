@@ -13,3 +13,8 @@ find:
 fixture: ../../projects/nf-core/ampliseq/2.16.0/multiqc/multiqc_data/multiqc.parquet
 renders_as:
   - { component: multiqc, section: fastqc }
+reading:
+  text: 'FastQC flags a module from its limits.txt: duplication warns when under 70% of reads would remain
+    after deduplication (fails under 50%), adapter content warns above 5% (fails above 10%), the per-base
+    median quality below 25 (fails below 20).'
+  url: https://github.com/s-andrews/FastQC/blob/master/Configuration/limits.txt

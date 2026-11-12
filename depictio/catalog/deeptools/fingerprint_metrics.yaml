@@ -16,10 +16,23 @@ renders_as:
   # library whose curve is odd, so a point off the trend is the one to look at.
   # MultiQC draws the fingerprint curve itself but never this table, so the
   # per-sample numbers are only readable here.
-  - { id: fingerprint_scatter, component: advanced_viz, kind: scatter_xy, roles: {x: auc, y: synthetic_js_distance, label: sample} }
+  - id: fingerprint_scatter
+    component: advanced_viz
+    kind: scatter_xy
+    roles: {x: auc, y: synthetic_js_distance, label: sample}
+    marks:
+    - kind: line
+      value: AUC 0.5, the maximum of the fingerprint's area under the curve
+      source: {type: tool_default, cite: deepTools plotFingerprint QC metrics, url: 'https://deeptools.readthedocs.io/en/latest/content/feature/plotFingerprint_QC_metrics.html'}
+      reading: The further left of the line, the more focal the enrichment.
+      set: {reference_line: vertical, reference_value: 0.5, reference_label: AUC maximum (0.5)}
   - { component: figure, visu_type: bar, dict_kwargs: {x: sample, y: auc_ratio, title: Coverage concentration relative to a uniform library} }
   - { component: card, column: auc_ratio, aggregation: average, aggregations: [box_plot_stats], secondary_layout: box_plot, headline: true }
   - { component: card, column: auc_ratio, aggregation: max, secondary_layout: threshold, threshold_value: 0.85, threshold_direction: max, threshold_warn: 0.95 }
   - { component: card, column: synthetic_js_distance, aggregation: average, aggregations: [box_plot_stats], secondary_layout: histogram }
   - { component: card, column: x_intercept, aggregation: average, aggregations: [box_plot_stats], secondary_layout: box_plot }
   - { component: table }
+reading:
+  text: plotFingerprint's AUC has a maximum of 0.5; lower values generally mean higher and more focal
+    enrichment.
+  url: https://deeptools.readthedocs.io/en/latest/content/feature/plotFingerprint_QC_metrics.html

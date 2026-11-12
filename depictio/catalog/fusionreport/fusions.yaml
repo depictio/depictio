@@ -23,3 +23,8 @@ renders_as:
   - { component: card, column: n_tools, aggregation: average, secondary_layout: donut, breakdown_col: tool_support }
   - { component: card, column: n_databases, aggregation: average, secondary_layout: histogram }
   - { component: table, row_selection_enabled: true, row_selection_column: fusion }
+reading:
+  text: n_tools counts the callers that found a fusion. fusion-report keeps fusions found by 2 tools by
+    default; nf-core/rnafusion lowers that to 1 (tools_cutoff), so a fusion one caller alone found is
+    in the list.
+  url: https://github.com/nf-core/rnafusion/blob/master/nextflow_schema.json

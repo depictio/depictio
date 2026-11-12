@@ -18,3 +18,8 @@ renders_as:
   - { id: min_frac_ge_30x, component: card, column: frac_ge_30x, aggregation: min, aggregations: [box_plot_stats], secondary_layout: box_plot, headline: true }
   - { id: coverage_record, component: advanced_viz, kind: record_card, roles: {id: sample} }
   - { id: bam_summary_table, component: table, row_selection_enabled: true, row_selection_column: sample }
+reading:
+  text: hmftools' QSEE warns, on whole genomes, when mean coverage falls below 70x in a tumor or 20x in
+    a normal, when duplicates pass 30% of reads, and when under 90% of a tumor's genome (40% of a normal's)
+    reaches 30x.
+  url: https://github.com/hartwigmedical/hmftools/blob/master/qsee/src/main/java/com/hartwig/hmftools/qsee/status/ThresholdRegistry.java#L90

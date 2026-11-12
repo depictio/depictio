@@ -7,19 +7,19 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "2.3.0",
-      "content_hash": "c710b2712c8f3208f0d30b7eb586dff9ec474d3934133c8863c78f11d0872f79",
+      "version": "2.4.0",
+      "content_hash": "5e9fb70d9913715ff8cf4fd7b45b9c144a410cc741e59712947b9885f61e9e4f",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
         "ampcombi": "1.1.0",
         "anota2seq": "1.1.0",
-        "arriba": "1.0.0",
+        "arriba": "1.0.1",
         "ascat": "1.0.0",
         "assemblyscan": "1.0.0",
-        "ataqv": "1.1.0",
+        "ataqv": "1.1.1",
         "bambu": "1.0.0",
-        "bcftools": "1.0.0",
+        "bcftools": "1.0.1",
         "bcl2fastq": "1.0.0",
         "bclconvert": "1.0.0",
         "bedtools": "1.0.0",
@@ -31,18 +31,18 @@
         "checkm2": "1.1.0",
         "checkv": "1.0.0",
         "cmaple": "1.0.0",
-        "cnvkit": "1.0.0",
+        "cnvkit": "1.1.0",
         "combgc": "1.0.0",
         "controlfreec": "1.0.0",
         "cooler": "1.0.0",
         "cooltools": "1.0.0",
         "crisprseq": "1.0.0",
         "ctatsplicing": "1.0.0",
-        "cuppa": "1.0.0",
+        "cuppa": "1.0.1",
         "cutandrun": "1.0.0",
         "damageprofiler": "1.0.0",
         "dbcan": "1.0.0",
-        "deeptools": "1.0.0",
+        "deeptools": "1.1.0",
         "deseq2": "1.1.0",
         "dexseq": "1.0.0",
         "edger": "1.0.0",
@@ -55,7 +55,7 @@
         "funcscan": "1.2.0",
         "fusioncatcher": "1.0.0",
         "fusioninspector": "1.0.0",
-        "fusionreport": "1.0.0",
+        "fusionreport": "1.0.1",
         "genomescope": "1.0.0",
         "gsea": "1.0.0",
         "gtdbtk": "1.0.0",
@@ -64,7 +64,7 @@
         "happy": "1.0.0",
         "hicexplorer": "1.0.0",
         "hicpro": "1.0.0",
-        "hmf_bamtools": "1.0.0",
+        "hmf_bamtools": "1.0.1",
         "hmmer": "1.0.0",
         "homer": "1.0.0",
         "interop": "1.0.0",
@@ -75,8 +75,8 @@
         "kallisto": "1.0.0",
         "last": "1.0.0",
         "lilac": "1.0.0",
-        "linx": "1.0.0",
-        "macs2": "1.0.0",
+        "linx": "1.0.1",
+        "macs2": "1.1.0",
         "mag": "1.1.0",
         "mcquant": "1.0.0",
         "melon": "1.0.0",
@@ -86,7 +86,7 @@
         "mirdeep2": "1.0.0",
         "mirtop": "1.0.0",
         "mosdepth": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "nanoplot": "1.0.0",
         "neo": "1.0.0",
         "nextclade": "1.0.0",
@@ -102,10 +102,10 @@
         "proteinannotator": "1.1.0",
         "proteinfamilies": "1.0.0",
         "proteinfold": "1.0.0",
-        "purple": "1.0.0",
+        "purple": "1.1.0",
         "qcatch": "1.0.0",
         "qiime2": "2.0.0",
-        "qsee": "1.0.0",
+        "qsee": "1.0.1",
         "qualimap": "1.0.0",
         "quast": "1.0.0",
         "repeatmasker": "1.0.0",
@@ -125,11 +125,11 @@
         "sidle": "1.0.0",
         "sigs": "1.0.0",
         "simpleaf": "1.0.0",
-        "snpeff": "1.0.0",
+        "snpeff": "1.0.1",
         "sompy": "1.0.0",
         "stableexpression": "1.0.0",
         "star": "1.0.0",
-        "starfusion": "1.0.0",
+        "starfusion": "1.0.1",
         "subread": "1.0.0",
         "suppa": "1.0.0",
         "svanalyzer": "1.0.0",
@@ -139,7 +139,7 @@
         "tiara": "1.0.0",
         "tidk": "1.0.0",
         "truvari": "1.0.0",
-        "vcf": "1.0.0",
+        "vcf": "1.0.1",
         "vcftools": "1.0.0",
         "viralmetagenome": "1.0.0",
         "vsearch": "1.0.0",
@@ -147,27 +147,27 @@
       }
     },
     "nf-core/airrflow/5.1.0": {
-      "version": "1.0.0",
-      "content_hash": "f539c0dfa3b1557e0bd03dab6bd1949c1d336c202bd8bfed8937fdbf92648e8e",
+      "version": "1.1.0",
+      "content_hash": "9e402e57c627e4fa4d85323df275655080bd228816003f8944d56634f4a3be1e",
       "catalog": {
         "enchantr": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/airrflow/5.1.1": {
-      "version": "1.0.0",
-      "content_hash": "641c9a175a69144e689f7afcd1039a9981266e4d2afebbdfe8993d44217a6762",
+      "version": "1.1.0",
+      "content_hash": "f1c329b60a817f0239cec4325677ed5e8a05e2261438e5545dbd44d49cc3e2fe",
       "catalog": {
         "enchantr": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/airrflow/5.1.2": {
-      "version": "1.1.1",
-      "content_hash": "f73957875f9b45051a64d69b4c6cc3684e90e34b9071bb47049e55f455a89946",
+      "version": "1.2.0",
+      "content_hash": "739609af74dfe92b3ab60b7a17316f9007bbd5ba896282ba5a091f246e66a22a",
       "catalog": {
         "enchantr": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/ampliseq/2.14.0": {
@@ -178,73 +178,73 @@
       }
     },
     "nf-core/ampliseq/2.16.0": {
-      "version": "1.2.0",
-      "content_hash": "a73b5ec117055efc2370e42fc0fda04d1d9f050061fcee2a7b7cd5e148086782",
+      "version": "1.3.0",
+      "content_hash": "1af3cbd81eb9bac84b96f1e34dea8997b9473d2873aae489b7dea7b58d3d856e",
       "catalog": {
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "qiime2": "2.0.0",
         "sidle": "1.0.0",
         "vsearch": "1.0.0"
       }
     },
     "nf-core/ampliseq/2.18.0": {
-      "version": "1.3.3",
-      "content_hash": "d95962b9e560648ee00cd8e229dba502a637e908bcb6d416cf59cf7787ef00bc",
+      "version": "1.4.0",
+      "content_hash": "5eeb063d3c62658a9304027c469d569a4f720928d98c321e23e34e4213933784",
       "catalog": {
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "qiime2": "2.0.0",
         "sidle": "1.0.0",
         "vsearch": "1.0.0"
       }
     },
     "nf-core/atacseq/1.2.2": {
-      "version": "3.1.0",
-      "content_hash": "ddcff1a8fe4b057b66efec1a6247f51cb68ab96aa36764ac01ba9a1de97721f7",
+      "version": "3.2.0",
+      "content_hash": "37a5b85c1a39bed6e53881f0e5bc8a08cffc3fdcdbc4d4ea337228d5c104a8e1",
       "catalog": {
-        "ataqv": "1.1.0",
-        "deeptools": "1.0.0",
+        "ataqv": "1.1.1",
+        "deeptools": "1.1.0",
         "deseq2": "1.1.0",
         "homer": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "preseq": "1.0.0"
       }
     },
     "nf-core/atacseq/2.1.2": {
-      "version": "4.1.0",
-      "content_hash": "b2128ad418177d7b0589a8d39a83a5782bff604268e3d5a2d399bf6de93d1ac6",
+      "version": "4.2.0",
+      "content_hash": "5dbad100b1812ebe166ebbe4f5d3241e69159872d5aade41bbbda5f9dfbf591d",
       "catalog": {
-        "ataqv": "1.1.0",
-        "deeptools": "1.0.0",
+        "ataqv": "1.1.1",
+        "deeptools": "1.1.0",
         "deseq2": "1.1.0",
         "homer": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "picard": "1.1.0",
         "preseq": "1.0.0"
       }
     },
     "nf-core/chipseq/1.2.0": {
-      "version": "2.2.0",
-      "content_hash": "5dbb98b98280f9fb86050f4a03684b2f528c7be12fab97e998662c37765dc878",
+      "version": "2.3.0",
+      "content_hash": "98156394a214a218180556f280ff7dc7407db4593232a411fb2f92c2531808cb",
       "catalog": {
-        "deeptools": "1.0.0",
+        "deeptools": "1.1.0",
         "deseq2": "1.1.0",
         "homer": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "preseq": "1.0.0"
       }
     },
     "nf-core/chipseq/2.1.0": {
-      "version": "4.3.0",
-      "content_hash": "f3661199fe777d33901f9b27ebca76bbdeaaeebdbc1a8331dd1866b96ed747fb",
+      "version": "4.4.0",
+      "content_hash": "6da71457f4af65fd043352494307cf39a904e0aaee488257a5c6fbf9a70f1300",
       "catalog": {
-        "deeptools": "1.0.0",
+        "deeptools": "1.1.0",
         "deseq2": "1.1.0",
         "homer": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "picard": "1.1.0",
         "preseq": "1.0.0"
       }
@@ -257,39 +257,39 @@
       }
     },
     "nf-core/cutandrun/3.1": {
-      "version": "2.1.0",
-      "content_hash": "4fabc4a5549032fa8a3b31b3294a61ab759a5e6132bbb7a109a55a11324feaf4",
+      "version": "2.2.0",
+      "content_hash": "a6cd89c44c2843dd0d238bbf81a7ef2f311e975ad4122ebd356f2526ad8307d0",
       "catalog": {
         "bowtie2": "1.0.0",
         "cutandrun": "1.0.0",
-        "deeptools": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "deeptools": "1.1.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "samtools": "1.1.0",
         "seacr": "1.0.0"
       }
     },
     "nf-core/cutandrun/3.2.2": {
-      "version": "2.1.0",
-      "content_hash": "04d6e8315349081727de9da7592dd656d0077104cd5260ab1da1b1257004a1a0",
+      "version": "2.2.0",
+      "content_hash": "feb210c457e3d0cff755b9659c0d162afff9d4669200707a189eb057703a5ac7",
       "catalog": {
         "bowtie2": "1.0.0",
         "cutandrun": "1.0.0",
-        "deeptools": "1.0.0",
-        "macs2": "1.0.0",
-        "multiqc": "1.0.0",
+        "deeptools": "1.1.0",
+        "macs2": "1.1.0",
+        "multiqc": "1.0.1",
         "samtools": "1.1.0",
         "seacr": "1.0.0"
       }
     },
     "nf-core/demultiplex/1.8.0": {
-      "version": "1.1.1",
-      "content_hash": "5bc06d2cd617d9ef508c30b6f637267b046b2d0399de504e7b8c05832270d5d9",
+      "version": "1.2.0",
+      "content_hash": "085f03e4bbcea59de113c1fb761847f132bbb8c7eaf331338282a48ecc73cf81",
       "catalog": {
         "bcl2fastq": "1.0.0",
         "bclconvert": "1.0.0",
         "interop": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/differentialabundance/2.0.0": {
@@ -305,14 +305,14 @@
       "content_hash": "5e684d5eea58107bf73ecf44c21563de512c342f4690bfff7a0fa17bc8d682d7"
     },
     "nf-core/eager/2.4.5": {
-      "version": "1.3.1",
-      "content_hash": "65598232c5f686095954a60149cd744ee9f8065c4593b7b21d237581acdca9b3",
+      "version": "1.4.0",
+      "content_hash": "5082c17984bd4e62fb7727d8867f88ea15ae23c2ca545e9081bc8a47bb9bc2bd",
       "catalog": {
         "adapterremoval": "1.0.0",
-        "bcftools": "1.0.0",
+        "bcftools": "1.0.1",
         "damageprofiler": "1.0.0",
         "endorspy": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "picard": "1.1.0",
         "preseq": "1.0.0",
         "qualimap": "1.0.0",
@@ -320,11 +320,11 @@
       }
     },
     "nf-core/epitopeprediction/3.2.0": {
-      "version": "2.1.0",
-      "content_hash": "d7da827eb303926e46efb50e607cd2e9c7a641a3e8104e7223a6c8ee3ad09b74",
+      "version": "2.2.0",
+      "content_hash": "f1ea3829d30d8297395dd000b8c200c4dd54d1aa6ae40be85020ae0311e422c9",
       "catalog": {
         "epitopeprediction": "2.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/funcscan/4.0.0": {
@@ -350,14 +350,14 @@
       }
     },
     "nf-core/genomeqc/1.0.1": {
-      "version": "2.0.1",
-      "content_hash": "a170f165db1a2d3447198d25cbbb96c29fb993e32af6cbcad7eba7559e3c94e0",
+      "version": "2.1.0",
+      "content_hash": "fe978da916c48c610285d6e77827c76166e20f313d34d64dabb6c2c966c6f718",
       "catalog": {
         "agat": "1.0.0",
         "busco": "2.0.0",
         "fcsadaptor": "1.0.0",
         "fcsgx": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "orthofinder": "1.0.0",
         "quast": "1.0.0",
         "repeatmasker": "1.0.0",
@@ -366,53 +366,53 @@
       }
     },
     "nf-core/hic/2.0.0": {
-      "version": "1.0.0",
-      "content_hash": "4cadf14b9b126c4b553625c7608c4e775416731b012c98a679fb0b23c4711db2",
+      "version": "1.1.0",
+      "content_hash": "f74fd45c64b340ae6c2f6ca6fee5d48b5b1f41ee1ed2e27a4f2f552108dc11f0",
       "catalog": {
         "cooler": "1.0.0",
         "cooltools": "1.0.0",
         "hicexplorer": "1.0.0",
         "hicpro": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/hic/2.1.0": {
-      "version": "1.0.0",
-      "content_hash": "7bfa5b6b4b01e88e837cc83ad08121e768ac1fbbfc49ecba22e173018b495c2b",
+      "version": "1.1.0",
+      "content_hash": "763f5f9e53fd0200e5e6bb52b2031a1ba3a2a22606830a0d8ce2bfb62f023592",
       "catalog": {
         "cooler": "1.0.0",
         "cooltools": "1.0.0",
         "hicexplorer": "1.0.0",
         "hicpro": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/hlatyping/2.2.0": {
-      "version": "2.1.0",
-      "content_hash": "b4c298e45bdea3d5ea222368cafe0ca9a9ba77f6ac42f7ac6b2f33548c0dae60",
+      "version": "2.2.0",
+      "content_hash": "5c312e2d949f763475f53652c5f373581a70125d779d4fb06cdea1d6aeb843a5",
       "catalog": {
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "optitype": "1.0.0"
       }
     },
     "nf-core/isoseq/3.0.1": {
-      "version": "1.0.0",
-      "content_hash": "9cf81f7647059b6c3616c0c730e93bb3be213303dee125042ad5f13f878bc0cb",
+      "version": "1.1.0",
+      "content_hash": "416dd4eefef4092ebf512e8a500719958a1e80dea82fd6484b59b97d2c82dc9f",
       "catalog": {
         "isoseq": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "pbccs": "1.0.0",
         "tama": "1.0.0"
       }
     },
     "nf-core/mag/5.5.0": {
-      "version": "2.0.0",
-      "content_hash": "55cddfd40995bedf93ba20782a050c230b1847811ae264f4c65abbb8a7c76a3b",
+      "version": "2.1.0",
+      "content_hash": "013c7455fe1f3cf97a737ccf55f7d8f810398fdb126697a31a1eaa072c467593",
       "catalog": {
         "checkm2": "1.1.0",
         "gtdbtk": "1.0.0",
         "mag": "1.1.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "prokka": "1.1.0",
         "quast": "1.0.0"
       }
@@ -425,32 +425,32 @@
       }
     },
     "nf-core/methylseq/2.3.0": {
-      "version": "1.3.1",
-      "content_hash": "bc9e81cb38eccad6751708beac3a5318bd94d18eaa961051ec52754e25ea640b",
+      "version": "1.4.0",
+      "content_hash": "2e67ff0f8d69761c5644dfadd137bd1572aa0a60d83d587455c72c003ceb41a3",
       "catalog": {
         "bismark": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "qualimap": "1.0.0"
       }
     },
     "nf-core/mhcquant/3.2.0": {
-      "version": "1.1.1",
-      "content_hash": "def5a1ec86bb8b3ae0abe120e61e8ca7d9760bab8e555bba9172df53d917c52c",
+      "version": "1.2.0",
+      "content_hash": "4e3b7975a53857d28904190de390a189833438d8e10488ca6d71b657b4cdf29e",
       "catalog": {
         "mhcquant": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "openms": "1.0.0"
       }
     },
     "nf-core/nanoseq/3.0.0": {
-      "version": "3.1.0",
-      "content_hash": "70005349fb1e7447bf33e3ed376e7815e73904f7aca2f81a6bcced58ab940132",
+      "version": "3.2.0",
+      "content_hash": "7a3b7aeccf65f76e78c56016d7d82d4c97cfb83e2d7f78d8c5fce14add95d0dc",
       "catalog": {
         "bambu": "1.0.0",
         "deseq2": "1.1.0",
         "dexseq": "1.0.0",
         "gtf": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "nanoplot": "1.0.0",
         "samtools": "1.1.0"
       }
@@ -464,17 +464,17 @@
       }
     },
     "nf-core/oncoanalyser/3.0.0": {
-      "version": "2.3.0",
-      "content_hash": "5dafa4d169e9f2e34934da0d1b3f1a415178533e0cd251f81c3fabfa1974c187",
+      "version": "2.4.0",
+      "content_hash": "b3043df516f23c4390a96cc90df419ab41e611569981d26722c4b9ba9c65f007",
       "catalog": {
-        "chord": "1.0.0",
-        "cuppa": "1.0.0",
-        "hmf_bamtools": "1.0.0",
+        "chord": "1.0.1",
+        "cuppa": "1.0.1",
+        "hmf_bamtools": "1.0.1",
         "lilac": "1.0.0",
-        "linx": "1.0.0",
+        "linx": "1.0.1",
         "neo": "1.0.0",
-        "purple": "1.0.0",
-        "qsee": "1.0.0",
+        "purple": "1.1.0",
+        "qsee": "1.0.1",
         "sigs": "1.0.0",
         "teal": "1.0.0"
       }
@@ -522,19 +522,19 @@
       "content_hash": "f6f764d65e93f268bcde10d4f3d9746d2d3200df8077e76c6810c1146d9916b3"
     },
     "nf-core/raredisease/3.1.2": {
-      "version": "2.0.0",
-      "content_hash": "bce35e9b56e8271ac6e38362081f823796ad5a9b094192c55b04626b5e96efaf",
+      "version": "2.1.0",
+      "content_hash": "2e516c4be9a75c386fc5bf860dd7336a646ad435d72c4faf431e07532678f419",
       "catalog": {
-        "multiqc": "1.0.0",
-        "vcf": "1.0.0"
+        "multiqc": "1.0.1",
+        "vcf": "1.0.1"
       }
     },
     "nf-core/riboseq/2.0.0": {
-      "version": "3.0.0",
-      "content_hash": "ba74bd92410b02db085f9f062db79126d56a117f5e5afe17ab51426184f9ce07",
+      "version": "3.1.0",
+      "content_hash": "60a76421c6e9a586ee66c985105e1cad60fbe7c002758805ddfe508939bae6a6",
       "catalog": {
         "anota2seq": "1.1.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "ribocode": "1.0.0",
         "ribotish": "1.0.0",
         "ribowaltz": "1.0.0",
@@ -542,95 +542,95 @@
       }
     },
     "nf-core/rnafusion/4.1.3": {
-      "version": "2.2.0",
-      "content_hash": "efaf49332a7874a934f8e8bd5998382e8fe0997733d364ae321e09e58fdee220",
+      "version": "2.3.0",
+      "content_hash": "c6cf8f084433be45d563572930fbe9aefa19e89ba4ad6015a00739c46c74d57e",
       "catalog": {
-        "arriba": "1.0.0",
+        "arriba": "1.0.1",
         "ctatsplicing": "1.0.0",
         "fusioncatcher": "1.0.0",
         "fusioninspector": "1.0.0",
-        "fusionreport": "1.0.0",
-        "multiqc": "1.0.0",
-        "starfusion": "1.0.0"
+        "fusionreport": "1.0.1",
+        "multiqc": "1.0.1",
+        "starfusion": "1.0.1"
       }
     },
     "nf-core/rnaseq/3.26.0": {
-      "version": "2.3.0",
-      "content_hash": "94c96544a809371c4251c658185d80658edfad0f46b16f2c8fb12a5a7e3991a2",
+      "version": "2.4.0",
+      "content_hash": "da6065e3089aa63175e9553cb665ceaa6b073e4416df96a3e2841d29da9df800",
       "catalog": {
         "deseq2": "1.1.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "rseqc": "1.1.0",
         "salmon": "1.0.0"
       }
     },
     "nf-core/rnasplice/1.0.4": {
-      "version": "3.0.0",
-      "content_hash": "d3138c744666aeb9282bf5931447bb72c30e84ef1cb1003eb9bab85ccdad2b11",
+      "version": "3.1.0",
+      "content_hash": "575e52f172ce514793b8144d3d083104d8a3d6b7ce9383025c3b8b6ce7998ddc",
       "catalog": {
         "dexseq": "1.0.0",
         "edger": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "rmats": "1.0.0",
         "salmon": "1.0.0",
         "suppa": "1.0.0"
       }
     },
     "nf-core/rnavar/1.3.0": {
-      "version": "1.1.1",
-      "content_hash": "19c8187a2effc1078e68b414495830d37655ef3051296cea86f51d7e37085ba7",
+      "version": "1.2.0",
+      "content_hash": "77f413f0fd79219915a6a362172321508e631ef2e514cfb3a082af57c7433488",
       "catalog": {
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "picard": "1.1.0",
         "samtools": "1.1.0",
-        "snpeff": "1.0.0",
+        "snpeff": "1.0.1",
         "star": "1.0.0",
-        "vcf": "1.0.0"
+        "vcf": "1.0.1"
       }
     },
     "nf-core/sarek/3.10.0": {
-      "version": "2.1.0",
-      "content_hash": "ae5145298f1de19c6d129adff46b32f25a896316866440715a137b15627488f9",
+      "version": "2.2.0",
+      "content_hash": "c17e9b08e6d67cc267326c548477eae998c9c14b3065d37224ae1a30f5a87a90",
       "catalog": {
-        "bcftools": "1.0.0",
+        "bcftools": "1.0.1",
         "mosdepth": "1.0.0",
-        "multiqc": "1.0.0",
-        "snpeff": "1.0.0",
-        "vcf": "1.0.0",
+        "multiqc": "1.0.1",
+        "snpeff": "1.0.1",
+        "vcf": "1.0.1",
         "vcftools": "1.0.0"
       }
     },
     "nf-core/sarek/3.11.0": {
-      "version": "3.0.0",
-      "content_hash": "3bd8b49b81a2808f1d51b5277ca22573a93166cd5bffcbe8d2a2330081018c3e",
+      "version": "3.1.0",
+      "content_hash": "b50d81b2ffd8c8218e22ff019798300e19e4a0c602dae2a775b95ca524e857a4",
       "catalog": {
-        "bcftools": "1.0.0",
+        "bcftools": "1.0.1",
         "mosdepth": "1.0.0",
-        "multiqc": "1.0.0",
-        "snpeff": "1.0.0",
-        "vcf": "1.0.0",
+        "multiqc": "1.0.1",
+        "snpeff": "1.0.1",
+        "vcf": "1.0.1",
         "vcftools": "1.0.0"
       }
     },
     "nf-core/scrnaseq/4.2.0": {
-      "version": "2.0.0",
-      "content_hash": "a8256a70e2d2a5c994e967e1b285387ffb5663e803324649d48ee6d5d163b06a",
+      "version": "2.1.0",
+      "content_hash": "3bdf64f1bb25c96099fe098169b514d7b07c6dd666f4106b1596f8f395b68b6b",
       "catalog": {
         "cellbender": "1.0.0",
         "cellranger": "1.1.0",
         "kallisto": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "qcatch": "1.0.0",
         "simpleaf": "1.0.0"
       }
     },
     "nf-core/smrnaseq/2.4.1": {
-      "version": "1.1.1",
-      "content_hash": "07ecb0121e5bd2fe2a749d50e915417ed4c39fbb8831426e25829032767949b8",
+      "version": "1.2.0",
+      "content_hash": "c47269fb789ab4a2567e8977c3fd02187dd15c4fa814337ef8a97cec8b850ebc",
       "catalog": {
         "mirdeep2": "1.0.0",
         "mirtop": "1.0.0",
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/stableexpression/1.1.0": {
@@ -641,11 +641,11 @@
       }
     },
     "nf-core/taxprofiler/2.0.1": {
-      "version": "1.1.1",
-      "content_hash": "fe2331c5bc527f37f6c3dcfdae7bac3920e44650a79e8a5d4a6d87f63d114b1c",
+      "version": "1.2.0",
+      "content_hash": "918ab1208a96773cfa327324499b2049f961fef762e6cab4b00aca10726e02e2",
       "catalog": {
         "melon": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "nonpareil": "1.0.0",
         "sylph": "1.0.0",
         "taxpasta": "1.0.0"
@@ -664,48 +664,48 @@
       }
     },
     "nf-core/variantbenchmarking/1.4.0/categories/indel": {
-      "version": "1.0.1",
-      "content_hash": "369279460f73a604771856fb9077717c6bad8d91bccf668f91ed6c48e3d7c89a",
+      "version": "1.1.0",
+      "content_hash": "aa25c15eca7db6aa65a9394f8598c77172ae15fe083b101e26b4fa04194a5b37",
       "catalog": {
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "rtgtools": "1.0.0",
         "sompy": "1.0.0"
       }
     },
     "nf-core/variantbenchmarking/1.4.0/categories/small": {
-      "version": "1.0.0",
-      "content_hash": "c3b396afd289315b7db760cb90dffa571e3231cdfaec57ded8683885356334f7",
+      "version": "1.1.0",
+      "content_hash": "121affaaa252d64421d964974ed818b975a2114ad9ecf25244708afebd65c25b",
       "catalog": {
         "happy": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "rtgtools": "1.0.0"
       }
     },
     "nf-core/variantbenchmarking/1.4.0/categories/structural": {
-      "version": "1.0.0",
-      "content_hash": "91383b9a494ddb09c23313a1cf817cb6eaf93a7bfdd333c6e4ff7531920dd01c",
+      "version": "1.1.0",
+      "content_hash": "7fee22f3c676936bb091bcefe4a0e0e5be7d2a64d97f9756feaa5faf28b1529a",
       "catalog": {
-        "multiqc": "1.0.0"
+        "multiqc": "1.0.1"
       }
     },
     "nf-core/viralmetagenome/1.2.0": {
-      "version": "1.2.0",
-      "content_hash": "ec999af3369067e8b425b5dd87d88c6402fceb80a3b2003df36ee4ea76840c38",
+      "version": "1.3.0",
+      "content_hash": "b4add534e8feae24ef612ba4d858a578f5faf57868d647759705139cedb2ca9a",
       "catalog": {
         "checkv": "1.0.0",
         "ivar": "1.0.0",
         "mosdepth": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "viralmetagenome": "1.0.0"
       }
     },
     "nf-core/viralrecon/3.0.0": {
-      "version": "2.1.0",
-      "content_hash": "c2bd8cc9e172ab56e97d2bd818e866b932b9edf6d195421aeae28a31f1aebad2",
+      "version": "2.2.0",
+      "content_hash": "7b0b4a98c11066f04807d53fa72113f988766f4a81c59bccbc8c9e25c0d846ff",
       "catalog": {
         "ivar": "1.0.0",
         "mosdepth": "1.0.0",
-        "multiqc": "1.0.0",
+        "multiqc": "1.0.1",
         "nextclade": "1.0.0",
         "pangolin": "1.0.0"
       }

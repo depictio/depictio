@@ -22,3 +22,7 @@ renders_as:
   - { component: card, column: duplicate_fraction, aggregation: average, secondary_layout: histogram }
   - { component: card, column: median_fragment_length, aggregation: median, aggregations: [box_plot_stats], secondary_layout: box_plot }
   - { component: table, row_selection_enabled: true, row_selection_column: sample }
+reading:
+  text: 'ENCODE reads ATAC-seq TSS enrichment against the annotation used: on GRCh38 RefSeq below 5 is
+    concerning and above 7 ideal, on hg19 the bounds are 6 and 10, on mm10 10 and 15.'
+  url: https://www.encodeproject.org/atac-seq/

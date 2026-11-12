@@ -13,7 +13,15 @@ recipe: macs2/broad_peaks.py
 fixture: broad_peaks.tsv
 renders_as:
   # Significance along the genome, then how wide the regions are.
-  - { id: broad_peak_significance, component: advanced_viz, kind: manhattan, roles: {chr: chr, pos: midpoint, score: neg_log10_qvalue} }
+  - id: broad_peak_significance
+    component: advanced_viz
+    kind: manhattan
+    roles: {chr: chr, pos: midpoint, score: neg_log10_qvalue}
+    marks:
+    - kind: threshold
+      value: -log10 q 1 (q = 0.1), MACS callpeak's default broad cut-off
+      source: {type: tool_default, cite: 'MACS3 callpeak, --broad-cutoff default', url: 'https://macs3-project.github.io/MACS/docs/callpeak.html'}
+      set: {score_threshold: 1.0}
   - { component: figure, visu_type: histogram, dict_kwargs: {x: width, color: sample, title: Peak width distribution} }
   # How many regions and where they concentrate, then the spread of width,
   # enrichment and significance behind that count.

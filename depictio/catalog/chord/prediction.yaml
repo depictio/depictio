@@ -19,3 +19,7 @@ fixture: prediction.tsv
 renders_as:
   - { id: hrd_probability_gauge, component: card, column: p_hrd, aggregation: max, secondary_layout: gauge, coverage_max: 1.0, headline: true }
   - { id: hrd_table, component: table }
+reading:
+  text: CHORD calls a sample HR deficient at a p_hrd of 0.5 or more; below 100 indels (and, for the HRD
+    type, 30 structural variants) the status cannot be determined.
+  url: https://github.com/hartwigmedical/hmftools/blob/master/chord/README.md#L188

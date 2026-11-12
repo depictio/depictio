@@ -26,3 +26,8 @@ renders_as:
   - { id: tstv_vs_hethom, component: advanced_viz, kind: scatter_xy,
       roles: {x: het_hom_ratio, y: ts_tv, label: sample, color: caller} }
   - { component: table }
+reading:
+  text: For a human germline sample, GATK expects about 4.4 million variants and a Ts/Tv of 2.0 to 2.1
+    on a whole genome (about 41,000 and 3.0 to 3.3 on an exome); the heterozygous to homozygous-alternative
+    ratio is about 2 under Hardy-Weinberg and varies with ancestry.
+  url: https://gatk.broadinstitute.org/hc/en-us/articles/360035531572-Evaluating-the-quality-of-a-germline-short-variant-callset

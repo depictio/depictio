@@ -13,12 +13,29 @@ recipe: macs2/peaks.py
 fixture: peaks.tsv
 renders_as:
   # Significance along the genome, then how wide the calls are.
-  - { id: peak_significance, component: advanced_viz, kind: manhattan, roles: {chr: chr, pos: summit, score: neg_log10_qvalue} }
+  - id: peak_significance
+    component: advanced_viz
+    kind: manhattan
+    roles: {chr: chr, pos: summit, score: neg_log10_qvalue}
+    marks:
+    - kind: threshold
+      value: -log10 q 1.3 (q = 0.05), MACS callpeak's default cut-off
+      source: {type: tool_default, cite: 'MACS3 callpeak, -q/--qvalue default', url: 'https://macs3-project.github.io/MACS/docs/callpeak.html'}
+      reading: Every called peak passed the calling cut-off; the higher above the line, the stronger the peak.
+      set: {score_threshold: 1.301}
   # The same rows on a chromosome-aware locus axis, drawn by GenomeSpy. A peak is
   # an interval and not a point, so `end` is bound and a dashboard draws it with
   # `mark: rect`; the Manhattan above keeps the summit-as-a-point reading.
   # `sample` is bound so a tile can stack one lane per library without rebinding.
-  - { id: peak_genome_view, component: advanced_viz, kind: genome_view, roles: {chr: chr, pos: start, score: neg_log10_qvalue, feature: peak_id, end: end, sample: sample} }
+  - id: peak_genome_view
+    component: advanced_viz
+    kind: genome_view
+    roles: {chr: chr, pos: start, score: neg_log10_qvalue, feature: peak_id, end: end, sample: sample}
+    marks:
+    - kind: threshold
+      value: -log10 q 1.3 (q = 0.05), MACS callpeak's default cut-off
+      source: {type: tool_default, cite: 'MACS3 callpeak, -q/--qvalue default', url: 'https://macs3-project.github.io/MACS/docs/callpeak.html'}
+      set: {score_threshold: 1.301}
   # The same intervals in plain Plotly, so a section that leads with the GenomeSpy
   # track still says something if that renderer is unavailable. Enrichment rather
   # than significance on the y axis: it is the quantity a coverage-shaped reading

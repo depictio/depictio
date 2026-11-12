@@ -15,3 +15,7 @@ renders_as:
   - { id: qc_status_bar, component: figure, visu_type: bar, dict_kwargs: {x: source_tool, color: qc_status} }
   - { id: qc_status_filter, component: interactive, interactive_type: MultiSelect, column_name: qc_status }
   - { id: qc_status_table, component: table, row_selection_enabled: true, row_selection_column: check_id }
+reading:
+  text: QSEE gives a sample FAIL when any check fails, WARN when any warns, else PASS; each check compares
+    one metric with hmftools' own threshold.
+  url: https://github.com/hartwigmedical/hmftools/blob/master/qsee/README.md#L163

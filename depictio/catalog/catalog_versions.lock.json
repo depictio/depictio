@@ -19,8 +19,8 @@
       "content_hash": "8417235695576416ba19c323a202bb652a9bf5cba8ba825ce94548e52e0a4700"
     },
     "arriba": {
-      "version": "1.0.0",
-      "content_hash": "88a37c3dfd2f47bc6ac1e9c7157a7159b53bfb11d4289a12b65e70fbd0bfc81c"
+      "version": "1.0.1",
+      "content_hash": "81c79ebed7a0589de940ca3ee53f3ce0701f44aeda1aba3d086d1e730cd9cec5"
     },
     "ascat": {
       "version": "1.0.0",
@@ -31,16 +31,16 @@
       "content_hash": "3ddaa9c7f33fa1ed257af6596eb91fa7c3fbe9cb7ebfa0c963d8705cf5fccf14"
     },
     "ataqv": {
-      "version": "1.1.0",
-      "content_hash": "1399b654455d411fad4832000e817de1c11dcf8b458525ca4c947d296bfffd28"
+      "version": "1.1.1",
+      "content_hash": "c2e12a3bbdb9b8361f9101faca9c1f0a7e6100690a519b980db5e550d601341b"
     },
     "bambu": {
       "version": "1.0.0",
       "content_hash": "9f3f04e2c8a986ec9dc8d2c8c0484ad381cb25afef1cf1009153584770f785e7"
     },
     "bcftools": {
-      "version": "1.0.0",
-      "content_hash": "dbfec0f47a9d99ea1ca1d5dc78a8c57fa3c26a58f6dee137c6664acc854a1424"
+      "version": "1.0.1",
+      "content_hash": "d91838ca8d3de9c0b5bbf561d3f1e7309c8d4af21337658ebe4b1e1b06eab87c"
     },
     "bcl2fastq": {
       "version": "1.0.0",
@@ -83,16 +83,16 @@
       "content_hash": "6d852caa25a90968157e99116d0cdf241aa73ba259530a0d570e12471ffe760b"
     },
     "chord": {
-      "version": "1.0.0",
-      "content_hash": "2c1568f146336ddd12a8beea4ec77f80c5a2a319be91b04e88953f2d7599c1c4"
+      "version": "1.0.1",
+      "content_hash": "7592cc1d842dc5c713f8ecfb1aa4e97762de4245ce00852706af064798fad76e"
     },
     "cmaple": {
       "version": "1.0.0",
       "content_hash": "09e1d203fdfa865c534dbc6f0ed579b02b7f36871b915b3a2cceadbea41d8c32"
     },
     "cnvkit": {
-      "version": "1.0.0",
-      "content_hash": "0a4d4923ea8ab6a86979f0ef1ad1abf3e463edd614f9e89e49514a810690fd83"
+      "version": "1.1.0",
+      "content_hash": "159cebf07af2b6cfe3d97175d1b2fa9cd1ca086705debecc653f067f1fb65e49"
     },
     "combgc": {
       "version": "1.0.0",
@@ -119,8 +119,8 @@
       "content_hash": "b84acbe87ae0c755112c527fec6e745c595387da55f10e8c99ac24dc97b6f940"
     },
     "cuppa": {
-      "version": "1.0.0",
-      "content_hash": "31b29167539005cf2dfdd25352199e5f521969b81cd21363bdac3d118c3acc24"
+      "version": "1.0.1",
+      "content_hash": "ad97cbe31e2cb87143ebac01d77dbdd4e4c1fc90a64f46a69fc7d694d27af24b"
     },
     "cutandrun": {
       "version": "1.0.0",
@@ -135,8 +135,8 @@
       "content_hash": "3c1737c3d5dc4b499e7d4ef5c97de00a368b0dc67d7942d5338871b6ffe6b409"
     },
     "deeptools": {
-      "version": "1.0.0",
-      "content_hash": "260544af62814d389d12c4ca2036ab8795edb5cacf346f0119abd9bdb61271e1"
+      "version": "1.1.0",
+      "content_hash": "b9e60b991827b152b55fb66e1643cef61c2eac41e1762a678ed4f4bd92a80079"
     },
     "deseq2": {
       "version": "1.1.0",
@@ -187,8 +187,8 @@
       "content_hash": "7c9adc348b56893ae5024d2841e0b2b621bc3eebb7855d08af18e3b454faf623"
     },
     "fusionreport": {
-      "version": "1.0.0",
-      "content_hash": "66efa890c1beefe16c3271ae9589f46424d0aac4abbc72397adaf06456540210"
+      "version": "1.0.1",
+      "content_hash": "2c5b2d27a3d641b279f015622a9c6db955c2eb8a0c9cb1ad940113644957be4d"
     },
     "genomescope": {
       "version": "1.0.0",
@@ -223,8 +223,8 @@
       "content_hash": "578d7ab133975d0010135584f4de01601978a28f52aa21488374ecc8260cb045"
     },
     "hmf_bamtools": {
-      "version": "1.0.0",
-      "content_hash": "53fd9c0346199b30843dafa6f9a7cb5acda9861aff8c8ba6e4f0c2351b9a670e"
+      "version": "1.0.1",
+      "content_hash": "1bf6342ab804d1a0b84cf54e61a5e03f3014c7d13c0aa8e62dcfb04d4ff3c34b"
     },
     "hmmer": {
       "version": "1.0.0",
@@ -267,12 +267,12 @@
       "content_hash": "9cbd28c5e4efa3dbc530c4f70bccced8bc805ef893ab2f85880e9c9ce11edf92"
     },
     "linx": {
-      "version": "1.0.0",
-      "content_hash": "d9c0e31149bfefc3d7d97856868fe297d6fd7c2036f111be4a1d739ba94cc1c8"
+      "version": "1.0.1",
+      "content_hash": "49f5cf23a4b407b07df1f131c5a26d24d970c0797e372979389c433f30c7eae7"
     },
     "macs2": {
-      "version": "1.0.0",
-      "content_hash": "abf30a47cb86f175bed9fcc96184c08b0c95eff0485d1c92bacdc422ac4ff403"
+      "version": "1.1.0",
+      "content_hash": "b16754373d7400fff9f0aa774aa0ee858322fd548db6c94c5ae5bdc59e197f5a"
     },
     "mag": {
       "version": "1.1.0",
@@ -311,8 +311,8 @@
       "content_hash": "c0c2dac40a3fa3655afe425969d9b08a8c936de771a7c874ea70e4885e6bfcc4"
     },
     "multiqc": {
-      "version": "1.0.0",
-      "content_hash": "0229fa421c930e3d72b0966618e64ee2059658086adcbccc829bc98957136b81"
+      "version": "1.0.1",
+      "content_hash": "d4965e350f224085e6b02f257d4fb6ea56d4724cdb0069accdecb5017195dff9"
     },
     "nanoplot": {
       "version": "1.0.0",
@@ -375,8 +375,8 @@
       "content_hash": "101139f159a8b8b56ab87d0bbcb178174d7de63aacad41fdbb02307f0d40678f"
     },
     "purple": {
-      "version": "1.0.0",
-      "content_hash": "a514ce8d1f305a997da52947d5e59066ce89ec59dace7a5a550c7e18814c90a5"
+      "version": "1.1.0",
+      "content_hash": "f9ffc3a9c74b8f191506bb7efae183dc7df5af0186f35bc45e95ec0c723d283b"
     },
     "qcatch": {
       "version": "1.0.0",
@@ -387,8 +387,8 @@
       "content_hash": "5194892c709a2a7bce3003ab7169df8aab6388ecfdf56296668835e7dd75178b"
     },
     "qsee": {
-      "version": "1.0.0",
-      "content_hash": "02adb58f661f920eb6516f246b49dc34e041fe3621bdb983afd14776bd1099ad"
+      "version": "1.0.1",
+      "content_hash": "9b69f85c3e0c6caa6da2e7ef907c7707f812e02a4af6fe064841b96fcab06945"
     },
     "qualimap": {
       "version": "1.0.0",
@@ -467,8 +467,8 @@
       "content_hash": "285e929542fac760ea1423aaf4817ebfae2c7ab7b7d3fe12508703c732d29d50"
     },
     "snpeff": {
-      "version": "1.0.0",
-      "content_hash": "dfc9e8f28a56f3b809b4b9f352f6296146f3c16b2de95890a82480a650b51095"
+      "version": "1.0.1",
+      "content_hash": "2c7d511179bc0c4ba90764b37cd7f5f94bff3ddc08b840e237cd9526e4c33e26"
     },
     "sompy": {
       "version": "1.0.0",
@@ -483,8 +483,8 @@
       "content_hash": "3d0e6cf81f0ca29a4cc16fb0243349928e4e232b50996adeae0c5a8218426498"
     },
     "starfusion": {
-      "version": "1.0.0",
-      "content_hash": "3c0b88ae22cecee333fe9bf3bf6ddb89115f205e465eee9dd2aa88f746e73a51"
+      "version": "1.0.1",
+      "content_hash": "dcaae704963cb61ce044c177b47e8eaecbb48f15ba22f89f07d3f5ab2242f426"
     },
     "subread": {
       "version": "1.0.0",
@@ -527,8 +527,8 @@
       "content_hash": "b07a0a833db58e0edfe734c340dd56bc07d22456dd13ab03ad83bb030a13c4fb"
     },
     "vcf": {
-      "version": "1.0.0",
-      "content_hash": "920a6c3105e4ba373857ae438efc3a3c7f7a43a0af7e3532d247663dca2d12e6"
+      "version": "1.0.1",
+      "content_hash": "1748078af9de8ee2fec9d487b99d1e4663d08fd9584c12cfb4c090de0d0b6f21"
     },
     "vcftools": {
       "version": "1.0.0",

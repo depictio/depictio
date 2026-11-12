@@ -17,3 +17,8 @@ renders_as:
   - { id: fusion_record, component: advanced_viz, kind: record_card, roles: {id: fusion_id, title: fusion} }
   - { id: fusion_phase_filter, component: interactive, interactive_type: MultiSelect, column_name: phased }
   - { id: fusion_table, component: table, row_selection_enabled: true, row_selection_column: fusion_id }
+reading:
+  text: LINX reports a fusion when its chain has at most 4 links and its phasing fits the fusion type
+    (in frame, or skipped exons for known pairs); likelihood is HIGH for known pairs and exon deletions
+    or duplications.
+  url: https://github.com/hartwigmedical/hmftools/blob/master/linx/README.md#L778
