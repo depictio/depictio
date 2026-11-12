@@ -1105,6 +1105,16 @@ def annotate(
     return marks
 
 
+def colour_column(component: Mapping[str, Any]) -> str | None:
+    """The column a tile is coloured by: a figure's ``color``, an advanced viz's colour role."""
+    if component.get("component_type") == "advanced_viz":
+        config = component.get("config") or {}
+        found = config.get("color_col") or config.get("category_col")
+    else:
+        found = (component.get("dict_kwargs") or {}).get("color")
+    return found if isinstance(found, str) and found else None
+
+
 def describe(
     component: Mapping[str, Any],
     form: str,
@@ -1129,9 +1139,15 @@ def describe(
         else question
     )
     unit = _unit(x) if _is_sample_axis(x, profile) else "row of the table"
-    if profile is not None and profile.group_column:
+    coloured_by = colour_column(component)
+    sorted_bar = _SIDE_TITLE in str(component.get("code_content") or "")
+    if coloured_by:
+        # The tile's own colour, as drawn: a revision that recoloured it is told, not the
+        # collection's default group.
+        colour = f", coloured by {_label(coloured_by)}."
+    elif sorted_bar and profile is not None and profile.group_column:
         colour = f", coloured by {_label(profile.group_column)}."
-    elif _SIDE_TITLE in str(component.get("code_content") or ""):
+    elif sorted_bar:
         # No group: the bar's colour is its side of the dashed median, which the run defines.
         colour = (
             f". With no group column, a bar is coloured by its side of the cohort median "

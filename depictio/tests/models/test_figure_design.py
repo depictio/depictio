@@ -792,3 +792,31 @@ def test_a_heatmap_reads_across_samples_only_when_its_rows_are_the_samples():
     )
     assert substance_problem(heat, TWO_SAMPLES) is None
     assert substance_problem(genes, ONE_SAMPLE) is None
+
+
+def test_description_names_the_colour_the_tile_draws() -> None:
+    """A tile recoloured by a revision is described with its colour, never the collection's group."""
+    from depictio.models.dashboard_rules.figure_design import describe
+
+    profile = CollectionProfile(
+        "variants",
+        n_rows=40,
+        columns={
+            "purple_af": ColumnProfile("Float64", 40),
+            "variant_type": ColumnProfile("String", 3),
+            "tier": ColumnProfile("String", 4),
+        },
+        group_column="variant_type",
+    )
+    hist = {
+        "component_type": "figure",
+        "title": "Allele fraction",
+        "visu_type": "histogram",
+        "dict_kwargs": {"x": "purple_af", "color": "tier"},
+    }
+    text = describe(hist, "distribution", [], ["PURPLE"], profile)
+    assert "coloured by tier" in text
+    assert "variant type" not in text
+
+    plain = {**hist, "dict_kwargs": {"x": "purple_af"}}
+    assert "coloured by" not in describe(plain, "distribution", [], ["PURPLE"], profile)
