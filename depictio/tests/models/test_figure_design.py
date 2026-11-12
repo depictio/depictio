@@ -481,6 +481,15 @@ def test_the_source_line_ends_with_the_documentation_url():
     assert "bars well below the dashed median" in comp["description"]  # the form's sentence
 
 
+def test_a_doc_url_a_mark_already_cites_is_not_repeated():
+    comp = _bar("u")
+    apply_catalog_marks(comp, [_mark()])
+    comp[READING_KEY] = {"text": None, "url": _DOC}
+    _design([comp])
+    source = comp["description"].rstrip().rsplit("Source: ", 1)[1]
+    assert source == f"Tool manual ({_DOC})"
+
+
 def test_the_generated_mark_code_runs_in_the_figure_sandbox():
     executor_mod = pytest.importorskip("depictio.api.v1.services.figure.code_executor")
     groups = pytest.importorskip("depictio.api.v1.services.figure.groups")

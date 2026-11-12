@@ -1026,11 +1026,15 @@ def describe(
     reading = component.get(READING_KEY)
     reading = reading if isinstance(reading, Mapping) else {}
     url = str(reading.get("url") or "")
+    # The doc page once, after the citations: a cited mark may already link it.
+    already = url and (f"({url})" in source or source.endswith(url))
+    # A URL ends the line bare: a trailing period would join the link.
+    cite = f"{source}, {url}" if url and not already else (source if already else f"{source}.")
     return (
         f"{question} {each}\n\n"
         f"How to read: {_how_to_read(form, reading, marks)}\n\n"
         f"Lines and annotations: {lines}\n\n"
-        f"Source: {source + ', ' + url if url else source + '.'}"
+        f"Source: {cite}"
     )
 
 
