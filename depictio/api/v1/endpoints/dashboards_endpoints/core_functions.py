@@ -278,6 +278,9 @@ def load_dashboards_from_db(owner, admin_mode=False, user=None, include_child_ta
         # AI-draft provenance: the listing badges drafts and the editor shows
         # the promote banner from it.
         "ai_generation": 1,
+        # The template revision a dashboard was imported from: the project
+        # page marks the dashboards its AI-assisted run built.
+        "template_origin": 1,
         # Tab-specific fields (needed for sidebar tab navigation)
         "is_main_tab": 1,
         "parent_dashboard_id": 1,
