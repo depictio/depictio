@@ -2,15 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
-  Badge,
+  Anchor,
   Button,
   Collapse,
   Group,
   Loader,
   Paper,
   ScrollArea,
-  SegmentedControl,
   Stack,
+  Switch,
   Text,
   Textarea,
   Tooltip,
@@ -24,7 +24,9 @@ import { useAISession, useAIStore } from '../store';
 import type { AIChatMessage } from '../store';
 import ActionsPreview, { type ApplyActionsPayload } from './ActionsPreview';
 import AIAnalysisModal from './AIAnalysisModal';
-import AgentTeamPanel from './AgentTeamPanel';
+import AgentTeamPanel, { AgentTeamController } from './AgentTeamPanel';
+import type { AgentTeamApi } from './AgentTeamPanel';
+import AgentTeamProgress from './AgentTeamProgress';
 import ExecutionTrace from './ExecutionTrace';
 
 /** One prompt/answer round: the unit the transcript is grouped, folded
@@ -64,7 +66,7 @@ interface Props {
    *  ActionsPreview becomes read-only. */
   onApplyActions?: (payload: ApplyActionsPayload) => void;
   /** The server runs agent teams (`features.ai_agents` on /status): adds
-   *  the Team mode. Off, the mode is not offered at all. */
+   *  the "Deep check" toggle. Off, it is not offered at all. */
   agentsEnabled?: boolean;
   /** Opens the comments drawer on a thread an agent team wrote. */
   onOpenThread?: (threadId: string) => void;
@@ -74,18 +76,24 @@ interface Props {
   docked?: boolean;
 }
 
-/** "Update dashboard" (propose changes), or the agent team when the server
- *  offers it. */
-type PanelMode = 'mutate' | 'team';
+/** Questions offered while the box is empty and nothing has been asked yet. */
+const EXAMPLE_QUESTIONS = [
+  'Which samples look different from the others?',
+  'Summarise what this tab shows',
+  'Is any sample failing QC?',
+];
 
 /**
- * Always-visible analyze surface that lives at the top of the dashboard
- * grid. Ask a question, see the trace + answer + proposed actions
- * without losing the dashboard view.
+ * The "Ask the dashboard" surface: one question box and one Send button.
  *
- * Compact by default — a single-line input with a minimal status row.
- * Expands inline when a transcript exists, with a collapse toggle so
- * the user can reclaim vertical space without losing history.
+ * Send runs the single-model analysis. A "Deep check with an agent team"
+ * toggle (offered only when the server runs agent teams) sends the same
+ * question to a team of agents instead, whose progress shows as plain steps.
+ * Rarely needed choices (apply changes, which team, the report view) sit in a
+ * collapsed "Options" disclosure.
+ *
+ * Compact when docked in the right-hand drawer; the non-docked variant (the
+ * editor canvas) adds a title row and a collapse toggle.
  */
 const AIAnalyzePanel: React.FC<Props> = ({
   dashboardId,
@@ -113,12 +121,14 @@ const AIAnalyzePanel: React.FC<Props> = ({
   // older exchanges get their Apply back — that IS the "restore an earlier
   // state" affordance.
   const [appliedId, setAppliedId] = useState<string | null>(null);
-  // Two modes: 'mutate' (Update dashboard) proposes changes the user can
-  // apply; 'team' runs agent teams. Team is the default whenever the server
-  // offers it, until the user picks otherwise.
-  const [pickedMode, setPickedMode] = useState<PanelMode | null>(null);
-  // The server can stop advertising agents (a flag flipped off): fall back.
-  const teamMode = agentsEnabled && (pickedMode ?? 'team') === 'team';
+  // Off by default: the simple answer comes first, the team is opt-in. The
+  // server can stop advertising agents (a flag flipped off): fall back.
+  const [deepPicked, setDeep] = useState(false);
+  const deep = agentsEnabled && deepPicked;
+  // On: the model may propose filters and figure changes to apply (the
+  // `mutate` flow). Off: a read-only answer (`analyze`).
+  const [allowChanges, setAllowChanges] = useState(true);
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   const hasCreds = Boolean(session.llmKey) || serverKeyAvailable;
 
@@ -152,17 +162,31 @@ const AIAnalyzePanel: React.FC<Props> = ({
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [analyzeMessages.length, session.pending]);
 
-  async function send() {
+  const hasTranscript = analyzeMessages.length > 0;
+  const modelName = session.model ? session.model.split('/').pop() : '';
+
+  function send(team: AgentTeamApi | null) {
     const text = prompt.trim();
-    if (!text || session.pending || !hasCreds) return;
+    const busy = session.pending || Boolean(team?.run.pending);
+    if (!text || busy || !hasCreds) return;
     setPrompt('');
     setOpen(true);
-    await runAnalyze(text, { selectedComponentId, activeFilters, mode: 'mutate' });
+    if (deep && team) {
+      team.submit(text);
+      return;
+    }
+    void runAnalyze(text, {
+      selectedComponentId,
+      activeFilters,
+      mode: allowChanges ? 'mutate' : 'analyze',
+    });
   }
 
-  const hasTranscript = analyzeMessages.length > 0;
-
-  return (
+  const render = (team: AgentTeamApi | null) => {
+    const teamRun = team?.run;
+    const busy = session.pending || Boolean(teamRun?.pending);
+    const showExamples = !prompt.trim() && !hasTranscript && (teamRun?.trace.status ?? 'idle') === 'idle';
+    return (
     <Paper
       withBorder={!docked}
       radius="md"
@@ -181,13 +205,8 @@ const AIAnalyzePanel: React.FC<Props> = ({
               </Text>
             </>
           )}
-          {session.model && (
-            <Badge size="xs" variant="light" color="blue">
-              {session.model.split('/').pop()}
-            </Badge>
-          )}
           {session.pending && (
-            <Group gap={6} ml="xs">
+            <Group gap={6}>
               <Loader size="xs" />
               <Text size="xs" c="dimmed">
                 Thinking…
@@ -198,19 +217,6 @@ const AIAnalyzePanel: React.FC<Props> = ({
             </Group>
           )}
           <Group gap={2} ml="auto">
-            {hasCreds && (
-              <Tooltip label="Deep analysis (read-only report)">
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  color={AI_COLOR}
-                  leftSection={<Icon icon={AI_ICON} width={14} />}
-                  onClick={() => setAnalysisOpen(true)}
-                >
-                  Analyze
-                </Button>
-              </Tooltip>
-            )}
             {hasTranscript && (
               <Tooltip label="Clear">
                 <ActionIcon
@@ -224,23 +230,23 @@ const AIAnalyzePanel: React.FC<Props> = ({
               </Tooltip>
             )}
             {!docked && (
-            <Tooltip label={open ? 'Collapse panel' : 'Expand panel'}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                onClick={() => setOpen((v) => !v)}
-                aria-label="Toggle panel"
-              >
-                <Icon
-                  icon={
-                    open
-                      ? 'material-symbols:keyboard-arrow-up'
-                      : 'material-symbols:keyboard-arrow-down'
-                  }
-                  width={18}
-                />
-              </ActionIcon>
-            </Tooltip>
+              <Tooltip label={open ? 'Collapse panel' : 'Expand panel'}>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => setOpen((v) => !v)}
+                  aria-label="Toggle panel"
+                >
+                  <Icon
+                    icon={
+                      open
+                        ? 'material-symbols:keyboard-arrow-up'
+                        : 'material-symbols:keyboard-arrow-down'
+                    }
+                    width={18}
+                  />
+                </ActionIcon>
+              </Tooltip>
             )}
           </Group>
         </Group>
@@ -257,31 +263,133 @@ const AIAnalyzePanel: React.FC<Props> = ({
           </Alert>
         )}
 
-        <Group gap="xs" align="center" wrap="wrap">
-          {agentsEnabled && (
-            <SegmentedControl
-              size="xs"
-              color={AI_COLOR}
-              value={teamMode ? 'team' : 'mutate'}
-              onChange={(v) => setPickedMode(v as PanelMode)}
-              data={[
-                { value: 'team', label: 'Team' },
-                { value: 'mutate', label: 'Update dashboard' },
-              ]}
-              data-testid="ai-prompt-mode"
-            />
-          )}
-          <Text size="xs" c="dimmed">
-            {teamMode
-              ? 'A team of agents investigates, a skeptic checks each finding, and confirmed ones become proposed comments.'
-              : 'Proposes dashboard changes (filters, figure tweaks) you can apply.'}
-          </Text>
+        <Textarea
+          label="Ask a question about this dashboard"
+          placeholder="Type your question here"
+          value={prompt}
+          onChange={(e) => setPrompt(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            // Enter sends, Shift+Enter inserts a newline — same contract
+            // as every chat input.
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              send(team);
+            }
+          }}
+          autosize
+          minRows={2}
+          maxRows={6}
+          disabled={busy}
+          data-testid="ai-question"
+        />
+
+        {showExamples && (
+          <Stack gap={4} data-testid="ai-examples">
+            <Text size="xs" c="dimmed">
+              For example
+            </Text>
+            <Group gap={6}>
+              {EXAMPLE_QUESTIONS.map((q) => (
+                <Button
+                  key={q}
+                  size="compact-xs"
+                  variant="light"
+                  color={AI_COLOR}
+                  radius="xl"
+                  onClick={() => setPrompt(q)}
+                  style={{ height: 'auto', paddingBlock: 4 }}
+                  styles={{ label: { whiteSpace: 'normal', textAlign: 'left' } }}
+                >
+                  {q}
+                </Button>
+              ))}
+            </Group>
+          </Stack>
+        )}
+
+        {agentsEnabled && (
+          <Switch
+            size="xs"
+            color={AI_COLOR}
+            checked={deep}
+            onChange={(e) => setDeep(e.currentTarget.checked)}
+            label="Deep check with an agent team"
+            description="Several agents investigate, a sceptic re-checks every finding, and confirmed ones are pinned on the figures. Slower."
+            disabled={busy}
+            data-testid="ai-deep-toggle"
+          />
+        )}
+
+        <Group gap="xs" justify="space-between" align="center">
+          <Anchor
+            component="button"
+            size="xs"
+            c="dimmed"
+            onClick={() => setOptionsOpen((v) => !v)}
+            aria-expanded={optionsOpen}
+            data-testid="ai-options-toggle"
+          >
+            <Group gap={2} wrap="nowrap" component="span">
+              <Icon
+                icon={
+                  optionsOpen
+                    ? 'material-symbols:keyboard-arrow-down'
+                    : 'material-symbols:keyboard-arrow-right'
+                }
+                width={14}
+              />
+              Options
+            </Group>
+          </Anchor>
+          <Button
+            size="sm"
+            variant="filled"
+            color={AI_COLOR}
+            leftSection={<Icon icon={AI_ICON} width={14} />}
+            onClick={() => send(team)}
+            disabled={busy || !prompt.trim() || !hasCreds}
+            data-testid="ai-send"
+          >
+            Send
+          </Button>
         </Group>
 
-        {teamMode && (
-          <AgentTeamPanel
-            dashboardId={dashboardId}
-            hasCreds={hasCreds}
+        <Collapse in={optionsOpen}>
+          <Stack gap="sm" data-testid="ai-options">
+            {!deep && (
+              <Switch
+                size="xs"
+                color={AI_COLOR}
+                checked={allowChanges}
+                onChange={(e) => setAllowChanges(e.currentTarget.checked)}
+                label="Let the AI apply filters and figure changes"
+                description="The answer can come with filters or figure tweaks that you review and apply yourself."
+                disabled={busy}
+                data-testid="ai-allow-changes"
+              />
+            )}
+            {team && <AgentTeamPanel api={team} question={prompt} />}
+            {hasCreds && (
+              <Anchor
+                component="button"
+                size="xs"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => setAnalysisOpen(true)}
+                data-testid="ai-open-report-view"
+              >
+                Open the full analysis report view
+              </Anchor>
+            )}
+          </Stack>
+        </Collapse>
+
+        {team && teamRun && (
+          <AgentTeamProgress
+            trace={teamRun.trace}
+            question={teamRun.question}
+            pending={teamRun.pending}
+            error={teamRun.error}
+            onCancel={() => void teamRun.cancel()}
             onOpenThread={onOpenThread}
             onOpenReport={(id) => {
               setAnalysisReportId(id);
@@ -290,40 +398,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
           />
         )}
 
-        {!teamMode && (
-        <Group gap="xs" align="flex-start" wrap="nowrap">
-          <Textarea
-            placeholder="e.g. Show the top 3% by read count. Log-scale the depth figure."
-            value={prompt}
-            onChange={(e) => setPrompt(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              // Enter sends, Shift+Enter inserts a newline — same contract
-              // as every chat input.
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            autosize
-            minRows={1}
-            maxRows={4}
-            disabled={session.pending}
-            style={{ flex: 1 }}
-          />
-          <Button
-            size="sm"
-            variant="filled"
-            color={AI_COLOR}
-            leftSection={<Icon icon={AI_ICON} width={14} />}
-            onClick={() => void send()}
-            disabled={session.pending || !prompt.trim() || !hasCreds}
-          >
-            Ask
-          </Button>
-        </Group>
-        )}
-
-        {!teamMode && hasTranscript && (
+        {hasTranscript && (
             <ScrollArea.Autosize
               viewportRef={scrollRef}
               mah={docked ? '55vh' : 420}
@@ -476,6 +551,12 @@ const AIAnalyzePanel: React.FC<Props> = ({
               </Stack>
             </ScrollArea.Autosize>
         )}
+
+        {modelName && (
+          <Text size="xs" c="dimmed" data-testid="ai-model-line">
+            Answers by {modelName}
+          </Text>
+        )}
         </Stack>
         </Collapse>
       </Stack>
@@ -491,6 +572,15 @@ const AIAnalyzePanel: React.FC<Props> = ({
         activeFilters={activeFilters}
       />
     </Paper>
+    );
+  };
+
+  return agentsEnabled ? (
+    <AgentTeamController dashboardId={dashboardId} question={prompt} routeEnabled={hasCreds && deep}>
+      {render}
+    </AgentTeamController>
+  ) : (
+    render(null)
   );
 };
 

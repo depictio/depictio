@@ -1,24 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Loader,
-  MultiSelect,
-  Select,
-  Stack,
-  Text,
-  Textarea,
-  Tooltip,
-} from '@mantine/core';
+import { Badge, Button, Group, Loader, MultiSelect, Select, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { AI_COLOR, AI_ICON } from '../icons';
+import { AI_COLOR } from '../icons';
 import { agentRunId, splitAgentId } from '../agentRuns';
 import { useAgentProfiles, useAgentRoute, useAgentRun } from '../useAgentTeam';
-import type { AgentProfile, AgentTeamMember } from '../types';
-import AgentRunTrace from './AgentRunTrace';
+import type { AgentProfile, AgentRouteResponse, AgentTeamMember } from '../types';
 
 /** Team options offered beside the routed team: each role paired with each
  *  topic pack, named like the server names them (`role/topic@<role version>`). */
@@ -47,31 +34,52 @@ export function composeTeamOptions(
   return [...out.entries()].map(([value, l]) => ({ value, label: l }));
 }
 
-interface Props {
+/** Everything the panel needs of an agent-team run: the run itself (one at a
+ *  time per dashboard), the team the router proposes for the question and the
+ *  user's edits to it. */
+export interface AgentTeamApi {
+  run: ReturnType<typeof useAgentRun>;
+  profiles: AgentProfile[];
+  route: AgentRouteResponse | null;
+  routing: boolean;
+  routeError: string | null;
+  team: string[];
+  setTeam: (team: string[]) => void;
+  /** True once the user picked a team: routing then stops overwriting it. */
+  teamTouched: boolean;
+  resetTeam: () => void;
+  /** Starts a run on `text` with the routed (or user-picked) team. */
+  submit: (text: string) => void;
+}
+
+interface ControllerProps {
   dashboardId: string;
-  hasCreds: boolean;
-  onOpenThread?: (threadId: string) => void;
-  onOpenReport?: (reportId: string) => void;
+  /** The question being typed: the router proposes a team for it. */
+  question: string;
+  /** Whether to route the question (a dry run on the server per pause in typing). */
+  routeEnabled: boolean;
+  children: (api: AgentTeamApi) => React.ReactNode;
 }
 
 /**
- * Team mode of the analyze panel: a question, the team the router proposes
- * for it (editable), and the run's trace. The agents write proposals only:
- * threads land as "proposed" in the comments drawer, for a person to review.
+ * Owns the agent-team state for the analyze panel and hands it to `children`.
+ * A component rather than a hook so that it is mounted only when the server
+ * offers agent teams: mounting it lists the dashboard's runs and picks up a run
+ * still going, calls the panel must not make when the feature is off.
  */
-const AgentTeamPanel: React.FC<Props> = ({ dashboardId, hasCreds, onOpenThread, onOpenReport }) => {
-  const [question, setQuestion] = useState('');
+export const AgentTeamController: React.FC<ControllerProps> = ({
+  dashboardId,
+  question,
+  routeEnabled,
+  children,
+}) => {
   const [team, setTeam] = useState<string[]>([]);
   // Once the user edits the team, routing stops overwriting it.
   const [teamTouched, setTeamTouched] = useState(false);
   const profiles = useAgentProfiles(true);
-  const { route, loading: routing, error: routeError } = useAgentRoute(
-    dashboardId,
-    question,
-    hasCreds,
-  );
-  const runState = useAgentRun(dashboardId);
-  const { trace, pending, error, run, cancel, history, loadHistory, open } = runState;
+  const { route, loading, error } = useAgentRoute(dashboardId, question, routeEnabled);
+  const run = useAgentRun(dashboardId);
+  const { loadHistory, pending, trace } = run;
 
   useEffect(() => {
     if (route && !teamTouched) setTeam(route.team.map((m) => m.agent_id));
@@ -85,89 +93,79 @@ const AgentTeamPanel: React.FC<Props> = ({ dashboardId, hasCreds, onOpenThread, 
     if (!pending && trace.runId) void loadHistory();
   }, [pending, trace.runId, loadHistory]);
 
+  const api: AgentTeamApi = {
+    run,
+    profiles,
+    route,
+    routing: loading,
+    routeError: error,
+    team,
+    setTeam: (t) => {
+      setTeam(t);
+      setTeamTouched(true);
+    },
+    teamTouched,
+    resetTeam: () => {
+      setTeamTouched(false);
+      if (route) setTeam(route.team.map((m) => m.agent_id));
+    },
+    submit: (text) => {
+      const q = text.trim();
+      if (!q || pending) return;
+      void run.run(q, { team: teamTouched ? team : undefined });
+    },
+  };
+  return <>{children(api)}</>;
+};
+
+interface Props {
+  api: AgentTeamApi;
+  /** The question being typed (only worded into the team select's hint). */
+  question: string;
+}
+
+/**
+ * The team choices of the analyze panel's Options: which agents work on a deep
+ * check (automatic from the question, or picked) and past runs to reopen.
+ * The agents write proposals only: threads land as "proposed" in the comments
+ * drawer, for a person to review.
+ */
+const AgentTeamPanel: React.FC<Props> = ({ api, question }) => {
+  const { route, routing, routeError, team, teamTouched, profiles, run } = api;
+  const { trace, pending, history, open } = run;
+
   const options = useMemo(
     () => composeTeamOptions(profiles, route?.team ?? [], team),
     [profiles, route, team],
   );
-
-  const submit = () => {
-    const text = question.trim();
-    if (!text || pending || !hasCreds) return;
-    void run(text, { team: teamTouched ? team : undefined });
-  };
-
   const reasons = (route?.team ?? []).filter((m) => m.reason);
 
   return (
     <Stack gap="xs" data-testid="agent-team-panel">
-      <Group gap="xs" align="flex-start" wrap="nowrap">
-        <Textarea
-          placeholder="e.g. Which samples fail QC, and why? Flag them on the charts."
-          value={question}
-          onChange={(e) => setQuestion(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          autosize
-          minRows={1}
-          maxRows={4}
-          disabled={pending}
-          style={{ flex: 1 }}
-          aria-label="Question for the agent team"
-        />
-        {pending ? (
-          <Button size="sm" variant="light" color="red" onClick={() => void cancel()}>
-            Cancel
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            color={AI_COLOR}
-            leftSection={<Icon icon={AI_ICON} width={14} />}
-            onClick={submit}
-            disabled={!question.trim() || !hasCreds}
-          >
-            Run team
-          </Button>
-        )}
-      </Group>
-
       <MultiSelect
         size="xs"
         label={
           <Group gap={6} component="span">
-            <span>Team</span>
+            <span>Agent team (deep check)</span>
             {routing && <Loader size={10} color={AI_COLOR} />}
-            {route && !teamTouched && (
+            {!teamTouched && (
               <Badge size="xs" variant="outline" color="gray" component="span">
-                routed by {route.routing.method}
+                {route ? `automatic (${route.routing.method})` : 'automatic'}
               </Badge>
             )}
             {teamTouched && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                color="gray"
-                onClick={() => {
-                  setTeamTouched(false);
-                  if (route) setTeam(route.team.map((m) => m.agent_id));
-                }}
-              >
-                Reset to routed team
+              <Button size="compact-xs" variant="subtle" color="gray" onClick={api.resetTeam}>
+                Back to automatic
               </Button>
             )}
           </Group>
         }
-        placeholder={question.trim() ? 'Routed from the question' : 'Type a question to route a team'}
+        placeholder={
+          question.trim() ? 'Chosen from your question' : 'Type a question and the team is chosen'
+        }
         data={options}
         value={team}
-        onChange={(v) => {
-          setTeam(v);
-          setTeamTouched(true);
-        }}
+        onChange={api.setTeam}
         searchable
         clearable
         disabled={pending}
@@ -190,7 +188,7 @@ const AgentTeamPanel: React.FC<Props> = ({ dashboardId, hasCreds, onOpenThread, 
       )}
       {routeError && (
         <Text size="xs" c="dimmed">
-          Could not route this question ({routeError}); the server picks the team at run time.
+          Could not choose a team for this question ({routeError}); the server picks one at run time.
         </Text>
       )}
 
@@ -199,7 +197,7 @@ const AgentTeamPanel: React.FC<Props> = ({ dashboardId, hasCreds, onOpenThread, 
           <Icon icon="material-symbols:history" width={14} />
           <Select
             size="xs"
-            placeholder="Open a previous run"
+            placeholder="Open a previous deep check"
             data={history.map((h) => ({
               value: agentRunId(h),
               label: `${h.question.slice(0, 60)}${h.question.length > 60 ? '…' : ''} (${h.status})`,
@@ -212,21 +210,6 @@ const AgentTeamPanel: React.FC<Props> = ({ dashboardId, hasCreds, onOpenThread, 
           />
         </Group>
       )}
-
-      {error && (
-        <Alert variant="light" color="red" p="xs" title="Team run failed">
-          <Text size="xs">{error}</Text>
-        </Alert>
-      )}
-
-      {runState.question && trace.status !== 'idle' && (
-        <Tooltip label="Question of this run" openDelay={400}>
-          <Text size="xs" fw={600} lineClamp={2}>
-            {runState.question}
-          </Text>
-        </Tooltip>
-      )}
-      <AgentRunTrace trace={trace} onOpenThread={onOpenThread} onOpenReport={onOpenReport} />
     </Stack>
   );
 };

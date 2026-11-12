@@ -21,7 +21,15 @@ export type {
 } from './components/DraftReviewPanel';
 export { default as ExecutionTrace } from './components/ExecutionTrace';
 export { default as AgentRunTrace, VerdictBadge, VERDICT_COLOR } from './components/AgentRunTrace';
-export { default as AgentTeamPanel, composeTeamOptions } from './components/AgentTeamPanel';
+export {
+  default as AgentTeamPanel,
+  AgentTeamController,
+  composeTeamOptions,
+} from './components/AgentTeamPanel';
+export type { AgentTeamApi } from './components/AgentTeamPanel';
+export { default as AgentTeamProgress } from './components/AgentTeamProgress';
+export { deriveProgressSteps, deriveRunOutcome, verdictSummary } from './agentProgress';
+export type { ProgressStep, ProgressStepState, RunOutcome } from './agentProgress';
 export { default as GenerationHistory } from './components/GenerationHistory';
 export type { GenerationHistoryProps } from './components/GenerationHistory';
 export { default as GenerateDashboardPanel } from './components/GenerateDashboardPanel';

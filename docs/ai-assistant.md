@@ -27,8 +27,8 @@ five user-facing flows:
    overrides on the figure render (UI-mode figures only — never persisted,
    code-mode figures ignore them), shown as a removable **AI figure
    tweaks (n) ×** chip next to the AI filters chip.
-3. **Read-only deep analysis** — the **Analyze** button next to the "Ask
-   the dashboard" panel opens a full-screen surface running the assistant
+3. **Read-only deep analysis** — "Open the full analysis report view" in the
+   panel's **Options** opens a full-screen surface running the assistant
    in `mode: "analyze"`. The two modes are exclusive by contract: the
    mutating flow above proposes dashboard actions; the analysis flow can
    never apply anything (the server strips any `actions` the model emits

@@ -908,12 +908,13 @@ test.describe("AI assistant", () => {
     const panel = page.getByText("Ask the dashboard");
     await expect(panel).toBeVisible({ timeout: 20_000 });
 
-    // Without agent teams the panel has one mode, "Update dashboard", which
-    // is the one that may propose actions.
+    // One question box and one Send button. "Let the AI apply filters and
+    // figure changes" (Options) is on by default, the mode that may propose
+    // actions.
     await page
-      .getByPlaceholder(/Show the top 3%/)
+      .getByLabel("Ask a question about this dashboard")
       .fill("median depth then filter to it");
-    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
 
     await expect(page.getByText("Median depth is 50.")).toBeVisible({
       timeout: 15_000,
@@ -989,7 +990,8 @@ test.describe("AI assistant", () => {
     await expect(page.getByText("Ask the dashboard")).toBeVisible({
       timeout: 20_000,
     });
-    await page.getByRole("button", { name: "Analyze", exact: true }).click();
+    await page.getByTestId("ai-options-toggle").click();
+    await page.getByTestId("ai-open-report-view").click();
 
     const modal = page.getByRole("dialog");
     await expect(modal.getByText("Analyze this dashboard")).toBeVisible();
