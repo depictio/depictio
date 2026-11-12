@@ -924,6 +924,30 @@ def test_a_recipe_parsing_text_reports_gets_them_one_line_per_row(tmp_path):
     assert set(result["sample_id"].to_list()) == {"S1", "S2"}
 
 
+def test_the_composer_reads_text_reports_as_ingestion_does(tmp_path):
+    """The raw scan of text reports reads here too: read as tables, they gave no
+    rows, so their recipes (bcftools, snpEff, VCF, Picard) looked empty to the
+    figure designer and to every local check."""
+    from depictio.cli.cli.utils.compose import _collection_frame
+
+    reports = tmp_path / "rseqc" / "read_distribution"
+    reports.mkdir(parents=True)
+    for sample in ("S1", "S2"):
+        (reports / f"{sample}.read_distribution.txt").write_text(RSEQC_REPORT)
+    by_tag = {c.tag: c for c in compose_run(tmp_path).collections}
+
+    raw = _collection_frame(by_tag["rseqc_read_distribution_raw"], tmp_path)
+    assert raw is not None and raw.height == 2 * len(RSEQC_REPORT.splitlines())
+    assert set(raw.columns) == {"line", "source_path"}
+
+    def frame_of_tag(tag):
+        found = next(c for c in by_tag.values() if c.tag == tag or tag in c.aliases)
+        return _collection_frame(found, tmp_path, frame_of_tag)
+
+    recipe = _collection_frame(by_tag["rseqc_read_distribution"], tmp_path, frame_of_tag)
+    assert recipe is not None and set(recipe["sample_id"].to_list()) == {"S1", "S2"}
+
+
 # ---------------------------------------------------------------------------
 # The skeleton: a dashboard that follows RULES.md, its slots and its decisions
 # ---------------------------------------------------------------------------

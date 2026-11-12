@@ -2264,7 +2264,16 @@ def _collection_frame(
                 overrides=overrides or None,
                 extra_sources=extra or None,
             )
-        frames = [read_sample(data_root / f, rows=1_000_000) for f in collection.files[:200]]
+        kwargs = (collection.config.get("dc_specific_properties") or {}).get("polars_kwargs")
+        if collection.kind == "provider" and kwargs and kwargs.get("new_columns"):
+            # Text reports, one whole line per row: read with the scan options
+            # ingestion uses, or a recipe that parses them sees no rows here.
+            frames = [
+                pl.scan_csv(data_root / f, **kwargs).head(1_000_000).collect()
+                for f in collection.files[:200]
+            ]
+        else:
+            frames = [read_sample(data_root / f, rows=1_000_000) for f in collection.files[:200]]
         frames = [f for f in frames if f is not None]
         return pl.concat(frames, how="diagonal_relaxed") if frames else None
     except Exception as exc:
