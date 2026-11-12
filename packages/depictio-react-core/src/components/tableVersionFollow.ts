@@ -27,6 +27,7 @@
 import type { IDatasource, IGetRowsParams } from 'ag-grid-community';
 
 import type { TableResponse } from '../api';
+import { StaleFetchError } from '../fetchQueue';
 
 /** The data and definition a table grid was built for. */
 export function tableGridIdentity(versionKey: string, definitionKey: string): string {
@@ -68,14 +69,47 @@ export interface TableDatasourceDeps {
   onError: (err: unknown) => void;
 }
 
+/**
+ * Whether a rejection is the fetch queue dropping a request that had not
+ * started, as opposed to the request failing or being aborted.
+ */
+export function isQueueDrop(err: unknown): boolean {
+  return err instanceof StaleFetchError || (err as { name?: string } | null)?.name === 'StaleFetchError';
+}
+
+/**
+ * Run `attempt` again for as long as the fetch queue keeps dropping it.
+ *
+ * The queue drops every waiting request when the dashboard's settled filter
+ * changes (`bumpFetchGeneration`), on the premise that the owner re-requests
+ * for the new filter. A table does not: its block requests are issued once by
+ * the grid, and a change in a filter the table is not scoped to (another
+ * section's, or the remembered view arriving from the server after the first
+ * render) never purges the grid. Failing the block there left it empty for
+ * good, with nothing in the network log because the request never started.
+ * Re-queueing under the new generation reads the latest filters (the
+ * datasource reads them at run time), so nothing obsolete is fetched.
+ */
+export async function retryWhileDropped<T>(
+  attempt: () => Promise<T>,
+  shouldRetry: () => boolean,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!isQueueDrop(err) || !shouldRetry()) throw err;
+    }
+  }
+}
+
 /** The infinite row model's datasource for one identity. */
 export function createTableDatasource(deps: TableDatasourceDeps): IDatasource {
   return {
     getRows: (params: IGetRowsParams) => {
       const start = params.startRow;
       const limit = params.endRow - params.startRow;
-      deps
-        .fetchRows(start, limit)
+      retryWhileDropped(() => deps.fetchRows(start, limit), deps.isCurrent)
         .then((res) => {
           // Fetched for the identity the table has since left: neither its
           // rows nor its total describe what the banner now names.

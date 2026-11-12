@@ -26,6 +26,7 @@ import { useDataVersionRequest } from '../dataVersions';
 import { renderDefinitionKey } from '../renderKey';
 import {
   createTableDatasource,
+  isQueueDrop,
   isTableReady,
   tableGridIdentity,
   tableGridKey,
@@ -290,6 +291,12 @@ const TableRenderer: React.FC<TableRendererProps> = ({
 
   const gridApiRef = useRef<GridApi | null>(null);
 
+  // Bumped when the fetch queue drops the bootstrap before it started (the
+  // dashboard's settled filter changed while it waited). The effect below does
+  // not depend on filters, so without this nothing would ever ask again and
+  // the tile would sit on its skeleton.
+  const [bootstrapRound, setBootstrapRound] = useState(0);
+
   // A selection cleared from outside the grid — saved as a group, "Reset all"
   // in the panel — has to untick the rows too, or they stay checked with no
   // filter behind them, and the next tick re-emits them. The figure renderer
@@ -510,7 +517,13 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       .catch((err) => {
         // Superseded / aborted rounds are expected when the user keeps moving a
         // filter — not something to surface as a broken table.
-        if (cancelled || isStaleFetch(err)) return;
+        if (cancelled) return;
+        if (isQueueDrop(err)) {
+          // Dropped while still queued: ask again under the new generation.
+          setBootstrapRound((n) => n + 1);
+          return;
+        }
+        if (isStaleFetch(err)) return;
         setError(err?.message || String(err));
       })
       .finally(() => {
@@ -521,7 +534,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       ctrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardId, metadata.index, inView, ready, versionKey, definitionKey]);
+  }, [dashboardId, metadata.index, inView, ready, versionKey, definitionKey, bootstrapRound]);
 
   // Not ready and not failed is a bootstrap about to start or running.
   const showInitialLoader = !inView || (!ready && !error);

@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { IGetRowsParams } from 'ag-grid-community';
 
 import type { TableResponse } from '../api';
 import { dataVersionBody } from '../dataVersions';
 import { renderDefinitionKey } from '../renderKey';
+import {
+  __resetFetchQueue,
+  bumpFetchGeneration,
+  enqueueFetch,
+  setFetchConcurrency,
+  StaleFetchError,
+} from '../fetchQueue';
 import {
   createTableDatasource,
   isTableReady,
@@ -178,5 +185,66 @@ describe('createTableDatasource', () => {
     expect(second.calls.failed).toBe(true);
     expect(state.purged).toBe(1);
     expect(state.dataVersionRef.current).toBe(2);
+  });
+
+  it('asks again when the queue drops its request, instead of leaving the block empty', async () => {
+    // A filter change outside this table's scope bumps the queue generation and
+    // drops what was waiting, but never purges this grid: nobody else would
+    // re-request the block.
+    let calls = 0;
+    const { ds, state } = build(async () => {
+      calls += 1;
+      if (calls === 1) throw new StaleFetchError();
+      return page(50, 50);
+    });
+    const { params, calls: out } = rowsRequest();
+    ds.getRows(params);
+    await flush();
+    expect(calls).toBe(2);
+    expect(out.success?.[1]).toBe(50);
+    expect(out.failed).toBe(false);
+    expect(state.errors).toEqual([]);
+  });
+
+  it('does not re-queue for an identity the table has left', async () => {
+    let calls = 0;
+    const { ds, state } = build(async () => {
+      calls += 1;
+      state.current = false;
+      throw new StaleFetchError();
+    });
+    const { params, calls: out } = rowsRequest();
+    ds.getRows(params);
+    await flush();
+    expect(calls).toBe(1);
+    expect(out.failed).toBe(true);
+    expect(state.errors).toEqual([]);
+  });
+});
+
+describe('a block queued behind busy slots when the filter settles', () => {
+  afterEach(() => __resetFetchQueue());
+
+  it('is served once the queue has moved on', async () => {
+    setFetchConcurrency(1);
+    const busy = deferred<void>();
+    const blocker = enqueueFetch(() => busy.promise);
+    const ds = createTableDatasource({
+      fetchRows: (start) => enqueueFetch(async () => page(50, 50), start),
+      isCurrent: () => true,
+      dataVersionRef: { current: null },
+      purge: () => undefined,
+      onTotal: () => undefined,
+      onError: () => undefined,
+    });
+    const { params, calls } = rowsRequest();
+    ds.getRows(params);
+    // The settled filter changes while the block is still waiting for a slot.
+    bumpFetchGeneration();
+    busy.resolve();
+    await blocker;
+    await flush();
+    expect(calls.failed).toBe(false);
+    expect(calls.success?.[1]).toBe(50);
   });
 });
