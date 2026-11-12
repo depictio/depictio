@@ -1180,3 +1180,38 @@ def test_rows_on_the_genome_get_a_genome_view_when_the_catalog_draws_none():
         t.component.get("viz_kind") == "genome_view"
         for t in _collection_tiles(flat, "wf", _Tagger(), _lite_models(), [])
     )
+
+
+def test_a_crowded_stage_tab_splits_by_subject_and_keeps_the_rest():
+    """Like the reference templates (Caller agreement, Sample space, Locus tabs): the
+    collections most of whose figures compare tools or place calls on the genome get
+    a tab of that subject when the stage tab is crowded; the stage keeps the rest."""
+    from depictio.cli.cli.utils.compose import Collection, Tile, _subject_split
+
+    def coll(tag):
+        return Collection(tag=tag, kind="raw", config={}, description="")
+
+    def viz(kind, n=1):
+        return [Tile({"component_type": "advanced_viz", "viz_kind": kind}) for _ in range(n)]
+
+    def bars(n):
+        return [Tile({"component_type": "figure", "visu_type": "box"}) for _ in range(n)]
+
+    calls, overlap, density, summary = (coll(t) for t in ("calls", "overlap", "density", "summary"))
+    tiles = {
+        "calls": viz("manhattan", 2) + bars(1),
+        "overlap": viz("upset_plot", 2),
+        "density": bars(2) + viz("ideogram"),  # most of its figures are not on the genome
+        "summary": bars(2),
+    }
+    split = dict(_subject_split([calls, overlap, density, summary], tiles))
+    assert [c.tag for c in split[None]] == ["density", "summary"]
+    assert [c.tag for c in split["genome"]] == ["calls"]
+    assert [c.tag for c in split["concordance"]] == ["overlap"]
+
+    # Not crowded: one tab.
+    assert _subject_split([calls, summary], tiles) == [(None, [calls, summary])]
+    # The stage would keep fewer than three figures: only the larger subject leaves.
+    small = {"calls": viz("manhattan", 3), "overlap": viz("upset_plot", 2), "summary": bars(2)}
+    split = dict(_subject_split([calls, overlap, summary], small))
+    assert set(split) == {None, "genome"}

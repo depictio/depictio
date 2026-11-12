@@ -178,8 +178,8 @@ def test_update_adds_a_collection_with_its_tiles_and_keeps_the_rest(tmp_path):
     template_path.write_text("# my edit\n" + template_path.read_text())
     dash_path = tpl / "dashboards/composed.yaml"
     text = dash_path.read_text()
-    marker = "\n- title: Other results"
-    assert marker in text or "title: Other results" in text
+    marker = "\n- title: Taxonomy & diversity"
+    assert marker in text or "title: Taxonomy & diversity" in text
     dash_path.write_text(text.replace("tabs:\n", "tabs:\n# keep me\n", 1))
     before_dash = dash_path.read_text().splitlines()
     before_template = template_path.read_text().splitlines()
@@ -201,16 +201,17 @@ def test_update_adds_a_collection_with_its_tiles_and_keeps_the_rest(tmp_path):
 
     doc = yaml.safe_load((out / "template.yaml").read_text())
     assert doc["template"]["version"] == "2.0.0"
-    # The TEAL tiles landed in the tab "Other results" the template already had.
+    # The TEAL tiles landed in an "Other results" tab: the older template had none, its
+    # CHORD rows alone drew no figure (a tab without one is left out).
+    assert _tab(tpl, "Other results") is None
     tab = _tab(out, "Other results")
     assert {c["tag"] for c in tab["components"]} >= {
-        "chord-prediction-card",
         "teal-telomere-length-figure",
         "teal-telomere-length-card",
     }
     # Each new tile sits in a section the tab declares (named by the reading it
     # gives, RULES 21, or by its tool when it is a key figure).
-    declared = {s["name"] for s in tab["grid_sections"]}
+    declared = {s["name"] for s in [*tab["grid_sections"], *tab.get("filter_sections", [])]}
     for c in tab["components"]:
         if c["tag"].startswith("teal-") and c.get("section"):
             assert c["section"] in declared, c["tag"]

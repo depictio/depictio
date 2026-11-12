@@ -246,3 +246,42 @@ def test_a_bar_coloured_by_another_column_is_not_rewritten():
     comps = [bar]
     _design(comps)
     assert "code_content" not in comps[0]
+
+
+def test_a_subject_tab_leads_with_its_form_and_shows_each_collection_once_first():
+    from depictio.models.dashboard_rules.figure_design import FORM_SECTIONS, design_tab
+
+    tiles = [
+        {
+            "tag": "scatter",
+            "component_type": "figure",
+            "visu_type": "scatter",
+            "data_collection_tag": "calls",
+            "dict_kwargs": {"x": "qual", "y": "depth"},
+        },
+        {
+            "tag": "manhattan",
+            "component_type": "advanced_viz",
+            "viz_kind": "manhattan",
+            "data_collection_tag": "calls",
+            "config": {},
+        },
+        {
+            "tag": "genome-view",
+            "component_type": "advanced_viz",
+            "viz_kind": "genome_view",
+            "data_collection_tag": "calls",
+            "config": {},
+        },
+        {
+            "tag": "oncoplot",
+            "component_type": "advanced_viz",
+            "viz_kind": "oncoplot",
+            "data_collection_tag": "drivers",
+            "config": {},
+        },
+    ]
+    design = design_tab(tiles, stage="variants", question="Where?", profiles={}, subject="genome")
+    genome = [c["tag"] for c in tiles if c.get("section") == FORM_SECTIONS["genome"]]
+    assert genome == ["manhattan", "oncoplot"]
+    assert [c.tag for c in design.choices if c.status == "lead"] == ["manhattan"]

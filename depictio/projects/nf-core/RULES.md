@@ -239,6 +239,12 @@ main_dashboard:
   its catalog renders hold no genome kind (manhattan, ideogram, coverage track...), the
   composer adds a `genome_view` (rect marks when an end column exists, points otherwise)
   scored by the first measure named like a score, signal, fold, AF, depth or p-value.
+- **Subject tabs**: a stage tab with 6 figures or more is split by subject, like the reference
+  templates' `Sample space`, `Caller agreement` and `Locus` tabs. A collection most of whose
+  figures compare samples (similarity), tools (concordance) or place calls on the genome goes
+  to a tab of that subject (`Sample space`, `Agreement`, `Genome`) with its own question, when
+  the subject has 2 figures or more and the stage tab keeps 3. The subject's form leads its
+  tab, one figure per collection first; its wide views stack instead of folding.
 - A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
   collections stay ingested), and compose nothing from a collection whose recipe fails on the
   run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).

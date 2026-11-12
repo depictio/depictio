@@ -65,9 +65,11 @@ from depictio.models.dashboard_rules.figure_design import (
     DESIGNED_KEY,
     FORM_SECTIONS,
     GENOME_KINDS,
+    SUBJECT_TABS,
     TabDesign,
     design_sections,
     design_tab,
+    form_of,
 )
 from depictio.models.dashboard_rules.lint import lint_dashboard
 from depictio.models.dashboard_rules.skeleton import (
@@ -561,9 +563,11 @@ def _raw_collection(
         return Skipped(output.id, f"{files[0]} could not be read as a table")
     declared = set(getattr(output, "columns", None) or {})
     missing = sorted(declared - set(frame.columns))
-    if declared and missing:
+    if declared and 2 * len(missing) >= len(declared):
         # A broad glob (``**/samplesheet*.csv``) reaches every pipeline's sheet: the
-        # columns the output declares tell its own file from another tool's.
+        # columns the output declares tell its own file from another tool's. A file
+        # holding most of them is its own, a column renamed (``template update``
+        # reports it as a change).
         return Skipped(output.id, f"{files[0]}: not its file, no {', '.join(missing[:4])} column")
     return Collection(
         tag=output.id,
@@ -2978,6 +2982,54 @@ class ComposedTemplate:
     trace: RunTrace = field(default_factory=RunTrace)
 
 
+#: A stage tab is split by subject only when it has this many figures, and keeps
+#: at least SUBJECT_KEEP of them; a subject tab needs SUBJECT_MIN figures.
+SUBJECT_SPLIT_MIN = 6
+SUBJECT_KEEP = 3
+SUBJECT_MIN = 2
+
+
+def _figure_tiles(tiles: Iterable[Tile]) -> list[dict[str, Any]]:
+    return [
+        t.component
+        for t in tiles
+        if t.component.get("component_type") in ("figure", "advanced_viz")
+        and t.component.get("viz_kind") != "record_card"
+    ]
+
+
+def _subject_split(
+    members: list[Collection], tiles: Mapping[str, list[Tile]]
+) -> list[tuple[str | None, list[Collection]]]:
+    """A crowded stage tab split by subject, like the reference templates: the
+    collections most of whose figures compare samples, tools or genome positions
+    get a tab of that subject (Sample space, Agreement, Genome) when there are
+    enough of them, and the stage keeps the rest. ``None`` is the stage's own tab."""
+    figures = {c.tag: _figure_tiles(tiles.get(c.tag, [])) for c in members}
+    total = sum(len(f) for f in figures.values())
+    if total < SUBJECT_SPLIT_MIN:
+        return [(None, members)]
+    by_form: dict[str, list[Collection]] = {}
+    for collection in members:
+        forms = Counter(form_of(c) for c in figures[collection.tag])
+        if not forms:
+            continue
+        form, n = forms.most_common(1)[0]
+        if form in SUBJECT_TABS and 2 * n >= sum(forms.values()):
+            by_form.setdefault(form, []).append(collection)
+    count = {form: sum(len(figures[c.tag]) for c in group) for form, group in by_form.items()}
+    rest, taken = total, []
+    for form in sorted(by_form, key=lambda f: -count[f]):
+        if count[form] >= SUBJECT_MIN and rest - count[form] >= SUBJECT_KEEP:
+            taken.append(form)
+            rest -= count[form]
+    moved = {c.tag for form in taken for c in by_form[form]}
+    return [
+        (None, [c for c in members if c.tag not in moved]),
+        *((form, by_form[form]) for form in taken),
+    ]
+
+
 @dataclass
 class _StageDraft:
     """A stage tab laid out up to its figures: the design waits for the designer's answer."""
@@ -2992,6 +3044,9 @@ class _StageDraft:
     filters: list[dict[str, Any]]
     filter_section: str
     extra_filters: list[dict[str, Any]]
+    question: str = ""
+    icon: str = ""
+    subject: str | None = None
 
 
 _GROUP_WORDS = ("group", "condition", "treatment", "population", "cohort", "status", "type")
@@ -3224,18 +3279,33 @@ def write_template(
 
     stages = set(by_stage) | (set(placed) - {"other"})
     drafts: list[_StageDraft] = []
-    for stage in sorted(stages, key=_stage_rank):
-        members = by_stage.get(stage, [])
+    units = [
+        (stage, subject, group)
+        for stage in sorted(stages, key=_stage_rank)
+        for subject, group in _subject_split(by_stage.get(stage, []), tiles)
+    ]
+    used_titles: set[str] = set()
+    for stage, subject, members in units:
+        if subject is None:
+            title, question, icon = (
+                STAGE_LABELS[stage],
+                STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"]),
+                STAGE_STYLE[stage][0],
+            )
+        else:
+            title, question, icon = SUBJECT_TABS[subject]
+            if title in used_titles:
+                title = f"{title}: {STAGE_LABELS[stage]}"
+        used_titles.add(title)
         components: list[dict[str, Any]] = []
         sections: list[dict[str, Any]] = []
         tables: list[dict[str, Any]] = []
         filters: list[dict[str, Any]] = []
-        filter_section = f"{STAGE_LABELS[stage]} filters"
+        filter_section = f"{title} filters"
         cards_by_section: dict[str, list[str]] = {}
         tools: list[str] = []
         tool_infos: list[ToolInfo] = []
         described: dict[str, list[str]] = {}
-        title = STAGE_LABELS[stage]
         tab_headline = headline_tags.setdefault(title, set())
         for collection in members:
             assert collection.tool is not None
@@ -3297,7 +3367,10 @@ def write_template(
             for tool in tools
             if tool in shown
         ]
-        extra, extra_sections, extra_filters = home_sections(stage, recognised=tools)
+        # Files of unknown tools placed in a stage go to the stage's own tab.
+        extra, extra_sections, extra_filters = (
+            home_sections(stage, recognised=tools) if subject is None else ([], [], [])
+        )
         named = {section["name"] for section in sections}
         sections += [section for section in extra_sections if section["name"] not in named]
         tools += [section["name"] for section in extra_sections if section["name"] not in tools]
@@ -3308,7 +3381,7 @@ def write_template(
             )
         tab: dict[str, Any] = {
             "title": title,
-            "tab_icon": STAGE_STYLE[stage][0],
+            "tab_icon": icon,
             "tab_icon_color": STAGE_STYLE[stage][1],
             "grid_sections": sections,
             "components": components + extra + tables + filters,
@@ -3327,6 +3400,9 @@ def write_template(
                 filters,
                 filter_section,
                 extra_filters,
+                question=question,
+                icon=icon,
+                subject=subject,
             )
         )
 
@@ -3353,7 +3429,7 @@ def write_template(
                     compose_design.tab_brief(
                         tab=draft.title,
                         stage=draft.stage,
-                        question=STAGE_QUESTIONS.get(draft.stage, STAGE_QUESTIONS["other"]),
+                        question=draft.question,
                         tools=draft.tools,
                         collections=[(c, profile_of[draft.title][c.tag]) for c in draft.members],
                         components=draft.tab["components"],
@@ -3402,7 +3478,7 @@ def write_template(
             draft.filter_section,
             draft.extra_filters,
         )
-        question = STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"])
+        question = draft.question
         profiles = profile_of.get(title) or {c.tag: _profile(c, frame_of) for c in members}
         outcome = compose_design.TabOutcome()
         if designer is not None and title in answers:
@@ -3439,6 +3515,7 @@ def write_template(
             profiles=profiles,
             tools=tools,
             preferred=outcome.preferred,
+            subject=draft.subject,
         )
         design.choices += outcome.dropped
         for component in tab["components"]:
@@ -3470,9 +3547,10 @@ def write_template(
         infos[title] = TabInfo(
             title=title,
             stage=stage,
-            icon=STAGE_STYLE[stage][0],
+            icon=draft.icon or STAGE_STYLE[stage][0],
             tools=tool_infos,
             collections=[_collection_info(c, frames) for c in members],
+            question=question,
         )
         filter_sections = extra_filters
         if filters:

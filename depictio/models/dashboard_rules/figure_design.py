@@ -134,6 +134,15 @@ _VIZ_FORMS: dict[str, str] = {
     "transcript_structure": "genome",
 }
 
+#: Forms that make a subject of their own: in the reference templates they get a
+#: tab (Sample space, Caller agreement, Locus) rather than a section of a stage.
+#: Form -> (tab title, the question it answers, icon).
+SUBJECT_TABS: dict[str, tuple[str, str, str]] = {
+    "similarity": ("Sample space", "Which samples are alike?", "mdi:chart-scatter-plot"),
+    "concordance": ("Agreement", "Do the tools agree on the calls?", "mdi:set-merge"),
+    "genome": ("Genome", "Where on the genome do the calls fall?", "mdi:dna"),
+}
+
 #: Kinds that place rows along the genome: the "genome" form, and coverage tracks.
 GENOME_KINDS: frozenset[str] = frozenset(
     {kind for kind, form in _VIZ_FORMS.items() if form == "genome"} | {"coverage_track"}
@@ -649,6 +658,7 @@ def design_tab(
     tools: Sequence[str] = (),
     chooser: Chooser | None = None,
     preferred: Sequence[str] = (),
+    subject: str | None = None,
 ) -> TabDesign:
     """Pick, annotate, describe and place the chart tiles of one tab, in place.
 
@@ -661,9 +671,13 @@ def design_tab(
     ``preferred``: tags a figure designer ranked first, in its order; they sort before
     the rules' score, so the first of them leads the tab. A tile an agent proposed
     carries ``DESIGNED_KEY``: it keeps the form and the annotations its proposer gave.
+
+    ``subject``: the form of a subject tab split off its stage (SUBJECT_TABS): it leads.
     """
     design = TabDesign(question=question)
     wanted = STAGE_FORMS.get(stage, STAGE_FORMS["other"])
+    if subject is not None:
+        wanted = (subject, *(f for f in wanted if f != subject))
     candidates: list[tuple[dict[str, Any], str]] = []
     seen_keys: set[tuple[Any, ...]] = set()
     for c in components:
@@ -731,11 +745,22 @@ def design_tab(
     first = True
     for form in order:
         members = by_form[form]
+        if form == subject:
+            # A subject tab's own section shows different collections first.
+            firsts: set[Any] = set()
+            lead_of = []
+            for c, f in members:
+                dc = c.get("data_collection_tag")
+                lead_of.append(dc in firsts)
+                firsts.add(dc)
+            members = [m for _, m in sorted(zip(lead_of, members), key=lambda x: x[0])]
         room = MAX_TILES_PER_SECTION if len(sections_open) < MAX_OPEN_SECTIONS else 0
         shown = []
         for c, _ in members:
             if room and len(shown) < room:
-                wide = c.get("viz_kind") in WIDE_KINDS
+                # A wide tile takes the row, so it closes its section; a subject
+                # tab's own form is the exception: its wide views stack, one a row.
+                wide = c.get("viz_kind") in WIDE_KINDS and form != subject
                 if wide and shown:
                     folded.append((c, form))
                     continue

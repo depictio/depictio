@@ -163,6 +163,8 @@ class TabInfo:
     collections: list[CollectionInfo] = field(default_factory=list)
     group: str = ""
     order: int = 0
+    # A subject tab split off its stage (Sample space, Agreement...) asks its own question.
+    question: str = ""
 
     @property
     def slug(self) -> str:
@@ -360,7 +362,7 @@ def default_subtitle(tab: TabInfo) -> str:
         return MULTIQC_QUESTION
     if tab.kind == "other":
         return OTHER_DATA_QUESTION
-    question = STAGE_QUESTIONS.get(tab.stage, STAGE_QUESTIONS["other"])
+    question = tab.question or STAGE_QUESTIONS.get(tab.stage, STAGE_QUESTIONS["other"])
     assert len(question.split()) <= MAX_SUBTITLE_WORDS
     return question
 
