@@ -514,6 +514,18 @@ export function previewSize(
 /** A highlight shows another tab's figure and needs that tab's family to resolve it: no standalone render. */
 const NEVER_STANDALONE = new Set(['highlight']);
 
+/**
+ * Drawn by GenomeSpy on a canvas sized from its container's on-screen box. A
+ * CSS `scale()` is already in that box, so the canvas would be shrunk twice
+ * (it fills the top-left corner of the tile). These are laid out at the
+ * preview's own size instead: GenomeSpy re-lays itself out for any box.
+ */
+const CANVAS_VIZ_KINDS = new Set(['genome_view', 'sashimi', 'cnv_profile']);
+
+const drawsOwnCanvas = (metadata: LiveComponent['metadata']): boolean =>
+  metadata.component_type === 'advanced_viz' &&
+  CANVAS_VIZ_KINDS.has(String((metadata as { viz_kind?: unknown }).viz_kind ?? ''));
+
 /** Too heavy to start for every tile: the large preview draws them. */
 const TILE_PLACEHOLDER_TYPES = new Set(['jbrowse']);
 
@@ -652,7 +664,11 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
     body = placeholder('Open to preview');
   } else if (width > 0) {
     const vw = mode === 'large' ? width / largeScale : VIRTUAL_WIDTH[type] ?? 640;
-    const scale = mode === 'large' ? largeScale : Math.min(1, width / vw);
+    const scale = drawsOwnCanvas(live.metadata)
+      ? 1
+      : mode === 'large'
+        ? largeScale
+        : Math.min(1, width / vw);
     const innerW = width / scale;
     body = (
       <PreviewBoundary fallback={placeholder()}>
