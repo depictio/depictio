@@ -28,8 +28,38 @@ export {
 } from './components/AgentTeamPanel';
 export type { AgentTeamApi } from './components/AgentTeamPanel';
 export { default as AgentTeamProgress } from './components/AgentTeamProgress';
-export { deriveProgressSteps, deriveRunOutcome, verdictSummary } from './agentProgress';
-export type { ProgressStep, ProgressStepState, RunOutcome } from './agentProgress';
+export {
+  advanceStageTimes,
+  countVerdicts,
+  deriveProgressSteps,
+  deriveRunOutcome,
+  formatElapsed,
+  formatUsd,
+  overallVerdictLine,
+  verdictSummary,
+} from './agentProgress';
+export type {
+  ProgressStep,
+  ProgressStepState,
+  RunOutcome,
+  StageTimes,
+  StoppedBy,
+} from './agentProgress';
+export {
+  agentTitle,
+  cleanToolError,
+  describeToolCall,
+  EMPTY_NAMES,
+  humanizeIds,
+} from './agentNames';
+export type { NameLookup } from './agentNames';
+export {
+  runStatusVisual,
+  stageVisual,
+  verdictVisual,
+  VERDICT_VISUALS,
+} from './agentVisuals';
+export { useDashboardNames } from './useDashboardNames';
 export { default as GenerationHistory } from './components/GenerationHistory';
 export type { GenerationHistoryProps } from './components/GenerationHistory';
 export { default as GenerateDashboardPanel } from './components/GenerateDashboardPanel';
@@ -79,6 +109,7 @@ export {
   agentRunToTrace,
   EMPTY_AGENT_TRACE,
   filterThreads,
+  findingThreadIds,
   laneVerdicts,
   reduceAgentRunEvent,
   runIdsOf,
@@ -126,6 +157,8 @@ export type {
 
 export type {
   AgentEvidenceRef,
+  AgentFindingFilter,
+  AgentFindingLocation,
   AgentFindingRecord,
   AgentProfile,
   AgentRecord,

@@ -210,7 +210,8 @@ import SectionsModal from './components/sections/SectionsModal';
 import { applySectionOp, groupWith, sectionsFor } from './components/sections/sectionMutations';
 import { moveSetAsideToDashboard } from './setAside';
 import SetAsidePanel from './chrome/SetAsidePanel';
-import AIHeaderControl from './components/AIHeaderControl';
+import AIHeaderControl, { useAIPanelWidth } from './components/AIHeaderControl';
+import { useAIFindingActions } from './components/useAIFindingActions';
 import type { SectionKind, SectionOp } from './components/sections/sectionMutations';
 import { Sidebar, RunParametersHost, SettingsDrawer, TabIntro, TabModal, tabIntroShown } from './chrome';
 import type { HeaderAction } from './chrome/Header';
@@ -866,6 +867,7 @@ const EditorApp: React.FC = () => {
   // "Ask the dashboard" is the third occupant of that edge, with the same rule.
   const [aiOpen, setAiOpen] = useState(false);
   const [metadataWidth, setMetadataWidth] = useMetadataPanelWidth();
+  const [aiWidth, setAiWidth] = useAIPanelWidth();
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -3329,6 +3331,17 @@ const EditorApp: React.FC = () => {
     }
   }, [dashboardId]);
 
+  // What a deep-check finding can do here: open its figure (in the editor of
+  // its tab), set the filters it shows.
+  const aiFindingActions = useAIFindingActions({
+    currentDashboardId: dashboardId,
+    dashboard,
+    mode: 'edit',
+    applyActions: handleApplyAIActions,
+    onBeforeFocus: uncoverForSearch,
+    onBeforeLeave: saveBeforeLeaving,
+  });
+
   /**
    * The Guide's author settings, from the settings' Guide section. They are
    * the main tab's: there, the full-document save every tab default takes;
@@ -3414,6 +3427,8 @@ const EditorApp: React.FC = () => {
           opened={aiOpen}
           onOpenedChange={handleAiOpenChange}
           pushesContent={!isNarrow}
+          width={aiWidth}
+          onWidthChange={setAiWidth}
         >
           <AIAnalyzePanel
             docked
@@ -3422,6 +3437,9 @@ const EditorApp: React.FC = () => {
             serverKeyAvailable={aiServerKeyAvailable}
             onApplyActions={handleApplyAIActions}
             agentsEnabled={serverFeatures.ai_agents}
+            onOpenComponent={aiFindingActions.onOpenComponent}
+            onApplyFilters={aiFindingActions.onApplyFilters}
+            canApplyFilters={aiFindingActions.canApplyFilters}
           />
         </AIHeaderControl>
       ),
@@ -4112,7 +4130,7 @@ const EditorApp: React.FC = () => {
       }}
       analysis={{
         open: analysisOpen || metadataOpen || aiOpen,
-        widthPx: metadataOpen ? metadataWidth : ANALYSIS_PANEL_WIDTH_PX,
+        widthPx: metadataOpen ? metadataWidth : aiOpen ? aiWidth : ANALYSIS_PANEL_WIDTH_PX,
       }}
       guideOpen={guide.open}
     />

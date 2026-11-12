@@ -4,8 +4,10 @@ import {
   Alert,
   Anchor,
   Badge,
+  Box,
   Button,
   Code,
+  Collapse,
   Group,
   Loader,
   Progress,
@@ -17,21 +19,24 @@ import { Icon } from '@iconify/react';
 
 import { AI_COLOR, AI_ICON, aiColorVar } from '../icons';
 import { laneVerdicts, traceReportId } from '../agentRuns';
-import type { AgentLane, AgentRunTraceState, TraceFinding, TraceVerdict } from '../agentRuns';
+import type { AgentLane, AgentRunTraceState, TraceFinding, TraceToolCall, TraceVerdict } from '../agentRuns';
+import { formatUsd } from '../agentProgress';
+import {
+  agentTitle,
+  cleanToolError,
+  describeToolCall,
+  EMPTY_NAMES,
+  humanizeIds,
+} from '../agentNames';
+import type { NameLookup } from '../agentNames';
+import { runStatusVisual, verdictVisual, VERDICT_ORDER, VERDICT_VISUALS } from '../agentVisuals';
 import type { AgentVerdict } from '../types';
 
 export const VERDICT_COLOR: Record<AgentVerdict, string> = {
-  confirmed: 'teal',
-  weakened: 'yellow',
-  refuted: 'red',
-  unverified: 'gray',
-};
-
-const VERDICT_ICON: Record<AgentVerdict, string> = {
-  confirmed: 'material-symbols:check-circle-outline',
-  weakened: 'material-symbols:warning-outline',
-  refuted: 'material-symbols:cancel-outline',
-  unverified: 'material-symbols:help-outline',
+  confirmed: VERDICT_VISUALS.confirmed.color,
+  weakened: VERDICT_VISUALS.weakened.color,
+  refuted: VERDICT_VISUALS.refuted.color,
+  unverified: VERDICT_VISUALS.unverified.color,
 };
 
 const CONFIDENCE_COLOR: Record<TraceFinding['confidence'], string> = {
@@ -46,34 +51,26 @@ const FALLBACK_LANE: LaneStyle = { color: 'gray', icon: 'material-symbols:circle
 
 const LANE_STATUS: Record<string, LaneStyle> = {
   pending: { color: 'gray', icon: 'material-symbols:schedule-outline', label: 'waiting' },
-  running: { color: AI_COLOR, icon: 'mdi:loading', label: 'running' },
-  cancelled: { color: 'gray', icon: 'material-symbols:cancel-outline', label: 'cancelled' },
+  running: { color: AI_COLOR, icon: 'mdi:loading', label: 'working' },
+  cancelled: { color: 'gray', icon: 'material-symbols:cancel-outline', label: 'stopped' },
   skipped: { color: 'gray', icon: 'material-symbols:skip-next-outline', label: 'skipped' },
   ok: { color: 'teal', icon: 'material-symbols:check-circle-outline', label: 'done' },
   budget: { color: 'yellow', icon: 'material-symbols:savings-outline', label: 'out of budget' },
   error: { color: 'red', icon: 'material-symbols:error-outline', label: 'error' },
 };
 
-const RUN_STATUS_COLOR: Record<AgentRunTraceState['status'], string> = {
-  idle: 'gray',
-  running: AI_COLOR,
-  complete: 'teal',
-  cancelled: 'yellow',
-  failed: 'red',
-  budget: 'yellow',
-};
-
 /** A verdict badge, with the skeptic's reason on hover. */
 export const VerdictBadge: React.FC<{ verdict: TraceVerdict | AgentVerdict }> = ({ verdict }) => {
   const v = typeof verdict === 'string' ? { verdict } : verdict;
+  const visual = verdictVisual(v.verdict);
   const badge = (
     <Badge
       size="xs"
       variant="light"
-      color={VERDICT_COLOR[v.verdict] ?? 'gray'}
-      leftSection={<Icon icon={VERDICT_ICON[v.verdict] ?? 'material-symbols:help-outline'} width={11} />}
+      color={visual.color}
+      leftSection={<Icon icon={visual.icon} width={11} />}
     >
-      {v.verdict}
+      {v.verdict === 'unverified' ? visual.label.toLowerCase() : v.verdict}
     </Badge>
   );
   return 'reason' in v && v.reason ? (
@@ -84,10 +81,6 @@ export const VerdictBadge: React.FC<{ verdict: TraceVerdict | AgentVerdict }> = 
     badge
   );
 };
-
-function laneTitle(lane: AgentLane): string {
-  return lane.topic ? `${lane.role ?? 'agent'} · ${lane.topic}` : lane.role ?? lane.agent_id;
-}
 
 /** Count badges a finished lane shows, beyond its findings and verdicts. */
 const COUNT_LABELS: [string, string, string][] = [
@@ -112,13 +105,13 @@ function argValue(v: unknown): string {
 }
 
 /** A tool call's arguments: `code` as a code block, the rest as key: value. */
-const ToolCallArgs: React.FC<{ args: unknown }> = ({ args }) => {
+const ToolCallArgs: React.FC<{ args: unknown; names: NameLookup }> = ({ args, names }) => {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
   const { code, ...rest } = args as Record<string, unknown>;
   const entries = Object.entries(rest).filter(([k, v]) => v !== undefined && k !== 'evidence');
   if (typeof code !== 'string' && !entries.length) return null;
   return (
-    <Stack gap={2} pl={20}>
+    <Stack gap={2}>
       {entries.length > 0 && (
         <Text size="xs" c="dimmed" style={{ wordBreak: 'break-word' }}>
           {entries.map(([k, v], i) => (
@@ -127,7 +120,7 @@ const ToolCallArgs: React.FC<{ args: unknown }> = ({ args }) => {
               <Text span size="xs" fw={500}>
                 {k}
               </Text>
-              : {argValue(v)}
+              : {humanizeIds(argValue(v), names)}
             </React.Fragment>
           ))}
         </Text>
@@ -141,9 +134,95 @@ const ToolCallArgs: React.FC<{ args: unknown }> = ({ args }) => {
   );
 };
 
-function formatUsd(n: number): string {
-  return n < 0.01 && n > 0 ? '<$0.01' : `$${n.toFixed(2)}`;
+const hasArgs = (args: unknown): boolean => {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+  const { code, ...rest } = args as Record<string, unknown>;
+  return typeof code === 'string' || Object.entries(rest).some(([k, v]) => v !== undefined && k !== 'evidence');
+};
+
+/** "6 rows" out of a query's summary, when it says so. */
+function rowsNote(call: TraceToolCall): string | null {
+  const m = /rows_out:\s*(\d+)/.exec(call.summary ?? '');
+  if (!m) return null;
+  const n = Number(m[1]);
+  return `${n} ${n === 1 ? 'row' : 'rows'}`;
 }
+
+/**
+ * One tool call in words: what it did, what came of it (rows, or one plain
+ * sentence on why it was refused), with its raw arguments and ids folded
+ * behind "Details".
+ */
+const ToolCallRow: React.FC<{ call: TraceToolCall; names: NameLookup }> = ({ call, names }) => {
+  const [open, setOpen] = useState(false);
+  const inFlight = call.ok === undefined;
+  const failed = call.ok === false;
+  const note = failed ? cleanToolError(call.summary) : rowsNote(call);
+  const hasDetails = hasArgs(call.args) || Boolean(call.summary);
+  return (
+    <Stack gap={2}>
+      <Group gap={6} wrap="nowrap" align="flex-start">
+        {inFlight ? (
+          <Loader size={12} color={AI_COLOR} style={{ marginTop: 2 }} />
+        ) : (
+          <Icon
+            icon={failed ? 'material-symbols:block' : 'material-symbols:check'}
+            width={14}
+            color={`var(--mantine-color-${failed ? 'red' : 'teal'}-6)`}
+            style={{ flexShrink: 0, marginTop: 2 }}
+          />
+        )}
+        <Box style={{ flex: 1, minWidth: 0 }}>
+          <Text size="xs" fw={500}>
+            {describeToolCall(call, names, inFlight ? 'now' : 'done')}
+            {!failed && note && (
+              <Text span size="xs" c="dimmed" fw={400}>
+                {' '}
+                · {note}
+                {call.truncated ? ' (cut short)' : ''}
+              </Text>
+            )}
+          </Text>
+          {failed && (
+            <Text size="xs" c="red">
+              {note}
+            </Text>
+          )}
+        </Box>
+        {hasDetails && (
+          <Anchor
+            component="button"
+            size="xs"
+            c="dimmed"
+            style={{ flexShrink: 0 }}
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+          >
+            {open ? 'Hide details' : 'Details'}
+          </Anchor>
+        )}
+      </Group>
+      <Collapse in={open}>
+        <Stack gap={4} pl={20} pb={4}>
+          <Group gap={6}>
+            <Badge size="xs" variant="outline" color="gray">
+              {call.tool}
+            </Badge>
+            <Text size="xs" c="dimmed" ff="monospace">
+              call {call.call_id.slice(0, 8)}
+            </Text>
+          </Group>
+          <ToolCallArgs args={call.args} names={names} />
+          {call.summary && (
+            <Text size="xs" c="dimmed" style={{ wordBreak: 'break-word' }}>
+              Result: {humanizeIds(call.summary, names)}
+            </Text>
+          )}
+        </Stack>
+      </Collapse>
+    </Stack>
+  );
+};
 
 interface Props {
   trace: AgentRunTraceState;
@@ -152,14 +231,18 @@ interface Props {
   onOpenThread?: (threadId: string) => void;
   /** Opens the run's report. */
   onOpenReport?: (reportId: string) => void;
+  /** Figure titles, data collection tags and agent names, for words in place
+   *  of ids. */
+  names?: NameLookup;
 }
 
 /**
  * The trace of an agent-team run: a budget bar, then one lane per agent
  * listing its tool calls, its findings with the skeptic's verdicts, and the
- * threads and report it wrote.
+ * threads and report it wrote. Agents carry their role and topic in words,
+ * figures and data their names; ids and raw arguments sit behind "Details".
  */
-const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) => {
+const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport, names = EMPTY_NAMES }) => {
   const { budget } = trace;
   const budgetPct =
     budget.limit_usd && budget.limit_usd > 0
@@ -197,27 +280,26 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
   }, [trace.verdicts]);
 
   if (trace.status === 'idle') return null;
+  const status = runStatusVisual(trace.status);
 
   return (
     <Stack gap="xs" data-testid="agent-run-trace">
       <Group gap="xs" wrap="wrap" align="center">
-        <Badge variant="light" color={RUN_STATUS_COLOR[trace.status]}>
-          {trace.status}
+        <Badge variant="light" color={status.color} leftSection={<Icon icon={status.icon} width={12} />}>
+          {status.label}
         </Badge>
         {trace.routing && (
           <Tooltip label="How the team was chosen">
             <Badge variant="outline" color="gray">
-              routing: {trace.routing.method}
+              team chosen by {trace.routing.method}
             </Badge>
           </Tooltip>
         )}
-        {(Object.keys(verdictCounts) as AgentVerdict[])
-          .filter((k) => verdictCounts[k] > 0)
-          .map((k) => (
-            <Badge key={k} variant="light" color={VERDICT_COLOR[k]}>
-              {verdictCounts[k]} {k}
-            </Badge>
-          ))}
+        {VERDICT_ORDER.filter((k) => verdictCounts[k] > 0).map((k) => (
+          <Badge key={k} variant="light" color={VERDICT_COLOR[k]}>
+            {verdictCounts[k]} {verdictVisual(k).label.toLowerCase()}
+          </Badge>
+        ))}
         {reportId && onOpenReport && (
           <Button
             ml="auto"
@@ -274,7 +356,10 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
         value={opened}
         onChange={setOpened}
         variant="separated"
-        styles={{ control: { paddingTop: 4, paddingBottom: 4 } }}
+        styles={{
+          control: { paddingTop: 8, paddingBottom: 8 },
+          label: { paddingBlock: 0 },
+        }}
       >
         {trace.lanes.map((lane) => {
           // A status this panel does not know yet draws as a plain dot, never a crash.
@@ -284,51 +369,57 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
           return (
             <Accordion.Item key={lane.agent_id} value={lane.agent_id}>
               <Accordion.Control>
-                <Group gap="xs" wrap="nowrap">
-                  {lane.status === 'running' ? (
-                    <Loader size={14} color={AI_COLOR} />
-                  ) : (
-                    <Icon icon={st.icon} width={16} color={`var(--mantine-color-${st.color}-6)`} />
-                  )}
-                  <Text size="sm" fw={600} lineClamp={1} flex={1}>
-                    {laneTitle(lane)}
-                  </Text>
-                  {(lane.toolCalls.length > 0 || !judged.length) && (
-                    <Badge size="xs" variant="light" color="gray">
-                      {lane.toolCalls.length} {lane.toolCalls.length === 1 ? 'call' : 'calls'}
-                    </Badge>
-                  )}
-                  {failed > 0 && (
-                    <Badge size="xs" variant="light" color="red">
-                      {failed} failed
-                    </Badge>
-                  )}
-                  {lane.findings.length > 0 && (
-                    <Badge size="xs" variant="light" color={AI_COLOR}>
-                      {lane.findings.length} findings
-                    </Badge>
-                  )}
-                  {judged.length > 0 && (
-                    <Badge size="xs" variant="light" color={AI_COLOR}>
-                      {judged.length} {judged.length === 1 ? 'verdict' : 'verdicts'}
-                    </Badge>
-                  )}
-                  {COUNT_LABELS.some(([k]) => lane.counts?.[k] != null)
-                    ? COUNT_LABELS.filter(([k]) => (lane.counts?.[k] ?? 0) > 0).map(
-                        ([k, one, many]) => (
-                          <Badge key={k} size="xs" variant="light" color="violet">
-                            {lane.counts![k]} {lane.counts![k] === 1 ? one : many}
-                          </Badge>
-                        ),
-                      )
-                    : lane.threads.length > 0 && (
-                        <Badge size="xs" variant="light" color="violet">
-                          {lane.threads.length} threads
+                <Group gap="xs" wrap="nowrap" align="flex-start">
+                  <Box style={{ flexShrink: 0, marginTop: 2 }}>
+                    {lane.status === 'running' ? (
+                      <Loader size={16} color={AI_COLOR} />
+                    ) : (
+                      <Icon icon={st.icon} width={18} color={`var(--mantine-color-${st.color}-6)`} />
+                    )}
+                  </Box>
+                  <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+                    <Text size="sm" fw={600}>
+                      {agentTitle(lane.role, lane.topic, names)}
+                    </Text>
+                    <Group gap={6} wrap="wrap">
+                      <Badge size="xs" variant="light" color={st.color}>
+                        {st.label}
+                      </Badge>
+                      {(lane.toolCalls.length > 0 || !judged.length) && (
+                        <Badge size="xs" variant="light" color="gray">
+                          {lane.toolCalls.length} {lane.toolCalls.length === 1 ? 'call' : 'calls'}
                         </Badge>
                       )}
-                  <Badge size="xs" variant="light" color={st.color}>
-                    {st.label}
-                  </Badge>
+                      {failed > 0 && (
+                        <Badge size="xs" variant="light" color="red">
+                          {failed} refused
+                        </Badge>
+                      )}
+                      {lane.findings.length > 0 && (
+                        <Badge size="xs" variant="light" color={AI_COLOR}>
+                          {lane.findings.length} {lane.findings.length === 1 ? 'finding' : 'findings'}
+                        </Badge>
+                      )}
+                      {judged.length > 0 && (
+                        <Badge size="xs" variant="light" color={AI_COLOR}>
+                          {judged.length} {judged.length === 1 ? 'verdict' : 'verdicts'}
+                        </Badge>
+                      )}
+                      {COUNT_LABELS.some(([k]) => lane.counts?.[k] != null)
+                        ? COUNT_LABELS.filter(([k]) => (lane.counts?.[k] ?? 0) > 0).map(
+                            ([k, one, many]) => (
+                              <Badge key={k} size="xs" variant="light" color="violet">
+                                {lane.counts![k]} {lane.counts![k] === 1 ? one : many}
+                              </Badge>
+                            ),
+                          )
+                        : lane.threads.length > 0 && (
+                            <Badge size="xs" variant="light" color="violet">
+                              {lane.threads.length} {lane.threads.length === 1 ? 'note' : 'notes'}
+                            </Badge>
+                          )}
+                    </Group>
+                  </Stack>
                 </Group>
               </Accordion.Control>
               <Accordion.Panel>
@@ -336,6 +427,7 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
                   lane={lane}
                   verdicts={trace.verdicts}
                   judged={judged}
+                  names={names}
                   onOpenThread={onOpenThread}
                   onOpenReport={onOpenReport}
                 />
@@ -348,175 +440,179 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
   );
 };
 
+const FigureChip: React.FC<{ title: string | null | undefined }> = ({ title }) =>
+  title ? (
+    <Badge
+      size="xs"
+      variant="outline"
+      color="gray"
+      maw={240}
+      leftSection={<Icon icon="mdi:chart-box-outline" width={11} />}
+    >
+      {title}
+    </Badge>
+  ) : null;
+
 const LaneBody: React.FC<{
   lane: AgentLane;
   verdicts: Record<string, TraceVerdict>;
   /** Verdicts this agent gave (the skeptic's lane). */
   judged: ReturnType<typeof laneVerdicts>;
+  names: NameLookup;
   onOpenThread?: (threadId: string) => void;
   onOpenReport?: (reportId: string) => void;
-}> = ({ lane, verdicts, judged, onOpenThread, onOpenReport }) => (
-  <Stack gap="xs">
-    <Text size="xs" c="dimmed" ff="monospace">
-      {lane.agent_id}
-    </Text>
-    {lane.summary && (
-      <Text size="xs" fs="italic">
-        {lane.summary}
-      </Text>
-    )}
-    {lane.errors.map((e, i) => (
-      <Text key={i} size="xs" c="red">
-        {e}
-      </Text>
-    ))}
-
-    {lane.toolCalls.length > 0 && (
-      <Stack gap={2}>
-        <Text size="xs" fw={600}>
-          Tool calls
+}> = ({ lane, verdicts, judged, names, onOpenThread, onOpenReport }) => {
+  const callNumber = (callId: string) => lane.toolCalls.findIndex((c) => c.call_id === callId) + 1;
+  return (
+    <Stack gap="xs">
+      {lane.summary && (
+        <Text size="xs" fs="italic">
+          {humanizeIds(lane.summary, names)}
         </Text>
-        {lane.toolCalls.map((c) => (
-          <Stack key={c.call_id} gap={2}>
-            <Group gap={6} wrap="nowrap" align="flex-start">
-              {c.ok === undefined ? (
-                <Loader size={12} color={AI_COLOR} />
-              ) : (
-                <Icon
-                  icon={c.ok ? 'material-symbols:check' : 'material-symbols:close'}
-                  width={14}
-                  color={`var(--mantine-color-${c.ok ? 'teal' : 'red'}-6)`}
-                  style={{ flexShrink: 0, marginTop: 2 }}
-                />
-              )}
-              <Badge size="xs" variant="outline" color="gray" style={{ flexShrink: 0 }}>
-                {c.tool}
-              </Badge>
-              <Text size="xs" c={c.ok === false ? 'red' : 'dimmed'} style={{ minWidth: 0 }} lineClamp={3}>
-                {c.summary || ''}
-                {c.truncated ? ' (truncated)' : ''}
-              </Text>
-              <Text size="xs" c="dimmed" ff="monospace" ml="auto" style={{ flexShrink: 0 }}>
-                {c.call_id.slice(0, 8)}
-              </Text>
-            </Group>
-            <ToolCallArgs args={c.args} />
-          </Stack>
-        ))}
-      </Stack>
-    )}
-
-    {judged.length > 0 && (
-      <Stack gap={4}>
-        <Text size="xs" fw={600}>
-          Verdicts
+      )}
+      {lane.errors.map((e, i) => (
+        <Text key={i} size="xs" c="red">
+          {cleanToolError(e)}
         </Text>
-        {judged.map((j) => (
-          <Stack key={j.finding_id} gap={0}>
-            <Group gap={6} wrap="nowrap" align="flex-start">
-              <VerdictBadge verdict={j.verdict} />
-              <Text size="xs" fw={500} style={{ flex: 1, minWidth: 0 }}>
-                {j.title}
-              </Text>
-            </Group>
-            {j.verdict.reason && (
-              <Text size="xs" c="dimmed">
-                {j.verdict.reason}
-              </Text>
-            )}
-          </Stack>
-        ))}
-      </Stack>
-    )}
+      ))}
 
-    {lane.findings.length > 0 && (
-      <Stack gap={4}>
-        <Text size="xs" fw={600}>
-          Findings
-        </Text>
-        {lane.findings.map((f) => (
-          <Stack
-            key={f.finding_id}
-            gap={2}
-            p={6}
-            style={{
-              borderLeft: `2px solid ${aiColorVar(4)}`,
-              borderRadius: 'var(--mantine-radius-xs)',
-            }}
-          >
-            <Group gap={6} wrap="wrap">
-              <Badge size="xs" variant="light" color={CONFIDENCE_COLOR[f.confidence] ?? 'gray'}>
-                {f.confidence}
-              </Badge>
-              {verdicts[f.finding_id] ? (
-                <VerdictBadge verdict={verdicts[f.finding_id]} />
-              ) : (
-                <Badge size="xs" variant="outline" color="gray">
-                  awaiting skeptic
-                </Badge>
-              )}
-              <Text size="sm" fw={500} style={{ flex: 1, minWidth: 0 }}>
-                {f.title}
-              </Text>
-            </Group>
-            {f.detail && (
-              <Text size="xs" c="dimmed">
-                {f.detail}
-              </Text>
-            )}
-            {f.evidence.map((ev, i) => (
-              <Group key={i} gap={4} wrap="nowrap" align="flex-start">
-                <Icon icon="material-symbols:data-object" width={12} style={{ flexShrink: 0, marginTop: 2 }} />
-                <Text size="xs" style={{ minWidth: 0 }}>
-                  {ev.note}
-                </Text>
-                <Text size="xs" c="dimmed" ff="monospace" ml="auto" style={{ flexShrink: 0 }}>
-                  {ev.call_id.slice(0, 8)}
+      {lane.toolCalls.length > 0 && (
+        <Stack gap={4}>
+          <Text size="xs" fw={600}>
+            What it did
+          </Text>
+          {lane.toolCalls.map((c) => (
+            <ToolCallRow key={c.call_id} call={c} names={names} />
+          ))}
+        </Stack>
+      )}
+
+      {judged.length > 0 && (
+        <Stack gap={4}>
+          <Text size="xs" fw={600}>
+            Verdicts
+          </Text>
+          {judged.map((j) => (
+            <Stack key={j.finding_id} gap={0}>
+              <Group gap={6} wrap="nowrap" align="flex-start">
+                <VerdictBadge verdict={j.verdict} />
+                <Text size="xs" fw={500} style={{ flex: 1, minWidth: 0 }}>
+                  {j.title}
                 </Text>
               </Group>
-            ))}
-          </Stack>
-        ))}
-      </Stack>
-    )}
+              {j.verdict.reason && (
+                <Text size="xs" c="dimmed">
+                  {humanizeIds(j.verdict.reason, names)}
+                </Text>
+              )}
+            </Stack>
+          ))}
+        </Stack>
+      )}
 
-    {lane.threads.length > 0 && (
-      <Stack gap={2}>
-        <Text size="xs" fw={600}>
-          Threads proposed
-        </Text>
-        {lane.threads.map((t) => (
-          <Group key={t.thread_id} gap={6} wrap="nowrap">
-            <Icon
-              icon={t.kind === 'question' ? 'mdi:help-circle-outline' : 'mdi:comment-outline'}
-              width={14}
-            />
-            {onOpenThread ? (
-              <Anchor component="button" size="xs" onClick={() => onOpenThread(t.thread_id)}>
-                {t.kind === 'question' ? 'Question' : 'Comment'}
-                {t.component_index ? ` on ${t.component_index.slice(0, 8)}` : ' on the tab'}
-              </Anchor>
-            ) : (
-              <Text size="xs" ff="monospace">
-                {t.thread_id}
-              </Text>
-            )}
-          </Group>
-        ))}
-      </Stack>
-    )}
+      {lane.findings.length > 0 && (
+        <Stack gap={4}>
+          <Text size="xs" fw={600}>
+            Findings
+          </Text>
+          {lane.findings.map((f) => (
+            <Stack
+              key={f.finding_id}
+              gap={2}
+              p={6}
+              style={{
+                borderLeft: `2px solid ${aiColorVar(4)}`,
+                borderRadius: 'var(--mantine-radius-xs)',
+              }}
+            >
+              <Group gap={6} wrap="wrap">
+                <Badge size="xs" variant="light" color={CONFIDENCE_COLOR[f.confidence] ?? 'gray'}>
+                  {f.confidence}
+                </Badge>
+                {verdicts[f.finding_id] ? (
+                  <VerdictBadge verdict={verdicts[f.finding_id]} />
+                ) : (
+                  <Badge size="xs" variant="outline" color="gray">
+                    awaiting sceptic
+                  </Badge>
+                )}
+                <FigureChip
+                  title={
+                    f.component_title ?? (f.component_index ? names.components[f.component_index] : null)
+                  }
+                />
+                <Text size="sm" fw={500} style={{ flex: 1, minWidth: 160 }}>
+                  {f.title}
+                </Text>
+              </Group>
+              {f.detail && (
+                <Text size="xs" c="dimmed">
+                  {humanizeIds(f.detail, names)}
+                </Text>
+              )}
+              {f.evidence.map((ev, i) => (
+                <Group key={i} gap={4} wrap="nowrap" align="flex-start">
+                  <Icon icon="material-symbols:data-object" width={12} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <Text size="xs" style={{ minWidth: 0 }}>
+                    {humanizeIds(ev.note, names)}
+                  </Text>
+                  {callNumber(ev.call_id) > 0 && (
+                    <Badge size="xs" variant="outline" color="gray" ml="auto" style={{ flexShrink: 0 }}>
+                      step {callNumber(ev.call_id)}
+                    </Badge>
+                  )}
+                </Group>
+              ))}
+            </Stack>
+          ))}
+        </Stack>
+      )}
 
-    {lane.reportIds.length > 0 && onOpenReport && (
-      <Group gap={6}>
-        <Icon icon={AI_ICON} width={14} color={aiColorVar(6)} />
-        {lane.reportIds.map((id) => (
-          <Anchor key={id} component="button" size="xs" onClick={() => onOpenReport(id)}>
-            Report
-          </Anchor>
-        ))}
-      </Group>
-    )}
-  </Stack>
-);
+      {lane.threads.length > 0 && (
+        <Stack gap={2}>
+          <Text size="xs" fw={600}>
+            Notes proposed
+          </Text>
+          {lane.threads.map((t) => {
+            const figure = t.component_index ? names.components[t.component_index] : null;
+            const label = `${t.kind === 'question' ? 'Question' : 'Note'} ${
+              figure ? `on ${figure}` : 'on the tab'
+            }`;
+            return (
+              <Group key={t.thread_id} gap={6} wrap="nowrap">
+                <Icon
+                  icon={t.kind === 'question' ? 'mdi:help-circle-outline' : 'mdi:comment-outline'}
+                  width={14}
+                />
+                {onOpenThread ? (
+                  <Anchor component="button" size="xs" onClick={() => onOpenThread(t.thread_id)}>
+                    {label}
+                  </Anchor>
+                ) : (
+                  <Text size="xs">{label}</Text>
+                )}
+              </Group>
+            );
+          })}
+        </Stack>
+      )}
+
+      {lane.reportIds.length > 0 && onOpenReport && (
+        <Group gap={6}>
+          <Icon icon={AI_ICON} width={14} color={aiColorVar(6)} />
+          {lane.reportIds.map((id) => (
+            <Anchor key={id} component="button" size="xs" onClick={() => onOpenReport(id)}>
+              Report
+            </Anchor>
+          ))}
+        </Group>
+      )}
+
+      <Text size="xs" c="dimmed" ff="monospace">
+        {lane.agent_id}
+      </Text>
+    </Stack>
+  );
+};
 
 export default AgentRunTrace;

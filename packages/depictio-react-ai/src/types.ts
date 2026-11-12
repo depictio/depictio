@@ -293,7 +293,7 @@ export interface AgentReportEvidence {
   values?: Record<string, unknown> | unknown[] | null;
 }
 
-export interface AgentReportFinding {
+export interface AgentReportFinding extends AgentFindingLocation {
   title: string;
   detail: string;
   component_index?: string | null;
@@ -652,7 +652,9 @@ export interface AgentRunRequest {
 /** The skeptic's verdict on a finding; `unverified` when it did not review
  *  the finding before its budget ran out (not annotated, not questioned). */
 export type AgentVerdict = 'confirmed' | 'weakened' | 'refuted' | 'unverified';
-export type AgentRunStatus = 'running' | 'complete' | 'cancelled' | 'failed' | 'budget';
+/** `partial`: the run finished but an agent ran out of budget, so some
+ *  findings are unverified or some notes were not written. */
+export type AgentRunStatus = 'running' | 'complete' | 'partial' | 'cancelled' | 'failed' | 'budget';
 /** Mirrors `AgentStatus` in `depictio/api/v1/agents/runs.py`. */
 export type AgentStatus =
   | 'pending'
@@ -679,6 +681,28 @@ export interface AgentRunBudget {
 export interface AgentEvidenceRef {
   call_id: string;
   note: string;
+}
+
+/** A filter that reproduces what a finding shows, as the server records it:
+ *  a column, the value(s) and how they compare. */
+export interface AgentFindingFilter {
+  column: string;
+  value: unknown;
+  operator: string;
+}
+
+/** Where a finding points, resolved by the server so the UI never has to show
+ *  an id. Every field is optional: an older server sends none of them. */
+export interface AgentFindingLocation {
+  /** Title of the figure (component) the finding is about. */
+  component_title?: string | null;
+  /** The tab (dashboard) holding that component. */
+  dashboard_id?: string | null;
+  tab_title?: string | null;
+  /** Tag of the data collection the finding was drawn from. */
+  dc_tag?: string | null;
+  /** Filters that bring the dashboard to the rows the finding talks about. */
+  filters?: AgentFindingFilter[];
 }
 
 /** SSE events of POST /ai/agent-runs, in stream order:
@@ -721,7 +745,7 @@ export type AgentRunEvent =
         component_index?: string | null;
         confidence: 'low' | 'medium' | 'high';
         evidence: AgentEvidenceRef[];
-      };
+      } & AgentFindingLocation;
     }
   | {
       type: 'verdict';
@@ -786,7 +810,7 @@ export interface AgentToolCallRecord {
 
 /** A finding as a finished run records it, with the skeptic's verdict when
  *  it has one and the threads written from it. */
-export interface AgentFindingRecord {
+export interface AgentFindingRecord extends AgentFindingLocation {
   finding_id: string;
   title: string;
   detail?: string | null;

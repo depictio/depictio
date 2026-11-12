@@ -4,8 +4,25 @@ import { Icon } from '@iconify/react';
 
 import { AI_COLOR } from '../icons';
 import { agentRunId, splitAgentId } from '../agentRuns';
+import { runStatusVisual } from '../agentVisuals';
 import { useAgentProfiles, useAgentRoute, useAgentRun } from '../useAgentTeam';
-import type { AgentProfile, AgentRouteResponse, AgentTeamMember } from '../types';
+import type { AgentProfile, AgentRouteResponse, AgentRunSummary, AgentTeamMember } from '../types';
+
+/** "12 Nov, 14:05": when a run started, short enough for a picker row. */
+export function formatRunWhen(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+const QUESTION_CHARS = 60;
+const shortQuestion = (q: string) =>
+  q.length > QUESTION_CHARS ? `${q.slice(0, QUESTION_CHARS).trimEnd()}…` : q;
 
 /** Team options offered beside the routed team: each role paired with each
  *  topic pack, named like the server names them (`role/topic@<role version>`). */
@@ -139,6 +156,11 @@ const AgentTeamPanel: React.FC<Props> = ({ api, question }) => {
     [profiles, route, team],
   );
   const reasons = (route?.team ?? []).filter((m) => m.reason);
+  const runsById = useMemo(() => {
+    const m = new Map<string, AgentRunSummary>();
+    history.forEach((h) => m.set(agentRunId(h), h));
+    return m;
+  }, [history]);
 
   return (
     <Stack gap="xs" data-testid="agent-team-panel">
@@ -200,8 +222,31 @@ const AgentTeamPanel: React.FC<Props> = ({ api, question }) => {
             placeholder="Open a previous deep check"
             data={history.map((h) => ({
               value: agentRunId(h),
-              label: `${h.question.slice(0, 60)}${h.question.length > 60 ? '…' : ''} (${h.status})`,
+              label: `${shortQuestion(h.question)} · ${formatRunWhen(h.created_at)} · ${runStatusVisual(h.status).label}`,
             }))}
+            renderOption={({ option }) => {
+              const h = runsById.get(option.value);
+              if (!h) return option.label;
+              const st = runStatusVisual(h.status);
+              return (
+                <Group gap="xs" wrap="nowrap" align="flex-start" style={{ minWidth: 0 }}>
+                  <Icon
+                    icon={st.icon}
+                    width={16}
+                    color={`var(--mantine-color-${st.color}-6)`}
+                    style={{ flexShrink: 0, marginTop: 2 }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <Text size="xs" fw={500} lineClamp={2}>
+                      {shortQuestion(h.question)}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {[formatRunWhen(h.created_at), st.label].filter(Boolean).join(' · ')}
+                    </Text>
+                  </div>
+                </Group>
+              );
+            }}
             value={trace.runId && !pending ? trace.runId : null}
             onChange={(v) => v && void open(v)}
             disabled={pending}

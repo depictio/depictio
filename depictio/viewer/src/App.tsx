@@ -166,7 +166,8 @@ import {
 } from './lib/filterStateStorage';
 import { FILTER_PANEL_RESIZER_WIDTH } from './components/FilterPanelResizer';
 import GroupingHeaderControl, { ANALYSIS_PANEL_WIDTH_PX } from './components/GroupingHeaderControl';
-import AIHeaderControl from './components/AIHeaderControl';
+import AIHeaderControl, { useAIPanelWidth } from './components/AIHeaderControl';
+import { useAIFindingActions } from './components/useAIFindingActions';
 import AnnotationPanel from './components/annotations/AnnotationPanel';
 import MetadataHeaderControl, {
   useMetadataPanelWidth,
@@ -1545,6 +1546,7 @@ const App: React.FC = () => {
   // "Ask the dashboard" is the third occupant of that edge, with the same rule.
   const [aiOpen, setAiOpen] = useState(false);
   const [metadataWidth, setMetadataWidth] = useMetadataPanelWidth();
+  const [aiWidth, setAiWidth] = useAIPanelWidth();
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (swapTimer.current) clearTimeout(swapTimer.current);
@@ -1820,6 +1822,15 @@ const App: React.FC = () => {
     },
     [guide, isNarrow, mobileOpened, toggleMobile, leftComponents, openFilterDrawer],
   );
+  // What a deep-check finding can do on this tab: open its figure, set the
+  // filters it shows.
+  const aiFindingActions = useAIFindingActions({
+    currentDashboardId: dashboardId,
+    dashboard,
+    mode: 'view',
+    applyActions: handleApplyAIActions,
+    onBeforeFocus: uncoverForSearch,
+  });
 
   // The tab's scope: its `always_selected` filters, shown in a banner under
   // the header.
@@ -1863,6 +1874,8 @@ const App: React.FC = () => {
           opened={aiOpen}
           onOpenedChange={handleAiOpenChange}
           pushesContent={!isNarrow}
+          width={aiWidth}
+          onWidthChange={setAiWidth}
         >
           <AIAnalyzePanel
             docked
@@ -1872,6 +1885,9 @@ const App: React.FC = () => {
             onApplyActions={handleApplyAIActions}
             agentsEnabled={serverFeatures.ai_agents}
             onOpenThread={openCommentThread}
+            onOpenComponent={aiFindingActions.onOpenComponent}
+            onApplyFilters={aiFindingActions.onApplyFilters}
+            canApplyFilters={aiFindingActions.canApplyFilters}
           />
         </AIHeaderControl>
       ),
@@ -2583,7 +2599,7 @@ const App: React.FC = () => {
         }}
         analysis={{
           open: analysisOpen || metadataOpen || aiOpen,
-          widthPx: metadataOpen ? metadataWidth : ANALYSIS_PANEL_WIDTH_PX,
+          widthPx: metadataOpen ? metadataWidth : aiOpen ? aiWidth : ANALYSIS_PANEL_WIDTH_PX,
         }}
         guideOpen={guide.open}
       />

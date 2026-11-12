@@ -10,6 +10,7 @@ import type { CommentThread } from 'depictio-react-core';
 
 import type {
   AgentEvidenceRef,
+  AgentFindingLocation,
   AgentRouting,
   AgentRun,
   AgentRunEvent,
@@ -31,7 +32,7 @@ export interface TraceToolCall {
   summary?: string | null;
 }
 
-export interface TraceFinding {
+export interface TraceFinding extends AgentFindingLocation {
   finding_id: string;
   title: string;
   detail?: string | null;
@@ -280,13 +281,31 @@ export function reduceAgentRunEvent(
         outputs: normaliseOutputs(d.outputs),
         // A lane still "running" when the run ends did not report back.
         lanes: state.lanes.map((l) =>
-          l.status === 'running' ? { ...l, status: d.status === 'budget' ? 'budget' : 'error' } : l,
+          l.status === 'running'
+            ? { ...l, status: d.status === 'budget' || d.status === 'partial' ? 'budget' : 'error' }
+            : l,
         ),
       };
     }
     default:
       return state;
   }
+}
+
+/** Threads a stored run wrote, by the finding each came from (a note on a
+ *  figure, an open question). Findings the run wrote no thread for are absent. */
+export function findingThreadIds(run: AgentRun | null | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const add = (findingId: string | null | undefined, threadId: string) => {
+    if (!findingId) return;
+    const list = (out[findingId] ??= []);
+    if (!list.includes(threadId)) list.push(threadId);
+  };
+  (run?.threads ?? []).forEach((t) => add(t.finding_id, t.thread_id));
+  (run?.agents ?? []).forEach((a) =>
+    (a.findings ?? []).forEach((f) => (f.thread_ids ?? []).forEach((id) => add(f.finding_id, id))),
+  );
+  return out;
 }
 
 /** The verdicts `agentId` gave, in the order its findings were listed, with
@@ -385,6 +404,11 @@ export function agentRunToTrace(run: AgentRun): AgentRunTraceState {
         component_index: f.component_index,
         confidence: f.confidence,
         evidence: f.evidence ?? [],
+        component_title: f.component_title,
+        dashboard_id: f.dashboard_id,
+        tab_title: f.tab_title,
+        dc_tag: f.dc_tag,
+        filters: f.filters,
       })),
     };
   });

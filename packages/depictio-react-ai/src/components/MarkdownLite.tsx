@@ -1,5 +1,5 @@
 import React from 'react';
-import { List, Stack, Text } from '@mantine/core';
+import { Anchor, List, Stack, Text } from '@mantine/core';
 import { renderInlineMarkdown } from 'depictio-react-core';
 
 type Size = 'xs' | 'sm' | 'md';
@@ -13,6 +13,37 @@ type Block =
 const BULLET = /^\s*[-*\u2022]\s+(.*)$/;
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
 const HEADING = /^\s*#{1,6}\s+(.*)$/;
+
+/** `[text](url)`: only web, root-relative and in-page targets. Anything else
+ *  (`javascript:`, `data:`) stays as the literal text it was written as. */
+const LINK = /\[([^\]\n]+)\]\(((?:https?:\/\/|\/|#)[^)\s]*)\)/g;
+
+/** Inline Markdown with links: the plain-text pieces go through
+ *  `renderInlineMarkdown` (bold, italic, code), the links become anchors. */
+export function renderInline(text: string): React.ReactNode {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let key = 0;
+  for (const m of text.matchAll(LINK)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push(<React.Fragment key={key++}>{renderInlineMarkdown(text.slice(last, at))}</React.Fragment>);
+    const external = /^https?:/.test(m[2]);
+    out.push(
+      <Anchor
+        key={key++}
+        href={m[2]}
+        size="inherit"
+        {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+      >
+        {m[1]}
+      </Anchor>,
+    );
+    last = at + m[0].length;
+  }
+  if (last === 0) return renderInlineMarkdown(text);
+  if (last < text.length) out.push(<React.Fragment key={key++}>{renderInlineMarkdown(text.slice(last))}</React.Fragment>);
+  return out;
+}
 
 /** Group lines into paragraphs, headings and (un)ordered lists. One block
  *  per non-empty line for prose: the prompts ask for short paragraphs and
@@ -59,7 +90,7 @@ const MarkdownLite: React.FC<{ text: string; size?: Size }> = ({ text, size = 's
           return (
             <List key={i} size={size} spacing={2} type={b.kind === 'ol' ? 'ordered' : 'unordered'}>
               {b.items.map((item, j) => (
-                <List.Item key={j}>{renderInlineMarkdown(item)}</List.Item>
+                <List.Item key={j}>{renderInline(item)}</List.Item>
               ))}
             </List>
           );
@@ -67,13 +98,13 @@ const MarkdownLite: React.FC<{ text: string; size?: Size }> = ({ text, size = 's
         if (b.kind === 'h') {
           return (
             <Text key={i} size={size} fw={600}>
-              {renderInlineMarkdown(b.text)}
+              {renderInline(b.text)}
             </Text>
           );
         }
         return (
           <Text key={i} size={size} style={{ wordBreak: 'break-word' }}>
-            {renderInlineMarkdown(b.text)}
+            {renderInline(b.text)}
           </Text>
         );
       })}

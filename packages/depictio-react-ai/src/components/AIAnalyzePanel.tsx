@@ -28,6 +28,7 @@ import AgentTeamPanel, { AgentTeamController } from './AgentTeamPanel';
 import type { AgentTeamApi } from './AgentTeamPanel';
 import AgentTeamProgress from './AgentTeamProgress';
 import ExecutionTrace from './ExecutionTrace';
+import type { AgentFindingFilter } from '../types';
 
 /** One prompt/answer round: the unit the transcript is grouped, folded
  *  and cleared by. `id` is the user message's id. */
@@ -70,6 +71,16 @@ interface Props {
   agentsEnabled?: boolean;
   /** Opens the comments drawer on a thread an agent team wrote. */
   onOpenThread?: (threadId: string) => void;
+  /** Takes the reader to a figure a finding is about (the tab holding it, or
+   *  null when the report does not say, and the figure's index). Without it
+   *  the report has no "Open figure" button. */
+  onOpenComponent?: (dashboardId: string | null, componentIndex: string) => void;
+  /** Sets the dashboard's filter widgets to what a finding shows. Without it
+   *  the report has no "Apply filters" button. */
+  onApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => void;
+  /** Whether `onApplyFilters` has a widget for these filters; the button is
+   *  hidden when it has none. */
+  canApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => boolean;
   /** Rendered inside a docked drawer that already carries the title and the
    *  panel border: no card chrome, no collapse toggle, and the working area is
    *  always open. */
@@ -103,6 +114,9 @@ const AIAnalyzePanel: React.FC<Props> = ({
   onApplyActions,
   agentsEnabled = false,
   onOpenThread,
+  onOpenComponent,
+  onApplyFilters,
+  canApplyFilters,
   docked = false,
 }) => {
   const session = useAISession(dashboardId);
@@ -391,6 +405,8 @@ const AIAnalyzePanel: React.FC<Props> = ({
             error={teamRun.error}
             onCancel={() => void teamRun.cancel()}
             onOpenThread={onOpenThread}
+            dashboardId={dashboardId}
+            profiles={team.profiles}
             onOpenReport={(id) => {
               setAnalysisReportId(id);
               setAnalysisOpen(true);
@@ -570,6 +586,10 @@ const AIAnalyzePanel: React.FC<Props> = ({
         }}
         initialReportId={analysisReportId}
         activeFilters={activeFilters}
+        onOpenComponent={onOpenComponent}
+        onApplyFilters={onApplyFilters}
+        canApplyFilters={canApplyFilters}
+        onOpenThread={onOpenThread}
       />
     </Paper>
     );

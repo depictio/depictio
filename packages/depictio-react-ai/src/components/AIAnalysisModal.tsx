@@ -1,19 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Accordion,
   Alert,
+  Anchor,
   Badge,
   Button,
   Card,
+  Code,
+  Collapse,
   Divider,
   Grid,
   Group,
   Loader,
   Modal,
+  Paper,
   Progress,
   ScrollArea,
   Stack,
   Text,
   Textarea,
+  ThemeIcon,
   Title,
   Tooltip,
 } from '@mantine/core';
@@ -22,10 +28,22 @@ import { Icon } from '@iconify/react';
 import { fetchAgentRun } from '../api';
 import { useAnalysisReport } from '../hooks';
 import { AI_COLOR, AI_ICON, aiColorVar } from '../icons';
-import { fetchDashboard, renderInlineMarkdown } from 'depictio-react-core';
-import MarkdownLite from './MarkdownLite';
-import type { AgentReportFinding, AgentRun, AnalysisReport, Finding } from '../types';
-import { VerdictBadge } from './AgentRunTrace';
+import { renderInlineMarkdown } from 'depictio-react-core';
+import { countVerdicts, overallVerdictLine } from '../agentProgress';
+import { findingThreadIds } from '../agentRuns';
+import { humanizeIds } from '../agentNames';
+import type { NameLookup } from '../agentNames';
+import { reportStatusVisual, verdictVisual, VERDICT_ORDER } from '../agentVisuals';
+import { useDashboardNames } from '../useDashboardNames';
+import MarkdownLite, { renderInline } from './MarkdownLite';
+import type {
+  AgentFindingFilter,
+  AgentReportEvidence,
+  AgentReportFinding,
+  AgentRun,
+  AnalysisReport,
+  Finding,
+} from '../types';
 import ExecutionTrace from './ExecutionTrace';
 
 interface Props {
@@ -38,19 +56,22 @@ interface Props {
   /** Report to show on opening (a team run's report), picked from the
    *  dashboard's history once it loads. */
   initialReportId?: string | null;
+  /** Takes the reader to a figure: the host closes nothing, this modal does.
+   *  `dashboardId` is the tab holding it (null when the report does not say). */
+  onOpenComponent?: (dashboardId: string | null, componentIndex: string) => void;
+  /** Sets the dashboard's filter widgets to what a finding shows. */
+  onApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => void;
+  /** Whether `onApplyFilters` has a widget to set for these filters; the
+   *  button is hidden when it has none. Defaults to true. */
+  canApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => boolean;
+  /** Opens the comments drawer on a note an agent team wrote. */
+  onOpenThread?: (threadId: string) => void;
 }
 
 const CONFIDENCE_COLOR: Record<Finding['confidence'], string> = {
   low: 'gray',
   medium: 'blue',
   high: 'teal',
-};
-
-const STATUS_COLOR: Record<AnalysisReport['status'], string> = {
-  running: 'blue',
-  complete: 'teal',
-  failed: 'red',
-  cancelled: 'yellow',
 };
 
 function formatDuration(ms: number): string {
@@ -91,9 +112,11 @@ export function reportStats(report: AnalysisReport, run: AgentRun | null): strin
  * Full-screen surface for read-only analysis runs.
  *
  * This is deliberately not a chat: the deliverable is a report — a
- * narrative plus findings, each finding pinned to the executed steps
- * that prove it. There is no Apply button anywhere in this surface and
- * never will be; the server strips actions in this mode.
+ * summary plus findings, each pinned to the executed steps that prove it
+ * and, for a team's report, to the figure it is about. There is no Apply
+ * button for dashboard changes anywhere in this surface and never will be;
+ * the server strips actions in this mode. A team's finding can only open its
+ * figure or set the filters that show what it saw, both the reader's click.
  */
 const AIAnalysisModal: React.FC<Props> = ({
   dashboardId,
@@ -101,6 +124,10 @@ const AIAnalysisModal: React.FC<Props> = ({
   onClose,
   activeFilters,
   initialReportId,
+  onOpenComponent,
+  onApplyFilters,
+  canApplyFilters,
+  onOpenThread,
 }) => {
   const { run, cancel, reset, pending, state, history, loadHistory } =
     useAnalysisReport(dashboardId);
@@ -138,28 +165,11 @@ const AIAnalysisModal: React.FC<Props> = ({
       alive = false;
     };
   }, [opened, runId]);
+  const threadsByFinding = useMemo(() => findingThreadIds(teamRun), [teamRun]);
 
-  // Component titles for the agent findings' chips (the index means nothing).
-  const [titles, setTitles] = useState<Record<string, string>>({});
-  const needsTitles = (report?.agent_findings ?? []).some((f) => f.component_index);
-  useEffect(() => {
-    if (!opened || !needsTitles) return;
-    let alive = true;
-    fetchDashboard(dashboardId)
-      .then((d) => {
-        if (!alive) return;
-        const out: Record<string, string> = {};
-        (d.stored_metadata ?? []).forEach((m) => {
-          const title = (m as { title?: unknown }).title;
-          if (m.index && typeof title === 'string' && title.trim()) out[String(m.index)] = title.trim();
-        });
-        setTitles(out);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [opened, needsTitles, dashboardId]);
+  // Figure titles and data collection tags: the chips, and the ids that slip
+  // into a summary, read as names.
+  const names = useDashboardNames(dashboardId, opened && Boolean(report?.agent));
   const steps = state.report ? state.report.steps : state.steps.length ? state.steps : (viewing?.steps ?? []);
 
   const submit = () => {
@@ -173,6 +183,22 @@ const AIAnalysisModal: React.FC<Props> = ({
     state.budget && state.budget.max_steps > 0
       ? Math.min(100, (state.budget.steps_used / state.budget.max_steps) * 100)
       : null;
+
+  const agentFindings = report?.agent_findings ?? [];
+  const verdicts = countVerdicts(agentFindings);
+  const verdictLine = overallVerdictLine(verdicts);
+  const reportStatus = report ? reportStatusVisual(report.status) : null;
+  const selectedId = report?.id ?? null;
+
+  // Leaving the modal first: a click that takes the reader to the dashboard
+  // must not leave a full-screen report on top of it.
+  const leaveThen = <A extends unknown[]>(fn: ((...args: A) => void) | undefined) =>
+    fn
+      ? (...args: A) => {
+          onClose();
+          fn(...args);
+        }
+      : undefined;
 
   return (
     <Modal
@@ -254,14 +280,18 @@ const AIAnalysisModal: React.FC<Props> = ({
               </Alert>
             )}
 
-            {report && (
+            {report && reportStatus && (
               <Stack gap="md">
                 <Group gap="xs">
-                  <Badge variant="light" color={STATUS_COLOR[report.status]}>
-                    {report.status}
+                  <Badge
+                    variant="light"
+                    color={reportStatus.color}
+                    leftSection={<Icon icon={reportStatus.icon} width={12} />}
+                  >
+                    {reportStatus.label}
                   </Badge>
                   {report.agent && (
-                    <Tooltip label={report.agent.run_id ? `Run ${report.agent.run_id}` : 'Agent'}>
+                    <Tooltip label="Written by an agent team">
                       <Badge
                         variant="light"
                         color="violet"
@@ -277,9 +307,48 @@ const AIAnalysisModal: React.FC<Props> = ({
                 </Group>
 
                 {report.narrative_md && (
-                  <Card withBorder radius="md" p="md">
-                    <MarkdownLite text={report.narrative_md} />
-                  </Card>
+                  <Paper
+                    withBorder
+                    radius="md"
+                    p="md"
+                    style={{ borderColor: aiColorVar(3) }}
+                    data-testid="report-summary"
+                  >
+                    <Group gap="sm" align="flex-start" wrap="nowrap">
+                      <ThemeIcon size={34} radius="md" variant="light" color={AI_COLOR}>
+                        <Icon icon={AI_ICON} width={20} />
+                      </ThemeIcon>
+                      <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
+                        <Text size="sm" fw={700}>
+                          {report.agent ? 'What the team found' : 'Summary'}
+                        </Text>
+                        <MarkdownLite text={humanizeIds(report.narrative_md, names)} />
+                        {verdictLine && (
+                          <Stack gap={6} data-testid="report-verdict-line">
+                            <Divider />
+                            <Group gap={6}>
+                              {VERDICT_ORDER.filter((k) => verdicts[k] > 0).map((k) => {
+                                const v = verdictVisual(k);
+                                return (
+                                  <Badge
+                                    key={k}
+                                    variant="light"
+                                    color={v.color}
+                                    leftSection={<Icon icon={v.icon} width={12} />}
+                                  >
+                                    {verdicts[k]} {v.label.toLowerCase()}
+                                  </Badge>
+                                );
+                              })}
+                            </Group>
+                            <Text size="sm" fw={500}>
+                              {verdictLine}
+                            </Text>
+                          </Stack>
+                        )}
+                      </Stack>
+                    </Group>
+                  </Paper>
                 )}
 
                 {report.findings.length > 0 && (
@@ -309,8 +378,18 @@ const AIAnalysisModal: React.FC<Props> = ({
                   </Stack>
                 )}
 
-                {(report.agent_findings?.length ?? 0) > 0 && (
-                  <AgentFindings findings={report.agent_findings ?? []} titles={titles} />
+                {agentFindings.length > 0 && (
+                  <AgentFindings
+                    key={report.id}
+                    findings={agentFindings}
+                    componentTitles={names.components}
+                    names={names}
+                    threadsByFinding={threadsByFinding}
+                    onOpenComponent={leaveThen(onOpenComponent)}
+                    onApplyFilters={leaveThen(onApplyFilters)}
+                    canApplyFilters={canApplyFilters}
+                    onOpenThread={leaveThen(onOpenThread)}
+                  />
                 )}
 
                 {report.warnings.length > 0 && (
@@ -349,39 +428,15 @@ const AIAnalysisModal: React.FC<Props> = ({
                   </Text>
                 )}
                 {history.map((h) => (
-                  <Card
+                  <HistoryCard
                     key={h.id}
-                    withBorder
-                    radius="md"
-                    p="sm"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => {
+                    report={h}
+                    selected={h.id === selectedId}
+                    onSelect={() => {
                       reset();
                       setViewing(h);
                     }}
-                  >
-                    <Stack gap={4}>
-                      <Text size="sm" lineClamp={2}>
-                        {h.prompt}
-                      </Text>
-                      <Group gap="xs">
-                        <Badge size="xs" variant="light" color={STATUS_COLOR[h.status]}>
-                          {h.status}
-                        </Badge>
-                        <Text size="xs" c="dimmed">
-                          {new Date(h.created_at).toLocaleString()}
-                        </Text>
-                        {h.agent && (
-                          <Badge size="xs" variant="light" color="violet">
-                            agent
-                          </Badge>
-                        )}
-                        <Text size="xs" c="dimmed" ml="auto">
-                          {h.findings.length + (h.agent_findings?.length ?? 0)} findings
-                        </Text>
-                      </Group>
-                    </Stack>
-                  </Card>
+                  />
                 ))}
               </Stack>
             </ScrollArea>
@@ -392,61 +447,352 @@ const AIAnalysisModal: React.FC<Props> = ({
   );
 };
 
-/** Findings of an agent-written report: each with its confidence, the
- *  skeptic's verdict when the server attaches one, and the evidence notes
- *  with the tool call ids that back them. */
-const AgentFindings: React.FC<{
-  findings: AgentReportFinding[];
-  /** Component titles by index; a finding on an unknown component shows no chip. */
-  titles: Record<string, string>;
-}> = ({ findings, titles }) => (
-  <Stack gap="xs" data-testid="agent-report-findings">
-    <Title order={6}>Agent findings</Title>
-    {findings.map((f, i) => (
-      <Card key={f.finding_id ?? i} withBorder radius="md" p="sm">
-        <Stack gap={6}>
-          <Group gap="xs" wrap="nowrap" align="flex-start">
-            <Badge size="sm" variant="light" color={CONFIDENCE_COLOR[f.confidence] ?? 'gray'}>
-              {f.confidence}
-            </Badge>
-            {f.verdict && (
-              <VerdictBadge verdict={{ verdict: f.verdict, reason: f.verdict_reason }} />
-            )}
-            <Text size="sm" fw={600} flex={1}>
-              {f.title}
-            </Text>
-            {f.component_index && titles[f.component_index] && (
-              <Badge
-                size="sm"
-                variant="outline"
-                color="gray"
-                maw={220}
-                leftSection={<Icon icon="mdi:chart-box-outline" width={12} />}
-              >
-                {titles[f.component_index]}
-              </Badge>
+/** One past analysis: an icon for how it ended, the question, the date and,
+ *  for a team's report, how its findings fared. */
+const HistoryCard: React.FC<{
+  report: AnalysisReport;
+  selected: boolean;
+  onSelect: () => void;
+}> = ({ report: h, selected, onSelect }) => {
+  const st = reportStatusVisual(h.status);
+  const agentFindings = h.agent_findings ?? [];
+  const counts = countVerdicts(agentFindings);
+  const total = h.findings.length + agentFindings.length;
+  return (
+    <Card
+      withBorder
+      radius="md"
+      p="sm"
+      style={{
+        cursor: 'pointer',
+        borderColor: selected ? aiColorVar(5) : undefined,
+        background: selected ? 'var(--mantine-color-default-hover)' : undefined,
+      }}
+      onClick={onSelect}
+      data-testid="report-history-item"
+    >
+      <Group gap="sm" wrap="nowrap" align="flex-start">
+        <Tooltip label={st.label}>
+          <ThemeIcon size={26} radius="xl" variant="light" color={st.color} style={{ flexShrink: 0 }}>
+            <Icon icon={h.agent ? 'mdi:account-group-outline' : st.icon} width={16} />
+          </ThemeIcon>
+        </Tooltip>
+        <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+          <Text size="sm" lineClamp={2}>
+            {h.prompt}
+          </Text>
+          <Text size="xs" c="dimmed">
+            {new Date(h.created_at).toLocaleString()}
+            {h.agent ? ' · agent team' : ''}
+            {h.status !== 'complete' ? ` · ${st.label.toLowerCase()}` : ''}
+          </Text>
+          <Group gap={6}>
+            {agentFindings.length > 0 && VERDICT_ORDER.some((k) => counts[k] > 0) ? (
+              VERDICT_ORDER.filter((k) => counts[k] > 0).map((k) => {
+                const v = verdictVisual(k);
+                return (
+                  <Tooltip key={k} label={`${counts[k]} ${v.label.toLowerCase()}`}>
+                    <Badge
+                      size="xs"
+                      variant="light"
+                      color={v.color}
+                      leftSection={<Icon icon={v.icon} width={10} />}
+                    >
+                      {counts[k]}
+                    </Badge>
+                  </Tooltip>
+                );
+              })
+            ) : (
+              <Text size="xs" c="dimmed">
+                {total} {total === 1 ? 'finding' : 'findings'}
+              </Text>
             )}
           </Group>
-          <Text size="sm">{renderInlineMarkdown(f.detail)}</Text>
-          {f.evidence.map((ev, j) => (
-            <Group key={j} gap={6} wrap="nowrap" align="flex-start">
-              <Icon icon="material-symbols:data-object" width={14} style={{ flexShrink: 0, marginTop: 3 }} />
-              <Text size="xs" style={{ minWidth: 0 }}>
-                {ev.note}
-              </Text>
-              {ev.call_id && (
-                <Tooltip label={ev.query || 'Tool call behind this evidence'} multiline w={320}>
-                  <Badge size="xs" variant="outline" color="gray" ml="auto" style={{ flexShrink: 0 }}>
-                    call {ev.call_id.slice(0, 8)}
-                  </Badge>
-                </Tooltip>
+        </Stack>
+      </Group>
+    </Card>
+  );
+};
+
+const EVIDENCE_VALUES_CHARS = 400;
+
+const EvidenceRow: React.FC<{ evidence: AgentReportEvidence; names: NameLookup }> = ({
+  evidence: ev,
+  names,
+}) => {
+  const values =
+    ev.values == null
+      ? null
+      : (() => {
+          const text = JSON.stringify(ev.values);
+          return text.length > EVIDENCE_VALUES_CHARS ? `${text.slice(0, EVIDENCE_VALUES_CHARS)}…` : text;
+        })();
+  return (
+    <Stack gap={4}>
+      <Group gap={6} wrap="nowrap" align="flex-start">
+        <Icon icon="material-symbols:data-object" width={14} style={{ flexShrink: 0, marginTop: 3 }} />
+        <Text size="xs" style={{ minWidth: 0 }}>
+          {humanizeIds(ev.note, names)}
+        </Text>
+      </Group>
+      {ev.query && (
+        <Code block fz="xs" ml={20} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {ev.query}
+        </Code>
+      )}
+      {values && (
+        <Code block fz="xs" ml={20} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {values}
+        </Code>
+      )}
+    </Stack>
+  );
+};
+
+/** One finding of an agent report as an accordion item: the verdict, title,
+ *  confidence and the figure it is about on the header; the detail, the
+ *  sceptic's reason, the actions and the folded evidence inside. */
+const AgentFindingItem: React.FC<{
+  finding: AgentReportFinding;
+  index: number;
+  componentTitles: Record<string, string>;
+  names: NameLookup;
+  threadIds: string[];
+  onOpenComponent?: (dashboardId: string | null, componentIndex: string) => void;
+  onApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => void;
+  canApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => boolean;
+  onOpenThread?: (threadId: string) => void;
+}> = ({
+  finding: f,
+  componentTitles,
+  names,
+  threadIds,
+  onOpenComponent,
+  onApplyFilters,
+  canApplyFilters,
+  onOpenThread,
+}) => {
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const v = f.verdict ? verdictVisual(f.verdict) : null;
+  const figure = f.component_title ?? (f.component_index ? componentTitles[f.component_index] : null);
+  const filters = f.filters ?? [];
+  const tab = f.dashboard_id ?? null;
+  const showApply =
+    Boolean(onApplyFilters) &&
+    filters.length > 0 &&
+    // An expression filter has no widget to set: never offered.
+    !filters.some((x) => x.operator === 'expr') &&
+    (canApplyFilters ? canApplyFilters(filters, tab) : true);
+  const showOpen = Boolean(onOpenComponent) && Boolean(f.component_index);
+  return (
+    <Accordion.Item value={f.finding_id ?? f.title} data-testid="report-finding">
+      <Accordion.Control>
+        <Group gap="sm" wrap="nowrap" align="flex-start">
+          <Tooltip label={v ? `${v.label}: ${v.meaning}` : 'No verdict'} multiline w={260}>
+            <ThemeIcon
+              size={30}
+              radius="xl"
+              variant="light"
+              color={v?.color ?? 'gray'}
+              style={{ flexShrink: 0 }}
+            >
+              <Icon icon={v?.icon ?? 'material-symbols:help-outline'} width={19} />
+            </ThemeIcon>
+          </Tooltip>
+          <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+            <Text size="sm" fw={600}>
+              {f.title}
+            </Text>
+            <Group gap={6} wrap="wrap">
+              <Badge size="xs" variant="light" color={CONFIDENCE_COLOR[f.confidence] ?? 'gray'}>
+                {f.confidence} confidence
+              </Badge>
+              {v && (
+                <Badge size="xs" variant="light" color={v.color}>
+                  {v.label}
+                </Badge>
+              )}
+              {figure && (
+                <Badge
+                  size="xs"
+                  variant="outline"
+                  color="gray"
+                  maw={260}
+                  leftSection={<Icon icon="mdi:chart-box-outline" width={11} />}
+                >
+                  {figure}
+                </Badge>
+              )}
+              {f.tab_title && (
+                <Badge
+                  size="xs"
+                  variant="outline"
+                  color="gray"
+                  maw={200}
+                  leftSection={<Icon icon="mdi:tab" width={11} />}
+                >
+                  {f.tab_title}
+                </Badge>
               )}
             </Group>
-          ))}
+          </Stack>
+        </Group>
+      </Accordion.Control>
+      <Accordion.Panel>
+        <Stack gap="sm">
+          <Text size="sm" component="div">
+            {renderInline(humanizeIds(f.detail, names))}
+          </Text>
+
+          {v && f.verdict_reason && (
+            <Alert
+              variant="light"
+              color={v.color}
+              p="xs"
+              icon={<Icon icon={v.icon} width={16} />}
+              title={v.label}
+            >
+              <Text size="xs">{humanizeIds(f.verdict_reason, names)}</Text>
+            </Alert>
+          )}
+
+          {(showOpen || showApply || (onOpenThread && threadIds.length > 0)) && (
+            <Group gap="xs">
+              {showOpen && (
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  color={AI_COLOR}
+                  leftSection={<Icon icon="mdi:chart-box-outline" width={15} />}
+                  onClick={() => onOpenComponent!(tab, f.component_index!)}
+                  data-testid="finding-open-figure"
+                >
+                  Open figure
+                </Button>
+              )}
+              {showApply && (
+                <Tooltip
+                  label={filters.map((x) => `${x.column} ${x.operator} ${String(x.value)}`).join(' · ')}
+                  multiline
+                  w={300}
+                  withArrow
+                >
+                  <Button
+                    size="compact-sm"
+                    variant="light"
+                    color={AI_COLOR}
+                    leftSection={<Icon icon="mdi:filter-variant" width={15} />}
+                    onClick={() => onApplyFilters!(filters, tab)}
+                    data-testid="finding-apply-filters"
+                  >
+                    Apply filters
+                  </Button>
+                </Tooltip>
+              )}
+              {onOpenThread &&
+                threadIds.map((id, i) => (
+                  <Button
+                    key={id}
+                    size="compact-sm"
+                    variant="light"
+                    color="violet"
+                    leftSection={<Icon icon="mdi:comment-outline" width={15} />}
+                    onClick={() => onOpenThread(id)}
+                    data-testid="finding-open-thread"
+                  >
+                    {threadIds.length > 1 ? `See annotation ${i + 1}` : 'See annotation'}
+                  </Button>
+                ))}
+            </Group>
+          )}
+
+          {f.evidence.length > 0 && (
+            <Stack gap={4}>
+              <Anchor
+                component="button"
+                size="xs"
+                c="dimmed"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => setEvidenceOpen((o) => !o)}
+                aria-expanded={evidenceOpen}
+              >
+                <Group gap={2} component="span" wrap="nowrap">
+                  <Icon
+                    icon={
+                      evidenceOpen
+                        ? 'material-symbols:keyboard-arrow-down'
+                        : 'material-symbols:keyboard-arrow-right'
+                    }
+                    width={14}
+                  />
+                  Evidence ({f.evidence.length})
+                </Group>
+              </Anchor>
+              <Collapse in={evidenceOpen}>
+                <Stack gap="xs" pl={4}>
+                  {f.evidence.map((ev, j) => (
+                    <EvidenceRow key={j} evidence={ev} names={names} />
+                  ))}
+                </Stack>
+              </Collapse>
+            </Stack>
+          )}
         </Stack>
-      </Card>
-    ))}
-  </Stack>
-);
+      </Accordion.Panel>
+    </Accordion.Item>
+  );
+};
+
+/** Findings of an agent-written report as a collapsible list: the first one
+ *  opens, the rest are a header each (verdict, title, confidence, figure). */
+const AgentFindings: React.FC<{
+  findings: AgentReportFinding[];
+  /** Component titles by index; the fallback when the finding names no figure. */
+  componentTitles: Record<string, string>;
+  names: NameLookup;
+  /** Notes the run wrote, by finding id. */
+  threadsByFinding: Record<string, string[]>;
+  onOpenComponent?: (dashboardId: string | null, componentIndex: string) => void;
+  onApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => void;
+  canApplyFilters?: (filters: AgentFindingFilter[], dashboardId: string | null) => boolean;
+  onOpenThread?: (threadId: string) => void;
+}> = ({ findings, componentTitles, names, threadsByFinding, ...actions }) => {
+  const keyOf = (f: AgentReportFinding) => f.finding_id ?? f.title;
+  const [opened, setOpened] = useState<string[]>(() => (findings[0] ? [keyOf(findings[0])] : []));
+  return (
+    <Stack gap="xs" data-testid="agent-report-findings">
+      <Group justify="space-between">
+        <Title order={6}>Agent findings</Title>
+        <Group gap={4}>
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray"
+            onClick={() => setOpened(findings.map(keyOf))}
+          >
+            Open all
+          </Button>
+          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setOpened([])}>
+            Close all
+          </Button>
+        </Group>
+      </Group>
+      <Accordion multiple variant="separated" radius="md" value={opened} onChange={setOpened}>
+        {findings.map((f, i) => (
+          <AgentFindingItem
+            key={keyOf(f)}
+            finding={f}
+            index={i}
+            componentTitles={componentTitles}
+            names={names}
+            threadIds={f.finding_id ? (threadsByFinding[f.finding_id] ?? []) : []}
+            {...actions}
+          />
+        ))}
+      </Accordion>
+    </Stack>
+  );
+};
 
 export default AIAnalysisModal;
