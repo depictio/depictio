@@ -207,19 +207,49 @@ def find_regexes(output: CatalogOutput) -> list[str]:
     return []
 
 
+def _literal_suffixes(output: CatalogOutput) -> set[str] | None:
+    """The file extensions an output's patterns can match, or None when one
+    pattern's extension is a wildcard (then every file is tried)."""
+    globs = [*output.find.path_globs()]
+    if output.find.filename:
+        globs.append(output.find.filename)
+    suffixes: set[str] = set()
+    for glob in globs:
+        name = PurePosixPath(glob).name
+        suffix = PurePosixPath(name).suffix.lower()
+        if not suffix or any(ch in suffix for ch in "*?[]{}"):
+            return None
+        suffixes.add(suffix)
+    return suffixes or None
+
+
 def match_files(
     files: Sequence[str], entries: Iterable[CatalogEntry] | None = None
 ) -> list[CatalogMatch]:
     """``match_run_dir`` over an already-walked file list: one walk, not one per output."""
     matches: list[CatalogMatch] = []
+    # A run can hold tens of thousands of files (crisprseq: 43 000): an output is
+    # only tried on the files whose extension its patterns end in.
+    by_suffix: dict[str, list[str]] = {}
+    for path in files:
+        by_suffix.setdefault(PurePosixPath(path).suffix.lower(), []).append(path)
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
-            regexes = [re.compile(r) for r in find_regexes(output)]
+            patterns = find_regexes(output)
+            if not patterns:
+                continue
+            regex = re.compile("|".join(f"(?:{r})" for r in patterns))
             renders = [
                 f"{r.component}:{r.kind}" if r.kind else str(r.component) for r in output.renders_as
             ]
-            for path in files:
-                if any(r.match(path) for r in regexes):
+            suffixes = _literal_suffixes(output)
+            pool = (
+                [p for sfx in suffixes for p in by_suffix.get(sfx, [])]
+                if suffixes is not None
+                else files
+            )
+            for path in pool:
+                if regex.match(path):
                     matches.append(
                         CatalogMatch(
                             tool_id=entry.id,
@@ -527,6 +557,12 @@ def _raw_collection(
     frame = read_sample(data_root / files[0], rows=200)
     if frame is None:
         return Skipped(output.id, f"{files[0]} could not be read as a table")
+    declared = set(getattr(output, "columns", None) or {})
+    missing = sorted(declared - set(frame.columns))
+    if declared and missing:
+        # A broad glob (``**/samplesheet*.csv``) reaches every pipeline's sheet: the
+        # columns the output declares tell its own file from another tool's.
+        return Skipped(output.id, f"{files[0]}: not its file, no {', '.join(missing[:4])} column")
     return Collection(
         tag=output.id,
         kind="raw",
@@ -547,6 +583,11 @@ def _find_patterns(output: CatalogOutput) -> list[str]:
     if output.find.filename:
         return ["**/" + output.find.filename]
     return []
+
+
+#: Files a recipe source's glob reaches that are opened to check their columns,
+#: before the rest are taken as the same shape.
+FIT_SAMPLE = 25
 
 
 def _carries_input_columns(path: Path, source: Any) -> bool:
@@ -610,6 +651,11 @@ def _resolve_recipe_sources(
 
     def fitting(source: Any, hits: list[str]) -> list[str]:
         if root is None:
+            return hits
+        # One tool writes one shape: when a sample of the files all carry the
+        # columns, the rest are taken without opening each (a run of 40 000).
+        sample = hits[:: max(1, len(hits) // FIT_SAMPLE)][:FIT_SAMPLE]
+        if len(hits) > FIT_SAMPLE and all(_carries_input_columns(root / f, source) for f in sample):
             return hits
         kept = [f for f in hits if _carries_input_columns(root / f, source)]
         rejected.update(set(hits) - set(kept))
@@ -2168,6 +2214,7 @@ def general_statistics(
     from depictio.recipes.lib.sample_ids import strip_stage_suffixes
 
     joined = None
+    names: set[str] = set()  # one column per name: two cards titled alike are one measure
     for collection in collections:
         cards = [
             t.component
@@ -2189,8 +2236,12 @@ def general_statistics(
             column, agg = card["column_name"], card["aggregation"]
             if column not in frame.columns or column == sample:
                 continue
+            name = f"{collection.tool.name}: {card['title']}"
+            if name in names:
+                continue
+            names.add(name)
             expr = pl.len() if agg == "count" else getattr(pl.col(column), _POLARS_AGG[agg])()
-            exprs.append(expr.alias(f"{collection.tool.name}: {card['title']}"))
+            exprs.append(expr.alias(name))
         if not exprs:
             continue
         per_sample = (

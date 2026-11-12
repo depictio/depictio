@@ -1065,3 +1065,47 @@ def test_a_composed_template_writes_its_run_trace_and_a_fiche_per_tile(conforman
     lead = [f for f in trace.fiches if f.status == "lead"]
     assert lead and all(f.question and f.form and f.collection for f in lead)
     assert all(s.about is not None for s in trace.steps)
+
+
+def test_another_pipelines_sheet_is_not_a_catalog_output_that_declares_its_columns(tmp_path):
+    """``**/samplesheet*.csv`` reaches every pipeline's sheet; funcscan's declares
+    ``sample, fasta``, so an RNA-seq sheet is not taken for it (it made a
+    Functional annotation tab on rnaseq, proteinfold, nascent...)."""
+    sheet = tmp_path / "input" / "samplesheet.csv"
+    sheet.parent.mkdir()
+    sheet.write_text("sample,fastq_1,fastq_2,strandedness\nA,a_1.fq.gz,a_2.fq.gz,auto\n")
+    composition = compose_run(tmp_path)
+    assert "funcscan_samplesheet" not in {c.tag for c in composition.collections}
+    assert any(
+        s.what == "funcscan_samplesheet" and "no fasta column" in s.why for s in composition.skipped
+    )
+
+
+def test_general_statistics_keeps_one_column_per_card_title(tmp_path):
+    """Two headline cards of one tool titled alike made a duplicate column, and
+    the whole compose crashed (epitopeprediction)."""
+    import polars as pl
+
+    from depictio.cli.cli.utils.compose import Collection, Tile, general_statistics
+    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+
+    tool = next(e for e in load_catalog_entries() if e.id == "deseq2")
+    frame = pl.DataFrame({"sample": ["a", "a", "b"], "peptide_key": ["x", "y", "z"]})
+    collection = Collection(
+        tag="peptides",
+        kind="raw",
+        config={},
+        description="",
+        tool=tool,
+        columns={"sample": "String", "peptide_key": "String"},
+    )
+    card = {
+        "component_type": "card",
+        "aggregation": "count",
+        "column_name": "peptide_key",
+        "title": "Peptide key count",
+    }
+    tiles = {"peptides": [Tile(dict(card), headline=True), Tile(dict(card), headline=True)]}
+    stats = general_statistics([collection], tiles, tmp_path, lambda c: frame)
+    assert stats is not None
+    assert stats.columns == ["sample", "DESeq2: Peptide key count"]
