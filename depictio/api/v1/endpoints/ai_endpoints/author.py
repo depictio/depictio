@@ -28,7 +28,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import yaml
 
@@ -54,6 +54,12 @@ _DASHES = ("—", "–")
 Complete = Callable[[list[dict[str, Any]], str], llm_client.Completion]
 
 
+class Costed(Protocol):
+    """What ``_ask`` needs of its caller: a running cost to add the paid answers to."""
+
+    cost_usd: float
+
+
 @dataclass
 class Authored:
     doc: dict[str, Any]
@@ -67,9 +73,43 @@ class Authored:
     step: StepRecord = field(default_factory=lambda: StepRecord(step="fill"))
 
 
+def _slot_tag(slot: Slot) -> str | None:
+    """The component a slot belongs to: its tag, or the tag a card's default carries."""
+    if slot.tag:
+        return slot.tag
+    if slot.kind == "card" and isinstance(slot.default, dict):
+        return slot.default.get("tag") or None
+    return None
+
+
+def _link_calls(calls: list[Any], slots: list[Slot]) -> None:
+    """Say on each call which components and which tabs' own fields it wrote.
+
+    A call's ``filled`` lists slot ids; the Construction view reads components
+    and tabs, so a component's page can list the calls that wrote it.
+    """
+    by_id = {s.id: s for s in slots}
+    for call in calls:
+        for slot_id in call.filled:
+            slot = by_id.get(slot_id)
+            if slot is None:
+                continue
+            tag = _slot_tag(slot)
+            if tag is not None and tag not in call.components:
+                call.components.append(tag)
+            elif tag is None and slot.tab not in call.tabs:
+                call.tabs.append(slot.tab)
+
+
 def _fill_step(
-    out: Authored, before: dict[str, Any], wanted: list[Slot], calls: list[Any], seconds: float
+    out: Authored,
+    before: dict[str, Any],
+    wanted: list[Slot],
+    calls: list[Any],
+    seconds: float,
+    known: list[Slot] | None = None,
 ) -> StepRecord:
+    _link_calls(calls, known if known is not None else wanted)
     step = StepRecord(
         step="fill",
         summary=f"{out.filled} of {len(wanted)} slots written by the AI"
@@ -202,12 +242,31 @@ def _card_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def candidate_description(candidate: Any) -> str:
+    """What a card candidate shows, in a sentence a decision model can weigh."""
+    if not isinstance(candidate, dict):
+        return str(candidate)
+    parts: list[str] = []
+    where = " / ".join(
+        str(v) for v in (candidate.get("tool"), candidate.get("data_collection_tag")) if v
+    )
+    if where:
+        parts.append(f"from {where}")
+    column = candidate.get("column_name")
+    if column:
+        parts.append(f"{candidate.get('aggregation') or 'value'} of {column}")
+    text = candidate.get("description") or (candidate.get("display") or {}).get("caption")
+    if text:
+        parts.append(str(text))
+    return "; ".join(parts)
+
+
 def _column(candidate: Any) -> str:
     return str(candidate.get("column_name") or "") if isinstance(candidate, dict) else ""
 
 
 def _ask(
-    complete: Complete, messages: list[dict[str, Any]], model: str, out: Authored, what: str
+    complete: Complete, messages: list[dict[str, Any]], model: str, out: Costed, what: str
 ) -> dict[str, Any]:
     """The JSON object a call answers; one retry when it is empty or unreadable.
 
@@ -287,26 +346,45 @@ def fill_cards(
         return doc
     slots = [_with_default_first(s) for s in slots]
     fixed: dict[str, int] = {}
+    taken: list[str] = []  # columns the key figures asked before this one show
     for slot in slots:
-        labels = [candidate_label(c) for c in slot.candidates]
-        if len(labels) < 2:
-            continue
-        decision = decide.decide_choice(
-            _state(slot),
-            "Which measure should this key figure show a reader first?",
-            labels,
-            keep_unsure=True,
-        )
-        jev = agent_trace.last()
-        if jev is not None and jev.agent == "jev":
-            jev.role = f"measure of {slot.id}"
-        if decision is None:
+        # One question per key figure, without the measures an earlier one shows:
+        # asked together, the same best measure wins every time.
+        open_ix = [
+            i for i, c in enumerate(slot.candidates) if not _column(c) or _column(c) not in taken
+        ]
+        decision = jev = None
+        options: list[str] = []
+        if len(open_ix) >= 2:
+            options = [candidate_label(slot.candidates[i]) for i in open_ix]
+            state = _state(slot)
+            if taken:
+                state += f"\nMeasures other key figures already show: {', '.join(taken)}."
+            before = agent_trace.last()
+            decision = decide.decide_choice(
+                state,
+                "Which measure should this key figure show a reader first?",
+                options,
+                keep_unsure=True,
+                descriptions=[candidate_description(slot.candidates[i]) for i in open_ix],
+            )
+            jev = agent_trace.last()
+            if jev is not None and jev is not before and jev.agent == "jev":
+                jev.role = f"measure of {slot.id}"
+            else:
+                jev = None
+        if decision is None or str(decision.value) not in options:
+            taken.append(_column(slot.default))
             continue
         sure = decision.confidence >= settings.ai.jev_min_confidence
+        picked = open_ix[options.index(str(decision.value))]
         if sure:
-            fixed[slot.id] = labels.index(str(decision.value))
-            if jev is not None and jev.agent == "jev":
+            fixed[slot.id] = picked
+            taken.append(_column(slot.candidates[picked]))
+            if jev is not None:
                 jev.filled.append(slot.id)
+        else:
+            taken.append(_column(slot.default))
         log.add(
             "slot",
             slot.id,
@@ -314,7 +392,7 @@ def fill_cards(
             decision.value,
             by="jev",
             model=str(settings.ai.jev_model),
-            options=labels,
+            options=options,
             confidence=decision.confidence,
             probabilities=decision.probabilities,
             reason=(
@@ -346,8 +424,20 @@ def fill_cards(
                     options=[candidate_label(c) for c in slot.candidates],
                     reason="the decision model was off or unsure",
                 )
-        if choice is None or not 0 <= choice < len(slot.candidates):
+        usable = choice is not None and 0 <= choice < len(slot.candidates)
+        if not usable:
+            choice, answer = 0, None
+        column = _column(slot.candidates[choice])
+        other = None
+        if column and column in shown:
+            # Two key figures on one measure: the skeleton's pick when it differs,
+            # else the first candidate that does.
+            other = next(
+                (i for i, c in enumerate(slot.candidates) if _column(c) not in shown), None
+            )
+        if not usable and other is None:
             out.kept += 1
+            shown.add(column)
             log.add(
                 "slot",
                 slot.id,
@@ -357,25 +447,32 @@ def fill_cards(
                 reason="no usable answer; the skeleton's pick stays",
             )
             continue
-        column = _column(slot.candidates[choice])
-        if choice != 0 and column in shown and _column(slot.default) not in shown:
-            # Two key figures on one measure: the skeleton's pick, which differs.
+        if other is not None:
             log.add(
                 "gate",
                 slot.id,
                 "Does this key figure show a measure no other one shows?",
                 "no",
                 by="rule",
-                reason=f"another key figure already shows {column}; the skeleton's pick stays",
+                reason=(
+                    f"another key figure already shows {column}; "
+                    + (
+                        "the skeleton's pick stays"
+                        if other == 0
+                        else f"{_column(slot.candidates[other])} is shown instead"
+                    )
+                ),
             )
-            choice, answer = 0, None
+            choice, answer = other, None
         shown.add(_column(slot.candidates[choice]))
         card = dict(slot.candidates[choice]) if isinstance(slot.candidates[choice], dict) else {}
         display = dict(card.get("display") or {})
+        written: list[str] = []  # the card's own text slots this answer fills
         for key, limit in (("caption", 40), ("description", 140)):
             text = (answer or {}).get(key)
             problem = check_text(text, Slot(**{**slot.model_dump(), "max_chars": limit}), doc, tabs)
             if problem is None:
+                written.append(f"{slot.id}.{key}")
                 if key == "caption":
                     display["caption"] = text
                 else:
@@ -398,8 +495,10 @@ def fill_cards(
         try:
             doc = apply_slot(doc, slot, card)
             out.filled += 1
-            if call is not None and slot.id not in fixed:
-                call.filled.append(slot.id)
+            if call is not None:
+                if slot.id not in fixed:
+                    call.filled.append(slot.id)
+                call.filled.extend(written)
         except KeyError as e:
             out.kept += 1
             log.add("gate", slot.id, "Does the card fit its slot?", "no", by="rule", reason=str(e))
@@ -556,7 +655,9 @@ def author_template(
     start = time.perf_counter()
     with agent_trace.recording() as calls:
         _author(doc, slot_set, wanted, out, prompt, user_api_key, complete)
-    out.step = _fill_step(out, before, wanted, calls, time.perf_counter() - start)
+    out.step = _fill_step(
+        out, before, wanted, calls, time.perf_counter() - start, known=slot_set.slots
+    )
     return out
 
 

@@ -144,13 +144,22 @@ def _wire_body(state: str, question: dict[str, Any]) -> dict[str, Any]:
     """
     state = state[:_MAX_STATE_CHARS]
     if "openrouter.ai" not in settings.ai.jev_url:
+        # The gateway's dialect has no description per choice: only the values go.
+        if any("description" in c for c in question.get("choices") or []):
+            question = {
+                **question,
+                "choices": [{"value": c["value"]} for c in question["choices"]],
+            }
         return {"model": settings.ai.jev_model, "input": state, "questions": [question]}
     asked: dict[str, Any] = {"instructions": question.get("instructions", "")}
     if question.get("type") == "predicate":
         asked["type"] = "noul"
     else:
-        options = [str(c["value"]) for c in question.get("choices") or []]
-        asked.update(type="choice", criteria={o: o for o in options})
+        choices = question.get("choices") or []
+        asked.update(
+            type="choice",
+            criteria={str(c["value"]): str(c.get("description") or c["value"]) for c in choices},
+        )
     return {"model": settings.ai.jev_model, "state": state, "questions": {"q": asked}}
 
 
@@ -166,21 +175,38 @@ def _ask_jev(state: str, question: dict[str, Any]) -> Any:
 
 
 def decide_choice(
-    state: str, criteria: str, options: list[str], *, keep_unsure: bool = False
+    state: str,
+    criteria: str,
+    options: list[str],
+    *,
+    keep_unsure: bool = False,
+    descriptions: list[str] | None = None,
 ) -> Decision | None:
     """Pick one of ``options`` for ``state``; ``None`` when undecided.
 
     ``keep_unsure`` returns an answer below ``jev_min_confidence`` too, for a
-    caller that records it and hands the choice on. Blocking (call it through
-    ``asyncio.to_thread`` from async code).
+    caller that records it and hands the choice on. ``descriptions`` (one per
+    option, same order) tell the decision model what each option is: the
+    Decisions API reads them as the value of each criterion, a gateway ignores
+    them. Blocking (call it through ``asyncio.to_thread`` from async code).
     """
     if not options or not jev_enabled():
         return None
     if len(options) == 1:
         return Decision(value=options[0], confidence=1.0, source="rule")
+    if descriptions is not None and len(descriptions) != len(options):
+        descriptions = None
     from depictio.api.v1.endpoints.ai_endpoints import agent_trace
 
     prompt = f"{state}\n\nQuestion: {criteria}\nOptions: " + " | ".join(options)
+    if descriptions:
+        prompt += "\n" + "\n".join(
+            f"- {o}: {d}" for o, d in zip(options, descriptions, strict=True)
+        )
+    choices: list[dict[str, str]] = [{"value": option} for option in options]
+    for choice, description in zip(choices, descriptions or [], strict=False):
+        if description:
+            choice["description"] = description
     start = time.perf_counter()
     try:
         payload = _ask_jev(
@@ -188,7 +214,7 @@ def decide_choice(
             {
                 "type": "choice",
                 "instructions": criteria,
-                "choices": [{"value": option} for option in options],
+                "choices": choices,
             },
         )
     except Exception as exc:  # noqa: BLE001, a decision is never a dependency

@@ -822,3 +822,108 @@ class AuthorTemplateResponse(BaseModel):
     lint_errors: list[str] = Field(default_factory=list)
     #: The run trace's ``fill`` step (``StepRecord``), with every agent call.
     trace_step: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# design-figures: agents propose richer figures per tab question
+# ---------------------------------------------------------------------------
+
+
+class FigureColumnIn(BaseModel):
+    """One column of a collection as the CLI profiled it on the run's own rows."""
+
+    dtype: str = ""
+    n_unique: int | None = None
+    n_null: int | None = None
+    min: float | None = None
+    max: float | None = None
+    median: float | None = None
+    examples: list[str] = Field(default_factory=list, max_length=10)
+
+
+class FigureKindHintIn(BaseModel):
+    """A viz kind the ranker fits to the collection, with the columns it would bind."""
+
+    viz_kind: str
+    score: float = 0.0
+    role_candidates: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class FigureCollectionIn(BaseModel):
+    tag: str
+    workflow_tag: str = ""
+    tool: str | None = None
+    description: str = ""
+    n_rows: int | None = None
+    sample_column: str | None = None
+    group_column: str | None = None
+    columns: dict[str, FigureColumnIn] = Field(default_factory=dict)
+    suggested_kinds: list[FigureKindHintIn] = Field(default_factory=list)
+
+
+class FigureCatalogTileIn(BaseModel):
+    """A tile the composer already put on the tab, so a proposal adds a different reading."""
+
+    tag: str
+    title: str = ""
+    component_type: str = ""
+    kind: str | None = None
+    form: str | None = None
+    collection: str = ""
+
+
+class FigureTabIn(BaseModel):
+    tab: str
+    stage: str = "other"
+    question: str = ""
+    tools: list[str] = Field(default_factory=list)
+    collections: list[FigureCollectionIn] = Field(default_factory=list)
+    catalog: list[FigureCatalogTileIn] = Field(default_factory=list)
+
+
+class FigureRunIn(BaseModel):
+    title: str = ""
+    pipeline: str | None = None
+    version: str | None = None
+
+
+class DesignFiguresRequest(BaseModel):
+    """Body for `/ai/design-figures`: each tab's question with the profile of its data.
+
+    Nothing is saved. The answer holds, per tab, validated figure proposals
+    (lite advanced_viz components on columns the collections have), the ones set
+    aside with their reason, and the tab's preferred order across proposals and
+    the catalog tiles already there.
+    """
+
+    run: FigureRunIn = Field(default_factory=FigureRunIn)
+    max_per_tab: int = Field(default=3, ge=1, le=10)
+    tabs: list[FigureTabIn] = Field(default_factory=list, max_length=60)
+
+
+class FigureProposalOut(BaseModel):
+    component: dict[str, Any]
+    form: str
+    interest: str = ""
+    annotations: list[dict[str, str]] = Field(default_factory=list)
+    decided_by: Literal["llm", "jev"] = "llm"
+    confidence: float | None = None
+
+
+class FigureRejectedOut(BaseModel):
+    title: str
+    reason: str
+
+
+class FigureTabOut(BaseModel):
+    tab: str
+    proposals: list[FigureProposalOut] = Field(default_factory=list)
+    rejected: list[FigureRejectedOut] = Field(default_factory=list)
+    #: Component tags (proposal or catalog tile), most preferred first.
+    preferred: list[str] = Field(default_factory=list)
+
+
+class DesignFiguresResponse(BaseModel):
+    tabs: list[FigureTabOut]
+    #: The run trace's ``figure_design`` step (``StepRecord``), with every agent call.
+    trace_step: dict[str, Any] | None = None

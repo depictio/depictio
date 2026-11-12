@@ -16,6 +16,9 @@ The router is only registered when ``settings.ai.enabled`` is true (see
   Emits YAML validated through
   ``DashboardDataLite.from_yaml(...)`` — the same offline validator the
   CLI uses for ``depictio-cli dashboard import``.
+* ``POST /ai/author-template`` fills the slots of a composed template skeleton,
+  and ``POST /ai/design-figures`` proposes richer figures for each tab's question
+  (validated on the run's columns, Jev arbitrating); neither saves anything.
 * ``POST /ai/resolve-filters`` — direct NL → dashboard filters (widget
   values and/or validated ``filter_expr`` entries, percentile thresholds
   resolved server-side).
@@ -60,6 +63,7 @@ from depictio.api.v1.endpoints.ai_endpoints import (
     component_style,
     component_yaml,
     dashboard_gen,
+    figure_designer,
     llm_client,
     prompts,
     routing,
@@ -85,6 +89,8 @@ from depictio.api.v1.endpoints.ai_endpoints.schemas import (
     ComponentFromPromptRequest,
     ComponentFromPromptResponse,
     DashboardActions,
+    DesignFiguresRequest,
+    DesignFiguresResponse,
     ExecutionStep,
     GenerateDashboardRequest,
     GenerationsResponse,
@@ -754,6 +760,35 @@ async def author_template_route(
         cost_usd=authored.cost_usd or None,
         lint_errors=authored.lint_errors,
         trace_step=authored.step.model_dump(mode="json", exclude_defaults=True),
+    )
+
+
+@ai_endpoint_router.post("/design-figures", response_model=DesignFiguresResponse)
+async def design_figures_route(
+    body: DesignFiguresRequest,
+    current_user: User = Depends(get_current_user),
+    user_api_key: str | None = Depends(_llm_key),
+) -> DesignFiguresResponse:
+    """Propose richer figures for each tab's question; nothing is saved.
+
+    The generation gates apply (404 when generation is off, 403 in public mode
+    or for an anonymous user outside single-user mode). The answer is, per tab,
+    the validated proposals (lite advanced_viz components on columns the tab's
+    collections have), the ones set aside with their reason, and the tab's
+    preferred order across proposals and the catalog tiles already there.
+    """
+    dashboard_gen.gate_generation_feature(current_user)
+    try:
+        designed = await asyncio.to_thread(
+            figure_designer.design_figures,
+            body.model_dump(),
+            user_api_key=user_api_key,
+        )
+    except (ValueError, ValidationError) as e:
+        raise HTTPException(status_code=400, detail=f"Cannot design figures: {e}") from e
+    return DesignFiguresResponse(
+        tabs=designed.tabs,
+        trace_step=designed.step.model_dump(mode="json", exclude_defaults=True),
     )
 
 

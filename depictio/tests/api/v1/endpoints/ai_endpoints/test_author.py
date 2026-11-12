@@ -332,7 +332,18 @@ def test_the_fill_step_records_each_llm_call_and_what_it_wrote():
     assert roles[0] == "key figures" and "texts of Quality control" in roles
     cards = step.calls[0]
     assert cards.agent == "llm" and cards.outcome == "kept"
-    assert cards.filled == ["overview.key_figures.1"]
+    assert cards.filled == [
+        "overview.key_figures.1",
+        "overview.key_figures.1.caption",
+        "overview.key_figures.1.description",
+    ]
+    # Construction linkage: the components and the tabs each call wrote.
+    assert cards.components == ["kf-1"] and cards.tabs == []
+    texts = {c.role: c for c in step.calls if c.role.startswith("texts of")}
+    assert texts["texts of nf-core/bacass"].components == ["overview-findings"]
+    assert texts["texts of nf-core/bacass"].tabs == []
+    assert texts["texts of Quality control"].components == []
+    assert texts["texts of Quality control"].tabs == ["Quality control"]
     assert "[user]" in cards.prompt and cards.tokens_in == 10 and cards.cost_usd == 0.001
     diffs = {a.subject: a for a in step.artefacts}
     assert diffs["tab.qc.subtitle"].before == "Quality control"
@@ -386,3 +397,116 @@ def test_nothing_is_recorded_outside_a_recording():
     from depictio.api.v1.endpoints.ai_endpoints import agent_trace
 
     assert agent_trace.record(agent="llm", role="x") is None
+
+
+def test_a_call_names_the_components_of_the_card_text_slots_it_wrote():
+    caption = Slot(
+        id="overview.key_figures.1.caption",
+        kind="short_text",
+        tab="nf-core/bacass",
+        tag="kf-1",
+        field="display.caption",
+        default="total",
+    )
+    slots = SlotSet(slots=[*SLOTS.slots, caption])
+    fake = FakeLLM(
+        cards={"overview.key_figures.1": {"choice": 1, "caption": "c", "description": "d"}},
+        texts={},
+    )
+    out = author.author_template(
+        yaml.safe_dump(DOC), slots.to_yaml(), complete=fake, only=["overview.key_figures.1"]
+    )
+    (call,) = out.step.calls
+    assert call.components == ["kf-1"]
+
+
+def test_a_card_whose_slot_has_no_tag_takes_the_tag_its_default_carries():
+    slot = Slot(
+        id="k", kind="card", tab="T", field=".", default={"tag": "kf-9", "column_name": "a"}
+    )
+    plain = Slot(id="t", kind="short_text", tab="T", field="subtitle", default="x")
+    from depictio.models.models.run_trace import AgentCall
+
+    call = AgentCall.make(agent="llm", role="r", filled=["k", "t", "k"])
+    author._link_calls([call], [slot, plain])
+    assert call.components == ["kf-9"] and call.tabs == ["T"]
+
+
+MEASURES = [
+    {"column_name": "n_contigs", "aggregation": "median", "data_collection_tag": "quast"},
+    {"column_name": "n50", "aggregation": "median", "data_collection_tag": "quast"},
+    {"column_name": "gc", "aggregation": "mean", "data_collection_tag": "quast", "tool": "QUAST"},
+    {
+        "column_name": "l50",
+        "aggregation": "max",
+        "data_collection_tag": "quast",
+        "description": "Contigs needed for half the assembly",
+    },
+]
+
+
+def four_cards():
+    import copy
+
+    doc = copy.deepcopy(DOC)
+    doc["main_dashboard"]["components"] = [
+        {
+            **DOC["main_dashboard"]["components"][1],
+            "tag": f"kf-{i + 1}",
+            "column_name": m["column_name"],
+        }
+        for i, m in enumerate(MEASURES)
+    ]
+    slots = SlotSet(
+        slots=[
+            Slot(
+                id=f"overview.key_figures.{i + 1}",
+                kind="card",
+                tab="nf-core/bacass",
+                tag=f"kf-{i + 1}",
+                field=".",
+                default=m,
+                candidates=MEASURES,
+            )
+            for i, m in enumerate(MEASURES)
+        ]
+    )
+    return doc, slots
+
+
+def test_jev_is_asked_one_key_figure_at_a_time_without_the_measures_already_taken(monkeypatch):
+    asked = []
+
+    def last_option(state, criteria, options, **kw):
+        asked.append({"state": state, "options": list(options), "descriptions": kw["descriptions"]})
+        return decide.Decision(
+            value=options[-1], confidence=0.95, source="jev", probabilities={options[-1]: 0.95}
+        )
+
+    monkeypatch.setattr(decide, "decide_choice", last_option)
+    doc, slots = four_cards()
+    fake = FakeLLM(cards={}, texts={})
+    out = author.author_template(yaml.safe_dump(doc), slots.to_yaml(), complete=fake)
+    columns = [c["column_name"] for c in out.doc["main_dashboard"]["components"]]
+    assert len(set(columns)) == 4
+    # Four, then three, then two candidates; the fourth key figure has one left: no question.
+    assert [len(a["options"]) for a in asked] == [4, 3, 2]
+    assert not any("already show" in a["state"] for a in asked[:1])
+    assert "l50" in asked[1]["state"] and not any("l50" in o for o in asked[1]["options"])
+    assert "l50" in asked[2]["state"] and "gc" in asked[2]["state"]
+    assert not any("gc" in o or "l50" in o for o in asked[2]["options"])
+    for question in asked:
+        assert len(question["descriptions"]) == len(question["options"])
+    first = asked[0]["descriptions"]
+    assert "median of n_contigs" in first[0] and "from quast" in first[0]
+    assert "QUAST / quast" in first[2] and "Contigs needed for half the assembly" in first[3]
+
+
+def test_a_default_that_another_key_figure_took_is_replaced_by_a_measure_nobody_shows():
+    doc, slots = four_cards()
+    # Every answer points at a measure another key figure may already show.
+    pick = {"choice": 1, "caption": "c", "description": "d"}
+    fake = FakeLLM(cards={s.id: pick for s in slots.slots}, texts={})
+    out = author.author_template(yaml.safe_dump(doc), slots.to_yaml(), complete=fake)
+    columns = [c["column_name"] for c in out.doc["main_dashboard"]["components"]]
+    assert len(set(columns)) == 4 and columns[0] == "n50"

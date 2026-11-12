@@ -100,6 +100,19 @@ class TestChoice:
         jev_on(RuntimeError("timeout"))
         assert decide.decide_choice("state", "pick", ["a", "b"]) is None
 
+    def test_descriptions_travel_with_their_options(self, jev_on):
+        jev_on({"answers": [{"choice": "b", "confidence": 0.9}]})
+        decide.decide_choice("state", "pick", ["a", "b"], descriptions=["first", "second"])
+        assert jev_on.calls[0]["question"]["choices"] == [
+            {"value": "a", "description": "first"},
+            {"value": "b", "description": "second"},
+        ]
+
+    def test_descriptions_of_the_wrong_length_are_ignored(self, jev_on):
+        jev_on({"answers": [{"choice": "b", "confidence": 0.9}]})
+        decide.decide_choice("state", "pick", ["a", "b"], descriptions=["only one"])
+        assert jev_on.calls[0]["question"]["choices"] == [{"value": "a"}, {"value": "b"}]
+
     def test_a_single_option_is_a_rule(self, jev_on):
         jev_on({"answers": []})
         d = decide.decide_choice("state", "pick", ["only"])
@@ -180,6 +193,29 @@ class TestWire:
         monkeypatch.setattr(settings.ai, "jev_model", "jev-systemone")
         body = decide._wire_body("s", self.CHOICE)
         assert body == {"model": "jev-systemone", "input": "s", "questions": [self.CHOICE]}
+
+    def test_openrouter_takes_the_descriptions_as_the_criteria(self, monkeypatch):
+        monkeypatch.setattr(settings.ai, "jev_url", "https://openrouter.ai/api/alpha/decisions")
+        question = {
+            "type": "choice",
+            "instructions": "pick",
+            "choices": [
+                {"value": "a", "description": "the first"},
+                {"value": "b"},
+            ],
+        }
+        body = decide._wire_body("s", question)
+        assert body["questions"]["q"]["criteria"] == {"a": "the first", "b": "b"}
+
+    def test_a_gateway_body_ignores_the_descriptions(self, monkeypatch):
+        monkeypatch.setattr(settings.ai, "jev_url", "https://llm.example.org/v1/decisions")
+        monkeypatch.setattr(settings.ai, "jev_model", "jev-systemone")
+        question = {**self.CHOICE, "choices": [{"value": "a", "description": "x"}, {"value": "b"}]}
+        assert decide._wire_body("s", question) == {
+            "model": "jev-systemone",
+            "input": "s",
+            "questions": [self.CHOICE],
+        }
 
     def test_the_default_model_is_the_one_the_decisions_api_serves(self):
         from depictio.api.v1.configs.settings_models import AIConfig
