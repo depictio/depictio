@@ -25,7 +25,7 @@ import {
   StatusBadge,
   useConstructionScope,
 } from './construction/shared';
-import { TabAccordion } from './construction/TabAccordion';
+import { TabExplorer } from './construction/TabExplorer';
 import { buildTraceIndex, howCounts, runNumbers, tabStories } from './construction/traceModel';
 
 function readTrace(templateOrigin: unknown): RunTrace | null {
@@ -117,10 +117,11 @@ const RunSummary: React.FC<{
 };
 
 /**
- * How the AI built this project: the build in four steps, then one foldable
- * item per dashboard tab (its figures with where they came from and who put
- * them there, Jev's arbitration, what was set aside). A click on a figure opens
- * its sheet. The run itself (setup, steps, agent calls) is folded under
+ * How the AI built this project: the build in four steps, a legend, then the
+ * dashboard mirrored (a rail of tabs, the selected tab's figures by section
+ * with where they came from and who put them there, a side panel with the
+ * figure's story and Jev's arbitration, what was set aside). The full sheet of
+ * a figure opens in a modal from the side panel. The run itself (setup, steps, agent calls) is folded under
  * "Technical detail". Read from `template_origin.run_trace`; a project whose
  * run left no trace falls back to the flat decision list.
  */
@@ -159,7 +160,9 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
 
           <FigureFilterProvider>
             <HowItWorks counts={counts} />
-            {stories.length > 0 && <TabAccordion stories={stories} index={index} onOpen={setOpen} />}
+            {stories.length > 0 && (
+              <TabExplorer stories={stories} index={index} onOpen={setOpen} modalOpen={open !== null} />
+            )}
           </FigureFilterProvider>
 
           <Box data-testid="construction-technical">

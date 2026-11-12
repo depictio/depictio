@@ -11,6 +11,8 @@ import {
   makeFicheResolver,
   modelLabel,
   readChanges,
+  matchesFilter,
+  type FilterKey,
   type Origin,
   type Revision,
 } from './tracePure';
@@ -974,3 +976,49 @@ export function howCounts(stories: TabStory[], numbers: RunNumbers): HowCounts {
     texts: numbers.texts,
   };
 }
+
+// ---------------------------------------------------------------------------
+// The tab rail: what each tab shows at a glance
+// ---------------------------------------------------------------------------
+
+/** A tab holds an AI decision when the AI proposed, revised or was arbitrated on one of its figures. */
+export const hasAiDecision = (s: TabStory): boolean =>
+  s.ai.length > 0 ||
+  s.duels.length > 0 ||
+  s.judged.length > 0 ||
+  s.figures.some((f) => f.origin !== 'catalog');
+
+/** The tab the page opens on: the first where the AI decided something, else the first. */
+export function defaultTab(stories: TabStory[]): string | null {
+  return (stories.find(hasAiDecision) ?? stories[0])?.tab ?? null;
+}
+
+/** What a tab's rail item says: counts and how many of its figures the filter lights. */
+export interface RailCounts {
+  figures: number;
+  ai: number;
+  revised: number;
+  /** Set aside, refused proposals included. */
+  aside: number;
+  /** Figures and set-aside rows the page's filter leaves lit. */
+  lit: number;
+}
+
+export function railCounts(story: TabStory, filter: FilterKey = 'all'): RailCounts {
+  const aside = story.setAside.length + story.rejected.length;
+  const litFigures = story.figures.filter((f) => matchesFilter(filter, f)).length;
+  const litAside =
+    story.setAside.filter((a) => matchesFilter(filter, { origin: a.origin, jev: a.jev, aside: true })).length +
+    (matchesFilter(filter, { origin: 'ai', aside: true }) ? story.rejected.length : 0);
+  return {
+    figures: story.figures.length,
+    ai: story.figures.filter((f) => f.origin === 'ai').length,
+    revised: story.figures.filter((f) => f.origin === 'revised').length,
+    aside,
+    lit: litFigures + litAside,
+  };
+}
+
+/** The duel a figure was a candidate in, if any. */
+export const duelOf = (index: TraceIndex, tag: string): Duel | undefined =>
+  duels(index).find((d) => d.candidates.some((c) => c.tag === tag));

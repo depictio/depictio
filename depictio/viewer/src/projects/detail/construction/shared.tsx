@@ -16,10 +16,13 @@ import {
   Contrast,
   DatabaseZap,
   FileText,
+  EyeOff,
   HeartPulse,
+  Layers,
   LayoutGrid,
   PencilLine,
   ScanSearch,
+  Star,
   TriangleAlert,
   Upload,
   WandSparkles,
@@ -34,7 +37,7 @@ import type {
 
 import { STROKE, useGlassPages } from '../../../chrome/variants/glass/pages';
 import { engineMeta } from './engines';
-import type { Origin } from './tracePure';
+import { ORIGIN_TIPS, STATUS_TIPS, type MarkStatus, type Origin } from './tracePure';
 import type { Attribution } from './traceModel';
 import './construction.css';
 
@@ -481,12 +484,7 @@ export const DeciderIcon: React.FC<{ attribution: Attribution; size?: number }> 
 
 /** Where a figure came from: the catalog, the AI, or a catalog figure the AI revised. */
 export const OriginChip: React.FC<{ origin: Origin }> = ({ origin }) => (
-  <Tooltip
-    label={origin === 'revised' ? 'From the catalog, then revised by the AI' : origin === 'ai' ? 'Proposed by the AI' : 'Placed by the catalog'}
-    withArrow
-    openDelay={120}
-    zIndex={Z_LAYERS.tooltip}
-  >
+  <Tooltip label={ORIGIN_TIPS[origin]} withArrow openDelay={120} zIndex={Z_LAYERS.tooltip}>
     <Box
       component="span"
       className="cn-pill cn-origin"
@@ -513,4 +511,50 @@ export const OriginChip: React.FC<{ origin: Origin }> = ({ origin }) => (
       )}
     </Box>
   </Tooltip>
+);
+
+/**
+ * The frame a figure tile wears for its origin: a grey outline for the catalog,
+ * the accent for the AI, a dashed accent for a catalog figure the AI revised.
+ * The tiles and the legend both draw it with this class (`cn-frame`), so the
+ * legend cannot show a look the tiles do not have.
+ */
+export const OriginSwatch: React.FC<{ origin: Origin }> = ({ origin }) => (
+  <Box
+    component="span"
+    className="cn-frame cn-swatch"
+    data-origin={origin}
+    data-testid="origin-swatch"
+    aria-hidden
+  />
+);
+
+/** The lead / folded mark of a figure; `compact` is the icon alone (the tooltip carries the words). */
+export const StatusChip: React.FC<{ status: MarkStatus; compact?: boolean }> = ({
+  status,
+  compact,
+}) => (
+  <Tooltip label={STATUS_TIPS[status]} withArrow openDelay={120} zIndex={Z_LAYERS.tooltip}>
+    <Box
+      component="span"
+      className="cn-pill cn-origin"
+      data-tone={status === 'lead' ? 'accent' : undefined}
+      data-compact={compact || undefined}
+      data-testid="status-chip"
+      tabIndex={compact ? 0 : undefined}
+      role={compact ? 'img' : undefined}
+      aria-label={compact ? STATUS_TIPS[status] : undefined}
+    >
+      <Glyph icon={status === 'lead' ? Star : Layers} size={12} />
+      {!compact && (status === 'lead' ? 'Lead' : 'Folded')}
+    </Box>
+  </Tooltip>
+);
+
+/** The set-aside mark: a greyed swatch with the crossed eye. */
+export const AsideMark: React.FC = () => (
+  <Box component="span" className="cn-pill cn-origin" data-testid="aside-mark">
+    <Glyph icon={EyeOff} size={12} />
+    Set aside
+  </Box>
 );

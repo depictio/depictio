@@ -107,7 +107,7 @@ export interface Revision {
   after: unknown;
 }
 
-const showValue = (v: unknown): string => {
+export const showValue = (v: unknown): string => {
   if (v == null || v === '') return 'none';
   if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -133,4 +133,154 @@ export function readChanges(changes: unknown): Revision[] {
     const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
     return { field, before: r.before, after: r.after };
   });
+}
+
+/** A revision with both sides as text, for a before / after table. */
+export interface RevisionRow {
+  field: string;
+  before: string;
+  after: string;
+}
+
+/** Every changed field of a revision (the title last), values as the page shows them. */
+export function revisionRows(revisions: Revision[]): RevisionRow[] {
+  return [...revisions]
+    .sort((a, b) => Number(a.field === 'title') - Number(b.field === 'title'))
+    .map((r) => ({ field: r.field.replace(/_/g, ' '), before: showValue(r.before), after: showValue(r.after) }));
+}
+
+// ---------------------------------------------------------------------------
+// The legend: every chip and icon the Construction tab draws, said once
+// ---------------------------------------------------------------------------
+
+/** One sentence per origin: the chip's tooltip and the legend's. */
+export const ORIGIN_TIPS: Record<Origin, string> = {
+  catalog: "Placed by the catalog's rules",
+  ai: 'Proposed by the AI',
+  revised: 'From the catalog, then revised by the AI',
+};
+
+/** Where a figure sits on its tab, when it is not simply kept. */
+export type MarkStatus = 'lead' | 'folded';
+
+export const STATUS_TIPS: Record<MarkStatus, string> = {
+  lead: 'The lead: the figure the tab opens on, chosen to answer its question first',
+  folded: 'Kept on the dashboard but folded away as a secondary figure',
+};
+
+export type LegendKey =
+  | 'catalog'
+  | 'ai'
+  | 'revised'
+  | 'lead'
+  | 'folded'
+  | 'rule'
+  | 'llm'
+  | 'jev'
+  | 'aside';
+
+export interface LegendItem {
+  key: LegendKey;
+  group: 'Origin' | 'Status' | 'Decided by' | 'Left off';
+  /** The words next to the glyph, for the entries whose glyph is not a chip with text. */
+  label: string;
+  /** One sentence, the tooltip. */
+  tip: string;
+}
+
+/** Everything the page marks, in the order the legend draws it. */
+export const LEGEND_ITEMS: LegendItem[] = [
+  { key: 'catalog', group: 'Origin', label: 'Catalog', tip: ORIGIN_TIPS.catalog },
+  { key: 'ai', group: 'Origin', label: 'AI', tip: ORIGIN_TIPS.ai },
+  { key: 'revised', group: 'Origin', label: 'Catalog revised by AI', tip: ORIGIN_TIPS.revised },
+  { key: 'lead', group: 'Status', label: 'Lead', tip: STATUS_TIPS.lead },
+  { key: 'folded', group: 'Status', label: 'Folded', tip: STATUS_TIPS.folded },
+  {
+    key: 'rule',
+    group: 'Decided by',
+    label: 'Rule',
+    tip: "Decided by the composer's fixed rules, no model involved",
+  },
+  {
+    key: 'llm',
+    group: 'Decided by',
+    label: 'Language model',
+    tip: 'Written or revised by a language model',
+  },
+  {
+    key: 'jev',
+    group: 'Decided by',
+    label: 'Jev, with its confidence',
+    tip: 'Weighed by Jev, the decision model; the percentage is how sure it was',
+  },
+  {
+    key: 'aside',
+    group: 'Left off',
+    label: 'Set aside',
+    tip: 'Not on the dashboard: left out by the rules or the AI, shown greyed with the reason on hover',
+  },
+];
+
+export const LEGEND_GROUPS: LegendItem['group'][] = ['Origin', 'Status', 'Decided by', 'Left off'];
+
+// ---------------------------------------------------------------------------
+// The dashboard mirror: figures grouped by section, in the dashboard's order
+// ---------------------------------------------------------------------------
+
+/** Where a component sits in its section's grid (rows then columns). */
+export interface GridPosition {
+  x?: number;
+  y?: number;
+}
+
+export interface SectionGroup<T> {
+  /** The section's name; `null` for what the dashboard leaves unsectioned. */
+  name: string | null;
+  items: T[];
+}
+
+/**
+ * Group figures as the dashboard does: what no section claims first, then the
+ * declared sections in their declared order (`order`, the tab document's
+ * `grid_sections`), then any other section in the order it is met. Inside a
+ * group, by the stored layout (row, then column) where it is known, the
+ * incoming order for the rest, which follow the placed ones.
+ */
+export function groupBySection<T>(
+  items: T[],
+  read: {
+    section: (item: T) => string | null | undefined;
+    position?: (item: T) => GridPosition | null | undefined;
+  },
+  order: readonly string[] = [],
+): SectionGroup<T>[] {
+  const buckets = new Map<string | null, { item: T; i: number }[]>();
+  items.forEach((item, i) => {
+    const raw = read.section(item);
+    const name = typeof raw === 'string' && raw.trim() ? raw : null;
+    const list = buckets.get(name) ?? [];
+    list.push({ item, i });
+    buckets.set(name, list);
+  });
+  const names = [
+    ...(buckets.has(null) ? [null] : []),
+    ...order.filter((n) => buckets.has(n)),
+    ...[...buckets.keys()].filter((n): n is string => n !== null && !order.includes(n)),
+  ];
+  const placed = (item: T): GridPosition | null => {
+    const p = read.position?.(item);
+    return p && typeof p.y === 'number' ? p : null;
+  };
+  return names.map((name) => ({
+    name,
+    items: (buckets.get(name) ?? [])
+      .sort((a, b) => {
+        const pa = placed(a.item);
+        const pb = placed(b.item);
+        if (pa && pb) return (pa.y ?? 0) - (pb.y ?? 0) || (pa.x ?? 0) - (pb.x ?? 0) || a.i - b.i;
+        if (pa || pb) return pa ? -1 : 1;
+        return a.i - b.i;
+      })
+      .map((x) => x.item),
+  }));
 }

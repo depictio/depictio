@@ -13,7 +13,7 @@ const SHOWN = 3;
 const pct = (x: number): number => Math.round(x * 100);
 
 /** How sure the decision model was, against the floor under which its answer is not used. */
-const Gauge: React.FC<{ duel: Duel }> = ({ duel }) => {
+export const Gauge: React.FC<{ duel: Duel }> = ({ duel }) => {
   const { confidence, floor, decided } = duel;
   const sure = decided === 'jev';
   return (
@@ -142,7 +142,9 @@ export const DuelCard: React.FC<{
   duel: Duel;
   index: TraceIndex;
   onOpen: (tag: string) => void;
-}> = ({ duel, index, onOpen }) => {
+  /** One candidate per row, for a narrow column (the drawer). */
+  stacked?: boolean;
+}> = ({ duel, index, onOpen, stacked }) => {
   const winnerIx = duel.candidates.findIndex((c) =>
     duel.winnerLabel ? c.label === duel.winnerLabel : c.tag != null && c.tag === duel.winnerTag,
   );
@@ -165,7 +167,7 @@ export const DuelCard: React.FC<{
             {duel.question}
           </Text>
         </Group>
-        <SimpleGrid cols={{ base: 1, sm: Math.min(3, shown.length) }} spacing="xs">
+        <SimpleGrid cols={stacked ? 1 : { base: 1, sm: Math.min(3, shown.length) }} spacing="xs">
           {shown.map(({ c, i }) => (
             <Candidate
               key={c.label}

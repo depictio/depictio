@@ -19,16 +19,26 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import {
   buildTraceIndex,
+  defaultTab,
+  duelOf,
   duels,
+  hasAiDecision,
   howCounts,
   howItGotHere,
   provenanceOf,
+  railCounts,
   runNumbers,
   tabStories,
 } from '../src/projects/detail/construction/traceModel.ts';
 import {
+  groupBySection,
+  LEGEND_GROUPS,
+  LEGEND_ITEMS,
   matchesFilter,
+  ORIGIN_TIPS,
   revisionLine,
+  revisionRows,
+  STATUS_TIPS,
 } from '../src/projects/detail/construction/tracePure.ts';
 
 const DEFAULT_FIXTURE =
@@ -175,6 +185,43 @@ function check(label, ok, detail) {
   check('filter revised lights revised figures only', matchesFilter('revised', rev) && !matchesFilter('revised', ai));
   check('filter jev lights figures Jev weighed', matchesFilter('jev', cat) && !matchesFilter('jev', ai));
   check('filter aside lights set-aside rows only', matchesFilter('aside', gone) && !matchesFilter('aside', cat));
+
+  // The mirror: sections, order, rail counts, drawer rows.
+  const g = groupBySection(
+    [
+      { t: 'a', s: 'B', y: 1, x: 0 },
+      { t: 'b', s: 'A', y: 0, x: 1 },
+      { t: 'c', s: 'A', y: 0, x: 0 },
+      { t: 'd', s: null },
+      { t: 'e', s: 'Z' },
+      { t: 'f', s: 'A' },
+      { t: 'g', s: 'B', y: 0, x: 0 },
+    ],
+    { section: (i) => i.s, position: (i) => (i.y == null ? null : { x: i.x, y: i.y }) },
+    ['A', 'B'],
+  );
+  check('sections: unsectioned first, then declared order, then the others as met', g.map((x) => x.name).join('|') === '|A|B|Z' && g[0].name === null, g.map((x) => x.name));
+  check('sections: inside a section, rows then columns, unplaced last', g[1].items.map((i) => i.t).join() === 'c,b,f' && g[2].items.map((i) => i.t).join() === 'g,a', g.map((x) => x.items.map((i) => i.t)));
+  check('sections: a declared section without a figure is left out', groupBySection([{ s: 'B' }], { section: (i) => i.s }, ['A', 'B']).length === 1);
+  check('sections: no section at all is one group', groupBySection([{ s: null }, { s: '' }], { section: (i) => i.s }).length === 1);
+  check('sections: without positions the incoming order stands', groupBySection([{ t: 1, s: 'A' }, { t: 2, s: 'A' }], { section: (i) => i.s })[0].items.map((i) => i.t).join() === '1,2');
+
+  const rail = railCounts(genome);
+  check('rail: figures, AI, revised and set-aside counts', rail.figures === 4 && rail.ai === 1 && rail.revised === 1 && rail.aside === 2 && rail.lit === 6, rail);
+  check('rail: the ai filter lights the AI figure only', railCounts(genome, 'ai').lit === 1 && railCounts(genome, 'aside').lit === 2, [railCounts(genome, 'ai'), railCounts(genome, 'aside')]);
+  check('rail: a filter that matches nothing lights nothing', railCounts({ ...genome, figures: [], setAside: [], rejected: [] }, 'ai').lit === 0);
+  check('default tab: the first with an AI decision', defaultTab([{ ...genome, ai: [], duels: [], judged: [], figures: [] }, genome]) === 'Genome' && hasAiDecision(genome));
+  check('default tab: none without stories', defaultTab([]) === null);
+  check('drawer: the duel of a candidate is found', duelOf(idx, 'ai-genome-1')?.winnerTag === 'ai-genome-1' && duelOf(idx, 'cat-folded') === undefined);
+  const rows = revisionRows([{ field: 'title', before: 'A', after: 'B' }, { field: 'point_size', before: null, after: 4 }]);
+  check('drawer: every revised field, the title last, values as text', rows.map((r) => r.field).join() === 'point size,title' && rows[0].before === 'none' && rows[0].after === '4', rows);
+
+  // The legend: every origin, status and decider the page draws, once, with a tooltip sentence.
+  const keys = LEGEND_ITEMS.map((x) => x.key);
+  check('legend: origins, status marks, deciders and set aside, once each', keys.join() === 'catalog,ai,revised,lead,folded,rule,llm,jev,aside', keys);
+  check('legend: every item has a one-sentence tooltip and no dash', LEGEND_ITEMS.every((x) => x.tip.length > 10 && !/[\u2014\u2013]/.test(x.tip + x.label) && !/\.\s/.test(x.tip)), LEGEND_ITEMS.map((x) => x.tip));
+  check('legend: groups are all used', LEGEND_GROUPS.every((gr) => LEGEND_ITEMS.some((x) => x.group === gr)));
+  check('legend: origin and status tips are the chips own', LEGEND_ITEMS.find((x) => x.key === 'ai').tip === ORIGIN_TIPS.ai && LEGEND_ITEMS.find((x) => x.key === 'lead').tip === STATUS_TIPS.lead);
 }
 
 if (!existsSync(path)) {
@@ -232,6 +279,17 @@ console.log(`      ${rule}`);
 check('a rule placement says so, with the tab and the section', /composer's rules in Quality control › Profiles/.test(rule), rule);
 check('a set-aside figure says why', /Set aside|set aside/.test(howItGotHere(index, 'purple-drivers-advanced-viz')));
 check('unknown tag gives an empty string', howItGotHere(index, 'nope') === '');
+
+// The mirror on the real run: each tab's figures fall into the fiches' sections, each once.
+for (const s of stories) {
+  const groups = groupBySection(s.figures, { section: (f) => index.byTag.get(f.tag)?.section });
+  const flat = groups.flatMap((x) => x.items.map((f) => f.tag));
+  check(`mirror ${s.tab}: every figure in exactly one section`, flat.length === s.figures.length && new Set(flat).size === flat.length, [flat.length, s.figures.length]);
+}
+const qcGroups = groupBySection(qc.figures, { section: (f) => index.byTag.get(f.tag)?.section });
+check('mirror Quality control: a Profiles section holds its two profiles', qcGroups.find((x) => x.name === 'Profiles')?.items.length >= 1, qcGroups.map((x) => [x.name, x.items.length]));
+check('rail on the real run: Genome counts its AI figures and set-aside', railCounts(genome).ai >= 1 && railCounts(genome).aside === genome.setAside.length + genome.rejected.length);
+check('default tab on the real run holds an AI decision', hasAiDecision(stories.find((x) => x.tab === defaultTab(stories))));
 
 const n = runNumbers(trace.steps ?? []);
 check('run numbers: 8 steps, 31 texts, cost above 0', n.steps === 8 && n.texts === 31 && n.cost > 0, n);

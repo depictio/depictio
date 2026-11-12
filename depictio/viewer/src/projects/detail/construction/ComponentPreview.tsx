@@ -42,6 +42,9 @@ export interface GridBox {
   h: number;
   /** Filters live in the one-column left panel, everything else in the 8-column right one. */
   panel: 'left' | 'right';
+  /** Column and row in its section's grid (rows count from the section's top). */
+  x?: number;
+  y?: number;
 }
 
 export interface LiveComponent {
@@ -57,6 +60,8 @@ const NO_FILTERS: InteractiveFilter[] = [];
 interface TabComponents {
   live: Map<string, LiveComponent>;
   setAside: Map<string, LiveComponent>;
+  /** The tab document's declared grid sections, in order. */
+  sections: string[];
 }
 
 /** The tags a stored component answers to. */
@@ -73,11 +78,17 @@ function layoutBoxes(d: DashboardData | null): Map<string, GridBox> {
     const items = d[`${panel}_panel_layout_data`];
     if (!Array.isArray(items)) return;
     for (const raw of items) {
-      const it = raw as { i?: unknown; w?: unknown; h?: unknown };
+      const it = raw as { i?: unknown; w?: unknown; h?: unknown; x?: unknown; y?: unknown };
       const w = Number(it.w);
       const h = Number(it.h);
       if (typeof it.i !== 'string' || !(w > 0) || !(h > 0)) continue;
-      out.set(it.i.startsWith('box-') ? it.i.slice(4) : it.i, { w, h, panel });
+      out.set(it.i.startsWith('box-') ? it.i.slice(4) : it.i, {
+        w,
+        h,
+        panel,
+        x: typeof it.x === 'number' ? it.x : undefined,
+        y: typeof it.y === 'number' ? it.y : undefined,
+      });
     }
   });
   return out;
@@ -133,9 +144,15 @@ export class PreviewStore {
         const candidates = named.length > 0 ? named : entries;
         const live = new Map<string, LiveComponent>();
         const setAside = new Map<string, LiveComponent>();
+        const sections: string[] = [];
         const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
         loaded.forEach((d, i) => {
           const boxes = layoutBoxes(d);
+          if (named.length > 0) {
+            for (const spec of d?.grid_sections ?? []) {
+              if (spec?.name && !sections.includes(spec.name)) sections.push(spec.name);
+            }
+          }
           const add = (into: Map<string, LiveComponent>, rows: StoredMetadata[] | undefined) => {
             for (const m of rows ?? []) {
               const layout = boxes.get(String(m.index));
@@ -149,7 +166,7 @@ export class PreviewStore {
           add(live, d?.stored_metadata);
           add(setAside, (d as { set_aside_metadata?: StoredMetadata[] } | null)?.set_aside_metadata);
         });
-        return { live, setAside };
+        return { live, setAside, sections };
       });
       this.tabs.set(tab, p);
     }
@@ -163,6 +180,11 @@ export class PreviewStore {
   /** The figures the tab titled `tab` set aside, by tag. */
   setAside(tab: string): Promise<Map<string, LiveComponent>> {
     return this.load(tab).then((t) => t.setAside);
+  }
+
+  /** The grid sections the tab titled `tab` declares, in dashboard order. */
+  sections(tab: string): Promise<string[]> {
+    return this.load(tab).then((t) => t.sections);
   }
 
   /** Every card's value on one tab, in one request. */
@@ -233,6 +255,23 @@ export function useFicheLive(
     fiche?.status === 'dropped' ? readSetAside : readLive,
   );
   return map && fiche ? (map.get(fiche.tag) ?? null) : undefined;
+}
+
+/** The grid sections a tab declares, in order (`null` while loading, empty when it declares none). */
+export function useTabSections(store: PreviewStore | null, tab: string | null): string[] | null {
+  const [state, setState] = useState<{ tab: string; names: string[] } | null>(null);
+  useEffect(() => {
+    if (!store || tab == null) return;
+    let alive = true;
+    store
+      .sections(tab)
+      .then((names) => alive && setState({ tab, names }))
+      .catch(() => alive && setState({ tab, names: [] }));
+    return () => {
+      alive = false;
+    };
+  }, [store, tab]);
+  return state && state.tab === tab ? state.names : null;
 }
 
 /** The tags of every set-aside figure whose definition the dashboards kept, over `tabs`. */

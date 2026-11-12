@@ -224,14 +224,14 @@
 /* "How it works": a strip of four steps that double as filters. */
 .cn-how {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
 }
 .cn-how-step {
   display: block;
   width: 100%;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 10px;
   text-align: left;
   border-radius: var(--cn-radius);
   background: var(--cn-paper);
@@ -272,34 +272,6 @@
   outline-offset: 2px;
 }
 
-/* A figure tile of a tab's grid. */
-.cn-tile-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-}
-.cn-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  transition: opacity 120ms ease;
-}
-.cn-tile[data-dim] {
-  opacity: 0.35;
-}
-.cn-tile-open {
-  display: block;
-  width: 100%;
-  text-align: left;
-  color: inherit;
-}
-.cn-tile-open:focus-visible {
-  outline: 2px solid var(--cn-ring);
-  outline-offset: -2px;
-}
-
 /* A thumbnail of a figure the run set aside: greyed, it is not on the dashboard. */
 .cn-aside-thumb {
   filter: grayscale(1);
@@ -318,12 +290,209 @@
   opacity: 0.35;
 }
 
-/* A tab's accordion item: the card's paper, a roomier header. */
-.cn-acc-control {
-  padding-top: 10px;
-  padding-bottom: 10px;
+/* ------------------------------------------------------------------ */
+/* The dashboard mirror: legend, tab rail, sections of tiles, drawer.  */
+/* ------------------------------------------------------------------ */
+
+/* The frame of a figure by origin: grey for the catalog, the accent for the AI,
+ * a dashed accent for a catalog figure the AI revised. Tiles and the legend's
+ * swatches both wear it. */
+.cn-frame {
+  border: 2px solid var(--cn-hair);
+  border-radius: calc(var(--cn-radius) * 0.6);
+  background: var(--cn-paper);
 }
-.cn-acc-control:focus-visible {
+.cn-frame[data-origin='ai'] {
+  border-color: var(--cn-accent);
+}
+.cn-frame[data-origin='revised'] {
+  border-color: var(--cn-accent);
+  border-style: dashed;
+}
+.cn-swatch {
+  display: inline-block;
+  flex: none;
+  width: 22px;
+  height: 16px;
+}
+
+/* A compact pill is its icon alone. */
+.cn-pill[data-compact] {
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  justify-content: center;
+}
+
+/* The pinned legend. */
+.cn-legend {
+  position: sticky;
+  top: 80px;
+  z-index: 4;
+  padding: 8px 12px;
+}
+.cn-legend-group {
+  padding-right: 12px;
+  margin-right: 4px;
+  border-right: 1px solid var(--cn-hair);
+}
+.cn-legend-group:last-child {
+  border-right: 0;
+  padding-right: 0;
+  margin-right: 0;
+}
+@media (max-width: 48em) {
+  .cn-legend {
+    position: static;
+  }
+}
+
+/* The three columns: tab rail, mirror, drawer. */
+.cn-explorer {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+.cn-explorer[data-docked] {
+  grid-template-columns: 200px minmax(0, 1fr) 360px;
+}
+.cn-explorer[data-stacked] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The tab rail. */
+.cn-rail-list {
+  position: sticky;
+  top: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+}
+.cn-rail-list[data-horizontal] {
+  position: static;
+  flex-direction: row;
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+}
+.cn-rail-item {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  transition: opacity 120ms ease;
+}
+.cn-rail-list[data-horizontal] .cn-rail-item {
+  flex: none;
+  width: auto;
+  max-width: 220px;
+}
+.cn-rail-item:hover {
+  background: var(--cn-well);
+}
+.cn-rail-item[aria-selected='true'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+  box-shadow: inset 3px 0 0 var(--cn-accent);
+}
+.cn-rail-item[data-dim] {
+  opacity: 0.4;
+}
+.cn-rail-item:focus-visible {
   outline: 2px solid var(--cn-ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
+}
+.cn-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--cn-muted);
+}
+.cn-rail-item[aria-selected='true'] .cn-mini {
+  color: var(--cn-accent-fg);
+}
+
+/* Sections of tiles. */
+.cn-msection-title {
+  letter-spacing: 0.04em;
+}
+.cn-mgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+.cn-mtile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.cn-mtile[data-dim] {
+  opacity: 0.35;
+}
+.cn-mtile[aria-pressed='true'] {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 2px;
+}
+.cn-mtile:hover {
+  background: var(--cn-well);
+}
+.cn-mtile:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 2px;
+}
+
+/* The set-aside strip: small greyed thumbnails. */
+.cn-aside-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cn-aside-item {
+  width: 132px;
+  min-width: 0;
+  padding: 6px;
+  text-align: left;
+  color: inherit;
+  border-radius: 10px;
+  border: 2px dotted var(--cn-hair);
+  background: var(--cn-well);
+  transition: opacity 120ms ease;
+}
+.cn-aside-item[data-dim] {
+  opacity: 0.35;
+}
+.cn-aside-item:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 1px;
+}
+
+/* The drawer, docked beside the mirror. */
+.cn-drawer {
+  position: sticky;
+  top: 150px;
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+  padding: 12px;
+}
+.cn-aside-swatch {
+  filter: grayscale(1);
+  opacity: 0.65;
+  border-style: dotted;
 }

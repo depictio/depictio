@@ -27,9 +27,9 @@ const Step: React.FC<StepProps> = ({ n, icon, title, big, small, filter: key }) 
   const active = key !== undefined && filter === key;
   const body = (
     <Group gap="sm" wrap="nowrap" align="flex-start">
-      <span className="cn-step-badge" style={{ width: 36, height: 36 }}>
-        <Glyph icon={icon} size={18} />
-        <span className="cn-step-num" style={{ width: 16, height: 16, fontSize: 10 }}>
+      <span className="cn-step-badge" style={{ width: 30, height: 30 }}>
+        <Glyph icon={icon} size={16} />
+        <span className="cn-step-num" style={{ width: 15, height: 15, fontSize: 9 }}>
           {n}
         </span>
       </span>
@@ -37,7 +37,7 @@ const Step: React.FC<StepProps> = ({ n, icon, title, big, small, filter: key }) 
         <Text size="xs" c="dimmed" fw={700} tt="uppercase">
           {title}
         </Text>
-        <Text size="md" fw={700}>
+        <Text size="sm" fw={700}>
           {big}
         </Text>
         <Text size="xs" c="dimmed">
@@ -131,17 +131,19 @@ export const HowItWorks: React.FC<{ counts: HowCounts }> = ({ counts }) => {
       </Group>
       <Disclosure title="How to read this page">
         <List size="sm" spacing={4} c="dimmed">
-          <List.Item>Each tab below lists its figures once, the lead first. Open a tab to see them.</List.Item>
           <List.Item>
-            The chip says where a figure came from: the catalog, the AI, or a catalog figure the AI
-            revised (the change is written under it).
+            The tabs on the left are the dashboard's tabs. The figures in the middle sit in the
+            dashboard's sections, in its order.
           </List.Item>
           <List.Item>
-            The round icon says who decided: a gear for the composer's rules, a robot for a language
-            model, a scale for Jev with how sure it was. Hover it for the details.
+            The frame says where a figure came from; the legend above lists every frame, mark and
+            icon, with a tooltip on each.
           </List.Item>
           <List.Item>Pick a step or a button above to light up only the figures it touched.</List.Item>
-          <List.Item>Click a figure to open its sheet.</List.Item>
+          <List.Item>
+            Click a figure to read its story in the panel on the right. From there, open its full
+            detail.
+          </List.Item>
         </List>
       </Disclosure>
     </Stack>
