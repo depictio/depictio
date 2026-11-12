@@ -62,8 +62,6 @@ RULE_IDS: dict[str, str] = {
     "prose.forbidden_terms": "No forbidden term (megatest sample, gene, locus) in any text (RULES 14).",
     "section.description_length": "A section description is at most 90 characters (RULES 4).",
     "section.no_intro_text": "A child-tab section with a description has no intro text tile (RULES 4).",
-    "tab.open_sections": "A child tab has at most 3 open detail sections after its KPI strip (RULES 4).",
-    "tab.height_budget": "A child tab opens at most 20 grid rows of sections (RULES 11).",
     "tab.subtitle": "A child tab has a subtitle of at most 12 words (RULES 2).",
     "tab.intro_text": "A child tab opens on one unsectioned w8 intro text (RULES 4).",
     "tab.tab_group": "A child tab carries a tab_group (RULES 2).",
@@ -180,8 +178,6 @@ def _check_forbidden_terms(tab: Tab, terms: Sequence[str]) -> list[Violation]:
 # ---------------------------------------------------------------------------
 
 MAX_SECTION_DESCRIPTION = 90
-MAX_OPEN_DETAIL_SECTIONS = 3
-MAX_OPEN_ROWS = 20
 MAX_SUBTITLE_WORDS = 12
 
 
@@ -221,62 +217,6 @@ def _check_section_intro_text(tab: Tab) -> list[Violation]:
                 )
             )
     return out
-
-
-def _is_open(section: dict[str, Any]) -> bool:
-    return not section.get("collapsed")
-
-
-def _is_kpi_strip(tab: Tab, section: dict[str, Any]) -> bool:
-    tiles = [c for c in section_components(tab, section.get("name")) if c.get("component_type")]
-    return bool(tiles) and all(c.get("component_type") == "card" for c in tiles)
-
-
-def _check_open_sections(tab: Tab) -> list[Violation]:
-    if is_main_tab(tab) or tab_title(tab) == "MultiQC":
-        return []
-    detail = [
-        s
-        for s in grid_sections(tab)
-        if _is_open(s) and section_components(tab, s.get("name")) and not _is_kpi_strip(tab, s)
-    ]
-    if len(detail) <= MAX_OPEN_DETAIL_SECTIONS:
-        return []
-    return [
-        _v(
-            "tab.open_sections",
-            "error",
-            tab_title(tab),
-            f"{len(detail)} open detail sections ({', '.join(str(s.get('name')) for s in detail)}); "
-            f"keep at most {MAX_OPEN_DETAIL_SECTIONS} open and collapse the rest",
-        )
-    ]
-
-
-def _section_rows(tab: Tab, name: Any) -> int:
-    return max(
-        (
-            (int_of(layout_of(c).get("y")) or 0) + (int_of(layout_of(c).get("h")) or 0)
-            for c in section_components(tab, name)
-        ),
-        default=0,
-    )
-
-
-def _check_height_budget(tab: Tab) -> list[Violation]:
-    if is_main_tab(tab):
-        return []
-    rows = sum(_section_rows(tab, s.get("name")) for s in grid_sections(tab) if _is_open(s))
-    if rows <= MAX_OPEN_ROWS:
-        return []
-    return [
-        _v(
-            "tab.height_budget",
-            "warn",
-            tab_title(tab),
-            f"{rows} grid rows open by default (at most {MAX_OPEN_ROWS}); collapse details and tables",
-        )
-    ]
 
 
 def _check_subtitle(tab: Tab) -> list[Violation]:
@@ -1076,8 +1016,6 @@ _CHECKS: list[tuple[frozenset[str], _Check]] = [
     (frozenset({"prose.forbidden_terms"}), lambda t, _f, terms: _check_forbidden_terms(t, terms)),
     (frozenset({"section.description_length"}), _plain(_check_section_description)),
     (frozenset({"section.no_intro_text"}), _plain(_check_section_intro_text)),
-    (frozenset({"tab.open_sections"}), _plain(_check_open_sections)),
-    (frozenset({"tab.height_budget"}), _plain(_check_height_budget)),
     (frozenset({"tab.subtitle"}), _plain(_check_subtitle)),
     (frozenset({"tab.intro_text"}), _plain(_check_intro_text)),
     (frozenset({"colours.category_colors_main_tab"}), _plain(_check_category_colors)),

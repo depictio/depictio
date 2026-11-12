@@ -181,24 +181,6 @@ def _bad_main(mutate: Callable[[Tab], None]) -> Tab:
     return tab
 
 
-def _open_sections(tab: Tab) -> None:
-    for i in range(4):
-        tab["grid_sections"].append({"name": f"Extra {i}", "color": "grape", "description": "More"})
-        tab["components"].append(
-            {
-                "component_type": "figure",
-                "tag": f"extra{i}",
-                "section": f"Extra {i}",
-                "description": "Lead.\n\nHow to read: look.",
-                "layout": {"x": 0, "y": 0, "w": 8, "h": 4},
-            }
-        )
-
-
-def _long_figure(tab: Tab) -> None:
-    _component(tab, "box")["layout"]["h"] = 24
-
-
 def _three_cards(tab: Tab) -> None:
     tab["components"] = [c for c in tab["components"] if c.get("tag") != "c4"]
 
@@ -298,8 +280,6 @@ BAD_CASES: list[tuple[str, Callable[[], Tab], dict[str, Any]]] = [
         ),
         {},
     ),
-    ("tab.open_sections", lambda: _bad_child(_open_sections), {}),
-    ("tab.height_budget", lambda: _bad_child(_long_figure), {}),
     (
         "tab.subtitle",
         lambda: _bad_child(
@@ -539,7 +519,7 @@ def test_a_bad_case_breaks_only_its_own_rule(
     others = {v.rule_id for v in _lint(build(), kwargs)} - {rule_id}
     # A few mutations legitimately trip a neighbour (a narrow viz also lacks nothing else).
     # A 3-card row is also a strip of the wrong size.
-    assert others <= {"tab.height_budget", "tab.open_sections", "kpi.strip_size"}, others
+    assert others <= {"kpi.strip_size"}, others
 
 
 def test_every_rule_has_a_bad_case() -> None:
@@ -632,17 +612,6 @@ def test_cards_without_icon_colour_share_the_section_colour() -> None:
             c["display"].pop("icon_color")
     [v, *_] = lint_dashboard(tab, rules={"cards.distinct_icon_colors"})
     assert "section colour" in v.message
-
-
-def test_open_sections_exempts_the_kpi_strip_the_main_tab_and_multiqc() -> None:
-    tab = _good_child()
-    assert lint_dashboard(tab, rules={"tab.open_sections"}) == []
-    broken = _bad_child(_open_sections)
-    broken["title"] = "MultiQC"
-    assert lint_dashboard(broken, rules={"tab.open_sections"}) == []
-    broken["title"] = "Alpha"
-    broken["is_main_tab"] = True
-    assert lint_dashboard(broken, rules={"tab.open_sections"}) == []
 
 
 def test_height_floors_by_type() -> None:

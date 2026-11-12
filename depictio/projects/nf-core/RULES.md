@@ -212,7 +212,8 @@ main_dashboard:
 
 ## 4. Child tabs
 
-- At the top, unsectioned, **one intro text** (`order: 1`, w8, at most 3 sentences, `body: >`):
+- At the top, unsectioned, **one intro text** (`order: 1`, w8, 4 to 6 short sentences in two
+  paragraphs of at most 3, `body: >`):
   the method with a link to its tool, and how to read the tab ("pick a contrast first", "the
   tree opens on its summary"). A warning the reader must see (synthetic values) goes there.
   The MultiQC tab has one too.
@@ -220,9 +221,9 @@ main_dashboard:
   cards w2 h2 (or 2 cards w4 h2). Never 3 cards on a 4-slot row. The MultiQC tab has none.
   It is named `<Topic> at a glance` with icon `mdi:counter` (234 of the 236 non-MultiQC
   tabs; lint `tab.strip_name`).
-- Then at most **3 open** detail sections.
-- Then the collapsed ones: tables, record cards, per-sample details, alternate-route
-  sections. Tables sit last, in a collapsed gray section named `<Topic> tables`,
+- Then every detail section, **open**: what a tab holds is read, not hunted for. A
+  per-sample section with two figures or more is `display: linked`, so they sit side by side.
+- Only tables start collapsed (and the sample sheet). Tables sit last, in a collapsed gray section named `<Topic> tables`,
   `<Topic> table` or `<Topic> detail`, icon `mdi:table` (226 of 232 table sections; lint
   `tables.collapsed`). Never collapse a figure that answers the tab's question to save height (the UpSet
   of shared taxa): drop it or summarise it instead.
@@ -239,9 +240,9 @@ main_dashboard:
 - Each open section starts on the tile that answers the tab's subtitle (the genotype grid on
   "Which alleles does each sample carry?", the completeness-contamination plane on "Which
   bins are good enough?"), then the tiles that explain it.
-- The intro's three sentences, in order: what the tool computes, with a link to it; what a
-  good result looks like ("replicates should sit together"); one action ("pick a contrast
-  first"). It cites no `values:`. A MultiQC tab's intro reads "[MultiQC] gathers X; check Y
+- The intro, in order: the tab's question; what the tool computes, with a link to it; what
+  each open section shows, by name; what a good result looks like ("replicates should sit
+  together"); one action ("pick a contrast first"). It cites no `values:`. A MultiQC tab's intro reads "[MultiQC] gathers X; check Y
   before trusting Z".
 
 ## 5. Card styles by context
@@ -546,8 +547,8 @@ viz to their content. Never write `fit: fixed`.
 ## 11. Height budget
 
 - The Overview: at most 28 rows.
-- A child tab: at most **20 rows of sections open by default**. Everything else is in sections
-  that start collapsed: details, tables, alternate routes, the sample sheet.
+- A child tab opens every section but its tables and the sample sheet (section 4). Height is
+  kept by choosing fewer tiles, not by folding the ones chosen.
 
 ## 12. Guide prerequisites
 

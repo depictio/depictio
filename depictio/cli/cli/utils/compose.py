@@ -41,7 +41,6 @@ import yaml
 
 from depictio.cli.cli.utils import compose_design, compose_trace
 from depictio.cli.cli.utils.compose_layout import (
-    fit_open_sections,
     layout_dashboard,
     table_height,
 )
@@ -63,6 +62,7 @@ from depictio.models.components.advanced_viz.catalog import (
 )
 from depictio.models.dashboard_rules.figure_design import (
     DESIGNED_KEY,
+    FORM_SECTIONS,
     TabDesign,
     design_sections,
     design_tab,
@@ -2372,6 +2372,16 @@ def _section(name: str, stage: str, **extra: Any) -> dict[str, Any]:
     return {"name": name, "icon": icon, "color": color, **extra}
 
 
+def _chart_count(tab: Mapping[str, Any], section: Mapping[str, Any]) -> int:
+    """How many figures and advanced viz a tab places in ``section``."""
+    return sum(
+        1
+        for c in tab.get("components", [])
+        if c.get("section") == section.get("name")
+        and c.get("component_type") in ("figure", "advanced_viz")
+    )
+
+
 def _stage_rank(stage: str) -> int:
     return STAGE_ORDER.index(stage) if stage in STAGE_ORDER else len(STAGE_ORDER)
 
@@ -2469,29 +2479,51 @@ def _row_count(
     return max(counts) if counts and all(c is not None for c in counts) else None
 
 
-def _local_filter(
+#: Range sliders a tab gets on the measures its key figures show.
+MAX_TAB_SLIDERS = 3
+#: A tab with this many filters also gets a filter bar on the dashboard.
+FILTER_BAR_FROM = 5
+#: Filters the bar takes from the panel: the ones with the fewest values.
+FILTER_BAR_SIZE = 2
+
+
+def _tab_filters(
+    found: list[dict[str, Any]],
     collections: Sequence[Collection],
+    cards: Sequence[Mapping[str, Any]],
     workflow: str,
     tagger: _Tagger,
     section: str,
     frame_of,
     models: dict[str, Any],
-):
-    """A tab's own filter (RULES 6): a column of its data with a few values, else the samples."""
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Every filter a tab's data supports (RULES 6), and how many values each one offers.
+
+    Beside the catalog's own: a MultiSelect on every text column with a few values,
+    one filter per column name (a name narrows every collection that has it), and
+    a range slider on each measure the tab's key figures show. The samples are the
+    fallback when nothing else is there.
+    """
+    out = list(found)
+    seen = {str(c.get("column_name")) for c in out}
+    n_values: dict[str, int] = {}
+    frames = {c.tag: frame_of(c) for c in collections}
     for collection in collections:
-        frame = frame_of(collection)
+        frame = frames[collection.tag]
         if frame is None:
             continue
         sample = _sample_column(collection.columns)
         for column, dtype in collection.columns.items():
             if (
-                column == sample
+                column in seen
+                or column == sample
                 or column not in frame.columns
                 or column_type(dtype) not in ("object", "category")
                 or _is_identifier(column)
             ):
                 continue
-            if not 2 <= frame[column].n_unique() <= MAX_GROUP_FILTER_VALUES:
+            n_unique = frame[column].n_unique()
+            if not 2 <= n_unique <= MAX_GROUP_FILTER_VALUES or _names_items(column, frame):
                 continue
             component = _component(
                 tagger,
@@ -2506,9 +2538,108 @@ def _local_filter(
                 column_type=column_type(dtype),
             )
             if _validate(component, models) is None:
-                return component
-    found = _sample_filter(collections, workflow, tagger, section)
-    return found if found and _validate(found, models) is None else None
+                out.append(component)
+                seen.add(column)
+                n_values[component["tag"]] = n_unique
+    by_tag = {c.tag: c for c in collections}
+    sliders = 0
+    for card in cards:
+        column, dc = card.get("column_name"), card.get("data_collection_tag")
+        collection = by_tag.get(str(dc))
+        if (
+            sliders >= MAX_TAB_SLIDERS
+            or not isinstance(column, str)
+            or column in seen
+            or collection is None
+            or card.get("filter_expr")  # a card on a slice: a slider would read all rows
+        ):
+            continue
+        frame = frames.get(collection.tag)
+        kind = column_type(collection.columns.get(column))
+        if frame is None or column not in frame.columns or kind not in ("int64", "float64"):
+            continue
+        if frame[column].drop_nulls().n_unique() < 3:
+            continue
+        component = _component(
+            tagger,
+            f"{collection.tag}-{slug(column)}-range",
+            "interactive",
+            workflow_tag=workflow,
+            data_collection_tag=collection.tag,
+            section=section,
+            title=pretty(column),
+            interactive_component_type="RangeSlider",
+            column_name=column,
+            column_type=kind,
+        )
+        if _validate(component, models) is None:
+            out.append(component)
+            seen.add(column)
+            sliders += 1
+    if not out:
+        found_sample = _sample_filter(collections, workflow, tagger, section)
+        if found_sample and _validate(found_sample, models) is None:
+            out.append(found_sample)
+    return out, n_values
+
+
+_ITEM_NAME = re.compile(r"^(gene|transcript|protein|feature|peptide)[_ ]?(name|symbol)?$", re.I)
+_FILE_VALUE = re.compile(r"/|\.(fastq|fq|bam|cram|sam|vcf|bed|gz|txt|tsv|csv)$", re.I)
+
+
+def _names_items(column: str, frame) -> bool:
+    """A column of file paths or of gene names: few values on a small run, no group.
+
+    ``fastq_1`` holds one path per sample and ``gene_name`` one name per gene; on a
+    test run both have a handful of values and pass for a grouping column.
+    """
+    if _ITEM_NAME.match(column):
+        return True
+    values = frame[column].drop_nulls().cast(str).head(20).to_list()
+    return any(_FILE_VALUE.search(v) for v in values)
+
+
+def _group_filters(filters: list[dict[str, Any]], tool_of: Mapping[str, str]) -> None:
+    """Gather a tool's filters in one card of the panel (``group:``), in place.
+
+    A tool with a single filter needs no card; a group holds at most
+    ``MAX_INTERACTIVE_GROUP_SIZE`` members, the rest stay loose.
+    """
+    from depictio.models.components.constants import MAX_INTERACTIVE_GROUP_SIZE
+
+    by_tool: dict[str, list[dict[str, Any]]] = {}
+    for component in filters:
+        tool = tool_of.get(str(component.get("data_collection_tag")))
+        if tool:
+            by_tool.setdefault(tool, []).append(component)
+    for tool, members in by_tool.items():
+        if len(members) < 2:
+            continue
+        for component in members[:MAX_INTERACTIVE_GROUP_SIZE]:
+            component["group"] = tool
+
+
+def _filter_bar(
+    filters: list[dict[str, Any]], n_values: Mapping[str, int], name: str, stage: str
+) -> dict[str, Any] | None:
+    """A filter bar on the dashboard for a tab with many filters, else None.
+
+    The bar takes the few-valued choices (a condition, a contig class) out of
+    the panel, where a reader sees them at once; they leave their group, as a
+    group sits in one section.
+    """
+    if len(filters) < FILTER_BAR_FROM:
+        return None
+    picks = sorted(
+        (c for c in filters if c.get("tag") in n_values),
+        key=lambda c: n_values[str(c["tag"])],
+    )[:FILTER_BAR_SIZE]
+    if not picks:
+        return None
+    for component in picks:
+        component["section"] = name
+        component.pop("group", None)
+    return _section(name, stage, icon="mdi:filter-variant", display="strip")
 
 
 @dataclass
@@ -2811,10 +2942,18 @@ def write_template(
                         tab_headline.add(component["tag"])
                 else:
                     components.append(component)
-        if not filters:
-            local = _local_filter(members, workflow, tagger, filter_section, frame_of, models)
-            if local is not None:
-                filters.append(local)
+        filters, filter_values = _tab_filters(
+            filters,
+            members,
+            [c for c in components if c.get("component_type") == "card"],
+            workflow,
+            tagger,
+            filter_section,
+            frame_of,
+            models,
+        )
+        _group_filters(filters, {c.tag: c.tool.name for c in members if c.tool is not None})
+        bar = _filter_bar(filters, filter_values, f"{title} quick filters", stage)
         # A section per tool that has something to show besides its tables.
         shown = {c["section"] for c in components}
         sections = [
@@ -2838,6 +2977,8 @@ def write_template(
             "grid_sections": sections,
             "components": components + extra + tables + filters,
         }
+        if bar is not None:
+            tab["_filter_bar"] = bar  # placed first once the sections are designed
         drafts.append(
             _StageDraft(
                 stage,
@@ -2968,18 +3109,20 @@ def write_template(
             component.pop(DESIGNED_KEY, None)  # a private mark, never written
         designs[title] = design
         held = {c.get("section") for c in tab["components"]}
-        tool_sections = [
-            {**s, "collapsed": True} if s["name"] != "Tables" else s
-            for s in sections
-            if s["name"] in held
-        ]
-        opened = [
-            s for s in design_sections(design, STAGE_STYLE[stage][1]) if not s.get("collapsed")
-        ]
+        # Every section opens but Tables: what a tab holds is read, not hunted for.
+        tool_sections = [s for s in sections if s["name"] in held]
+        designed = design_sections(design, STAGE_STYLE[stage][1])
+        opened = [s for s in designed if not s.get("collapsed")]
         folded_sections = [
-            s for s in design_sections(design, STAGE_STYLE[stage][1]) if s.get("collapsed")
+            {k: v for k, v in s.items() if k != "collapsed"} for s in designed if s.get("collapsed")
         ]
+        for section in opened:
+            if section["name"] == FORM_SECTIONS["qc_pass"] and _chart_count(tab, section) >= 2:
+                # Each sample against the cohort, read across its charts side by side.
+                section["display"] = "linked"
+        bar = tab.pop("_filter_bar", None)
         tab["grid_sections"] = [
+            *([bar] if bar else []),
             *opened,
             *[s for s in tool_sections if s["name"] != "Tables"],
             *folded_sections,
@@ -3169,9 +3312,6 @@ def write_template(
                 heights[component["tag"]] = table_height(len(found[1]), paginated=False)
     for document in (main, *tabs):
         layout_dashboard(document, heights)
-    for tab, info in zip(tabs, ordered, strict=True):
-        if info.kind != "multiqc":
-            fit_open_sections(tab)
     _check_dashboard(main, tabs)
 
     dashboard = {"main_dashboard": main, "tabs": tabs}

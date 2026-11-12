@@ -15,7 +15,6 @@ layout (#1028), so a composed dashboard reads like a hand-written one:
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
 
 from depictio.models.components.text_layout import estimate_text_rows
 
@@ -147,44 +146,3 @@ def layout_dashboard(dashboard: dict, heights: dict[str, int] | None = None) -> 
             layout_filters(members)
         else:
             layout_section(members, heights)
-
-
-def _section_rows(dashboard: dict, name: str) -> int:
-    return max(
-        (
-            c["layout"]["y"] + c["layout"]["h"]
-            for c in dashboard.get("components") or []
-            if c.get("section") == name and "layout" in c
-        ),
-        default=0,
-    )
-
-
-def fit_open_sections(
-    dashboard: dict[str, Any], max_open: int = 3, max_rows: int = 20, skip: Iterable[str] = ()
-) -> None:
-    """Collapse the detail sections that do not fit the tab's height budget (RULES 4, 11).
-
-    The first section (the KPI strip) stays open and counts against ``max_rows``; of the
-    detail sections after it, the first stays open whatever its height, and the next ones
-    while there are at most ``max_open`` of them and the rows still fit. ``skip``: sections
-    left as they are.
-    """
-    skipped = set(skip)
-    grid = dashboard.get("grid_sections") or []
-    used = 0
-    detail_open = 0
-    for i, section in enumerate(grid):
-        name = section["name"]
-        rows = _section_rows(dashboard, name)
-        if name in skipped or rows == 0 or section.get("collapsed"):
-            continue
-        members = [c for c in dashboard["components"] if c.get("section") == name]
-        if i == 0 and all(c.get("component_type") == "card" for c in members):
-            used += rows
-            continue
-        if detail_open < max_open and (detail_open == 0 or used + rows <= max_rows):
-            detail_open += 1
-            used += rows
-        else:
-            section["collapsed"] = True
