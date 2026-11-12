@@ -1,5 +1,6 @@
 import React from 'react';
-import { Badge } from '@mantine/core';
+import { Box } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import type { AgentCall, Decision, RunEngine, StepRecord } from 'depictio-react-core';
 
 /** Who can decide: the five engines of `StepAbout.engines`, plus `default`,
@@ -14,19 +15,21 @@ export interface EngineMeta {
   color: string;
   /** What the legend says it is. */
   gloss: string;
+  /** Iconify id. */
+  icon: string;
 }
 
 export const ENGINES: Record<EngineKey, EngineMeta> = {
-  rule: { label: 'Rule', color: 'gray', gloss: 'deterministic' },
-  jev: { label: 'Jev', color: 'violet', gloss: 'decision model' },
-  llm: { label: 'LLM', color: 'blue', gloss: 'language model' },
-  subagent: { label: 'Subagent', color: 'cyan', gloss: 'agent' },
-  user: { label: 'User', color: 'teal', gloss: 'a person' },
-  default: { label: 'Default', color: 'orange', gloss: 'fallback kept' },
+  rule: { label: 'Rule', color: 'gray', gloss: 'deterministic', icon: 'mdi:ruler-square' },
+  jev: { label: 'Jev', color: 'violet', gloss: 'decision model', icon: 'mdi:scale-balance' },
+  llm: { label: 'LLM', color: 'blue', gloss: 'language model', icon: 'mdi:robot-outline' },
+  subagent: { label: 'Subagent', color: 'cyan', gloss: 'agent', icon: 'mdi:robot-happy-outline' },
+  user: { label: 'User', color: 'teal', gloss: 'a person', icon: 'mdi:account-outline' },
+  default: { label: 'Default', color: 'orange', gloss: 'fallback kept', icon: 'mdi:backup-restore' },
 };
 
 export const engineMeta = (e: string): EngineMeta =>
-  ENGINES[e as EngineKey] ?? { label: e, color: 'gray', gloss: '' };
+  ENGINES[e as EngineKey] ?? { label: e, color: 'gray', gloss: '', icon: 'mdi:circle-outline' };
 
 export interface EngineUse {
   engine: EngineKey;
@@ -89,24 +92,35 @@ interface EngineChipProps {
   size?: 'xs' | 'sm' | 'md';
 }
 
-/** An engine as a chip; unused ones are dashed and faded. */
+/** An engine as a chip with its icon; unused ones are dashed and faded. */
 export const EngineChip: React.FC<EngineChipProps> = ({ engine, detail, dimmed, size = 'sm' }) => {
   const meta = engineMeta(engine);
+  const px = size === 'xs' ? 11 : 12;
   return (
-    <Badge
-      color={meta.color}
-      size={size}
-      variant={dimmed ? 'outline' : 'light'}
-      style={
-        dimmed
-          ? { borderStyle: 'dashed', opacity: 0.65, textTransform: 'none' }
-          : { textTransform: 'none' }
-      }
+    <Box
+      component="span"
       data-engine={engine}
       data-used={dimmed ? 'false' : 'true'}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        maxWidth: '100%',
+        padding: size === 'xs' ? '0 7px 0 5px' : '1px 9px 1px 6px',
+        borderRadius: 999,
+        fontSize: px,
+        fontWeight: 600,
+        lineHeight: size === 'xs' ? '18px' : '20px',
+        whiteSpace: 'nowrap',
+        background: dimmed ? 'transparent' : `var(--mantine-color-${meta.color}-light)`,
+        color: `var(--mantine-color-${meta.color}-light-color)`,
+        border: dimmed ? `1px dashed var(--mantine-color-${meta.color}-light-color)` : '1px solid transparent',
+        opacity: dimmed ? 0.65 : 1,
+      }}
     >
+      <Icon icon={meta.icon} width={px + 2} aria-hidden style={{ flex: '0 0 auto' }} />
       {meta.label}
       {detail ? ` · ${detail}` : ''}
-    </Badge>
+    </Box>
   );
 };

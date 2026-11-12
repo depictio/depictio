@@ -61,6 +61,7 @@ export type RunStepName =
   | 'capture'
   | 'skeleton'
   | 'figures'
+  | 'figure_design'
   | 'render_check'
   | 'fill'
   | 'ingest'
@@ -115,6 +116,10 @@ export interface AgentCall {
   cached?: boolean;
   /** Slot ids or component tags this call wrote. */
   filled?: string[];
+  /** Tags of the components this call wrote or chose. */
+  components?: string[];
+  /** Tabs whose own fields (subtitle...) this call wrote. */
+  tabs?: string[];
 }
 
 /** Something a step produced. A run writes only `diff` now (the skeleton's

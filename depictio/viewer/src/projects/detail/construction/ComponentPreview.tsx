@@ -13,6 +13,8 @@ import {
   componentTypeVisual,
   ComponentRenderer,
   fetchDashboard,
+  GRID_COLS,
+  gridBoxHeight,
   listDashboards,
 } from 'depictio-react-core';
 import type {
@@ -34,10 +36,20 @@ import type {
 // id, so figures and tables fetch exactly what the dashboard shows.
 // ---------------------------------------------------------------------------
 
+/** A component's box on its dashboard's grid, in grid units. */
+export interface GridBox {
+  w: number;
+  h: number;
+  /** Filters live in the one-column left panel, everything else in the 8-column right one. */
+  panel: 'left' | 'right';
+}
+
 export interface LiveComponent {
   metadata: StoredMetadata;
   /** The tab that owns the component: what its renderer fetches against. */
   dashboardId: string;
+  /** Its size on the dashboard, when the layout holds it. */
+  layout?: GridBox;
 }
 
 const NO_FILTERS: InteractiveFilter[] = [];
@@ -46,6 +58,24 @@ const NO_FILTERS: InteractiveFilter[] = [];
 function tagsOf(m: StoredMetadata): string[] {
   const ai = m.ai_source;
   return [ai?.fiche?.tag, ai?.tag, m.tag].filter((t): t is string => typeof t === 'string' && !!t);
+}
+
+/** Each box of a dashboard's layout, by component index (items are `box-<index>` or the bare index). */
+function layoutBoxes(d: DashboardData | null): Map<string, GridBox> {
+  const out = new Map<string, GridBox>();
+  if (!d) return out;
+  (['left', 'right'] as const).forEach((panel) => {
+    const items = d[`${panel}_panel_layout_data`];
+    if (!Array.isArray(items)) return;
+    for (const raw of items) {
+      const it = raw as { i?: unknown; w?: unknown; h?: unknown };
+      const w = Number(it.w);
+      const h = Number(it.h);
+      if (typeof it.i !== 'string' || !(w > 0) || !(h > 0)) continue;
+      out.set(it.i.startsWith('box-') ? it.i.slice(4) : it.i, { w, h, panel });
+    }
+  });
+  return out;
 }
 
 /** One panel's reads of the project's dashboards, cached for its lifetime. */
@@ -95,9 +125,13 @@ export class PreviewStore {
         const found = new Map<string, LiveComponent>();
         const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
         loaded.forEach((d, i) => {
+          const boxes = layoutBoxes(d);
           for (const m of d?.stored_metadata ?? []) {
+            const layout = boxes.get(String(m.index));
             for (const t of tagsOf(m)) {
-              if (!found.has(t)) found.set(t, { metadata: m, dashboardId: candidates[i].id });
+              if (!found.has(t)) {
+                found.set(t, { metadata: m, dashboardId: candidates[i].id, layout });
+              }
             }
           }
         });
@@ -261,6 +295,39 @@ const LARGE_HEIGHT: Record<string, number> = {
   table: 460,
 };
 
+/** The big preview's height when nothing says how tall the component is on its dashboard. */
+export const largeHeight = (type: string): number => LARGE_HEIGHT[type] ?? 440;
+
+const GRID_MARGIN_X = 12;
+/** Below this a column is too narrow to read: every component takes the full width. */
+const FULL_WIDTH_BELOW = 560;
+const MIN_WIDTH = 220;
+/** The width of a card or a filter when the layout is not known. */
+const FALLBACK_NARROW: Record<string, number> = { card: 300, interactive: 320 };
+
+/**
+ * The pixel box a component has on its dashboard, for a container `containerWidth`
+ * wide: the width of `w` columns of the 8-column grid (the arithmetic of the
+ * catalog preview), the height of `h` rows. Without a layout, the container's
+ * width and the type's default height. Never wider than the container.
+ */
+export function previewSize(
+  type: string,
+  layout: GridBox | undefined,
+  containerWidth: number,
+): { width: number; height: number } {
+  const cap = Math.max(containerWidth, 0);
+  if (!layout) {
+    return { width: Math.min(cap, FALLBACK_NARROW[type] ?? cap), height: largeHeight(type) };
+  }
+  const height = gridBoxHeight(layout.h);
+  if (layout.panel === 'left') return { width: Math.min(cap, 320), height };
+  if (cap < FULL_WIDTH_BELOW) return { width: cap, height };
+  const column = (cap - GRID_MARGIN_X * (GRID_COLS - 1)) / GRID_COLS;
+  const raw = column * layout.w + (layout.w - 1) * GRID_MARGIN_X;
+  return { width: Math.min(cap, Math.max(raw, MIN_WIDTH)), height };
+}
+
 /** A highlight shows another tab's figure and needs that tab's family to resolve it: no standalone render. */
 const NEVER_STANDALONE = new Set(['highlight']);
 
@@ -379,7 +446,7 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
 
   let body: React.ReactNode;
   const boxHeight =
-    height ?? (mode === 'large' ? (LARGE_HEIGHT[type] ?? 440) : TILE_HEIGHT);
+    height ?? (mode === 'large' ? largeHeight(type) : TILE_HEIGHT);
 
   if (fiche.status === 'dropped') {
     body = placeholder('Set aside: not on the dashboard', fiche.interest);

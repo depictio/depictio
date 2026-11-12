@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Badge, Box, Code, Collapse, Stack, Text, UnstyledButton } from '@mantine/core';
+import { Badge, Box, Code, Collapse, Group, Stack, Text, UnstyledButton } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import type {
   AgentCall,
   ComponentFiche,
@@ -18,8 +19,9 @@ const STEP_NAMES: Record<string, string> = {
   capture: 'Capture',
   skeleton: 'Layout',
   figures: 'Figures',
+  figure_design: 'Figure design',
   render_check: 'Render check',
-  fill: 'Write',
+  fill: 'Texts',
   ingest: 'Ingest',
   live_check: 'Live check',
 };
@@ -50,6 +52,29 @@ export const cssColor = (name: string, shade = 6): string =>
 export const statusVar = (s: RunStepStatus | undefined): string =>
   cssColor(STATUS_COLORS[s ?? 'ok'] ?? 'gray');
 
+/** One icon per step of the run (mdi ids are written out so the icon subset bundles them). */
+const STEP_ICONS: Record<string, string> = {
+  detect: 'mdi:magnify-scan',
+  template: 'mdi:file-document-outline',
+  capture: 'mdi:database-import-outline',
+  skeleton: 'mdi:view-grid-outline',
+  figures: 'mdi:chart-box-outline',
+  figure_design: 'mdi:creation',
+  render_check: 'mdi:check-decagram-outline',
+  fill: 'mdi:pencil-outline',
+  ingest: 'mdi:upload-outline',
+  live_check: 'mdi:heart-pulse',
+};
+
+export const stepIcon = (step: string): string => STEP_ICONS[step] ?? 'mdi:circle-outline';
+
+export const STATUS_ICONS: Record<RunStepStatus, string> = {
+  ok: 'mdi:check-circle',
+  warn: 'mdi:alert',
+  fail: 'mdi:close-circle',
+  skipped: 'mdi:minus-circle-outline',
+};
+
 export const callKept = (c: AgentCall): boolean =>
   (c.outcome ?? 'kept') === 'kept' || c.outcome === 'partly_kept';
 
@@ -58,11 +83,32 @@ export const OUTCOME_LABELS: Record<string, string> = {
   partly_kept: 'Partly kept',
   rejected: 'Rejected',
   failed: 'Failed',
-  unsure: 'Unsure',
+  unsure: 'Not used: unsure',
 };
 
 export const outcomeColor = (c: AgentCall): string =>
   callKept(c) ? 'teal' : c.outcome === 'unsure' ? 'orange' : 'red';
+
+/** The outcomes of an agent call, in the order they are drawn, with their icon and theme colour. */
+export const OUTCOME_ORDER = ['kept', 'partly_kept', 'unsure', 'rejected', 'failed'] as const;
+
+export const OUTCOME_ICONS: Record<string, string> = {
+  kept: 'mdi:check-circle',
+  partly_kept: 'mdi:circle-half-full',
+  rejected: 'mdi:close-circle',
+  unsure: 'mdi:help-circle',
+  failed: 'mdi:alert-circle',
+};
+
+export const OUTCOME_COLORS: Record<string, string> = {
+  kept: 'teal',
+  partly_kept: 'yellow',
+  unsure: 'orange',
+  rejected: 'red',
+  failed: 'grape',
+};
+
+export const outcomeOf = (c: AgentCall): string => c.outcome ?? 'kept';
 
 /** 340 ms, 4.2 s, 1 min 04 s. */
 export function duration(ms?: number | null): string {
@@ -72,6 +118,31 @@ export function duration(ms?: number | null): string {
   const min = Math.floor(ms / 60_000);
   const sec = Math.round((ms % 60_000) / 1000);
   return `${min} min ${String(sec).padStart(2, '0')} s`;
+}
+
+const PROVIDER_PREFIX = /^(?:openrouter|openai|anthropic|zai-org|deepseek-ai|typesafe)\//i;
+
+/**
+ * A model id as a reader says it: "openrouter/anthropic/claude-sonnet-5.5" ->
+ * "Sonnet 5.5", "jev-1.13" -> "Jev 1.13", "jev-systemone" -> "Jev (Refract)".
+ * An id it does not know comes back bare (provider prefixes stripped).
+ */
+export function modelLabel(model?: string | null): string {
+  let id = (model ?? '').trim();
+  while (PROVIDER_PREFIX.test(id)) id = id.replace(PROVIDER_PREFIX, '');
+  if (!id) return '';
+  const lower = id.toLowerCase();
+  if (lower === 'jev-systemone') return 'Jev (Refract)';
+  const jev = /^jev[-_ ]?(.*)$/.exec(lower);
+  if (jev) return jev[1] ? `Jev ${jev[1]}` : 'Jev';
+  const claude = /^claude[-_](sonnet|haiku|opus|fable)(?:[-_](.+))?$/.exec(lower);
+  if (claude) {
+    const family = claude[1][0].toUpperCase() + claude[1].slice(1);
+    const parts = (claude[2] ?? '').split(/[-_]/).filter((p) => p && !/^\d{8}$/.test(p));
+    const version = parts.every((p) => /^[\d.]+$/.test(p)) ? parts.join('.') : parts.join(' ');
+    return version ? `${family} ${version}` : family;
+  }
+  return id;
 }
 
 export const asText = (v: unknown): string =>
@@ -122,15 +193,6 @@ export function revealAndFlash(id: string): void {
 // What the trace links to
 // ---------------------------------------------------------------------------
 
-export interface TraceContext {
-  fiches: ComponentFiche[];
-  /** The fiche tag a slot id or component tag stands for, when one does. */
-  resolveFiche: (id: string) => string | null;
-  onFiche: (tag: string) => void;
-  onCall: (step: number, call: number) => void;
-  onStep: (step: number) => void;
-}
-
 /**
  * Slot ids are dotted ("overview.key_figure.1"), tags are dashed; the run's
  * slots.yaml is not here to join them. An id links when it, or a dotted prefix
@@ -164,9 +226,17 @@ export const Disclosure: React.FC<{
   return (
     <Stack gap={6}>
       <UnstyledButton onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Text size="sm" fw={600} c="blue">
-          {open ? '▾' : '▸'} {title}
-        </Text>
+        <Group gap={4} wrap="nowrap" align="center">
+          <Icon
+            icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'}
+            width={18}
+            aria-hidden
+            style={{ color: 'var(--mantine-color-blue-6)', flex: '0 0 auto' }}
+          />
+          <Text size="sm" fw={600} c="blue">
+            {title}
+          </Text>
+        </Group>
       </UnstyledButton>
       <Collapse in={open}>{children}</Collapse>
     </Stack>
@@ -230,29 +300,35 @@ export const StatusBadge: React.FC<{ status?: RunStepStatus }> = ({ status = 'ok
   </Badge>
 );
 
-/** A number in a coloured circle: the step's place in the chain, coloured by its status. */
-export const NumberDot: React.FC<{ n: number; status?: RunStepStatus; size?: number }> = ({
-  n,
-  status,
-  size = 28,
-}) => (
+/** An icon and a short text in a tinted pill, in a theme colour. (Not a Mantine badge: its status dot would sit beside the icon.) */
+export const IconPill: React.FC<{
+  icon: string;
+  color: string;
+  children: React.ReactNode;
+  title?: string;
+  muted?: boolean;
+}> = ({ icon, color, children, title, muted }) => (
   <Box
-    aria-hidden
+    component="span"
+    title={title}
     style={{
-      flex: '0 0 auto',
-      width: size,
-      height: size,
-      borderRadius: '50%',
-      background: statusVar(status),
-      color: 'var(--mantine-color-white)',
-      display: 'flex',
+      display: 'inline-flex',
       alignItems: 'center',
-      justifyContent: 'center',
-      fontWeight: 700,
-      fontSize: size > 24 ? 14 : 12,
+      gap: 4,
+      maxWidth: '100%',
+      padding: '1px 8px 1px 5px',
+      borderRadius: 999,
+      fontSize: 12,
+      fontWeight: 600,
+      lineHeight: '18px',
+      whiteSpace: 'nowrap',
+      opacity: muted ? 0.6 : 1,
+      background: `var(--mantine-color-${color}-light)`,
+      color: `var(--mantine-color-${color}-light-color)`,
     }}
   >
-    {n}
+    <Icon icon={icon} width={14} aria-hidden style={{ flex: '0 0 auto' }} />
+    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</span>
   </Box>
 );
 

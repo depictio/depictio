@@ -146,6 +146,7 @@ import { UnrecognisedFilesPanel } from './UnrecognisedFilesPanel';
 import { ConstructionPanel } from './ConstructionPanel';
 import { ProvenanceBadge } from './ProvenanceBadge';
 import { PublishedLockBadge } from './PublishedLockBadge';
+import { AiAssistedBadge, readAiAssist } from './AiAssistedBadge';
 import { ProjectDashboardsPanel } from './ProjectDashboardsPanel';
 import { ProjectPart } from './ProjectPart';
 import { ProjectSummary } from './ProjectSummary';
@@ -758,9 +759,18 @@ const ProjectDetailApp: React.FC = () => {
                 projectId={projectId}
                 onShowIngestion={showIngestion}
                 onShowRuns={showRuns}
+                onShowConstruction={() => {
+                  setActiveTab('construction');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 refreshKey={refreshKey}
               />
-              {projectId && <ProjectDashboardsPanel projectId={projectId} />}
+              {projectId && (
+                <ProjectDashboardsPanel
+                  projectId={projectId}
+                  aiAssist={readAiAssist((project as Record<string, unknown>).template_origin)}
+                />
+              )}
               <ProjectPart
                 id="data"
                 icon={Database}
@@ -835,7 +845,7 @@ const ProjectDetailApp: React.FC = () => {
                             }
                           >
                             <span className="dc-project-tab-label">Construction</span>
-                            <span className="dc-project-tab-meta">How the AI built this project, step by step</span>
+                            <span className="dc-project-tab-meta">How the AI built it</span>
                           </Tabs.Tab>
                         </Tabs.List>
                       ) : (
@@ -1327,8 +1337,9 @@ const ProjectHeader: React.FC<{
   projectId: string | null;
   onShowIngestion: () => void;
   onShowRuns: (run?: string) => void;
+  onShowConstruction?: () => void;
   refreshKey: number;
-}> = ({ project, projectId, onShowIngestion, onShowRuns, refreshKey }) => {
+}> = ({ project, projectId, onShowIngestion, onShowRuns, onShowConstruction, refreshKey }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
   const summary = (
@@ -1342,6 +1353,10 @@ const ProjectHeader: React.FC<{
   );
   const badges = (
     <Group gap="xs" wrap="wrap">
+      <AiAssistedBadge
+        assist={readAiAssist((project as Record<string, unknown>).template_origin)}
+        onOpen={onShowConstruction}
+      />
       <ProvenanceBadge provenance={project.provenance} />
       <PublishedLockBadge lock={project.published_lock} />
     </Group>

@@ -8,6 +8,7 @@ import type { DashboardListEntry } from 'depictio-react-core';
 import { STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
 import { coerceString, isImagePath, resolveAssetUrl } from '../../dashboards/lib/format';
 import { ProjectPart } from './ProjectPart';
+import { AiAssistedMark, type AiAssist } from './AiAssistedBadge';
 
 interface DashboardRow {
   id: string;
@@ -18,6 +19,8 @@ interface DashboardRow {
   /** The dashboard's own icon (an Iconify id or an image path) and colour. */
   icon: string;
   iconColor?: string;
+  /** Built by the project's AI-assisted run (imported from its template). */
+  ai: boolean;
 }
 
 /** The dashboard's icon as it shows on its card: an image path as an image,
@@ -43,7 +46,11 @@ const DashboardGlyph: React.FC<{ row: DashboardRow; size: number }> = ({ row, si
 
 /** The project's dashboards (main tabs, with their tab count), each a link
  *  to the viewer, as the page's collapsible Dashboards part. */
-export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projectId }) => {
+export const ProjectDashboardsPanel: React.FC<{
+  projectId: string;
+  /** The project's AI-assisted run: its template's dashboards get a mark. */
+  aiAssist?: AiAssist | null;
+}> = ({ projectId, aiAssist }) => {
   const glass = useGlassPages();
   const [all, setAll] = useState<DashboardListEntry[] | null>(null);
 
@@ -80,9 +87,11 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
         lastSaved: typeof d.last_saved_ts === 'string' ? d.last_saved_ts.slice(0, 16) : undefined,
         icon: coerceString(d.icon, 'mdi:view-dashboard'),
         iconColor: coerceString(d.icon_color, '') || undefined,
+        ai:
+          !!aiAssist?.templateId && d.template_origin?.template_id === aiAssist.templateId,
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
-  }, [all, projectId]);
+  }, [all, projectId, aiAssist?.templateId]);
 
   // Nothing until the list arrives, so the page does not flash "none".
   if (all === null) return null;
@@ -112,7 +121,9 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
                   <DashboardGlyph row={r} size={22} />
                 </span>
                 <span className="pd-wf-body">
-                  <span className="pd-wf-name">{r.title}</span>
+                  <span className="pd-wf-name">
+                    {r.title} {r.ai && aiAssist && <AiAssistedMark assist={aiAssist} />}
+                  </span>
                   {r.subtitle && <span className="pd-wf-meta">{r.subtitle}</span>}
                   <span className="pd-wf-meta">
                     <Layers size={13} strokeWidth={STROKE} aria-hidden />
@@ -134,6 +145,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
                 <Anchor href={`/dashboard/${r.id}`} fw={600} data-testid="project-dashboard-link">
                   {r.title}
                 </Anchor>
+                {r.ai && aiAssist && <AiAssistedMark assist={aiAssist} />}
                 <Text size="sm" c="dimmed" truncate>
                   {r.tabs} tab{r.tabs === 1 ? '' : 's'}
                   {r.subtitle ? ` · ${r.subtitle}` : ''}
