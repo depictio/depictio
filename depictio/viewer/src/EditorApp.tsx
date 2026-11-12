@@ -209,6 +209,8 @@ import {
 import SectionsModal from './components/sections/SectionsModal';
 import { applySectionOp, groupWith, sectionsFor } from './components/sections/sectionMutations';
 import { moveSetAsideToDashboard } from './setAside';
+import SetAsidePanel from './chrome/SetAsidePanel';
+import AIHeaderControl from './components/AIHeaderControl';
 import type { SectionKind, SectionOp } from './components/sections/sectionMutations';
 import { Sidebar, RunParametersHost, SettingsDrawer, TabIntro, TabModal, tabIntroShown } from './chrome';
 import type { HeaderAction } from './chrome/Header';
@@ -861,6 +863,8 @@ const EditorApp: React.FC = () => {
   // The Metadata panel shares the right edge with Analysis: opening one closes
   // the other first, and opens once that slide is over (mirrors App.tsx).
   const [metadataOpen, setMetadataOpen] = useState(false);
+  // "Ask the dashboard" is the third occupant of that edge, with the same rule.
+  const [aiOpen, setAiOpen] = useState(false);
   const [metadataWidth, setMetadataWidth] = useMetadataPanelWidth();
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -879,13 +883,14 @@ const EditorApp: React.FC = () => {
     (next: boolean) => {
       if (next) {
         setMetadataOpen(false);
-        openAfter(metadataOpen, () => setAnalysisOpen(true));
+        setAiOpen(false);
+        openAfter(metadataOpen || aiOpen, () => setAnalysisOpen(true));
         setAnalysisArmed(true);
       } else {
         setAnalysisOpen(false);
       }
     },
-    [setAnalysisArmed, metadataOpen, openAfter],
+    [setAnalysisArmed, metadataOpen, aiOpen, openAfter],
   );
   const handleAnalysisToggle = useCallback(() => {
     const next = !analysisOpen;
@@ -896,12 +901,25 @@ const EditorApp: React.FC = () => {
     (next: boolean) => {
       if (next) {
         setAnalysisOpen(false);
-        openAfter(analysisOpen, () => setMetadataOpen(true));
+        setAiOpen(false);
+        openAfter(analysisOpen || aiOpen, () => setMetadataOpen(true));
       } else {
         setMetadataOpen(false);
       }
     },
-    [analysisOpen, openAfter],
+    [analysisOpen, aiOpen, openAfter],
+  );
+  const handleAiOpenChange = useCallback(
+    (next: boolean) => {
+      if (next) {
+        setAnalysisOpen(false);
+        setMetadataOpen(false);
+        openAfter(analysisOpen || metadataOpen, () => setAiOpen(true));
+      } else {
+        setAiOpen(false);
+      }
+    },
+    [analysisOpen, metadataOpen, openAfter],
   );
 
   // Session labels on a metadata table, as in the viewer (see App.tsx): kept on
@@ -3385,6 +3403,30 @@ const EditorApp: React.FC = () => {
       ),
     });
   }
+  // "Ask the dashboard": a right-edge panel opened from the header, as in the
+  // viewer (gate: the server's `ai` feature on a loaded dashboard).
+  if (dashboard && aiEnabled && dashboardId) {
+    headerActions.push({
+      id: 'ai',
+      group: 'read',
+      node: (
+        <AIHeaderControl
+          opened={aiOpen}
+          onOpenedChange={handleAiOpenChange}
+          pushesContent={!isNarrow}
+        >
+          <AIAnalyzePanel
+            docked
+            dashboardId={dashboardId}
+            activeFilters={filters}
+            serverKeyAvailable={aiServerKeyAvailable}
+            onApplyActions={handleApplyAIActions}
+            agentsEnabled={serverFeatures.ai_agents}
+          />
+        </AIHeaderControl>
+      ),
+    });
+  }
   if (dashboard && dashboardId && hasMetadataTable) {
     headerActions.push({
       id: 'metadata',
@@ -3605,13 +3647,6 @@ const EditorApp: React.FC = () => {
         <TabIntro dashboard={dashboard} activeTab={activeTab} />
         {aiEnabled && dashboardId && (
           <>
-            <AIAnalyzePanel
-              dashboardId={dashboardId}
-              activeFilters={filters}
-              serverKeyAvailable={aiServerKeyAvailable}
-              onApplyActions={handleApplyAIActions}
-              agentsEnabled={serverFeatures.ai_agents}
-            />
             {(aiFilterCount > 0 || aiFigureOverrideCount > 0) && (
               <Group gap={6} mb={6}>
                 {aiFilterCount > 0 && (
@@ -3837,6 +3872,14 @@ const EditorApp: React.FC = () => {
             />
           ) : undefined
         }
+        setAsidePanel={
+          (dashboard?.set_aside_metadata?.length ?? 0) > 0 ? (
+            <SetAsidePanel
+              items={dashboard?.set_aside_metadata ?? []}
+              onAdd={handleAddSetAside}
+            />
+          ) : undefined
+        }
         initialSection={settingsSection}
         extraSection={
           aiEnabled && serverFeatures.ai_user_keys && dashboardId ? (
@@ -3979,7 +4022,6 @@ const EditorApp: React.FC = () => {
         mode: 'edit',
         onAddComponent: handleAddComponent,
         onAddSection: handleAddSection,
-        onAddSetAside: handleAddSetAside,
         onSave: handleForceSave,
         isOwner,
         extraActions: headerActions,
@@ -4069,7 +4111,7 @@ const EditorApp: React.FC = () => {
         aside: draftReviewOpen ? DRAFT_REVIEW_ASIDE : inspectorAside,
       }}
       analysis={{
-        open: analysisOpen || metadataOpen,
+        open: analysisOpen || metadataOpen || aiOpen,
         widthPx: metadataOpen ? metadataWidth : ANALYSIS_PANEL_WIDTH_PX,
       }}
       guideOpen={guide.open}

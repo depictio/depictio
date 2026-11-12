@@ -657,6 +657,7 @@ type SectionKey =
   | 'branding'
   | 'history'
   | 'data-version'
+  | 'set-aside'
   | 'feedback';
 /** A settings section, for opening the settings on it (`initialSection`). */
 export type SettingsSectionKey = SectionKey;
@@ -824,6 +825,9 @@ interface SettingsDrawerProps {
   /** Editor only: the Data version section's body, which points the editor at
    *  the data of a past dashboard version or pins one collection. */
   dataVersionPanel?: React.ReactNode;
+  /** Editor only: the "Set aside during composition" section's body. Given
+   *  only when the tab has figures the AI composition left out. */
+  setAsidePanel?: React.ReactNode;
   /** Viewer only: the reader's own filters, and the "Your filters" section
    *  that remembers them and shares them as a link. Omitted by the editor and
    *  by a version preview, where the section is not rendered. */
@@ -889,6 +893,7 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   guide,
   historyPanel,
   dataVersionPanel,
+  setAsidePanel,
   filters,
   initialSection,
   extraSection,
@@ -1035,6 +1040,15 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       title: 'Data version',
       subtitle: 'Draw this dashboard from earlier data, for you only, until you reload',
       body: dataVersionPanel,
+    });
+  }
+  if (setAsidePanel) {
+    sections.push({
+      key: 'set-aside',
+      icon: 'mdi:tray-arrow-down',
+      title: 'Set aside during composition',
+      subtitle: 'Figures the AI composition left out of this tab',
+      body: setAsidePanel,
     });
   }
   if (feedback) {

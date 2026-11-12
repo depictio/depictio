@@ -4,7 +4,7 @@
  *
  * A composition run keeps the figures that passed every gate but did not make
  * the dashboard in `set_aside_metadata` (same shape as `stored_metadata`
- * entries, no layout). The editor's "Set aside during composition" menu hands
+ * entries, no layout). The editor settings' "Set aside during composition" section hands
  * one back here and saves what comes out through the ordinary `/save` path.
  * Kept free of React and of the network so the placement rules can be checked.
  */
