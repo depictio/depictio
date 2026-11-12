@@ -325,6 +325,9 @@ class Render(BaseModel):
     attrition_cols: list[str] = Field(default_factory=list)  # stages for =attrition
     trend_col: str | None = None  # ordered axis for secondary_layout=trend
     filter_expr: str | None = None  # optional polars pre-filter
+    # The card's title when "<aggregation> <column>" does not say what it counts
+    # (``nunique`` of ``taxon`` over RSeQC features: "Annotated features").
+    title: str | None = Field(default=None, max_length=28)
     # A card worth a place in a composed dashboard's Overview: the run's key
     # metrics, the way MultiQC's General Statistics picks a few columns per tool.
     headline: bool = False

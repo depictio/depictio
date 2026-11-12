@@ -22,6 +22,7 @@ renders_as:
   # the library. Counting distinct annotation names per class is rank-safe.
   - {
       component: card,
+      title: Annotated features,
       column: taxon,
       aggregation: nunique,
       secondary_layout: top_n,

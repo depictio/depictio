@@ -19,7 +19,7 @@ Declare `category_colors` here once (group column: `"{GROUP_COL}": auto`); child
 ## Child tab
 - `subtitle` of at most 12 words (the question it answers), `tab_group`, own `tab_icon_color`.
 - One unsectioned intro text (w8, 4 to 6 short sentences in two paragraphs): question, method, each open section by name, how to read, what to check first.
-- First section `<Topic> at a glance` (icon `mdi:counter`): 4 cards w2 h2 or 2 cards w4 h2, never 3. Each card has its own icon, a distinct named `icon_color` (the first the tab hue), a secondary chosen by its aggregation (median: box_plot; count: composition; min/max: threshold), a `caption` and a `description`.
+- First section `<Topic> at a glance` (icon `mdi:counter`): 4 cards w2 h2 (up to two rows) or 2 cards w4 h2, never 3, never a lone stretched card; every card of the tab sits there, none between figures. Each card has its own icon, a distinct named `icon_color` (the first the tab hue), a secondary chosen by its aggregation (median: box_plot; count: composition; min/max: threshold), a `caption` and a `description`.
 - Every other section open; tables go last in a collapsed gray `<Topic> tables` section.
 - Section `description`: one sentence, at most 90 characters. No intro text tile in a section.
 

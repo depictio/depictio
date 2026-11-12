@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from depictio.models.components.text_layout import estimate_text_rows
+from depictio.models.dashboard_rules._common import MAX_STRIP_ROWS
 from depictio.models.dashboard_rules.slots import Slot
 
 Tagger = Callable[[str], str]
@@ -532,6 +533,30 @@ def is_thin_scatter(component: dict[str, Any], collection: CollectionInfo | None
     return is_scatter(component)
 
 
+_SUMMARY_PREFIX = re.compile(r"^(median|mean|avg|average|log2|log10|log|total|sum)_")
+
+
+def _reading(card: dict[str, Any], across: bool = True) -> tuple[Any, ...]:
+    """What a card reads. A count of samples is one reading whichever table it
+    counts. Within one tab (``across``), a measure is one whatever table and
+    summary it went through on the way (``tpm``, ``median_tpm`` and ``log2_tpm``
+    all read TPM); across tabs, two tools' measures of one name are two."""
+    column = str(card.get("column_name") or "").lower()
+    aggregation = card.get("aggregation")
+    if aggregation in ("nunique", "count") or not across:
+        if aggregation in ("nunique", "count") and column in _SAMPLE_NAMES:
+            return ("samples",)
+        return (card.get("data_collection_tag"), column, aggregation)
+    base = column
+    while (stripped := _SUMMARY_PREFIX.sub("", base)) != base:
+        base = stripped
+    return ("measure", base)
+
+
+def _distinct_readings(cards: Sequence[dict[str, Any]]) -> set[tuple[Any, ...]]:
+    return {_reading(c) for c in cards}
+
+
 def pick_cards(
     cards: Sequence[dict[str, Any]], headline_tags: Collection[str] = (), n: int = 4
 ) -> list[dict[str, Any]]:
@@ -541,16 +566,12 @@ def pick_cards(
         key=lambda i: (cards[i].get("tag") not in headline_tags, _pct_mean(cards[i]), i),
     )
     picked: list[dict[str, Any]] = []
-    seen_reading: set[tuple[Any, Any, Any]] = set()
+    seen_reading: set[tuple[Any, ...]] = set()
     seen_dc: set[Any] = set()
     for second_pass in (False, True):
         for i in order:
             card = cards[i]
-            reading = (
-                card.get("data_collection_tag"),
-                card.get("column_name"),
-                card.get("aggregation"),
-            )
+            reading = _reading(card)
             if card in picked or reading in seen_reading:
                 continue
             if not second_pass and card.get("data_collection_tag") in seen_dc:
@@ -564,17 +585,11 @@ def pick_cards(
 
 
 def strip_size(available: int) -> int:
-    """4 cards, or 2 when fewer than 4 exist, never 3 on a 4-slot row."""
+    """Full rows of 4 cards (at most ``MAX_STRIP_ROWS``), or 2 when fewer than 4 exist,
+    never 3 on a 4-slot row."""
     if available >= 4:
-        return 4
+        return 4 * min(available // 4, MAX_STRIP_ROWS)
     return 2 if available >= 2 else available
-
-
-def card_rows_size(n: int) -> int:
-    """Cards a detail section keeps: full rows only (4 or 2), at most one row of 4."""
-    if n >= 4:
-        return 4
-    return 2 if n >= 2 else 0
 
 
 def lead_figure(tab: dict[str, Any]) -> dict[str, Any] | None:
@@ -865,22 +880,18 @@ def _kpi_strip(
 ) -> None:
     comps: list[dict[str, Any]] = tab["components"]
     cards = [c for c in comps if c.get("component_type") == "card"]
-    chosen = pick_cards(cards, headline_tags, strip_size(len(cards)))
+    # Every card goes to the strip or nowhere: no row of cards between figures.
+    chosen = pick_cards(cards, headline_tags, strip_size(len(_distinct_readings(cards))))
+    comps[:] = [c for c in comps if c.get("component_type") != "card"]
+    if len(chosen) < 2:
+        # One card stretched over the row, or none: count what the tab's own
+        # tables hold too (no tool card at all: only that).
+        readings = {_reading(c) for c in chosen}
+        extra = [c for c in _fallback_cards(tab, info, tagger) if _reading(c) not in readings]
+        chosen = [*chosen, *extra]
+        chosen = chosen[: strip_size(len(chosen))]
     chosen_ids = {id(c) for c in chosen}
-    # Detail sections keep full rows of cards only.
-    keep: set[int] = set(chosen_ids)
-    by_section: dict[Any, list[dict[str, Any]]] = {}
-    for c in cards:
-        if id(c) not in chosen_ids:
-            by_section.setdefault(c.get("section"), []).append(c)
-    for members in by_section.values():
-        keep |= {id(c) for c in members[: card_rows_size(len(members))]}
-    comps[:] = [c for c in comps if c.get("component_type") != "card" or id(c) in keep]
-    if not chosen:
-        # No tool wrote a card for this tab: count what its own tables hold instead.
-        chosen = _fallback_cards(tab, info, tagger)
-        chosen_ids = {id(c) for c in chosen}
-        comps.extend(chosen)
+    comps.extend(chosen)
     if not chosen:
         return
     name = f"{info.title} at a glance"
@@ -1307,13 +1318,19 @@ def build_overview(
         )
         key_cards.append(samples_card)
     chosen_cards: list[dict[str, Any]] = []
+    # One card per reading: the sheet's sample count is not repeated by a tab's.
+    seen = {_reading(c, across=False) for c in key_cards}
+    rest: list[HeadlineCard] = []
     for h_card in candidates:
-        if len(key_cards) + len(chosen_cards) >= 4:
-            break
+        reading = _reading(h_card.component, across=False)
+        if reading in seen or len(key_cards) + len(chosen_cards) >= 4:
+            rest.append(h_card)
+            continue
+        seen.add(reading)
         chosen_cards.append(overview_card(h_card))
     key_cards += chosen_cards
-    for h_card in candidates[len(chosen_cards) :]:
-        if len(key_cands) < 6:
+    for h_card in rest:
+        if len(key_cands) < 6 and _reading(h_card.component, across=False) not in seen:
             key_cands.append(overview_card(h_card))
     n_key = strip_size(len(key_cards))
     key_cards = key_cards[:n_key]

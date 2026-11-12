@@ -38,6 +38,11 @@ GENOME_VIEW_FLOOR = 4
 TEXT_KEYS = ("title", "description", "body", "caption", "subtitle")
 
 
+#: Rows of 4 cards a tab's KPI strip may hold. Every card of a tab sits in its
+#: strip, at the top: a row of cards between figures reads as a stray strip.
+MAX_STRIP_ROWS = 2
+
+
 def components(tab: Tab, component_type: str | None = None) -> list[Component]:
     return [
         c

@@ -100,6 +100,17 @@ def test_a_duplicate_render_and_an_empty_column_are_dropped_with_their_reason():
     assert [c["tag"] for c in comps] == ["a"]
 
 
+def test_a_collection_drawn_open_gets_no_folded_second_figure():
+    comps = [
+        _bar("q1"),
+        {**_bar("q2"), "visu_type": "histogram", "dict_kwargs": {"x": "complete_pct"}},
+    ]
+    design = _design([*comps, *[_bar(f"again{i}") for i in range(3)]])
+    assert not [c for c in design.choices if c.status == "folded"]
+    dropped = {c.tag: c.reason for c in design.choices if c.status == "dropped"}
+    assert "an open section already draws this collection" in dropped.values()
+
+
 def test_sections_by_form_at_most_three_open_then_folded_then_dropped():
     comps = [
         _bar("q1"),
@@ -107,7 +118,8 @@ def test_sections_by_form_at_most_three_open_then_folded_then_dropped():
         _viz("c1", "stacked_bar", x_col="assembly_id"),
         _viz("r1", "scatter_xy", x_col="complete_pct", y_col="complete_pct"),
         _viz("p1", "profile", x_col="complete_pct"),
-        *[_bar(f"extra{i}", title=f"Extra {i}") for i in range(8)],
+        # Other collections: a collection an open section draws gets no second figure.
+        *[_bar(f"extra{i}", data_collection_tag=f"other{i}") for i in range(8)],
     ]
     for i, c in enumerate(comps[5:]):
         c["title"] = f"Extra {i}"

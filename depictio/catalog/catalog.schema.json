@@ -592,6 +592,19 @@
           "default": null,
           "title": "Filter Expr"
         },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 28,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
         "headline": {
           "default": false,
           "title": "Headline",

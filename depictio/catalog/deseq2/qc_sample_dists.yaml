@@ -1,6 +1,7 @@
 id: deseq2_qc_sample_dists
 name: DESeq2 QC sample distances
 mode: qc/distance
+stage: quantification # sample similarity on the counts, before any contrast
 description: >-
   The square sample-by-sample Euclidean distance matrix nf-core's own
   deseq2_qc.r clusters its QC dendrogram on, read from the file the pipeline

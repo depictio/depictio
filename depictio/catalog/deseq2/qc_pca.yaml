@@ -1,6 +1,7 @@
 id: deseq2_qc_pca
 name: DESeq2 QC PCA
 mode: qc/pca
+stage: quantification # sample similarity on the counts, before any contrast
 description: >-
   The principal components nf-core's own deseq2_qc.r computed on the count
   matrix, read from the file the pipeline publishes rather than recomputed, so
@@ -21,6 +22,7 @@ renders_as:
     roles: { sample_id: sample_id, dim_1: dim_1, dim_2: dim_2 }
   - {
       component: card,
+      title: PC1 variance explained,
       column: dim_1_percent,
       aggregation: max,
       secondary_layout: gauge,

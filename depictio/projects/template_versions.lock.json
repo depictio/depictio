@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "2.1.0",
-      "content_hash": "5ab62e06e7c48f21d71eb97d769e3188483f6cf9e098080b0fe3507980ea3170",
+      "version": "2.2.0",
+      "content_hash": "866ed746ccb77a8bcf2cedd00d583d2de928d1c37948676d3058a870ae5a8a88",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
@@ -43,7 +43,7 @@
         "damageprofiler": "1.0.0",
         "dbcan": "1.0.0",
         "deeptools": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "dexseq": "1.0.0",
         "edger": "1.0.0",
         "enchantr": "1.0.0",
@@ -113,7 +113,7 @@
         "ribotish": "1.0.0",
         "ribowaltz": "1.0.0",
         "rmats": "1.0.0",
-        "rseqc": "1.0.0",
+        "rseqc": "1.1.0",
         "rtgtools": "1.0.0",
         "s4pred": "1.0.0",
         "salmon": "1.0.0",
@@ -198,12 +198,12 @@
       }
     },
     "nf-core/atacseq/1.2.2": {
-      "version": "3.0.0",
-      "content_hash": "d96c3158a9016511ef449f7c7d29d08af3c84a6bd09a23c86490ee5dcd7bd05e",
+      "version": "3.1.0",
+      "content_hash": "ddcff1a8fe4b057b66efec1a6247f51cb68ab96aa36764ac01ba9a1de97721f7",
       "catalog": {
         "ataqv": "1.1.0",
         "deeptools": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "homer": "1.0.0",
         "macs2": "1.0.0",
         "multiqc": "1.0.0",
@@ -211,12 +211,12 @@
       }
     },
     "nf-core/atacseq/2.1.2": {
-      "version": "4.0.0",
-      "content_hash": "843af8483a27e1d24fe5d48916908315b9d32c46630040636fe3a68ae1e49627",
+      "version": "4.1.0",
+      "content_hash": "b2128ad418177d7b0589a8d39a83a5782bff604268e3d5a2d399bf6de93d1ac6",
       "catalog": {
         "ataqv": "1.1.0",
         "deeptools": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "homer": "1.0.0",
         "macs2": "1.0.0",
         "multiqc": "1.0.0",
@@ -225,11 +225,11 @@
       }
     },
     "nf-core/chipseq/1.2.0": {
-      "version": "2.1.0",
-      "content_hash": "dc922158884691a41553f56680df6f0e65bfb35da4be143482cd01285f0d3990",
+      "version": "2.2.0",
+      "content_hash": "5dbb98b98280f9fb86050f4a03684b2f528c7be12fab97e998662c37765dc878",
       "catalog": {
         "deeptools": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "homer": "1.0.0",
         "macs2": "1.0.0",
         "multiqc": "1.0.0",
@@ -237,11 +237,11 @@
       }
     },
     "nf-core/chipseq/2.1.0": {
-      "version": "4.2.0",
-      "content_hash": "119d9e0b7fc99ee5fd7d644fd6d8f59adad2a14325b20ee06551b16f78b20553",
+      "version": "4.3.0",
+      "content_hash": "f3661199fe777d33901f9b27ebca76bbdeaaeebdbc1a8331dd1866b96ed747fb",
       "catalog": {
         "deeptools": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "homer": "1.0.0",
         "macs2": "1.0.0",
         "multiqc": "1.0.0",
@@ -293,10 +293,10 @@
       }
     },
     "nf-core/differentialabundance/2.0.0": {
-      "version": "1.1.1",
-      "content_hash": "e34d281c5fed924bacc9f483224bd46e28ca4bf31fafb7f04abe8a5b2c90438c",
+      "version": "1.2.0",
+      "content_hash": "4b96acde387bb0c4a95c6f44c916f0310112e10f84434b3aac24ce68f31f79f3",
       "catalog": {
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "gsea": "1.0.0"
       }
     },
@@ -443,11 +443,11 @@
       }
     },
     "nf-core/nanoseq/3.0.0": {
-      "version": "3.0.0",
-      "content_hash": "10aeef2d07355f1728e2e36a83f2658d9eae1691db3833ede1da2d25def5e22c",
+      "version": "3.1.0",
+      "content_hash": "70005349fb1e7447bf33e3ed376e7815e73904f7aca2f81a6bcced58ab940132",
       "catalog": {
         "bambu": "1.0.0",
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "dexseq": "1.0.0",
         "gtf": "1.0.0",
         "multiqc": "1.0.0",
@@ -555,12 +555,12 @@
       }
     },
     "nf-core/rnaseq/3.26.0": {
-      "version": "2.2.0",
-      "content_hash": "a3c9b982fe7d38e4c1b99538f03dda88ac0c7c0501a9c262de8d42232bc2052a",
+      "version": "2.3.0",
+      "content_hash": "94c96544a809371c4251c658185d80658edfad0f46b16f2c8fb12a5a7e3991a2",
       "catalog": {
-        "deseq2": "1.0.0",
+        "deseq2": "1.1.0",
         "multiqc": "1.0.0",
-        "rseqc": "1.0.0",
+        "rseqc": "1.1.0",
         "salmon": "1.0.0"
       }
     },

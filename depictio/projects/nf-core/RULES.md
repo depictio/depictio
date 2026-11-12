@@ -218,11 +218,19 @@ main_dashboard:
   tree opens on its summary"). A warning the reader must see (synthetic values) goes there.
   The MultiQC tab has one too.
 - First section: a **KPI strip**, boxed and open, in the default card style (section 5), 4
-  cards w2 h2 (or 2 cards w4 h2). Never 3 cards on a 4-slot row. The MultiQC tab has none.
+  cards w2 h2, or two such rows (8), or 2 cards w4 h2. Never 3 cards on a 4-slot row, never
+  one card stretched over the row. **Every card of the tab sits in it**: no row of cards
+  between figures. One reading per card (the samples counted once, `tpm` and `median_tpm`
+  are one measure). The MultiQC tab has none.
   It is named `<Topic> at a glance` with icon `mdi:counter` (234 of the 236 non-MultiQC
   tabs; lint `tab.strip_name`).
 - Then every detail section, **open**: what a tab holds is read, not hunted for. A
-  per-sample section with two figures or more is `display: linked`, so they sit side by side.
+  per-sample section with two figures or more is `display: linked`, so they sit side by side;
+  bars only there read one way, so it takes the tab's relationship scatter too. No empty
+  section, no second figure of a collection an open section already draws.
+- A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
+  collections stay ingested), and compose nothing from a collection whose recipe fails on the
+  run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).
 - Only tables start collapsed (and the sample sheet). Tables sit last, in a collapsed gray section named `<Topic> tables`,
   `<Topic> table` or `<Topic> detail`, icon `mdi:table` (226 of 232 table sections; lint
   `tables.collapsed`). Never collapse a figure that answers the tab's question to save height (the UpSet

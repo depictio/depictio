@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from depictio.models.dashboard_rules._common import (
     LEGACY_CARD_KEYS_FOR_REPAIR,
+    MAX_STRIP_ROWS,
     Component,
     Tab,
     card_field,
@@ -70,7 +71,7 @@ RULE_IDS: dict[str, str] = {
     "colours.section_hue": "A child tab's sections take its tab hue; only tables are gray (RULES 7).",
     "colours.category_colors_main_tab": "category_colors is declared on the main tab only (RULES 7).",
     "kpi.row_layout": "A row of cards is 4 x w2 or 2 x w4, never 3 cards (RULES 4, 5).",
-    "kpi.strip_size": "A KPI strip is 4 cards, or 2 when fewer exist (RULES 4).",
+    "kpi.strip_size": "A KPI strip is full rows of 4 cards (at most 2), or 2 when fewer exist (RULES 4).",
     "overview.hero": "The Overview opens on an unsectioned hero text linking the run parameters (RULES 3).",
     "overview.how_to_read": "The Overview has a 'How to read' section of tab links (RULES 3).",
     "overview.how_to_read_bare": "How to read lists bare [Tab](tab:Tab) links, no question after them (RULES 3).",
@@ -366,14 +367,14 @@ def _check_strip_size(tab: Tab) -> list[Violation]:
     if not members or not all(c.get("component_type") == "card" for c in members):
         return []
     slots = sum(len(r.slots) for r in card_rows(tab) if r.section == first.get("name"))
-    if slots in (0, 2, 4):
+    if slots in (0, 2) or (slots % 4 == 0 and slots // 4 <= MAX_STRIP_ROWS):
         return []
     return [
         _v(
             "kpi.strip_size",
             "warn",
             f"section '{first.get('name')}'",
-            f"KPI strip of {slots} card(s); use 4 cards w2 (or 2 cards w4)",
+            f"KPI strip of {slots} card(s); use rows of 4 cards w2 (or 2 cards w4)",
         )
     ]
 

@@ -767,6 +767,22 @@ def design_tab(
             first = False
 
     folded_name = "More figures"
+    # A collection an open section already draws gets no second figure below
+    # (a bar of the rows a scatter shows): its table holds the rows.
+    drawn = {c.get("data_collection_tag") for c in components if id(c) in kept_ids}
+    repeats = [(c, form) for c, form in folded if c.get("data_collection_tag") in drawn]
+    folded = [(c, form) for c, form in folded if c.get("data_collection_tag") not in drawn]
+    for c, form in repeats:
+        design.choices.append(
+            FigureChoice(
+                str(c.get("tag")),
+                str(c.get("title") or ""),
+                form,
+                c.get("data_collection_tag"),
+                "dropped",
+                reason="an open section already draws this collection",
+            )
+        )
     keep_folded = folded[:MAX_FOLDED]
     for c, form in keep_folded:
         kept_ids.add(id(c))

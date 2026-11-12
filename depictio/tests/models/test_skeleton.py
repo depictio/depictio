@@ -24,7 +24,6 @@ from depictio.models.dashboard_rules.skeleton import (
     assign_hues,
     build_overview,
     card_caption,
-    card_rows_size,
     default_intro,
     default_subtitle,
     is_thin_scatter,
@@ -407,10 +406,25 @@ def test_no_sample_means_no_study_and_the_run_card_fills_the_width() -> None:
     assert "Sample sheet" not in {s["name"] for s in main["grid_sections"]}
 
 
-@pytest.mark.parametrize(("available", "strip"), [(0, 0), (1, 1), (2, 2), (3, 2), (4, 4), (9, 4)])
-def test_a_strip_is_four_cards_or_two_never_three(available: int, strip: int) -> None:
+@pytest.mark.parametrize(
+    ("available", "strip"), [(0, 0), (1, 1), (2, 2), (3, 2), (4, 4), (7, 4), (8, 8), (12, 8)]
+)
+def test_a_strip_is_full_rows_of_four_or_two_never_three(available: int, strip: int) -> None:
     assert strip_size(available) == strip
-    assert card_rows_size(available) in (0, 2, 4)
+
+
+def test_a_strip_reads_each_measure_once_and_the_samples_once() -> None:
+    tagger = Tagger()
+    cards = [
+        _card(tagger, "genes", "tpm", "S"),
+        _card(tagger, "overview", "median_tpm", "S"),
+        _card(tagger, "long", "log2_tpm", "S"),
+        {**_card(tagger, "sheet", "sample", "S"), "aggregation": "nunique"},
+        {**_card(tagger, "overview", "sample_id", "S"), "aggregation": "nunique"},
+        _card(tagger, "genes", "genes_detected", "S"),
+    ]
+    picked = pick_cards(cards, n=4)
+    assert [c["column_name"] for c in picked] == ["tpm", "sample", "genes_detected"]
 
 
 def test_cards_are_picked_one_collection_at_a_time_headline_first() -> None:
@@ -418,8 +432,8 @@ def test_cards_are_picked_one_collection_at_a_time_headline_first() -> None:
     cards = [
         _card(tagger, "a", "x", "S"),
         _card(tagger, "a", "y", "S"),
-        _card(tagger, "b", "x", "S"),
-        _card(tagger, "c", "x", "S"),
+        _card(tagger, "b", "z", "S"),
+        _card(tagger, "c", "w", "S"),
     ]
     picked = pick_cards(cards, headline_tags={cards[3]["tag"]}, n=3)
     assert [c["data_collection_tag"] for c in picked] == ["c", "a", "b"]

@@ -1790,7 +1790,7 @@ def _render_tile(
     if kind == "card":
         assert render.column and render.aggregation
         fields: dict[str, Any] = {
-            "title": card_title(render.column, render.aggregation),
+            "title": render.title or card_title(render.column, render.aggregation),
             "column_name": render.column,
             "aggregation": render.aggregation,
         }
@@ -2080,13 +2080,34 @@ _POLARS_AGG = {
 }
 
 
+CHART_TYPES = frozenset({"figure", "advanced_viz", "multiqc", "jbrowse", "map", "image"})
+
+
+def _has_chart(tab: dict[str, Any]) -> bool:
+    return any(c.get("component_type") in CHART_TYPES for c in tab.get("components") or [])
+
+
+def _drop_empty_sections(tab: dict[str, Any]) -> None:
+    """Leave out the grid sections no component sits in (a tool whose figures and
+    cards all moved to the tab's form sections and strip): an empty header is a hole."""
+    used = {c.get("section") for c in tab.get("components") or []}
+    tab["grid_sections"] = [s for s in tab.get("grid_sections") or [] if s.get("name") in used]
+
+
 def _collection_frame(
-    collection: Collection, data_root: Path, frame_of_tag=None
+    collection: Collection,
+    data_root: Path,
+    frame_of_tag=None,
+    failures: dict[str, str] | None = None,
 ):  # -> pl.DataFrame | None
     """A collection's rows as ingestion would read them, or None when they cannot be read here.
 
     A recipe that reads other collections (``needs``) is run on their rows when
     ``frame_of_tag`` gives them, else left out.
+
+    ``failures``: filled with why a recipe failed on this run's files (by tag and
+    alias). Ingestion runs the same recipe on the same files, so it fails there
+    too, and a recipe that needs one fails with it.
     """
     import polars as pl
 
@@ -2103,6 +2124,12 @@ def _collection_frame(
                         continue
                     frame = frame_of_tag(source.dc_ref)
                     if frame is None and not source.optional:
+                        if failures is not None and source.dc_ref in failures:
+                            _record_failure(
+                                failures,
+                                collection,
+                                f"it reads {source.dc_ref}: {failures[source.dc_ref]}",
+                            )
                         return None
                     extra[source.ref] = frame
             overrides = {
@@ -2119,8 +2146,15 @@ def _collection_frame(
         frames = [f for f in frames if f is not None]
         return pl.concat(frames, how="diagonal_relaxed") if frames else None
     except Exception as exc:
-        logger.info(f"General statistics: skipped {collection.tag} ({exc})")
+        if failures is not None and collection.kind == "recipe":
+            _record_failure(failures, collection, str(exc))
+        logger.info(f"Compose: cannot read {collection.tag} here ({exc})")
         return None
+
+
+def _record_failure(failures: dict[str, str], collection: Collection, why: str) -> None:
+    for key in (collection.tag, *collection.aliases):
+        failures.setdefault(key, why)
 
 
 def general_statistics(
@@ -2380,6 +2414,41 @@ def _chart_count(tab: Mapping[str, Any], section: Mapping[str, Any]) -> int:
         if c.get("section") == section.get("name")
         and c.get("component_type") in ("figure", "advanced_viz")
     )
+
+
+def _chart_kind(component: Mapping[str, Any]) -> str:
+    return str(component.get("viz_kind") or component.get("visu_type") or "")
+
+
+def _vary_linked(
+    tab: dict[str, Any], section: Mapping[str, Any], opened: Sequence[Mapping[str, Any]]
+) -> None:
+    """A linked view of bars only reads one way: bring the tab's relationship
+    scatter into it, so each sample is also placed against the others."""
+    comps = tab.get("components", [])
+    charts = [
+        c
+        for c in comps
+        if c.get("section") == section.get("name")
+        and c.get("component_type") in ("figure", "advanced_viz")
+    ]
+    if len({_chart_kind(c) for c in charts}) > 1:
+        return
+    relation = FORM_SECTIONS["relation"]
+    if not any(s.get("name") == relation for s in opened):
+        return
+    scatter = next(
+        (
+            c
+            for c in comps
+            if c.get("section") == relation
+            and _chart_kind(c) in ("scatter", "scatter_xy")
+            and _chart_kind(c) != _chart_kind(charts[0])
+        ),
+        None,
+    )
+    if scatter is not None:
+        scatter["section"] = section["name"]
 
 
 def _stage_rank(stage: str) -> int:
@@ -2753,16 +2822,31 @@ def write_template(
             tiles[collection.tag] = _collection_tiles(collection, workflow, tagger, models, skipped)
 
     frames: dict[str, Any] = {}
+    failures: dict[str, str] = {}  # recipe tag or alias -> why it fails on this run
 
     def frame_of(collection: Collection):  # -> pl.DataFrame | None
         if collection.tag not in frames:
             frames[collection.tag] = None  # a recipe that reads itself stops here
-            frames[collection.tag] = _collection_frame(collection, root, frame_of_tag)
+            frames[collection.tag] = _collection_frame(collection, root, frame_of_tag, failures)
         return frames[collection.tag]
 
     def frame_of_tag(tag: str):  # -> pl.DataFrame | None
         found = next((c for c in collections if c.tag == tag or tag in c.aliases), None)
         return frame_of(found) if found is not None else None
+
+    # A recipe that fails on this run's files (a MultiQC report without the
+    # tool's plot) fails at ingestion too, where an optional collection is
+    # skipped. Left in, its tab was composed, its texts written and its
+    # highlights placed, then the import dropped it and left holes behind.
+    for collection in [c for c in collections if c.kind == "recipe"]:
+        frame_of(collection)
+    failed = [c for c in collections if c.kind == "recipe" and c.tag in failures]
+    for collection in failed:
+        skipped.append(Skipped(collection.tag, f"no rows in this run: {failures[collection.tag]}"))
+        tiles.pop(collection.tag, None)
+    if failed:
+        collections = [c for c in collections if c not in failed]
+        composition.collections[:] = [c for c in composition.collections if c not in failed]
 
     # General statistics across tools, written next to the template.
     stats = general_statistics(collections, tiles, root, frame_of)
@@ -3120,6 +3204,7 @@ def write_template(
             if section["name"] == FORM_SECTIONS["qc_pass"] and _chart_count(tab, section) >= 2:
                 # Each sample against the cohort, read across its charts side by side.
                 section["display"] = "linked"
+                _vary_linked(tab, section, opened)
         bar = tab.pop("_filter_bar", None)
         tab["grid_sections"] = [
             *([bar] if bar else []),
@@ -3205,6 +3290,13 @@ def write_template(
             collections=[_collection_info(c, frames) for c in collections if c.kind == "unknown"],
         )
 
+    # A stage tab without a chart (a sample sheet and its count) opens on one
+    # card over a table: it answers nothing. Its tables stay in the template.
+    for tab in [t for t in tabs if infos[t["title"]].kind == "stage" and not _has_chart(t)]:
+        skipped.append(Skipped(tab["title"], "a tab without a figure: only tables and counts"))
+        tabs.remove(tab)
+        del infos[tab["title"]]
+
     # The family: Data & QC first, a unique hue per tab, then the chrome of each.
     ordered = assign_groups(list(infos.values()))
     assign_hues(ordered, {stage: color for stage, (_, color) in STAGE_STYLE.items()})
@@ -3213,6 +3305,7 @@ def write_template(
     slots: list[Slot] = []
     for tab, info in zip(tabs, ordered, strict=True):
         slots += apply_child_chrome(tab, info, tagger, headline_tags.get(info.title, ()))
+        _drop_empty_sections(tab)
 
     for tab, info in zip(tabs, ordered, strict=True):
         # A MultiQC tab's sections are stages: they keep the stages' icons.

@@ -139,8 +139,8 @@
       "content_hash": "260544af62814d389d12c4ca2036ab8795edb5cacf346f0119abd9bdb61271e1"
     },
     "deseq2": {
-      "version": "1.0.0",
-      "content_hash": "f1ab25d1daa84d86f87335b61007ed98a4df41796239203ab45668de797c364d"
+      "version": "1.1.0",
+      "content_hash": "bd55fb0f91a4e2535185c1e2a05b6386d477447748312f9499d70f8294569497"
     },
     "dexseq": {
       "version": "1.0.0",
@@ -419,8 +419,8 @@
       "content_hash": "a1742a8c4f7ed408adf15267b46656f80b3607b21a4e8aca92dc6b3d88156b6f"
     },
     "rseqc": {
-      "version": "1.0.0",
-      "content_hash": "46433190ce443d7711df7fdf22b72ae5afe5de5c48930ec659be2b1fc57dbce4"
+      "version": "1.1.0",
+      "content_hash": "9302b0a482ec4c1e5e96a2bb3ee680035cf6406da7831852c8f715968bc06274"
     },
     "rtgtools": {
       "version": "1.0.0",

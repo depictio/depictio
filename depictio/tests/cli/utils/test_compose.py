@@ -109,11 +109,48 @@ def test_tabs_follow_the_pipeline_stages(conformance):
         "MultiQC",
         "Quality control",
         "Alignment & coverage",
-        "Quantification",
+        # No Quantification: the merged gene counts have no figure in the catalog,
+        # and a tab of one count over a table answers nothing.
         "Taxonomy & diversity",
         # TEAL and CHORD (stage "other") come last.
         "Other results",
     ]
+    assert any(
+        s.what == "Quantification" and "without a figure" in s.why
+        for s in conformance.composition.skipped
+    )
+    project, _ = _load(conformance)
+    tags = {c["data_collection_tag"] for c in project["workflows"][0]["data_collections"]}
+    assert "salmon_merged_gene_counts" in tags  # still ingested, its table one query away
+
+
+def test_a_recipe_that_fails_on_the_run_is_left_out_of_the_composition(tmp_path, monkeypatch):
+    """A MultiQC report without miRTrace's plot: the miRTrace recipes raise on it,
+    and ingestion would skip them. Composed anyway, their tab was written, then
+    dropped at import with the Overview still pointing at it."""
+    import depictio.recipes as recipes
+
+    real = recipes.execute_recipe
+    failing: list[str] = []
+
+    def execute(recipe, *args, **kwargs):
+        if not failing:
+            failing.append(recipe)
+        if recipe == failing[0]:
+            raise ValueError("no such plot in the report")
+        return real(recipe, *args, **kwargs)
+
+    monkeypatch.setattr(recipes, "execute_recipe", execute)
+    result = compose_template(CONFORMANCE, out_dir=tmp_path)
+    assert isinstance(result, ComposedTemplate)
+    gone = [s for s in result.composition.skipped if s.why.startswith("no rows in this run")]
+    assert gone and "no such plot in the report" in gone[0].why
+    assert gone[0].what not in {c.tag for c in result.composition.collections}
+    project, _ = _load(result)
+    tags = {c["data_collection_tag"] for c in project["workflows"][0]["data_collections"]}
+    assert gone[0].what not in tags
+    dashboards = (tmp_path / "dashboards" / "composed.yaml").read_text()
+    assert f"data_collection_tag: {gone[0].what}\n" not in dashboards
 
 
 def test_every_collection_is_optional_and_scans_what_was_found(conformance):
