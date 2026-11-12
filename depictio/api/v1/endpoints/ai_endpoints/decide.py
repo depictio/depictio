@@ -99,6 +99,9 @@ def parse_answer(payload: Any, kind: str, options: list[str] | None) -> Decision
     if not isinstance(payload, dict):
         return None
     answers = payload.get("answers") or payload.get("decisions") or payload.get("results")
+    if isinstance(answers, dict) and answers and all(isinstance(v, dict) for v in answers.values()):
+        # OpenRouter names each answer after its question; one question is asked.
+        answers = list(answers.values())
     if isinstance(answers, list) and answers:
         answer = answers[0]
     elif isinstance(payload.get("answer"), dict):
@@ -110,8 +113,10 @@ def parse_answer(payload: Any, kind: str, options: list[str] | None) -> Decision
 
     probabilities = _probabilities(answer.get("probabilities") or answer.get("distribution"))
 
+    if answer.get("type") == "refusal":
+        return None
     if kind == "predicate":
-        p = _number(answer.get("probability", answer.get("value")))
+        p = _number(answer.get("noul", answer.get("probability", answer.get("value"))))
         if p is None or not 0.0 <= p <= 1.0:
             return None
         return Decision(value=p >= 0.5, confidence=max(p, 1 - p), source="jev")
@@ -129,15 +134,31 @@ def parse_answer(payload: Any, kind: str, options: list[str] | None) -> Decision
     return Decision(value=choice, confidence=confidence, source="jev", probabilities=probabilities)
 
 
+def _wire_body(state: str, question: dict[str, Any]) -> dict[str, Any]:
+    """The request body in the dialect of ``jev_url``.
+
+    OpenRouter's Decisions API names each question and takes a choice's options
+    as the keys of ``criteria`` (option -> description); a condition is a
+    ``noul`` question. An OpenAI-style gateway (Refract's ``jev-systemone``)
+    takes ``input`` and a list of questions with ``choices``.
+    """
+    state = state[:_MAX_STATE_CHARS]
+    if "openrouter.ai" not in settings.ai.jev_url:
+        return {"model": settings.ai.jev_model, "input": state, "questions": [question]}
+    asked: dict[str, Any] = {"instructions": question.get("instructions", "")}
+    if question.get("type") == "predicate":
+        asked["type"] = "noul"
+    else:
+        options = [str(c["value"]) for c in question.get("choices") or []]
+        asked.update(type="choice", criteria={o: o for o in options})
+    return {"model": settings.ai.jev_model, "state": state, "questions": {"q": asked}}
+
+
 def _ask_jev(state: str, question: dict[str, Any]) -> Any:
     response = httpx.post(
         settings.ai.jev_url,
         headers={"Authorization": f"Bearer {_jev_key()}"},
-        json={
-            "model": settings.ai.jev_model,
-            "input": state[:_MAX_STATE_CHARS],
-            "questions": [question],
-        },
+        json=_wire_body(state, question),
         timeout=settings.ai.jev_timeout_s,
     )
     response.raise_for_status()

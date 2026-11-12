@@ -1754,7 +1754,9 @@ class AIConfig(BaseSettings):
     # tags, column names) leaves the server. Rules always run first and every
     # Jev failure falls back to the existing path.
     jev_enabled: bool = Field(default=False, description="Ask Jev to settle ambiguous decisions")
-    jev_model: str = Field(default="typesafe/jev-router", description="Jev model id on OpenRouter")
+    jev_model: str = Field(
+        default="typesafe/jev-1.13", description="Jev model id on OpenRouter's Decisions API"
+    )
     jev_url: str = Field(
         default="https://openrouter.ai/api/alpha/decisions",
         description="Decisions API endpoint",

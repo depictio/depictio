@@ -151,3 +151,64 @@ class TestUnscopedTokens:
         assert effective_scopes(["annotate"], unscoped=MCP_UNSCOPED_SCOPES) == frozenset(
             {"annotate", "read"}
         )
+
+
+class TestWire:
+    """OpenRouter's Decisions API and the OpenAI-style gateway (Refract) take different bodies."""
+
+    CHOICE = {"type": "choice", "instructions": "pick", "choices": [{"value": "a"}, {"value": "b"}]}
+
+    def test_openrouter_names_its_questions_and_puts_the_options_in_criteria(self, monkeypatch):
+        monkeypatch.setattr(settings.ai, "jev_url", "https://openrouter.ai/api/alpha/decisions")
+        monkeypatch.setattr(settings.ai, "jev_model", "typesafe/jev-1.13")
+        body = decide._wire_body("the state", self.CHOICE)
+        assert body == {
+            "model": "typesafe/jev-1.13",
+            "state": "the state",
+            "questions": {
+                "q": {"type": "choice", "instructions": "pick", "criteria": {"a": "a", "b": "b"}}
+            },
+        }
+
+    def test_openrouter_asks_a_condition_as_noul(self, monkeypatch):
+        monkeypatch.setattr(settings.ai, "jev_url", "https://openrouter.ai/api/alpha/decisions")
+        body = decide._wire_body("s", {"type": "predicate", "instructions": "holds?"})
+        assert body["questions"] == {"q": {"type": "noul", "instructions": "holds?"}}
+
+    def test_a_gateway_keeps_the_list_body(self, monkeypatch):
+        monkeypatch.setattr(settings.ai, "jev_url", "https://llm.example.org/v1/decisions")
+        monkeypatch.setattr(settings.ai, "jev_model", "jev-systemone")
+        body = decide._wire_body("s", self.CHOICE)
+        assert body == {"model": "jev-systemone", "input": "s", "questions": [self.CHOICE]}
+
+    def test_the_default_model_is_the_one_the_decisions_api_serves(self):
+        from depictio.api.v1.configs.settings_models import AIConfig
+
+        assert AIConfig.model_fields["jev_model"].default == "typesafe/jev-1.13"
+
+
+class TestOpenRouterAnswers:
+    def test_a_named_choice_answer(self):
+        payload = {
+            "model": "typesafe/jev-1.13-20260917",
+            "answers": {
+                "q": {
+                    "type": "choice",
+                    "choice": "b",
+                    "probabilities": {"a": 0.01, "b": 0.99},
+                    "confidence": 0.98,
+                }
+            },
+        }
+        d = decide.parse_answer(payload, "choice", ["a", "b"])
+        assert d is not None and d.value == "b" and d.confidence == pytest.approx(0.98)
+        assert d.probabilities == {"a": 0.01, "b": 0.99}
+
+    def test_a_noul_answer_is_the_probability_of_true(self):
+        d = decide.parse_answer(
+            {"answers": {"q": {"type": "noul", "noul": 0.04}}}, "predicate", None
+        )
+        assert d is not None and d.value is False and d.confidence == pytest.approx(0.96)
+
+    def test_a_refusal_is_no_decision(self):
+        assert decide.parse_answer({"answers": {"q": {"type": "refusal"}}}, "choice", ["a"]) is None
