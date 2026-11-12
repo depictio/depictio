@@ -1140,3 +1140,43 @@ def test_a_tab_gets_a_detail_section_a_table_and_the_record_of_its_picked_row(co
             assert "How to read:" in card["description"]
         assert sum(1 for c in tab["components"] if c.get("config", {}).get("linked_component")) <= 1
     assert found
+
+
+def test_rows_on_the_genome_get_a_genome_view_when_the_catalog_draws_none():
+    """Peaks, splicing events or variants with a chromosome and a position: the
+    reference templates place them along the genome, so the composer does too."""
+    from depictio.cli.cli.utils.compose import Collection, _collection_tiles, _lite_models, _Tagger
+    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+
+    tool = next(e for e in load_catalog_entries() if e.id == "deseq2")
+    columns = {
+        "sample": "String",
+        "chrom": "String",
+        "start": "Int64",
+        "end": "Int64",
+        "event_id": "String",
+        "psi_treatment": "Float64",
+    }
+    events = Collection(
+        tag="events", kind="raw", config={}, description="", tool=tool, columns=columns
+    )
+    tiles = _collection_tiles(events, "wf", _Tagger(), _lite_models(), [])
+    genome = [t.component for t in tiles if t.component.get("viz_kind") == "genome_view"]
+    assert len(genome) == 1
+    config = genome[0]["config"]
+    assert (config["chr_col"], config["pos_col"], config["end_col"]) == ("chrom", "start", "end")
+    assert config["score_col"] == "psi_treatment" and config["mark"] == "rect"
+    assert config["sample_col"] == "sample"
+
+    flat = Collection(
+        tag="flat",
+        kind="raw",
+        config={},
+        description="",
+        tool=tool,
+        columns={"sample": "String", "reads": "Int64"},
+    )
+    assert not any(
+        t.component.get("viz_kind") == "genome_view"
+        for t in _collection_tiles(flat, "wf", _Tagger(), _lite_models(), [])
+    )

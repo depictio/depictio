@@ -234,6 +234,11 @@ main_dashboard:
   and beside it a `record_card` w3 linked to it (`linked_component`, `table_selection`), its
   fields grouped (the text, then measures by the word three or more share, then flags). One
   per tab; a record card is not a figure.
+- **Rows on the genome**: a collection with a chromosome and a position column (peaks,
+  splicing events, variants, binned signal) and a measure is drawn `Along the genome`. When
+  its catalog renders hold no genome kind (manhattan, ideogram, coverage track...), the
+  composer adds a `genome_view` (rect marks when an end column exists, points otherwise)
+  scored by the first measure named like a score, signal, fold, AF, depth or p-value.
 - A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
   collections stay ingested), and compose nothing from a collection whose recipe fails on the
   run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).

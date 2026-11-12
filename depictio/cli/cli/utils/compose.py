@@ -64,6 +64,7 @@ from depictio.models.components.advanced_viz.catalog import (
 from depictio.models.dashboard_rules.figure_design import (
     DESIGNED_KEY,
     FORM_SECTIONS,
+    GENOME_KINDS,
     TabDesign,
     design_sections,
     design_tab,
@@ -1930,7 +1931,70 @@ def _collection_tiles(
                 skipped.append(Skipped(f"{output.id} {render.component}", problem))
                 continue
             tiles.append(Tile(built, bool(render.headline), _output_label(output)))
+    if not any(t.component.get("viz_kind") in GENOME_KINDS for t in tiles):
+        genome = _genome_tile(collection, workflow, tagger)
+        if genome is not None and _validate(genome, models) is None:
+            label = _output_label(collection.outputs[0]) if collection.outputs else collection.tag
+            tiles.append(Tile(genome, False, label))
     return tiles
+
+
+_CHR_COL = re.compile(r"^#?(chr|chrom|chromosome|seqname|seqnames|seqid|contig)$", re.I)
+_POS_COL = re.compile(r"^(pos|position|start|begin|chromstart|start_pos)$", re.I)
+_END_COL = re.compile(r"^(end|stop|chromend|end_pos)$", re.I)
+_SCORE_WORDS = frozenset(
+    "log10 score signal fold fc af vaf depth coverage count counts pvalue qvalue padj fdr "
+    "tpm reads psi dpsi enrichment".split()
+)
+
+
+def _genome_tile(collection: Collection, workflow: str, tagger: _Tagger) -> dict[str, Any] | None:
+    """A genome view of a collection whose rows sit on the genome (a chromosome and
+    a position column, a measure to place them by) when the catalog draws none:
+    peaks, splicing events, variants, binned signal. Their reference templates
+    open a Locus tab on such rows."""
+    columns = collection.columns
+    chr_col = next((c for c in columns if _CHR_COL.match(c)), None)
+    pos_col = next((c for c in columns if _POS_COL.match(c)), None)
+    if chr_col is None or pos_col is None or collection.tool is None:
+        return None
+    end_col = next((c for c in columns if _END_COL.match(c)), None)
+    numeric = [
+        c
+        for c, dtype in columns.items()
+        if str(dtype).startswith(("Int", "UInt", "Float")) and c not in (pos_col, end_col)
+    ]
+    if not numeric:
+        return None
+    score = next(
+        (c for c in numeric if set(re.split(r"[^a-z0-9]+", c.lower())) & _SCORE_WORDS),
+        numeric[0],
+    )
+    config: dict[str, Any] = {
+        "viz_kind": "genome_view",
+        "chr_col": chr_col,
+        "pos_col": pos_col,
+        "score_col": score,
+        "score_title": pretty(score),
+        "mark": "rect" if end_col else "point",
+    }
+    if end_col:
+        config["end_col"] = end_col
+    sample = _sample_column(columns)
+    if sample:
+        config["sample_col"] = sample
+    label = _output_label(collection.outputs[0]) if collection.outputs else collection.tag
+    return _component(
+        tagger,
+        f"{collection.tag}-genome-view",
+        "advanced_viz",
+        workflow_tag=workflow,
+        data_collection_tag=collection.tag,
+        section=collection.tool.name,
+        title=f"{label}: along the genome",
+        viz_kind="genome_view",
+        config=config,
+    )
 
 
 # How a group's numeric columns are shown, in turn, so a row of cards reads

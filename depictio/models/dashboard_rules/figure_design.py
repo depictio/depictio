@@ -134,6 +134,11 @@ _VIZ_FORMS: dict[str, str] = {
     "transcript_structure": "genome",
 }
 
+#: Kinds that place rows along the genome: the "genome" form, and coverage tracks.
+GENOME_KINDS: frozenset[str] = frozenset(
+    {kind for kind, form in _VIZ_FORMS.items() if form == "genome"} | {"coverage_track"}
+)
+
 #: The forms a tab of each stage answers with, most telling first (RULES 21).
 STAGE_FORMS: dict[str, tuple[str, ...]] = {
     "qc": ("qc_pass", "distribution", "composition", "relation", "profile"),

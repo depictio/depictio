@@ -31,6 +31,8 @@ from typing import Any
 
 import yaml
 
+from depictio.models.dashboard_rules.figure_design import GENOME_KINDS
+
 DEFAULT_DATA = Path.home() / "Data" / "depictio-nfcore.local-partial-20261101"
 DEFAULT_PROJECTS = Path(__file__).resolve().parents[1] / "projects" / "nf-core"
 RUN_PREFERENCE = ("megatest", "test_full", "test")
@@ -187,7 +189,11 @@ def profile_dashboard(doc: dict[str, Any], stage_words: set[str]) -> dict[str, A
         "filter_groups": len({c.get("group") for c in interactive if c.get("group")}),
         "highlights": kinds.get("highlight", 0),
         "record_card": kinds.get("advanced_viz:record_card", 0),
-        "genome_view": sum(n for k, n in kinds.items() if k.startswith("jbrowse") or "genome" in k),
+        "genome_view": sum(
+            n
+            for k, n in kinds.items()
+            if k.startswith("jbrowse") or k.split(":")[-1] in GENOME_KINDS or "genome" in k
+        ),
         "linked_section": sum(1 for s in sections if s.get("display") == "linked"),
         "filter_bar": sum(1 for s in sections if s.get("display") == "strip"),
         "sections": len(sections),
