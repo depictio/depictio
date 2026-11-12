@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from typing import Any
 
 from depictio.api.v1.agents.envelope import fit_to_budget
 from depictio.api.v1.agents.runs import RunFinding, ToolCallRecord
-from depictio.api.v1.endpoints.ai_endpoints.schemas import AgentEvidence
+from depictio.api.v1.endpoints.ai_endpoints.schemas import AgentEvidence, FindingFilter
 from depictio.models.models.comments import MAX_BODY_CHARS, MAX_EVIDENCE_ITEMS
 
 MAX_FINDINGS_PER_AGENT = 12
@@ -41,6 +42,138 @@ def call_values(record: ToolCallRecord) -> dict[str, Any] | list[Any] | None:
     if isinstance(value, (dict, list)):
         return value
     return {"value": value}
+
+
+# The operator a filter widget stands for, when only the widget is recorded.
+_WIDGET_OPERATORS = {
+    "MultiSelect": "in",
+    "Select": "in",
+    "SegmentedControl": "in",
+    "RangeSlider": "between",
+    "DateRangePicker": "between",
+    "TextInput": "contains",
+}
+MAX_FILTERS = 20
+
+
+def _plain(value: Any) -> Any:
+    """A tool value without its ``untrusted`` wrapper."""
+    if isinstance(value, dict) and set(value) == {"untrusted"}:
+        return value["untrusted"]
+    return value
+
+
+_COL_RE = re.compile(r"col\(\s*['\"]([^'\"]+)['\"]\s*\)")
+
+
+def _expr_filter(expr: Any) -> FindingFilter:
+    """A ``filter_expr`` as a filter: the expression is the value, its first column the column."""
+    text = str(expr)
+    found = _COL_RE.search(text)
+    return FindingFilter(column=found.group(1) if found else "", value=text, operator="expr")
+
+
+def _call_filters(record: ToolCallRecord) -> list[FindingFilter]:
+    """The filters one call applied: the arguments' own, then those the tool reports.
+
+    The arguments carry the operator the model asked for; ``filters_applied``
+    in the result also holds saved or widget filters, which are added for the
+    columns the arguments did not name.
+    """
+    out: list[FindingFilter] = []
+    for item in record.args.get("filters") or []:
+        if isinstance(item, dict) and item.get("column"):
+            out.append(
+                FindingFilter(
+                    column=str(item["column"]),
+                    value=item.get("value"),
+                    operator=str(item.get("operator") or "eq"),
+                )
+            )
+    for item in record.args.get("viewer_filters") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("column_name"):
+            out.append(
+                FindingFilter(
+                    column=str(item["column_name"]),
+                    value=item.get("value"),
+                    operator=_WIDGET_OPERATORS.get(
+                        str(item.get("interactive_component_type")), "eq"
+                    ),
+                )
+            )
+        elif item.get("filter_expr"):
+            out.append(_expr_filter(_plain(item["filter_expr"])))
+    named = {f.column for f in out if f.column}
+    values = record.values if isinstance(record.values, dict) else {}
+    applied = values.get("filters_applied")
+    for item in applied if isinstance(applied, list) else []:
+        if not isinstance(item, dict):
+            continue
+        column = item.get("column")
+        if column and column not in named:
+            out.append(
+                FindingFilter(
+                    column=str(column),
+                    value=item.get("value"),
+                    operator=_WIDGET_OPERATORS.get(str(item.get("widget")), "eq"),
+                )
+            )
+        elif not column and item.get("filter_expr"):
+            flt = _expr_filter(_plain(item["filter_expr"]))
+            if not any(f.operator == "expr" and f.value == flt.value for f in out):
+                out.append(flt)
+    return out
+
+
+def finding_filters(calls: Iterable[ToolCallRecord]) -> list[FindingFilter]:
+    """Filters of these calls, each distinct (column, operator, value) once."""
+    seen: set[str] = set()
+    out: list[FindingFilter] = []
+    for record in calls:
+        for flt in _call_filters(record):
+            key = json.dumps([flt.column, flt.operator, flt.value], default=str, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                out.append(flt)
+    return out[:MAX_FILTERS]
+
+
+def _call_dc_tag(record: ToolCallRecord, dc_tags: dict[str, str]) -> str | None:
+    values = record.values if isinstance(record.values, dict) else {}
+    tag = values.get("dc_tag")
+    if isinstance(tag, str) and tag:
+        return tag
+    for source in (values, record.args):
+        dc_id = source.get("dc_id")
+        if dc_id is not None and str(dc_id) in dc_tags:
+            return dc_tags[str(dc_id)]
+    return None
+
+
+def enrich(
+    finding: RunFinding,
+    calls: Iterable[ToolCallRecord],
+    components: dict[str, Any],
+    dc_tags: dict[str, str],
+) -> None:
+    """Fill the structured fields of ``finding`` from its component and its evidence calls.
+
+    ``components`` maps a component index to an object with ``name``,
+    ``dashboard_id``, ``tab_title`` and ``dc_tag`` (``router.ComponentRef``).
+    Everything comes from the server's own records, never from the model.
+    """
+    by_id = {c.call_id: c for c in calls}
+    cited = [by_id[e.call_id] for e in finding.evidence if e.call_id in by_id]
+    ref = components.get(finding.component_index or "")
+    if ref is not None:
+        finding.component_title = ref.name
+        finding.dashboard_id = ref.dashboard_id
+        finding.tab_title = ref.tab_title
+    tag = next((t for t in (_call_dc_tag(c, dc_tags) for c in cited) if t), None)
+    finding.dc_tag = tag or (ref.dc_tag if ref is not None else None)
+    finding.filters = finding_filters(cited)
 
 
 def evidence_calls(calls: Iterable[ToolCallRecord]) -> dict[str, ToolCallRecord]:

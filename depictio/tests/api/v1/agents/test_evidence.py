@@ -102,3 +102,116 @@ def test_not_a_list():
     warnings: list[str] = []
     assert validate({"title": "x"}, CALLS, agent_id="a", warnings=warnings) == []
     assert warnings
+
+
+def _ref(**kw):
+    from depictio.api.v1.agents.router import ComponentRef
+
+    return ComponentRef(index="c1", **kw)
+
+
+def test_enrich_names_the_component_collection_and_filters():
+    from depictio.api.v1.agents.evidence import enrich
+
+    calls = [
+        ToolCallRecord(
+            call_id="q1",
+            tool="query_data",
+            args={
+                "code": "df.height",
+                "dc_id": "dc1",
+                "filters": [
+                    {"column": "species", "operator": "in", "value": ["setosa"]},
+                    {"column": "species", "operator": "in", "value": ["setosa"]},
+                ],
+            },
+            ok=True,
+            evidence=True,
+            values={
+                "dc_tag": "iris_table",
+                "filters_applied": [
+                    {"column": "species", "widget": "MultiSelect", "value": ["setosa"]},
+                    {"column": "year", "widget": "RangeSlider", "value": [2000, 2010]},
+                    {"filter_expr": {"untrusted": "col('x') > 3"}},
+                ],
+            },
+        ),
+        ToolCallRecord(
+            call_id="d1",
+            tool="get_component_data",
+            args={
+                "dashboard_id": "tab1",
+                "index": "c1",
+                "viewer_filters": [
+                    {
+                        "column_name": "island",
+                        "interactive_component_type": "MultiSelect",
+                        "value": ["Dream"],
+                    }
+                ],
+            },
+            ok=True,
+            evidence=True,
+            values={"dc_id": "dc1", "row_count": 3},
+        ),
+    ]
+    [f] = validate(
+        [
+            {
+                "title": "t",
+                "detail": "d",
+                "component_index": "c1",
+                "evidence": [{"call_id": "q1"}, {"call_id": "d1"}],
+            }
+        ],
+        calls,
+        agent_id="a",
+        warnings=[],
+    )
+    ref = _ref(
+        title="Bills by species",
+        dashboard_id="tab1",
+        tab_title="Overview",
+        dc_id="dc1",
+        dc_tag="component_tag",
+    )
+    enrich(f, calls, {"c1": ref}, {"dc1": "iris_table"})
+    assert (f.component_title, f.dashboard_id, f.tab_title) == (
+        "Bills by species",
+        "tab1",
+        "Overview",
+    )
+    assert f.dc_tag == "iris_table"
+    got = [(x.column, x.operator, x.value) for x in f.filters]
+    assert got == [
+        ("species", "in", ["setosa"]),  # the arguments' own, once
+        ("year", "between", [2000, 2010]),  # reported by the tool, not in the arguments
+        ("x", "expr", "col('x') > 3"),
+        ("island", "in", ["Dream"]),  # from the second call
+    ]
+
+
+def test_enrich_falls_back_to_the_tag_and_the_components_collection():
+    from depictio.api.v1.agents.evidence import enrich
+
+    calls = [CALLS[1]]
+    [f] = validate(
+        [
+            {
+                "title": "t",
+                "detail": "d",
+                "component_index": "c1",
+                "evidence": [{"call_id": "c-data"}],
+            }
+        ],
+        calls,
+        agent_id="a",
+        warnings=[],
+    )
+    ref = _ref(tag="bill_card", dashboard_id="tab1", dc_tag="penguins")
+    enrich(f, calls, {"c1": ref}, {})
+    assert f.component_title == "bill_card" and f.dc_tag == "penguins" and f.filters == []
+    # Unanchored finding: nothing to name.
+    [g] = validate([_finding()], CALLS, agent_id="a", warnings=[])
+    enrich(g, CALLS, {"c1": ref}, {})
+    assert g.component_title is None and g.dashboard_id is None and g.filters == []

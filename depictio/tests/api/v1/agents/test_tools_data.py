@@ -326,6 +326,55 @@ def test_query_data_documented_examples_pass_the_policy():
         assert step.status == "success", (code, step.output)
 
 
+@pytest.mark.parametrize("raw", [True, "True", "true"])
+def test_boolean_filter_matches_a_boolean_column(raw):
+    from depictio.api.v1.deltatables_utils import _categorical_predicate
+
+    flt = data.FilterIn(column="is_driver", value=raw)
+    entry = data.filter_payload([flt], {"is_driver": "Boolean"})[0]
+    assert entry["value"] == ["true"]
+    frame = pl.DataFrame({"is_driver": [True, False, True]})
+    kept = frame.filter(_categorical_predicate("is_driver", entry["value"], pl.Boolean))
+    assert kept.height == 2
+
+    # Without a recorded dtype, a Python bool still takes Polars' spelling.
+    untyped = data.filter_payload([data.FilterIn(column="is_driver", value=True)], {})
+    assert untyped[0]["value"] == ["true"]
+
+
+def test_boolean_filter_false_and_list():
+    flt = data.FilterIn(column="b", operator="in", value=[False, "True"])
+    assert data.filter_payload([flt], {"b": "Boolean"})[0]["value"] == ["false", "true"]
+    # A text column keeps the text it was given.
+    assert data.filter_payload([data.FilterIn(column="s", value="True")], {"s": "String"})[0][
+        "value"
+    ] == ["True"]
+
+
+def test_query_data_description_carries_the_grammar():
+    from depictio.api.v1.endpoints.ai_endpoints.executor import ALLOWED_NS_METHODS
+
+    description = data.QueryDataArgs.model_fields["code"].description
+    assert "join" in ALLOWED_NS_METHODS["str"]
+    assert ".str -> " in description and "DataFrame methods:" in description
+
+
+def test_policy_hint_names_the_allowed_alternative():
+    def refused(code):
+        step = execute_polars(code, pl.DataFrame({"g": ["a"], "x": [1.0]}))
+        assert step.output.startswith("BlockedByPolicy"), step.output
+        return data.policy_hint(step.output)
+
+    assert "pl.col('x').list.join" in refused("df.with_columns(pl.col('g').dt.join(','))")
+    assert "pl.when(...)" in refused("df.when(pl.col('x') > 1)")
+    assert ".to_dicts() or .rows()" in refused("df.to_pandas()")
+    assert ".group_by(...).agg(...)" in refused("df.groupby('g')")
+    assert "pl.col('x').abs(...)" in refused("df.with_columns(pl.col('x').str.abs())")
+    unknown = refused("df.frobnicate()")
+    assert unknown == data._POLICY_HINT
+    assert data.policy_hint("BlockedByPolicy: disallowed syntax: Assign") == data._POLICY_HINT
+
+
 def test_query_data_timeout_closes_the_sandbox(world, loads):  # noqa: F811
     SlowSandbox.closed = 0
     with (

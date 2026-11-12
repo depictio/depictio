@@ -172,6 +172,30 @@ class TestOutputCaps:
         assert step.status == "success"
         assert "items not shown" in step.output
 
+    def test_wide_frame_shows_every_row_and_column(self):
+        names = [f"column_number_{i}" for i in range(10)]
+        frame = pl.DataFrame({n: list(range(35)) for n in names})
+        step = execute_polars("df", frame)
+        assert step.status == "success"
+        for n in names:
+            assert n in step.output
+        # Every row is rendered: the last index, and no elided-row marker.
+        assert "34" in step.output
+        assert "…" not in step.output.replace("… [", "")
+        assert "not shown" not in step.output
+
+    def test_rows_is_allowed_and_capped(self):
+        frame = pl.DataFrame({"n": list(range(MAX_OUTPUT_ROWS * 2))})
+        step = execute_polars("df.rows()", frame)
+        assert step.status == "success"
+        assert "items not shown" in step.output
+
+    def test_str_join_is_allowed(self):
+        frame = pl.DataFrame({"g": ["a", "a", "b"], "v": ["x", "y", "z"]})
+        step = execute_polars("df.group_by('g').agg(pl.col('v').str.join(','))", frame)
+        assert step.status == "success", step.output
+        assert "x,y" in step.output or "y,x" in step.output
+
     def test_small_result_is_not_annotated(self, df):
         step = execute_polars("df.head(2)", df)
         assert step.status == "success"

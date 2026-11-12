@@ -182,3 +182,56 @@ def test_team_override_allows_many_analysts_but_one_of_each_support_role():
     ):
         with pytest.raises(ProfileError, match="at most one"):
             _route(RouteContext(dashboard_id="d"), team=duplicated)
+
+
+ONCO_QUESTION = (
+    "Which driver genes are hit, and by which mechanism: mutation, amplification or deletion?"
+)
+ONCO_COLUMNS = {
+    "gene",
+    "driver",
+    "driver_likelihood",
+    "min_copy_number",
+    "max_copy_number",
+    "chromosome_band",
+    "purity",
+    "ploidy",
+}
+
+
+def test_oncoanalyser_dashboard_routes_a_driver_question_to_variants():
+    ctx = RouteContext(
+        dashboard_id="d",
+        template_id="nf-core/oncoanalyser/2.0.0",
+        columns=ONCO_COLUMNS,
+        catalog_modules={"multiqc"},
+        component_types={"multiqc", "table"},
+    )
+    plan = _route(ctx, ONCO_QUESTION)
+    assert _topics(plan)[0] == "variants"
+    assert "template" in plan.team[0].reason
+
+
+def test_columns_alone_make_the_oncology_vocabulary_structural():
+    ctx = RouteContext(dashboard_id="d", columns=ONCO_COLUMNS)
+    assert _topics(_route(ctx, "What stands out?")) == ["variants"]
+
+
+def test_strong_keywords_stand_next_to_a_weak_structural_topic():
+    # Only a MultiQC module matches the structure; the question is about drivers.
+    ctx = RouteContext(dashboard_id="d", catalog_modules={"multiqc"}, columns={"gene", "x"})
+    plan = _route(ctx, ONCO_QUESTION)
+    assert _topics(plan)[0] == "variants"
+    assert "qc_multiqc" in _topics(plan)
+    assert "question mentions" in plan.team[0].reason
+
+
+def test_one_keyword_next_to_a_structural_topic_is_not_enough():
+    ctx = RouteContext(dashboard_id="d", catalog_modules={"multiqc"})
+    plan = _route(ctx, "Is there a mutation hotspot?")
+    assert _topics(plan) == ["qc_multiqc"]
+
+
+def test_strong_keywords_alone_do_not_leave_general():
+    plan = _route(RouteContext(dashboard_id="d", columns=PENGUINS), ONCO_QUESTION)
+    assert _topics(plan) == ["general"]

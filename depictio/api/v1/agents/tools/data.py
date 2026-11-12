@@ -56,6 +56,13 @@ from depictio.api.v1.endpoints.ai_endpoints.context import (
     init_data_for_dc,
     redact_pii,
 )
+from depictio.api.v1.endpoints.ai_endpoints.executor import (
+    ALLOWED_DF_METHODS,
+    ALLOWED_EXPR_METHODS,
+    ALLOWED_NS_METHODS,
+    ALLOWED_PL_FUNCS,
+    grammar_block,
+)
 from depictio.api.v1.endpoints.ai_endpoints.sandbox import AnalysisSandbox, FrameSpec
 from depictio.models.components.filter_expr import validate_filter_expr
 
@@ -167,10 +174,9 @@ _CODE_DESCRIPTION = (
     _QUERY_FORM + " The value of the expression is returned. A method cannot follow a "
     "parenthesized arithmetic result: `(a - b).abs()` is rejected, so name the result as a "
     "keyword in select/with_columns/agg and use it in a following .filter. Per-group stats: "
-    "`.over('group')` or join a group_by back onto df. Methods: select, filter, with_columns, "
-    "group_by/agg, join, sort, head, top_k, unique, value_counts, describe, pivot, unpivot; "
-    "on expressions: mean, median, std, quantile, count, n_unique, abs, is_in, is_between, "
-    "rank, over, alias, when/then/otherwise, .str/.dt/.list accessors. Examples: "
+    "`.over('group')` or join a group_by back onto df. The exact allowlist follows; anything "
+    "outside it is refused.\n\n" + grammar_block() + "\n\n"
+    "Examples: "
     "df.group_by('g').agg(n=pl.len(), mean_x=pl.col('x').mean()) | "
     "df.with_columns(z=(pl.col('x') - pl.col('x').mean().over('g')) / "
     "pl.col('x').std().over('g')).filter(pl.col('z').abs() > 3) | "
@@ -183,6 +189,59 @@ _POLICY_HINT = (
     "df.with_columns(d=pl.col('x') - pl.col('x').mean().over('g')).filter(pl.col('d').abs() > 1); "
     "name intermediate results as keywords instead of assigning them."
 )
+
+# Methods a model reaches for that the sandbox spells differently.
+_METHOD_ALTERNATIVES: dict[str, str] = {
+    "to_list": "df.get_column is not available; use .to_dicts() or .rows() on a frame",
+    "iter_rows": ".rows() returns the rows as tuples",
+    "to_pandas": ".to_dicts() or .rows() return the rows (no pandas)",
+    "to_numpy": ".to_dicts() or .rows() return the rows",
+    "to_arrow": ".to_dicts() or .rows() return the rows",
+    "map_elements": "a built-in expression (when/then/otherwise, .str.*, arithmetic)",
+    "apply": "a built-in expression (when/then/otherwise, .str.*, arithmetic)",
+    "map_rows": "a built-in expression (when/then/otherwise, .str.*, arithmetic)",
+    "groupby": ".group_by(...).agg(...)",
+    "with_column": ".with_columns(name=expr)",
+    "lengths": ".str.len_chars()",
+    "str_concat": ".str.join(sep)",
+    "concat": "pl.concat_str([...]) for text, or .str.join(sep) per group",
+    "join_str": ".str.join(sep)",
+    "unique_counts": ".value_counts()",
+    "count_unique": ".n_unique()",
+    "nunique": ".n_unique()",
+    "isin": ".is_in([...])",
+    "between": ".is_between(lo, hi)",
+    "str_contains": ".str.contains(pattern)",
+    "get_column": "df['name'] or pl.col('name')",
+    "to_series": "df['name'] or pl.col('name')",
+}
+_REFUSED = re.compile(
+    r"disallowed (?:(?P<ns>\.\w+) method|(?P<pl>pl helper)|method) '(?P<name>\w+)'"
+)
+
+
+def policy_hint(output: str) -> str:
+    """The retry guidance for a ``BlockedByPolicy`` message: the allowed alternative when known."""
+    found = _REFUSED.search(output)
+    if not found:
+        return _POLICY_HINT
+    name = found["name"]
+    namespace = found["ns"]
+    options: list[str] = []
+    if name in _METHOD_ALTERNATIVES:
+        options.append(_METHOD_ALTERNATIVES[name])
+    if namespace is None and name in ALLOWED_PL_FUNCS:
+        options.append(f"pl.{name}(...)")
+    if (namespace or found["pl"]) and name in ALLOWED_EXPR_METHODS:
+        options.append(f"pl.col('x').{name}(...)")
+    if found["pl"] and name in ALLOWED_DF_METHODS:
+        options.append(f"df.{name}(...)")
+    for ns, methods in sorted(ALLOWED_NS_METHODS.items()):
+        if name in methods and namespace != f".{ns}":
+            options.append(f"pl.col('x').{ns}.{name}(...)")
+    if not options:
+        return _POLICY_HINT
+    return f" '{name}' is not allowed here; use " + " or ".join(options) + "." + _POLICY_HINT
 
 
 class QueryDataArgs(ToolArgs):
@@ -247,8 +306,41 @@ def column_types(dc_id: str, wf_id: str | None, init_data: dict[str, dict]) -> d
     return {name: str(dtype) for name, dtype in live.items()}
 
 
+_TRUE_WORDS = frozenset({"true", "t", "yes", "y", "1"})
+_FALSE_WORDS = frozenset({"false", "f", "no", "n", "0"})
+
+
+def _is_boolean_type(type_name: str | None) -> bool:
+    return "bool" in (type_name or "").lower()
+
+
+def _boolean_text(value: Any) -> str | None:
+    """``"true"`` / ``"false"`` for a boolean-ish value, else None.
+
+    The categorical filter compares the column's text form, and Polars renders
+    a boolean as lowercase ``true``: ``str(True)`` (``'True'``) matches no row.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in _TRUE_WORDS:
+            return "true"
+        if word in _FALSE_WORDS:
+            return "false"
+    return None
+
+
 def _coerce(value: Any, type_name: str | None) -> Any:
-    """Numeric strings become numbers on numeric columns (clients often send strings)."""
+    """Numeric strings become numbers on numeric columns (clients often send strings).
+
+    On a boolean column, any boolean-ish value becomes the text Polars gives it.
+    """
+    if _is_boolean_type(type_name):
+        text = _boolean_text(value)
+        return value if text is None else text
     if isinstance(value, str) and _is_numeric_type(type_name):
         try:
             number = float(value)
@@ -261,6 +353,13 @@ def _coerce(value: Any, type_name: str | None) -> Any:
 def _unknown_columns_error(missing: list[str], types: dict[str, str]) -> ToolError:
     available = ", ".join(list(types)[:60])
     return ToolError(f"Unknown column(s) {', '.join(missing)}. Available: {available}")
+
+
+def _select_text(value: Any) -> str:
+    """A MultiSelect value as text; a Python bool in Polars' lowercase spelling."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def filter_payload(filters: list[FilterIn], types: dict[str, str]) -> list[dict[str, Any]]:
@@ -285,7 +384,7 @@ def filter_payload(filters: list[FilterIn], types: dict[str, str]) -> list[dict[
         expr: str | None = None
         col = f"col({f.column!r})"
         if f.operator in ("eq", "in"):
-            widget, widget_value = "MultiSelect", [str(v) for v in values]
+            widget, widget_value = "MultiSelect", [_select_text(v) for v in values]
         elif f.operator == "between":
             widget, widget_value = "RangeSlider", values
         elif f.operator == "contains":
@@ -723,7 +822,7 @@ async def run_query(user: Any, args: QueryDataArgs) -> dict[str, Any]:
         # The output can echo data values: mark it as data, like a successful result.
         message = "Query failed: " + json.dumps(untrusted(step.output[:1500]), ensure_ascii=False)
         if step.output.startswith("BlockedByPolicy"):
-            message += _POLICY_HINT
+            message += policy_hint(step.output)
         raise ToolError(message)
     return {
         "dc_id": dc_id,

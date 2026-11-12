@@ -225,7 +225,9 @@ def test_full_pipeline():
     assert analyst.status == "ok" and analyst.tool_calls[0].evidence
     detail = run.detail()
     assert detail["agents"][0]["findings"][0]["thread_ids"] == ["t-c1"]
-    assert detail["budget"]["tool_calls"] == 1
+    # The analyst's query plus the writers' annotation, question and report.
+    assert detail["budget"]["tool_calls"] == 4
+    assert sum(len(a.tool_calls) for a in run.agents) == 4
 
 
 def test_rerun_reuses_dedupe_keys():
@@ -730,3 +732,183 @@ def test_client_disconnect_does_not_cancel_the_run():
 
     asyncio.run(scenario())
     assert saved[-1].status == "complete" and saved[-1].outputs.report_id == "r1"
+
+
+# ---------------------------------------------------------------------------
+# Reliability changes: verdicts, status, reporter brief, names, structured fields
+# ---------------------------------------------------------------------------
+def test_skeptic_may_answer_unverified_and_it_is_not_weakened():
+    base = team_script()
+
+    def answer(messages, tools, choice):
+        if role_of(messages) == "skeptic":
+            ids = _finding_ids(messages[-1]["content"])
+            return turn(
+                {
+                    "verdicts": [
+                        {"finding_id": ids[0], "verdict": "confirmed", "reason": "Re-checked."},
+                        {"finding_id": ids[1], "verdict": "unverified", "reason": "No budget."},
+                    ]
+                }
+            )
+        return base(messages, tools, choice)
+
+    llm = FakeLLM(answer)
+    toolbox = FakeToolbox(tools=default_tools())
+    events = _execute(_job(llm, toolbox))
+    verdicts = [d for e, d in events if e == "verdict"]
+    assert [v["verdict"] for v in verdicts] == ["confirmed", "unverified"]
+    assert verdicts[1]["reason"] == "No budget."
+    assert not toolbox.calls_to("ask_question")  # unverified is not weakened
+    from depictio.api.v1.agents.team import SKEPTIC_SCHEMA
+
+    enum = SKEPTIC_SCHEMA["properties"]["verdicts"]["items"]["properties"]["verdict"]["enum"]
+    assert "unverified" in enum
+    [report] = toolbox.calls_to("create_report")
+    assert {f["verdict"] for f in report["findings"]} == {"confirmed", "unverified"}
+
+
+def test_an_agent_that_ended_on_budget_makes_the_run_partial():
+    from depictio.api.v1.agents.runner import AgentOutcome
+
+    toolbox = FakeToolbox(tools=default_tools())
+    job = _reporter_job(toolbox, ["confirmed"])
+    asyncio.run(job._reporter(job.members("reporter")[0]))
+    assert job._final_status() == "complete"
+    job.outcomes["analyst/general@1"] = AgentOutcome("budget", {"findings": []}, "cut")
+    assert job._final_status() == "partial"
+
+
+def _six_findings(job):
+    """Six findings with long details and large evidence, like the stored run that lost two."""
+    from depictio.api.v1.agents.runs import RunFinding
+    from depictio.api.v1.endpoints.ai_endpoints.schemas import AgentEvidence
+
+    findings = []
+    for i in range(6):
+        findings.append(
+            RunFinding(
+                finding_id=f"f_{i:010x}",
+                agent_id="analyst/general@1",
+                title=f"Finding number {i} about one mechanism",
+                detail=f"Detail {i}. " + "The count by group is stable across filters. " * 14,
+                component_index="c1",
+                evidence=[
+                    AgentEvidence(
+                        note="n",
+                        call_id=f"{i:032x}",
+                        query="df.group_by('g').agg(n=pl.len())" * 20,
+                        values={"rows": [[j, f"group {j}", j * 1.5] for j in range(120)]},
+                    )
+                    for _ in range(2)
+                ],
+                verdict="confirmed" if i < 2 else "weakened",
+                verdict_reason="r",
+            )
+        )
+    job.run.findings = findings
+    return findings
+
+
+def test_findings_brief_keeps_every_finding_when_it_must_shrink():
+    import json
+
+    from depictio.api.v1.agents.team import FINDINGS_CONTEXT_CHARS
+
+    job = _job(FakeLLM([]), FakeToolbox(tools=default_tools()))
+    findings = _six_findings(job)
+    for for_reporter in (False, True):
+        text = job._findings_brief(findings, with_verdicts=True, for_reporter=for_reporter)
+        items = json.loads(text)
+        assert len(text) <= FINDINGS_CONTEXT_CHARS
+        assert [i["title"] for i in items] == [f.title for f in findings]
+        # Details survive in full: the bulk shed was the evidence previews.
+        assert all(i["detail"].strip() == f.detail.strip() for i, f in zip(items, findings))
+        assert [i["verdict"] for i in items] == [f.verdict for f in findings]
+
+
+def test_reporter_brief_has_names_and_no_ids():
+    summary = {
+        "components": [
+            {
+                "index": "be9a4635e64aa2a3",
+                "type": "card",
+                "title": {"untrusted": "Driver catalog: count"},
+                "dc_id": "6af5d64597aa65c80596a384",
+                "dc_tag": "driver_catalog",
+            }
+        ],
+        "data_collections": [{"dc_id": "6af5d64597aa65c80596a384", "tag": "driver_catalog"}],
+    }
+    llm = FakeLLM(lambda *a: turn({"summary_md": "ok"}))
+    job = _job(llm, FakeToolbox(tools=default_tools()), summary=summary)
+    findings = _six_findings(job)
+    findings[0].component_index = "be9a4635e64aa2a3"
+    findings[
+        0
+    ].detail += " Component be9a4635e64aa2a3 and collection 6af5d64597aa65c80596a384 agree."
+    asyncio.run(job._reporter(job.members("reporter")[0]))
+    brief = llm.calls[0]["messages"][-1]["content"]
+    assert "Driver catalog: count" in brief and "driver_catalog" in brief
+    assert "finding_id" not in brief and "call_id" not in brief
+    assert not re.search(r"f_[0-9a-f]{10}|[0-9a-f]{32}", brief)
+    # The raw ids inside a finding's own text are replaced in the brief too.
+    assert "Component Driver catalog: count and collection driver_catalog agree" in brief
+    for f in findings:
+        assert f.title in brief
+
+
+def test_reporter_summary_never_prints_an_id():
+    summary = {
+        "components": [{"index": "be9a4635e64aa2a3", "type": "card", "title": "Driver card"}],
+        "data_collections": [{"dc_id": "6af5d64597aa65c80596a384", "tag": "driver_catalog"}],
+    }
+    text = (
+        "Driver card (index be9a4635e64aa2a3) reads 6af5d64597aa65c80596a384; see "
+        "f_28a7ebd7a2 and 363757684b7b48cc895a58a0dc778e0a."
+    )
+    toolbox = FakeToolbox(tools=default_tools())
+    job = _job(FakeLLM(lambda *a: turn({"summary_md": text})), toolbox, summary=summary)
+    job.run.findings = []
+    asyncio.run(job._reporter(job.members("reporter")[0]))
+    [report] = toolbox.calls_to("create_report")
+    out = report["summary"]
+    assert "Driver card" in out and "driver_catalog" in out
+    assert not re.search(r"[0-9a-f]{16}|f_[0-9a-f]{10}", out)
+
+
+def test_findings_carry_structured_fields_into_the_run_and_the_report():
+    from depictio.api.v1.agents.router import ComponentRef
+
+    def query(args):
+        return {
+            "dc_tag": "penguins",
+            "filters_applied": [{"column": "island", "widget": "MultiSelect", "value": ["Dream"]}],
+        }
+
+    tools = default_tools()
+    tools["query_data"].fn = query
+    toolbox = FakeToolbox(tools=tools)
+    job = _job(FakeLLM(team_script()), toolbox)
+    job.route_ctx.components = {
+        "c1": ComponentRef(index="c1", title="Bills", dashboard_id="tab9", tab_title="Overview")
+    }
+    saved = []
+    job.deps.persist = lambda r: saved.append(r.model_copy(deep=True))
+    _execute(job)
+    run = saved[-1]
+    first = run.findings[0]
+    assert (first.component_title, first.dashboard_id, first.tab_title) == (
+        "Bills",
+        "tab9",
+        "Overview",
+    )
+    assert first.dc_tag == "penguins"
+    assert [(f.column, f.operator) for f in first.filters] == [("island", "in")]
+    # A finding on a component the directory does not know stays unnamed.
+    assert run.findings[1].component_title is None
+    [report] = toolbox.calls_to("create_report")
+    sent = next(f for f in report["findings"] if f["title"] == first.title)
+    assert sent["component_title"] == "Bills" and sent["dc_tag"] == "penguins"
+    assert sent["filters"] == [{"column": "island", "value": ["Dream"], "operator": "in"}]
+    assert run.detail()["agents"][0]["findings"][0]["component_title"] == "Bills"

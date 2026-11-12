@@ -78,6 +78,7 @@ ALLOWED_DF_METHODS: frozenset[str] = frozenset(
         "pivot",
         "quantile",
         "rename",
+        "rows",
         "sample",
         "schema",
         "select",
@@ -208,6 +209,7 @@ ALLOWED_NS_METHODS: dict[str, frozenset[str]] = {
             "ends_with",
             "extract",
             "head",
+            "join",
             "len_bytes",
             "len_chars",
             "replace",
@@ -514,6 +516,10 @@ def execute_polars(
 
 
 MAX_OUTPUT_ROWS = 200
+_TABLE_WIDTH_CHARS = 4000
+# A rendered frame may run longer than the generic cap: 200 rows of ten columns
+# is about 20k chars, and cutting it at 4k would again hide most of the rows.
+_FRAME_CHAR_LIMIT = 16000
 
 
 def render_output(value: Any) -> str:
@@ -525,14 +531,35 @@ def render_output(value: Any) -> str:
     while the value is still structured, and say so, since a silently
     shortened result reads to the model as the whole answer.
     """
-    if isinstance(value, pl.DataFrame) and value.height > MAX_OUTPUT_ROWS:
-        head = value.head(MAX_OUTPUT_ROWS)
-        note = f"\n… [{value.height - MAX_OUTPUT_ROWS} of {value.height} rows not shown]"
-        return _truncate(repr(head)) + note
+    if isinstance(value, pl.DataFrame):
+        shown = value.head(MAX_OUTPUT_ROWS) if value.height > MAX_OUTPUT_ROWS else value
+        with _full_frame_config():
+            text = repr(shown)
+        if value.height > MAX_OUTPUT_ROWS:
+            note = f"\n… [{value.height - MAX_OUTPUT_ROWS} of {value.height} rows not shown]"
+            return _truncate(text, _FRAME_CHAR_LIMIT) + note
+        return _truncate(text, _FRAME_CHAR_LIMIT)
     if isinstance(value, list) and len(value) > MAX_OUTPUT_ROWS:
         note = f"\n… [{len(value) - MAX_OUTPUT_ROWS} of {len(value)} items not shown]"
         return _truncate(repr(value[:MAX_OUTPUT_ROWS])) + note
     return _truncate(repr(value))
+
+
+def _full_frame_config() -> pl.Config:
+    """Polars display settings that show every row and column the cap allows.
+
+    The default repr elides the middle rows and columns of anything beyond
+    about ten rows, which contradicts the promise of MAX_OUTPUT_ROWS rows
+    and reads to the model as the whole answer. The char cap in `_truncate`
+    stays the real bound on size.
+    """
+    return pl.Config(
+        tbl_rows=MAX_OUTPUT_ROWS,
+        tbl_cols=-1,
+        fmt_str_lengths=80,
+        tbl_width_chars=_TABLE_WIDTH_CHARS,
+        tbl_hide_dataframe_shape=False,
+    )
 
 
 def _truncate(s: str, limit: int = 4000) -> str:

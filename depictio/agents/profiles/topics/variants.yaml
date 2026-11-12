@@ -2,14 +2,15 @@
 id: variants
 kind: topic
 name: Variants
-version: 1
-description: Variant calls, allele frequencies, lineages and variant-calling benchmarks (precision, recall).
+version: 2
+description: Variant calls, driver genes and copy number, allele frequencies, lineages and variant-calling benchmarks (precision, recall).
 applies_to:
   template_ids:
     - nf-core/sarek*
     - nf-core/viralrecon*
     - nf-core/variantbenchmarking*
     - nf-core/raredisease*
+    - nf-core/oncoanalyser*
   catalog_modules:
     - ivar
     - ivar/*
@@ -35,6 +36,11 @@ applies_to:
     - "*lineage*"
     - "*clade*"
     - "*mutation*"
+    - driver_likelihood
+    - "*copy_number*"
+    - chromosome_band
+    - "*purity*"
+    - "*ploidy*"
   keywords:
     - variant
     - variants
@@ -49,6 +55,11 @@ applies_to:
     - benchmark
     - precision
     - recall
+    - driver
+    - amplification
+    - deletion
+    - copy number
+    - oncogene
 context_md: |
   Topic: variant calls and their benchmarks.
   - Calls: counts per sample and per type (SNV, indel, SV); samples with unusually
@@ -56,6 +67,9 @@ context_md: |
     noise or mixtures).
   - Positions: recurrent variants shared across samples, hotspots, and calls in
     low-coverage regions.
+  - Cancer genomes (oncoanalyser): driver genes by mechanism (mutation, amplification,
+    deletion), driver likelihood, copy number and chromosome band per gene, tumour
+    purity and ploidy.
   - Lineages and clades: assignment per sample and samples with low-quality or
     missing assignments.
   - Benchmarks: precision, recall and F1 per variant type and region; which

@@ -273,6 +273,40 @@ def _family(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return [main, *[c for c in children if c.get("dashboard_id") != main.get("dashboard_id")]]
 
 
+def component_directory(doc: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Plain names for the components of a dashboard family and the collections they read.
+
+    Returns ``(components, dc_tags)``: one entry per component of every tab
+    (``index``, ``type``, ``title``, ``tag``, ``dashboard_id``, ``tab_title``,
+    ``dc_id``, ``dc_tag``; unwrapped text, for server-side labelling, never for a
+    prompt) and ``{dc_id: tag}`` for every collection of the project.
+    """
+    dcs = dc_index(project_of(doc))
+    components: list[dict[str, Any]] = []
+    for tab in _family(doc):
+        is_main = tab.get("is_main_tab", True)
+        tab_title = (
+            tab.get("main_tab_name") if is_main and tab.get("main_tab_name") else tab.get("title")
+        )
+        for comp in tab.get("stored_metadata") or []:
+            if comp.get("index") is None:
+                continue
+            dc_id = str(comp["dc_id"]) if comp.get("dc_id") else None
+            components.append(
+                {
+                    "index": str(comp["index"]),
+                    "type": comp.get("component_type") or comp.get("type"),
+                    "title": str(comp["title"]) if comp.get("title") else None,
+                    "tag": str(comp["tag"]) if comp.get("tag") else None,
+                    "dashboard_id": str(tab.get("dashboard_id")),
+                    "tab_title": str(tab_title) if tab_title else None,
+                    "dc_id": dc_id,
+                    "dc_tag": (dcs.get(dc_id or "") or {}).get("tag"),
+                }
+            )
+    return components, {i: str(m["tag"]) for i, m in dcs.items() if m.get("tag")}
+
+
 def _tab_ref(doc: dict[str, Any]) -> dict[str, Any]:
     is_main = doc.get("is_main_tab", True)
     title = doc.get("main_tab_name") if is_main and doc.get("main_tab_name") else doc.get("title")

@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Protocol
 
 from depictio.api.v1.agents import registry
-from depictio.api.v1.agents.budget import BudgetLedger
+from depictio.api.v1.agents.budget import BudgetLedger, estimate_tokens
 from depictio.api.v1.agents.context import ToolContext
 from depictio.api.v1.agents.envelope import fit_to_budget
 from depictio.api.v1.agents.profiles import AgentProfile
@@ -570,6 +570,15 @@ async def agent_loop(
         *(messages or []),
         {"role": "user", "content": f"Question: {question}\n\n{task}"},
     ]
+
+    # Size the first call from this role's own brief, not from the run's largest call.
+    ledger.expect_first_call(
+        role.id,
+        estimate_tokens(
+            json.dumps([m["content"] for m in convo], default=str)
+            + (json.dumps(declarations, default=str) if native else "")
+        ),
+    )
 
     repaired = False
     nudged = False

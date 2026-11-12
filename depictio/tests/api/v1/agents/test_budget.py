@@ -52,6 +52,31 @@ def test_unseen_role_expects_the_run_maximum():
     assert ledger.can_think(reserve=True, role="reporter")  # 0.38 <= 0.40
 
 
+def test_first_call_is_sized_from_the_roles_own_prompt():
+    ledger = _ledger()
+    # The analyst spent its share: 0.30 over 30k tokens (price 1e-5 per token).
+    ledger.record_llm(_usage(0.15, tokens=15_000), None, role="analyst")
+    ledger.record_llm(_usage(0.15, tokens=15_000), None, role="analyst")
+    # Unsized, the skeptic is expected to cost the analyst's largest call: 0.15.
+    assert ledger.expected_cost("skeptic") == 0.15
+    assert not ledger.can_think(role="skeptic", turns=2)  # 0.60 > 0.34
+    # Sized from a 3k-token brief (+ the answer allowance) it fits.
+    ledger.expect_first_call("skeptic", 3_000)
+    assert abs(ledger.expected_cost("skeptic") - 0.036) < 1e-9
+    assert ledger.can_think(role="skeptic", turns=1)
+    # Once the role has called, its real call replaces the estimate.
+    ledger.record_llm(_usage(0.01, tokens=1_000), None, role="skeptic")
+    ledger.expect_first_call("skeptic", 90_000)  # ignored: it has called
+    assert ledger.expected_cost("skeptic") == 0.01
+
+
+def test_count_tool_call_is_never_refused():
+    ledger = BudgetLedger(max_tool_calls=1, limit_usd=1.0, max_tokens=1000)
+    assert ledger.try_tool_call(reserve=True)
+    ledger.count_tool_call()
+    assert ledger.tool_calls == 2
+
+
 def test_token_ceiling_is_anticipated_too():
     ledger = _ledger(tokens=1_000)  # 850 without the reserve
     ledger.record_llm(_usage(None, tokens=450), None, role="analyst")
@@ -75,6 +100,21 @@ def test_agent_stops_before_the_step_that_would_overrun():
     assert len(llm.calls) == 3 and llm.calls[-1]["tool_choice"] == "none"
     assert round(ledger.spent_usd, 6) == 0.30 <= 0.34
     assert round(record.cost_usd or 0, 6) == 0.30
+
+
+def test_skeptic_with_no_call_yet_is_sized_from_its_own_brief():
+    from depictio.api.v1.agents.profiles import load_profiles
+
+    ledger = _ledger()
+    # The analyst spent 0.24 in two big calls: the old guess for a skeptic that
+    # has not called (0.12 a call, two turns) put 0.48 over the 0.34 limit.
+    for _ in range(2):
+        ledger.record_llm(_usage(0.12, tokens=12_000), None, role="analyst")
+    assert ledger.expected_cost("skeptic") == 0.12
+    llm = FakeLLM([turn({"verdicts": []}, tokens=1_000, cost=0.01)])
+    outcome, _ = _run(llm, role=load_profiles().role("skeptic"), ledger=ledger)
+    assert outcome.status == "ok" and len(llm.calls) == 1
+    assert 0 < ledger.expected_cost("skeptic") <= 0.01  # its real call, once made
 
 
 def test_no_conclude_call_when_it_cannot_fit():

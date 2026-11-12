@@ -359,6 +359,16 @@ class AgentEvidence(BaseModel):
     )
 
 
+class FindingFilter(BaseModel):
+    """One filter the evidence query of a finding applied."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str = Field(max_length=200)
+    value: Any = None
+    operator: str = Field(default="eq", max_length=40)
+
+
 class AgentFinding(BaseModel):
     """One finding of an agent-written report, tied to the evidence behind it."""
 
@@ -373,6 +383,15 @@ class AgentFinding(BaseModel):
     # when the skeptic did not review it).
     verdict: Literal["confirmed", "weakened", "refuted", "unverified"] | None = None
     verdict_reason: str | None = Field(default=None, max_length=MAX_BODY_CHARS)
+    # Filled by the server when a team records the finding, so a reader can
+    # name what it is about without a lookup: the component's title (else tag),
+    # the tab that holds it, the collection's tag and the filters the evidence
+    # query applied.
+    component_title: str | None = Field(default=None, max_length=300)
+    dashboard_id: str | None = Field(default=None, max_length=64)
+    tab_title: str | None = Field(default=None, max_length=300)
+    dc_tag: str | None = Field(default=None, max_length=300)
+    filters: list[FindingFilter] = Field(default_factory=list, max_length=20)
 
 
 class AnalysisReport(BaseModel):

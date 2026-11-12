@@ -23,8 +23,10 @@ largest is also the latest) and refuses a new turn when what is spent plus
 that expectation would pass the caller's limit: the cumulative share of its
 phase (every phase but the reporter's when no phase is named, the whole pool
 for the reporter or a caller with ``reserve=True``). A role that has not
-called yet is expected to cost as much as the largest call of the run. The
-final spend therefore normally stays under ``limit_usd``;
+called yet is expected to cost what its own prompt costs (``expect_first_call``:
+the size of its brief at the run's blended price per token), not as much as
+the largest call of the run, which would starve a small role such as the
+skeptic after a big analyst call. The final spend therefore normally stays under ``limit_usd``;
 one call can still exceed it slightly when it is larger than expected (a
 long tool result in its prompt) or when parallel analysts pass the check
 together before either is charged.
@@ -55,6 +57,15 @@ ROLE_PHASES: dict[str, str] = {
 }
 # Tool calls kept for the reporter.
 RESERVE_CALLS = 2
+# Characters per token of a prompt (a rough, slightly pessimistic average).
+CHARS_PER_TOKEN = 3.5
+# Completion tokens a first call is expected to add to its prompt.
+FIRST_CALL_COMPLETION_TOKENS = 600
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token count of ``text``, for sizing a call that has not been made."""
+    return int(len(text) / CHARS_PER_TOKEN) + 1
 
 
 def phase_of(role: str) -> str | None:
@@ -150,6 +161,8 @@ class BudgetLedger:
         # Largest cost and token count of one call, per role and over the run.
         self._max_cost: dict[str, float] = {}
         self._max_tokens: dict[str, int] = {}
+        # Tokens a role's first call is expected to use, from the size of its prompt.
+        self._first_tokens: dict[str, int] = {}
         self._lock = threading.Lock()
 
     # -- limits ------------------------------------------------------------
@@ -180,10 +193,27 @@ class BudgetLedger:
     def _cost_enforced(self) -> bool:
         return self.cost_known and self._priced_calls > 0
 
-    def _expected(self, table: dict[str, Any], role: str | None) -> float:
-        if role is not None and role in table:
-            return float(table[role])
-        return float(max(table.values(), default=0))
+    def _expected_tokens(self, role: str | None) -> float:
+        if role is not None and role in self._max_tokens:
+            return float(self._max_tokens[role])
+        largest = float(max(self._max_tokens.values(), default=0))
+        if role is not None and role in self._first_tokens:
+            # Never more than the old guess: the run's largest call.
+            first = float(self._first_tokens[role])
+            return min(first, largest) if largest else first
+        return largest
+
+    def _expected_cost(self, role: str | None) -> float:
+        if role is not None and role in self._max_cost:
+            return float(self._max_cost[role])
+        largest = float(max(self._max_cost.values(), default=0))
+        if role is not None and role in self._first_tokens:
+            # The run's blended price per token times the size of the role's own
+            # prompt, never more than the old guess (the run's largest call).
+            if self._priced_calls and self.tokens:
+                return min(self._first_tokens[role] * self.spent_usd / self.tokens, largest)
+            return 0.0
+        return largest
 
     def _turns_fit(
         self,
@@ -198,16 +228,16 @@ class BudgetLedger:
             return False
         if turns <= 0 and then is None:
             return True
-        tokens = self.tokens + turns * self._expected(self._max_tokens, role)
+        tokens = self.tokens + turns * self._expected_tokens(role)
         if then is not None:
-            tokens += self._expected(self._max_tokens, then)
+            tokens += self._expected_tokens(then)
         if tokens > self._token_limit(reserve, phase):
             return False
         if not self._cost_enforced():
             return True
-        cost = self.spent_usd + turns * self._expected(self._max_cost, role)
+        cost = self.spent_usd + turns * self._expected_cost(role)
         if then is not None:
-            cost += self._expected(self._max_cost, then)
+            cost += self._expected_cost(then)
         return cost <= self._usd_limit(reserve, phase)
 
     # -- queries -------------------------------------------------------------
@@ -228,9 +258,9 @@ class BudgetLedger:
     ) -> bool:
         """True while ``turns`` more LLM calls of ``role`` are expected to fit (tool calls aside).
 
-        The expectation is the largest call ``role`` made so far (the run's
-        largest for a role that has not called yet); nothing is expected
-        before the first call. The limit is the cumulative share of ``phase``.
+        The expectation is the largest call ``role`` made so far; before its
+        first call, what its prompt was sized at (``expect_first_call``), else
+        the run's largest call. The limit is the cumulative share of ``phase``.
         """
         with self._lock:
             return self._turns_fit(reserve, role, turns, phase)
@@ -248,9 +278,20 @@ class BudgetLedger:
     def expected_cost(self, role: str | None = None) -> float:
         """Cost the next call of ``role`` is expected to have (0.0 while unknown)."""
         with self._lock:
-            return self._expected(self._max_cost, role)
+            return self._expected_cost(role)
 
     # -- updates -------------------------------------------------------------
+    def expect_first_call(self, role: str, prompt_tokens: int) -> None:
+        """Size ``role``'s first call from its prompt. No effect once the role has called."""
+        with self._lock:
+            if role not in self._max_tokens:
+                self._first_tokens[role] = max(prompt_tokens, 0) + FIRST_CALL_COMPLETION_TOKENS
+
+    def count_tool_call(self) -> None:
+        """Count a tool call made outside an agent's loop (a pipeline write), never refused."""
+        with self._lock:
+            self.tool_calls += 1
+
     def try_tool_call(self, *, reserve: bool = False, phase: str | None = None) -> bool:
         """Take one tool call from the pool; False when none is left for this caller."""
         with self._lock:

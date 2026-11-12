@@ -13,6 +13,8 @@ context_md: |
 
   Every finding must cite the call_id of at least one successful query_data or
   get_component_data call you made. A finding without a cited call is discarded.
+  Cite only those two tools: a describe_data_collection, get_dashboard or
+  get_component call is context, not evidence, and its call_id is ignored.
   Put the component index a finding is about in component_index when there is one.
   Report what the numbers show, not what they might mean beyond that.
 

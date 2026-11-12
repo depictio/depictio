@@ -15,9 +15,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from depictio.api.v1.endpoints.ai_endpoints.schemas import AgentEvidence
+from depictio.api.v1.endpoints.ai_endpoints.schemas import AgentEvidence, FindingFilter
 
-RunStatus = Literal["running", "complete", "cancelled", "failed", "budget"]
+# "partial": an agent ran out of budget but the run still delivered its report.
+# "budget": the budget cut the run short of a report or a verdict.
+RunStatus = Literal["running", "complete", "partial", "cancelled", "failed", "budget"]
 AgentStatus = Literal["pending", "running", "ok", "budget", "error", "cancelled", "skipped"]
 # "unverified": a finding the skeptic did not review (its budget ran out).
 VerdictKind = Literal["confirmed", "weakened", "refuted", "unverified"]
@@ -63,6 +65,12 @@ class RunFinding(BaseModel):
     verdict: VerdictKind | None = None
     verdict_reason: str | None = None
     thread_ids: list[str] = Field(default_factory=list)
+    # Filled server-side when the finding is recorded (see ``evidence.enrich``).
+    component_title: str | None = None
+    dashboard_id: str | None = None
+    tab_title: str | None = None
+    dc_tag: str | None = None
+    filters: list[FindingFilter] = Field(default_factory=list)
 
 
 class Verdict(BaseModel):

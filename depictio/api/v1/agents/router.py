@@ -59,8 +59,29 @@ CAP_CATALOG = 2
 CAP_COLUMNS = 4
 CAP_COMPONENTS = 2
 CAP_KEYWORDS = 3
+# This many distinct keyword hits make a topic a candidate next to a structural one.
+MIN_STRONG_KEYWORDS = 2
 
 SUPPORT_ROLES: tuple[str, ...] = tuple(r for r in ROLE_IDS if r != "analyst")
+
+
+@dataclass
+class ComponentRef:
+    """The plain names of one component: how a report and the UI should call it."""
+
+    index: str
+    type: str | None = None
+    title: str | None = None
+    tag: str | None = None
+    dashboard_id: str | None = None
+    tab_title: str | None = None
+    dc_id: str | None = None
+    dc_tag: str | None = None
+
+    @property
+    def name(self) -> str | None:
+        """Title, else tag."""
+        return self.title or self.tag
 
 
 @dataclass
@@ -75,6 +96,37 @@ class RouteContext:
     component_types: set[str] = field(default_factory=set)
     component_indexes: set[str] = field(default_factory=set)
     summary: dict[str, Any] = field(default_factory=dict)
+    # Names of every component of the dashboard family, and of the collections.
+    components: dict[str, ComponentRef] = field(default_factory=dict)
+    dc_tags: dict[str, str] = field(default_factory=dict)
+
+    def directory(self) -> tuple[dict[str, ComponentRef], dict[str, str]]:
+        """``(components by index, dc tags by id)``, read from the dashboard summary if unset.
+
+        A context built without the family lookup (tests, older callers) still
+        names the components of the tab the summary describes.
+        """
+        components = dict(self.components)
+        dc_tags = dict(self.dc_tags)
+        for line in self.summary.get("components") or []:
+            if not isinstance(line, dict) or line.get("index") is None:
+                continue
+            index = str(line["index"])
+            if index in components:
+                continue
+            title = line.get("title")
+            components[index] = ComponentRef(
+                index=index,
+                type=line.get("type"),
+                title=(title.get("untrusted") if isinstance(title, dict) else title) or None,
+                dashboard_id=self.dashboard_id,
+                dc_id=line.get("dc_id"),
+                dc_tag=line.get("dc_tag"),
+            )
+        for dc in self.summary.get("data_collections") or []:
+            if isinstance(dc, dict) and dc.get("dc_id") and dc.get("tag"):
+                dc_tags.setdefault(str(dc["dc_id"]), str(dc["tag"]))
+        return components, dc_tags
 
 
 @dataclass
@@ -83,6 +135,8 @@ class TopicScore:
     reasons: list[str] = field(default_factory=list)
     # Template, catalog or column match: what makes the topic a candidate.
     structural: bool = False
+    # Distinct keywords of the topic the question mentions.
+    keyword_hits: int = 0
 
 
 @dataclass
@@ -170,6 +224,11 @@ def build_route_context(user: Any, dashboard_id: str) -> RouteContext:
             ctx.component_types.add(str(comp_type).lower())
         if comp.get("index") is not None:
             ctx.component_indexes.add(str(comp["index"]))
+    try:
+        listed, ctx.dc_tags = discovery.component_directory(doc)
+        ctx.components = {c["index"]: ComponentRef(**c) for c in listed}
+    except Exception as exc:  # noqa: BLE001, names are a nicety: routing goes on without them
+        logger.warning(f"agents: component names of {dashboard_id} unavailable: {exc}")
     for dc in summary.get("data_collections") or []:
         for col in discovery.dc_schema(dc["dc_id"]) or []:
             ctx.columns.add(str(col["name"]).lower())
@@ -218,6 +277,7 @@ def score_topic(topic: AgentProfile, ctx: RouteContext, question: str) -> TopicS
         out.reasons.append("components " + ", ".join(types))
 
     words = [k for k in rules.keywords if _keyword_hit(k, q)]
+    out.keyword_hits = len(words)
     if words:
         out.score += W_KEYWORD * min(len(words), CAP_KEYWORDS)
         out.reasons.append("question mentions " + ", ".join(words[:3]))
@@ -379,9 +439,18 @@ async def route(
 
     scores = score_topics(profiles, ctx, question)
     public_scores = {tid: s.score for tid, s in sorted(scores.items())}
-    # Keywords and component types alone never make a candidate.
+    # Keywords and component types alone never make a candidate, with one
+    # exception: when some topic matches the dashboard's structure, a topic the
+    # question names with several distinct keywords stands next to it (a weak
+    # structural match, such as a MultiQC module, must not hide the topic the
+    # question is plainly about).
+    anchored = any(s.structural for s in scores.values())
     ranked = sorted(
-        ((tid, s) for tid, s in scores.items() if s.structural),
+        (
+            (tid, s)
+            for tid, s in scores.items()
+            if s.structural or (anchored and s.keyword_hits >= MIN_STRONG_KEYWORDS)
+        ),
         key=lambda item: (-item[1].score, item[0]),
     )
     reasons = {tid: "; ".join(s.reasons) for tid, s in ranked}

@@ -45,6 +45,7 @@ from depictio.api.v1.agents.budget import BudgetLedger, phase_of
 from depictio.api.v1.agents.context import ToolContext
 from depictio.api.v1.agents.envelope import fit_to_budget
 from depictio.api.v1.agents.profiles import ProfileSet
+from depictio.api.v1.agents.report_text import humanise_ids
 from depictio.api.v1.agents.router import RouteContext, TeamMember, TeamPlan
 from depictio.api.v1.agents.runner import (
     AgentOutcome,
@@ -84,7 +85,8 @@ SKEPTIC_TASK = (
 SKEPTIC_CONCLUDE = (
     "Your budget is used up. Do not call any tool. Reply now with the verdicts JSON: a "
     "verdict for every finding you checked or can judge from the evidence in the brief and "
-    "the tool results you have. Leave out a finding you could not judge."
+    'the tool results you have. Answer "unverified" for a finding you could not check; '
+    'never "weakened" for a finding you merely did not get to.'
 )
 UNVERIFIED_REASON = "The skeptic did not review this finding before the budget ran out."
 ANNOTATOR_RETRY = (
@@ -130,7 +132,7 @@ SKEPTIC_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "finding_id": {"type": "string"},
-                    "verdict": {"enum": ["confirmed", "weakened", "refuted"]},
+                    "verdict": {"enum": ["confirmed", "weakened", "refuted", "unverified"]},
                     "reason": {"type": "string"},
                 },
                 "required": ["finding_id", "verdict", "reason"],
@@ -462,6 +464,9 @@ class TeamRun:
         """
         started = time.perf_counter()
         result = await self.deps.toolbox.invoke(tool, self.context(member), args)
+        # Not drawn from the pool (the pipeline's own writes are always allowed),
+        # but counted, so the run's tool-call total covers the writers too.
+        self.ledger.count_tool_call()
         summary = summarise_result(result, args)
         record.tool_calls.append(
             ToolCallRecord(
@@ -532,7 +537,9 @@ class TeamRun:
                 known_components=self.route_ctx.component_indexes or None,
                 taken_ids=taken,
             )
+        components, dc_tags = self.route_ctx.directory()
         for f in findings:
+            evidence_mod.enrich(f, record.tool_calls, components, dc_tags)
             await self.emit(
                 "finding",
                 {
@@ -543,39 +550,87 @@ class TeamRun:
                     "component_index": f.component_index,
                     "confidence": f.confidence,
                     "evidence": [{"call_id": e.call_id, "note": e.note} for e in f.evidence],
+                    "component_title": f.component_title,
+                    "dashboard_id": f.dashboard_id,
+                    "tab_title": f.tab_title,
+                    "dc_tag": f.dc_tag,
+                    "filters": [flt.model_dump(mode="json") for flt in f.filters],
                 },
             )
         await self._finish(record, outcome.status, outcome.summary, {"findings": len(findings)})
         return findings
+
+    def _id_names(self) -> dict[str, str]:
+        """``{id: name}`` for the components and collections of the dashboard family."""
+        components, dc_tags = self.route_ctx.directory()
+        names = {i: c.name for i, c in components.items() if c.name}
+        names.update(dc_tags)
+        return names
 
     def _findings_brief(
         self,
         findings: list[RunFinding],
         with_verdicts: bool = False,
         preview: int = EVIDENCE_PREVIEW_CHARS,
+        for_reporter: bool = False,
     ) -> str:
-        items = []
-        for f in findings:
-            item: dict[str, Any] = {
-                "finding_id": f.finding_id,
-                "title": f.title,
-                "detail": f.detail,
-                "component_index": f.component_index,
-                "confidence": f.confidence,
-                "evidence": [
-                    {
-                        "call_id": e.call_id,
-                        "query": (e.query or "")[:preview],
-                        "values": _json(e.values, preview),
+        """The findings as JSON, cut to ``FINDINGS_CONTEXT_CHARS`` without losing any finding.
+
+        What is shed first is the bulk: evidence previews shrink step by step,
+        then go; only then are details clipped. Every finding keeps its title,
+        detail (clipped last) and verdict. ``for_reporter`` names a finding's
+        component and collection and leaves ids out, so the reporter has
+        nothing to print but names.
+        """
+        components, dc_tags = self.route_ctx.directory()
+        names = self._id_names() if for_reporter else {}
+
+        def build(width: int, detail_cap: int | None) -> str:
+            items = []
+            for f in findings:
+                detail = f.detail if detail_cap is None else f.detail[:detail_cap]
+                if for_reporter:
+                    ref = components.get(f.component_index or "")
+                    item: dict[str, Any] = {
+                        "title": humanise_ids(f.title, names),
+                        "detail": humanise_ids(detail, names),
+                        "figure_or_card": ref.name if ref is not None else None,
+                        "collection": f.dc_tag,
+                        "confidence": f.confidence,
                     }
-                    for e in f.evidence
-                ],
-            }
-            if with_verdicts:
-                item["verdict"] = f.verdict
-                item["verdict_reason"] = f.verdict_reason
-            items.append(item)
-        return _json(items, FINDINGS_CONTEXT_CHARS)
+                else:
+                    item = {
+                        "finding_id": f.finding_id,
+                        "title": f.title,
+                        "detail": detail,
+                        "component_index": f.component_index,
+                        "confidence": f.confidence,
+                    }
+                if width > 0:
+                    item["evidence"] = [
+                        {
+                            **({} if for_reporter else {"call_id": e.call_id}),
+                            "query": (e.query or "")[:width],
+                            "values": _json(e.values, width),
+                        }
+                        for e in f.evidence
+                    ]
+                if with_verdicts:
+                    item["verdict"] = f.verdict
+                    item["verdict_reason"] = f.verdict_reason
+                items.append(item)
+            return json.dumps(items, default=str, ensure_ascii=False)
+
+        widths = [w for w in dict.fromkeys([preview, preview // 2, preview // 4, 80]) if 0 < w]
+        for width in [*widths, 0]:
+            text = build(width, None)
+            if len(text) <= FINDINGS_CONTEXT_CHARS:
+                return text
+        for cap in (800, 500, 300, 200, 120):
+            text = build(0, cap)
+            if len(text) <= FINDINGS_CONTEXT_CHARS:
+                return text
+        return text
 
     async def _skeptic(self, member: TeamMember) -> None:
         findings = self.run.findings
@@ -600,6 +655,7 @@ class TeamRun:
                 "confirmed",
                 "weakened",
                 "refuted",
+                "unverified",
             ):
                 given.setdefault(str(item.get("finding_id")), item)
         for f in findings:
@@ -608,7 +664,9 @@ class TeamRun:
                 verdict, reason = "unverified", UNVERIFIED_REASON
             else:
                 verdict = item["verdict"]
-                reason = str(item.get("reason") or "").strip()[:MAX_BODY_CHARS] or "No reason."
+                reason = str(item.get("reason") or "").strip()[:MAX_BODY_CHARS] or (
+                    "Could not be checked." if verdict == "unverified" else "No reason."
+                )
             f.verdict, f.verdict_reason = verdict, reason  # type: ignore[assignment]
             self.run.verdicts.append(
                 Verdict(
@@ -866,6 +924,22 @@ class TeamRun:
             record, outcome.status, f"{_plural(asked, 'question')} asked", {"questions": asked}
         )
 
+    def _name_table(self) -> dict[str, dict[str, str]]:
+        """Names of the components and collections the findings are about, by id."""
+        components, dc_tags = self.route_ctx.directory()
+        wanted = {f.component_index for f in self.run.findings if f.component_index}
+        table_components = {
+            i: components[i].name for i in sorted(wanted) if i in components and components[i].name
+        }
+        used_dcs = {c.dc_id for i in wanted if (c := components.get(i)) and c.dc_id}
+        table_dcs = {i: dc_tags[i] for i in sorted(used_dcs) if i in dc_tags}
+        return {"components": table_components, "collections": table_dcs}
+
+    def _reader_warnings(self) -> list[str]:
+        """The run's last warnings, with ids replaced by names."""
+        names = self._id_names()
+        return [humanise_ids(w, names) for w in self.run.warnings[-10:]]
+
     def _fallback_summary(self) -> str:
         lines = [f"**Question:** {self.run.question}", ""]
         for label, verdict in (
@@ -890,14 +964,19 @@ class TeamRun:
             record,
             task=(
                 "Findings and verdicts (unverified: the skeptic did not review it, so "
-                "report it as unverified, with low confidence):\n"
-                + self._findings_brief(self.run.findings, with_verdicts=True)
-                + f"\n\nWarnings of the run: {_json(self.run.warnings[-10:], 2_000)}"
+                "report it as unverified, with low confidence). Name a figure or card by "
+                "its title and a collection by its tag; never write an id.\n"
+                + self._findings_brief(self.run.findings, with_verdicts=True, for_reporter=True)
+                + "\n\nNames (an id found in a finding is written as its name): "
+                + _json(self._name_table(), 3_000)
+                + f"\n\nWarnings of the run: {_json(self._reader_warnings(), 2_000)}"
             ),
             schema=REPORTER_SCHEMA,
             reserve=True,
         )
         summary = str((outcome.output or {}).get("summary_md") or "").strip()
+        if summary:
+            summary = humanise_ids(summary, self._id_names()).strip()
         if not summary:
             summary = self._fallback_summary()
         if len(summary) > REPORT_MAX_SUMMARY_CHARS:
@@ -922,6 +1001,11 @@ class TeamRun:
                 evidence=f.evidence,
                 verdict=f.verdict,
                 verdict_reason=f.verdict_reason,
+                component_title=f.component_title,
+                dashboard_id=f.dashboard_id,
+                tab_title=f.tab_title,
+                dc_tag=f.dc_tag,
+                filters=f.filters,
             ).model_dump(mode="json", exclude_none=True)
             for f in kept
         ]
@@ -992,6 +1076,9 @@ class TeamRun:
         if self.members("reporter") and self.run.outputs.report_id is None:
             # The report is the run's deliverable: without it the run did not complete.
             return "failed"
+        # A report exists, but an agent ran out of budget on the way: say so.
+        if stopped or any(r.status == "budget" for r in self.run.agents):
+            return "partial"
         return "complete"
 
     async def execute(self, emit: Emit) -> None:

@@ -11,9 +11,15 @@ context_md: |
   summary that answers the question with the confirmed findings first, mentions
   weakened ones with their caveat, and says briefly what was refuted and why.
   State only what the findings support; do not add new claims or numbers.
+
+  Write for a person who has not seen the run. Open with one lead sentence that
+  answers the question. Never print an id (no hex strings, finding, call or
+  component ids): name a figure or card by its title and a data collection by
+  its tag. A finding the skeptic left unverified is reported as unverified.
 checks:
-  - Lead with a one-sentence answer to the question.
-  - Keep it under 400 words.
+  - Lead with one sentence that answers the question.
+  - Keep the summary under 120 words.
+  - Never print an id; name figures by title and collections by tag.
 tools: []
 scopes:
   - read
