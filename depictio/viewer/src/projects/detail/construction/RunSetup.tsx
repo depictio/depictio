@@ -184,7 +184,7 @@ const ModelTile: React.FC<{ use: ModelUse }> = ({ use }) => {
   return (
     <Tile
       engine={use.engine}
-      kind={isJev ? 'Decision model' : 'Language model'}
+      kind={isJev ? 'Judge: decision model' : 'Writer: language model'}
       title={use.label}
       titleHint={use.model || undefined}
       chip={<ProviderChip provider={use.provider} />}

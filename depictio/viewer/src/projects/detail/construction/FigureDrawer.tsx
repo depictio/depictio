@@ -18,6 +18,7 @@ import {
   FileText,
   GitCompareArrows,
   Lightbulb,
+  Maximize2,
   Route,
   Scale,
   X,
@@ -121,6 +122,17 @@ const FigureStory: React.FC<{
         </Group>
       </Stack>
 
+      <Group justify="flex-end" gap={6} mb={-8}>
+        <Button
+          variant="subtle"
+          size="compact-xs"
+          leftSection={<Glyph icon={Maximize2} size={14} />}
+          onClick={() => onOpenDetail(tag)}
+          data-testid="drawer-enlarge"
+        >
+          {revised && before ? 'Enlarge, side by side' : 'Enlarge'}
+        </Button>
+      </Group>
       {revised && before ? (
         <Stack gap={6} data-testid="drawer-before-after">
           <SegmentedControl

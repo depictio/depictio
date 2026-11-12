@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Accordion,
-  Badge,
   Box,
   Group,
   Stack,
@@ -208,9 +207,9 @@ export const TabMirror: React.FC<{
                     spec={spec ?? { name, icon: 'mdi:shape-outline' }}
                     name={name}
                     badge={
-                      <Badge size="sm" variant="light" color="gray" radius="sm">
-                        {group.items.length}
-                      </Badge>
+                      <Text size="xs" c="dimmed" span>
+                        {plural(group.items.length, 'figure')}
+                      </Text>
                     }
                   />
                 </Accordion.Control>

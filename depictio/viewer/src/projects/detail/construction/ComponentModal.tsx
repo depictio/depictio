@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Group, Modal, Paper, Skeleton, Stack, Text } from '@mantine/core';
+import { Box, Group, Modal, Paper, SimpleGrid, Skeleton, Stack, Text } from '@mantine/core';
 import { useElementSize, useMediaQuery } from '@mantine/hooks';
 import { useBrandScopeAttributes, Z_LAYERS } from 'depictio-react-core';
 import type { AgentCall, StepRecord } from 'depictio-react-core';
@@ -10,6 +10,7 @@ import {
   ComponentPreview,
   largeHeight,
   previewSize,
+  useFicheBefore,
   useFicheLive,
   usePreviewStore,
 } from './ComponentPreview';
@@ -61,7 +62,9 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
   const live = useFicheLive(store, fiche);
   const { ref, width } = useElementSize<HTMLDivElement>();
   const producers = useMemo(() => producersOf(index, tag), [index, tag]);
-  const revisions = useMemo(() => provenanceOf(index, tag).revisions, [index, tag]);
+  const prov = useMemo(() => provenanceOf(index, tag), [index, tag]);
+  const revisions = prov.revisions;
+  const before = useFicheBefore(store, revisions.length > 0 ? fiche : undefined);
   const diffs = useMemo(
     () =>
       index.steps.flatMap((s, i) =>
@@ -79,10 +82,51 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
     ? Math.max(size.height, MIN_PREVIEW_HEIGHT)
     : largeHeight(fiche.component_type);
 
+  // A revised tile: the catalog's original beside the AI's version, each at full size.
+  const compare = revisions.length > 0 && before ? before : null;
+  const twoUp = compare !== null && width >= 900;
+  const columnWidth = twoUp ? (width - 16) / 2 : width;
+  const columnHeight = live?.layout
+    ? Math.max(previewSize(fiche.component_type, live.layout, columnWidth).height, MIN_PREVIEW_HEIGHT)
+    : largeHeight(fiche.component_type);
+
   return (
     <Stack gap="lg" data-testid="component-modal-body">
       <Box ref={ref as React.RefObject<HTMLDivElement>} style={{ minWidth: 0 }}>
-        {width > 0 && (
+        {width > 0 && compare && (
+          <Stack gap="xs" data-testid="modal-before-after">
+            {prov.revisionReason && (
+              <Text size="sm">
+                <Text span inherit fw={600}>
+                  What motivated the revision:
+                </Text>{' '}
+                {prov.revisionReason}
+              </Text>
+            )}
+            <SimpleGrid cols={twoUp ? 2 : 1} spacing={16}>
+              {[
+                { key: 'before', label: 'Before: as the catalog placed it', def: compare, origin: 'catalog' },
+                { key: 'after', label: 'After: revised by the AI', def: live, origin: 'revised' },
+              ].map((side) => (
+                <Stack gap={4} key={side.key}>
+                  <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+                    {side.label}
+                  </Text>
+                  <Box className="cn-frame" data-origin={side.origin} p={4}>
+                    <ComponentPreview
+                      fiche={fiche}
+                      live={side.def}
+                      store={store}
+                      mode="large"
+                      height={columnHeight}
+                    />
+                  </Box>
+                </Stack>
+              ))}
+            </SimpleGrid>
+          </Stack>
+        )}
+        {width > 0 && !compare && (
           <Box style={{ width: previewWidth, maxWidth: '100%' }}>
             <ComponentPreview
               fiche={fiche}

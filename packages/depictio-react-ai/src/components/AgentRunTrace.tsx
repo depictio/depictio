@@ -40,8 +40,15 @@ const CONFIDENCE_COLOR: Record<TraceFinding['confidence'], string> = {
   high: 'teal',
 };
 
-const LANE_STATUS: Record<AgentLane['status'], { color: string; icon: string; label: string }> = {
+type LaneStyle = { color: string; icon: string; label: string };
+
+const FALLBACK_LANE: LaneStyle = { color: 'gray', icon: 'material-symbols:circle-outline', label: '' };
+
+const LANE_STATUS: Record<string, LaneStyle> = {
+  pending: { color: 'gray', icon: 'material-symbols:schedule-outline', label: 'waiting' },
   running: { color: AI_COLOR, icon: 'mdi:loading', label: 'running' },
+  cancelled: { color: 'gray', icon: 'material-symbols:cancel-outline', label: 'cancelled' },
+  skipped: { color: 'gray', icon: 'material-symbols:skip-next-outline', label: 'skipped' },
   ok: { color: 'teal', icon: 'material-symbols:check-circle-outline', label: 'done' },
   budget: { color: 'yellow', icon: 'material-symbols:savings-outline', label: 'out of budget' },
   error: { color: 'red', icon: 'material-symbols:error-outline', label: 'error' },
@@ -270,7 +277,8 @@ const AgentRunTrace: React.FC<Props> = ({ trace, onOpenThread, onOpenReport }) =
         styles={{ control: { paddingTop: 4, paddingBottom: 4 } }}
       >
         {trace.lanes.map((lane) => {
-          const st = LANE_STATUS[lane.status];
+          // A status this panel does not know yet draws as a plain dot, never a crash.
+          const st = LANE_STATUS[lane.status] ?? FALLBACK_LANE;
           const failed = lane.toolCalls.filter((c) => c.ok === false).length;
           const judged = laneVerdicts(trace, lane.agent_id);
           return (

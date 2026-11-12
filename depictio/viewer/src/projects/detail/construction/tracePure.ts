@@ -204,14 +204,14 @@ export const LEGEND_ITEMS: LegendItem[] = [
   {
     key: 'llm',
     group: 'Decided by',
-    label: 'Language model',
-    tip: 'Written or revised by a language model',
+    label: 'Writer (Sonnet)',
+    tip: 'A general language model that writes: it proposes figures, revises tiles and writes the texts',
   },
   {
     key: 'jev',
     group: 'Decided by',
-    label: 'Jev, with its confidence',
-    tip: 'Weighed by Jev, the decision model; the percentage is how sure it was',
+    label: 'Judge (Jev), how sure',
+    tip: 'Jev is also a model, but it never writes: it picks one of a few named options and says how sure it is, and a pick under 70% is not followed',
   },
   {
     key: 'aside',

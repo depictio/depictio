@@ -653,7 +653,15 @@ export interface AgentRunRequest {
  *  the finding before its budget ran out (not annotated, not questioned). */
 export type AgentVerdict = 'confirmed' | 'weakened' | 'refuted' | 'unverified';
 export type AgentRunStatus = 'running' | 'complete' | 'cancelled' | 'failed' | 'budget';
-export type AgentStatus = 'ok' | 'budget' | 'error';
+/** Mirrors `AgentStatus` in `depictio/api/v1/agents/runs.py`. */
+export type AgentStatus =
+  | 'pending'
+  | 'running'
+  | 'ok'
+  | 'budget'
+  | 'error'
+  | 'cancelled'
+  | 'skipped';
 
 export interface AgentRunOutputs {
   thread_ids: string[];
