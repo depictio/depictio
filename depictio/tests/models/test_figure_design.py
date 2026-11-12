@@ -196,3 +196,41 @@ def test_a_designed_tile_keeps_its_form_its_marks_and_who_decided():
     assert "from doi:10.1/x" in tile["description"]
     # The agent named its marks: the rules add none of their own (no diagonal here).
     assert "reference_line" not in tile["config"]
+
+
+def test_a_stacked_bar_with_several_rows_per_entity_keeps_its_parts():
+    # idxstats: one row per sample and contig, coloured by contig class. Turning
+    # it into one sorted bar per sample stacked every contig and lost the class.
+    profile = CollectionProfile(
+        "busco",
+        n_rows=24,
+        columns={
+            "assembly_id": ColumnProfile("String", 12),
+            "complete_pct": ColumnProfile("Float64", 20),
+            "lineage": ColumnProfile("String", 2),
+        },
+    )
+    bar = {
+        **_bar("b"),
+        "dict_kwargs": {"x": "assembly_id", "y": "complete_pct", "color": "lineage"},
+    }
+    comps = [bar]
+    design_tab(
+        comps,
+        stage="qc",
+        question="How good is each assembly?",
+        profiles={"busco": profile},
+        tools=["BUSCO"],
+    )
+    assert comps[0].get("visu_type") == "bar" and "code_content" not in comps[0]
+    assert comps[0]["dict_kwargs"]["color"] == "lineage"
+
+
+def test_a_bar_coloured_by_another_column_is_not_rewritten():
+    bar = {
+        **_bar("b"),
+        "dict_kwargs": {"x": "assembly_id", "y": "complete_pct", "color": "lineage"},
+    }
+    comps = [bar]
+    _design(comps)
+    assert "code_content" not in comps[0]

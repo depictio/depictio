@@ -444,6 +444,24 @@ def _sorted_bar_code(x: str, y: str, group: str | None) -> str:
     )
 
 
+def _one_bar_per_entity(
+    kw: Mapping[str, Any], profile: CollectionProfile | None, group: str | None
+) -> bool:
+    """Whether a bar can become one sorted bar per entity without losing anything.
+
+    Only when each x value is one row (several rows per sample are stacked parts,
+    reads per contig say, not one verdict) and no colour other than the group
+    splits the bars (``color: contig_class`` is what the figure shows).
+    """
+    if profile is None or profile.n_rows is None:
+        return False
+    x_profile = profile.columns.get(str(kw.get("x")))
+    if x_profile is None or x_profile.n_unique != profile.n_rows:
+        return False
+    color = kw.get("color")
+    return not color or color == group
+
+
 def _same_measure(x: Any, y: Any) -> bool:
     """Two readings of one measure (``reads_before``/``reads_after``, ``caller_a_vaf``/...)."""
     if not isinstance(x, str) or not isinstance(y, str) or x == y:
@@ -462,8 +480,8 @@ def annotate(
     if ctype == "figure" and form == "qc_pass" and component.get("visu_type") == "bar":
         kw = _kwargs(component)
         x, y = kw.get("x"), kw.get("y")
-        if isinstance(x, str) and isinstance(y, str):
-            group = profile.group_column if profile is not None else None
+        group = profile.group_column if profile is not None else None
+        if isinstance(x, str) and isinstance(y, str) and _one_bar_per_entity(kw, profile, group):
             component.pop("visu_type", None)
             component.pop("dict_kwargs", None)
             component["mode"] = "code"
