@@ -267,6 +267,91 @@ class CatalogFind(BaseModel):
         return [self.path_glob, *self.path_glob_alt]
 
 
+class MarkSource(BaseModel):
+    """Where a drawn mark's value comes from (RULES.md 17: no source, no mark).
+
+    ``tool_default``: the tool's documented default or its code constant;
+    ``literature``: a publication or a published consensus; ``data``: a reference
+    the run's own rows define (a median, a quantile), which needs no URL.
+    """
+
+    type: Literal["tool_default", "literature", "data"]
+    cite: str = Field(
+        min_length=3, description="The tool's doc or the paper, as a reader would name it"
+    )
+    url: str | None = Field(
+        default=None, description="Where the value is stated (doc page, code line, doi)"
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _url_unless_data(self) -> MarkSource:
+        if self.type != "data" and not self.url:
+            raise ValueError(f"a {self.type} source needs the url that states the value")
+        return self
+
+
+class CatalogMark(BaseModel):
+    """A reference a render draws (a line, a band, a threshold) with its source.
+
+    On an ``advanced_viz`` render, ``set`` carries the kind's own config fields
+    (``reference_value``, ``score_threshold``, ``shaded_bands``...). On a
+    ``figure`` render, ``axis`` + ``at`` (and ``to`` for a band) place the mark,
+    which the composer draws in code mode. ``value`` says it in words, as the
+    figure's description repeats it.
+    """
+
+    kind: Literal["line", "band", "threshold", "diagonal"]
+    value: str = Field(min_length=3, description="The mark in words: what it is and its value")
+    source: MarkSource
+    reading: str | None = Field(
+        default=None, description="How to read the figure against the mark, one sentence"
+    )
+    set: dict[str, object] = Field(default_factory=dict)
+    axis: Literal["x", "y"] | None = None
+    at: float | None = None
+    to: float | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _placed(self) -> CatalogMark:
+        if self.kind == "band" and self.to is None and not self.set:
+            raise ValueError("a band mark needs 'to' (or the kind's own band field in 'set')")
+        if self.to is not None and self.at is not None and self.to <= self.at:
+            raise ValueError("a band runs from 'at' to a larger 'to'")
+        return self
+
+
+class OutputReading(BaseModel):
+    """How to read this output's figures, from the tool's own documentation."""
+
+    text: str = Field(min_length=10)
+    url: str
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@lru_cache(maxsize=1)
+def _config_fields_by_kind() -> dict[str, frozenset[str]]:
+    """Each advanced_viz kind's config field names, for checking a mark's ``set``."""
+    from typing import Annotated, get_origin
+
+    from depictio.models.components.advanced_viz import configs
+
+    union = configs._VizConfigUnion
+    if get_origin(union) is Annotated:
+        union = get_args(union)[0]
+    fields: dict[str, frozenset[str]] = {}
+    for model in get_args(union):
+        kind_field = model.model_fields.get("viz_kind")
+        kind = kind_field.default if kind_field is not None else None
+        if isinstance(kind, str):
+            fields[kind] = frozenset(model.model_fields)
+    return fields
+
+
 class Render(BaseModel):
     """One render target for an output: a dashboard component + its binding.
 
@@ -329,6 +414,8 @@ class Render(BaseModel):
     attrition_cols: list[str] = Field(default_factory=list)  # stages for =attrition
     trend_col: str | None = None  # ordered axis for secondary_layout=trend
     filter_expr: str | None = None  # optional polars pre-filter
+    # Where threshold_value comes from (RULES.md 17); the card's caption repeats it.
+    threshold_source: MarkSource | None = None
     # The card's title when "<aggregation> <column>" does not say what it counts
     # (``nunique`` of ``taxon`` over RSeQC features: "Annotated features").
     title: str | None = Field(default=None, max_length=28)
@@ -350,6 +437,8 @@ class Render(BaseModel):
     row_selection_column: str | None = None  # column extracted from selected rows
     # multiqc
     section: str | None = None
+    # References the render draws, each with its source (RULES.md 14, 17).
+    marks: list[CatalogMark] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -378,6 +467,32 @@ class Render(BaseModel):
         if self.row_selection_column:
             cols.add(self.row_selection_column)
         return cols  # NB: `code`-mode figures are free-form → not grounded
+
+    @model_validator(mode="after")
+    def _check_marks(self) -> Render:
+        """A mark is placed the way its component can draw it."""
+        for mark in self.marks:
+            if self.component == "advanced_viz":
+                known = _config_fields_by_kind().get(str(self.kind), frozenset())
+                unknown = set(mark.set) - known
+                if unknown:
+                    raise ValueError(
+                        f"mark on {self.kind}: {sorted(unknown)} are not fields of its config"
+                    )
+                if not mark.set and mark.kind != "diagonal":
+                    raise ValueError(f"mark on {self.kind}: 'set' names the config field it fills")
+            elif self.component == "figure":
+                if mark.set:
+                    raise ValueError("a figure mark is placed with 'axis' and 'at', not 'set'")
+                if mark.kind != "diagonal" and (mark.axis is None or mark.at is None):
+                    raise ValueError("a figure mark needs 'axis' and 'at'")
+            else:
+                raise ValueError(
+                    f"marks are drawn by figures and advanced_viz, not {self.component}"
+                )
+        if self.threshold_source is not None and self.threshold_value is None:
+            raise ValueError("threshold_source needs threshold_value")
+        return self
 
     @model_validator(mode="after")
     def _check_component(self) -> Render:
@@ -467,6 +582,7 @@ class Render(BaseModel):
                 self.threshold_value,
                 self.threshold_direction,
                 self.threshold_warn,
+                self.threshold_source,
                 self.attrition_cols,
                 self.trend_col,
                 self.filter_expr,
@@ -523,6 +639,9 @@ class CatalogOutput(BaseModel):
     description: str = ""
     # Overrides the tool's `stage` for this output (see `Stage`).
     stage: Stage | None = None
+    # How to read this output's figures, with the tool's doc page: the figure
+    # description's "How to read:" and "Source:" lines (RULES.md 14).
+    reading: OutputReading | None = None
 
     find: CatalogFind
     # Module-owned (preferred): `<module>/<name>.py`, co-located in this catalog

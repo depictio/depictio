@@ -162,6 +162,20 @@ export interface FicheCheck {
   detail?: string;
 }
 
+/** Who put a component where it is: the last agent that decided on it, else a rule. */
+export interface FicheDecision {
+  by: 'rule' | 'llm' | 'jev' | 'default' | 'user';
+  model?: string | null;
+  confidence?: number | null;
+  /** Jev's confidence floor, when Jev was asked. */
+  floor?: number | null;
+  /** How many candidates it was chosen among. */
+  options?: number | null;
+  /** What was decided: 'proposed', 'chosen', 'texts'... */
+  what?: string;
+  reason?: string;
+}
+
 /** A component's provenance sheet. Under `ai_source.fiche` it carries no `decisions`. */
 export interface ComponentFiche {
   tag: string;
@@ -182,6 +196,7 @@ export interface ComponentFiche {
   alternatives?: string[];
   marks?: FicheMark[];
   checks?: FicheCheck[];
+  decided?: FicheDecision | null;
   decisions?: Decision[];
 }
 

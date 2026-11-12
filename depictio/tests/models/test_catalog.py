@@ -1302,3 +1302,44 @@ def test_every_headline_card_is_a_card():
     ]
     assert headline
     assert {component for _, component in headline} == {"card"}
+
+
+# ---------------------------------------------------------------------------
+# Marks: a reference a render draws, with its source (RULES.md 14, 17)
+# ---------------------------------------------------------------------------
+
+_DOC = {"type": "tool_default", "cite": "Tool README", "url": "https://example.org/readme"}
+
+
+def test_a_mark_on_an_advanced_viz_fills_its_kind_s_own_config_field():
+    from depictio.models.components.advanced_viz.catalog import Render
+
+    mark = {"kind": "threshold", "value": "score 5", "source": _DOC, "set": {"score_threshold": 5}}
+    render = Render(component="advanced_viz", kind="manhattan", marks=[mark])
+    assert render.marks[0].set == {"score_threshold": 5}
+    with pytest.raises(ValueError, match="not fields of its config"):
+        Render(component="advanced_viz", kind="manhattan", marks=[{**mark, "set": {"cut": 5}}])
+
+
+def test_a_figure_mark_is_placed_by_axis_and_value():
+    from depictio.models.components.advanced_viz.catalog import Render
+
+    line = {"kind": "line", "value": "Ts/Tv 2.0", "source": _DOC, "axis": "y", "at": 2.0}
+    Render(component="figure", visu_type="bar", marks=[line])
+    with pytest.raises(ValueError, match="'axis' and 'at'"):
+        Render(component="figure", visu_type="bar", marks=[{**line, "at": None}])
+
+
+def test_no_source_no_mark():
+    from depictio.models.components.advanced_viz.catalog import MarkSource, Render
+
+    with pytest.raises(ValueError, match="needs the url"):
+        MarkSource(type="literature", cite="Some paper")
+    assert MarkSource(type="data", cite="median of the run").url is None
+    with pytest.raises(ValueError, match="not card"):
+        Render(
+            component="card",
+            column="x",
+            aggregation="average",
+            marks=[{"kind": "line", "value": "v=1", "source": _DOC, "axis": "y", "at": 1}],
+        )

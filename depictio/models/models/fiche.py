@@ -38,6 +38,20 @@ class FicheCheck(BaseModel):
     detail: str = ""
 
 
+class FicheDecision(BaseModel):
+    """Who put the component where it is: the last agent that decided on it, else a rule."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    by: Literal["rule", "llm", "jev", "default", "user"]
+    model: str | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    floor: float | None = Field(default=None, ge=0, le=1, description="Jev's confidence floor")
+    options: int | None = Field(default=None, ge=1, description="Candidates it was chosen among")
+    what: str = Field(default="", description="What was decided: 'proposed', 'chosen', 'texts'...")
+    reason: str = ""
+
+
 class ComponentFiche(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +75,7 @@ class ComponentFiche(BaseModel):
     alternatives: list[str] = Field(default_factory=list, description="What was set aside")
     marks: list[FicheMark] = Field(default_factory=list)
     checks: list[FicheCheck] = Field(default_factory=list)
+    decided: FicheDecision | None = None
     decisions: list[Decision] = Field(default_factory=list)
 
     def ai_source(self) -> dict[str, Any]:

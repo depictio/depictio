@@ -46,6 +46,157 @@
       "title": "CatalogFind",
       "type": "object"
     },
+    "CatalogMark": {
+      "additionalProperties": false,
+      "description": "A reference a render draws (a line, a band, a threshold) with its source.\n\nOn an ``advanced_viz`` render, ``set`` carries the kind's own config fields\n(``reference_value``, ``score_threshold``, ``shaded_bands``...). On a\n``figure`` render, ``axis`` + ``at`` (and ``to`` for a band) place the mark,\nwhich the composer draws in code mode. ``value`` says it in words, as the\nfigure's description repeats it.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "line",
+            "band",
+            "threshold",
+            "diagonal"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "description": "The mark in words: what it is and its value",
+          "minLength": 3,
+          "title": "Value",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/MarkSource"
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How to read the figure against the mark, one sentence",
+          "title": "Reading"
+        },
+        "set": {
+          "additionalProperties": true,
+          "title": "Set",
+          "type": "object"
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "enum": [
+                "x",
+                "y"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Axis"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To"
+        }
+      },
+      "required": [
+        "kind",
+        "value",
+        "source"
+      ],
+      "title": "CatalogMark",
+      "type": "object"
+    },
+    "MarkSource": {
+      "additionalProperties": false,
+      "description": "Where a drawn mark's value comes from (RULES.md 17: no source, no mark).\n\n``tool_default``: the tool's documented default or its code constant;\n``literature``: a publication or a published consensus; ``data``: a reference\nthe run's own rows define (a median, a quantile), which needs no URL.",
+      "properties": {
+        "type": {
+          "enum": [
+            "tool_default",
+            "literature",
+            "data"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "cite": {
+          "description": "The tool's doc or the paper, as a reader would name it",
+          "minLength": 3,
+          "title": "Cite",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the value is stated (doc page, code line, doi)",
+          "title": "Url"
+        }
+      },
+      "required": [
+        "type",
+        "cite"
+      ],
+      "title": "MarkSource",
+      "type": "object"
+    },
+    "OutputReading": {
+      "additionalProperties": false,
+      "description": "How to read this output's figures, from the tool's own documentation.",
+      "properties": {
+        "text": {
+          "minLength": 10,
+          "title": "Text",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "url"
+      ],
+      "title": "OutputReading",
+      "type": "object"
+    },
     "Render": {
       "additionalProperties": false,
       "description": "One render target for an output: a dashboard component + its binding.\n\n- `advanced_viz` \u2192 `kind` + `roles` (role \u2192 column).\n- `figure` \u2192 either UI mode (`visu_type` + `dict_kwargs`, plotly-express) or\n  code mode (`code`: an inline snippet that sets `fig`, depictio's\n  figure `code_content`).\n- `card` \u2192 `column` + `aggregation` (a metric/KPI).\n- `interactive` \u2192 `interactive_type` + `column_name`, the two fields\n  `InteractiveLiteComponent` requires to instantiate a filter control.\n- `table` \u2192 optional display options mirroring `TableLiteComponent`.\n- `multiqc`/`text`/\u2026 \u2192 no extra binding.\n\nAn optional `id` makes the render a first-class, tool-unique handle so a\ndashboard can address it directly with ``use: <tool>/<render-id>`` \u2014 no need\nto name the output and disambiguate with ``viz_kind``. Ids only need to be\nunique within a tool (enforced on the entry), and a render binds to its\nparent output's columns, so the id lives here, never in ``module.yaml``.",
@@ -437,6 +588,17 @@
           "default": null,
           "title": "Filter Expr"
         },
+        "threshold_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarkSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "title": {
           "anyOf": [
             {
@@ -569,6 +731,13 @@
           ],
           "default": null,
           "title": "Section"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/CatalogMark"
+          },
+          "title": "Marks",
+          "type": "array"
         }
       },
       "required": [
@@ -651,6 +820,17 @@
       ],
       "default": null,
       "title": "Stage"
+    },
+    "reading": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OutputReading"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "find": {
       "$ref": "#/$defs/CatalogFind"
