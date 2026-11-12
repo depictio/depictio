@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Badge, Box, Code, Collapse, Group, Stack, Text, UnstyledButton } from '@mantine/core';
 import {
   BadgeCheck,
@@ -283,13 +283,22 @@ export function makeFicheResolver(fiches: ComponentFiche[]): (id: string) => str
 // Small building blocks
 // ---------------------------------------------------------------------------
 
-/** A collapsible block; closed by default unless `defaultOpen`. */
+/** A collapsible block; closed by default unless `defaultOpen`. Pass `open`
+ *  and `onOpenChange` to drive it from outside. */
 export const Disclosure: React.FC<{
   title: React.ReactNode;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: React.ReactNode;
-}> = ({ title, defaultOpen = false, children }) => {
-  const [open, setOpen] = useState(defaultOpen);
+}> = ({ title, defaultOpen = false, open: controlled, onOpenChange, children }) => {
+  const [inner, setInner] = useState(defaultOpen);
+  const open = controlled ?? inner;
+  const setOpen = (next: (o: boolean) => boolean) => {
+    const value = next(open);
+    setInner(value);
+    onOpenChange?.(value);
+  };
   return (
     <Stack gap={6}>
       <UnstyledButton
@@ -308,6 +317,43 @@ export const Disclosure: React.FC<{
     </Stack>
   );
 };
+
+// ---------------------------------------------------------------------------
+// Fold all: one control that opens or closes every component strip
+// ---------------------------------------------------------------------------
+
+interface StripFold {
+  /** Bumped at each press of the shared control, so a strip reacts once per press. */
+  version: number;
+  /** What the last press asked for; null before any press. */
+  open: boolean | null;
+}
+
+const StripFoldContext = createContext<StripFold>({ version: 0, open: null });
+
+/** Holds the shared fold state; the control itself is `StripFoldControl`. */
+export const StripFoldProvider: React.FC<{
+  value: StripFold;
+  children: React.ReactNode;
+}> = ({ value, children }) => (
+  <StripFoldContext.Provider value={value}>{children}</StripFoldContext.Provider>
+);
+
+/**
+ * Open state of one component strip: starts at `initial`, flips on its own
+ * toggle, and follows the shared control each time it is pressed.
+ */
+export function useStripOpen(initial: boolean): [boolean, (open: boolean) => void] {
+  const fold = useContext(StripFoldContext);
+  const [open, setOpen] = useState(initial);
+  const seen = useRef(fold.version);
+  useEffect(() => {
+    if (fold.version === seen.current) return;
+    seen.current = fold.version;
+    if (fold.open !== null) setOpen(fold.open);
+  }, [fold.version, fold.open]);
+  return [open, setOpen];
+}
 
 /** Monospace, wrapped, scrollable. */
 export const Mono: React.FC<{

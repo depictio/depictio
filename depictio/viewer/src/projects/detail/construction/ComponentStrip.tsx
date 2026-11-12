@@ -12,7 +12,7 @@ import {
   useTabComponents,
 } from './ComponentPreview';
 import { engineMeta } from './engines';
-import { Disclosure } from './shared';
+import { Disclosure, useStripOpen } from './shared';
 import type { Attribution } from './traceModel';
 
 /** A component on its way to the screen: its fiche, who put it there, what the AI changed in it. */
@@ -125,6 +125,10 @@ interface StripProps {
   onOpen: (tag: string) => void;
   /** Components drawn before "show all". Each is a live render, so a long list is folded. */
   limit?: number;
+  /** Fold the strip under a "Components (N)" toggle. Off where a Disclosure already holds it. */
+  collapsible?: boolean;
+  /** Open at first; defaults to open for 2 components or fewer, folded for more. */
+  defaultOpen?: boolean;
 }
 
 /**
@@ -132,12 +136,19 @@ interface StripProps {
  * dashboard (its grid width and height, scaled to this container), with who put
  * it there and what the AI changed. A click opens its sheet.
  */
-export const ComponentStrip: React.FC<StripProps> = ({ refs, onOpen, limit = 8 }) => {
+export const ComponentStrip: React.FC<StripProps> = ({
+  refs,
+  onOpen,
+  limit = 8,
+  collapsible = true,
+  defaultOpen,
+}) => {
   const { ref, width } = useElementSize<HTMLDivElement>();
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useStripOpen(defaultOpen ?? refs.length <= 2);
   if (refs.length === 0) return null;
   const shown = all ? refs : refs.slice(0, limit);
-  return (
+  const body = (
     <Stack gap="xs" data-testid="component-strip">
       <Box
         ref={ref as React.RefObject<HTMLDivElement>}
@@ -171,5 +182,15 @@ export const ComponentStrip: React.FC<StripProps> = ({ refs, onOpen, limit = 8 }
         </Button>
       )}
     </Stack>
+  );
+  if (!collapsible) return body;
+  return (
+    <Disclosure
+      title={`Components (${refs.length})`}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      {body}
+    </Disclosure>
   );
 };

@@ -37,6 +37,21 @@
   --gl-ring: color-mix(in srgb, var(--mantine-color-teal-6) 55%, transparent);
 }
 
+.dc-panel--ai {
+  --dc-panel-accent: var(--mantine-color-cyan-6);
+  --dc-panel-accent-soft: var(--mantine-color-cyan-light);
+  --dc-panel-accent-ink: var(--mantine-color-cyan-light-color);
+  --mantine-primary-color-filled: var(--mantine-color-cyan-filled);
+  --mantine-primary-color-filled-hover: var(--mantine-color-cyan-filled-hover);
+  --mantine-primary-color-light: var(--mantine-color-cyan-light);
+  --mantine-primary-color-light-hover: var(--mantine-color-cyan-light-hover);
+  --mantine-primary-color-light-color: var(--mantine-color-cyan-light-color);
+  --gl-accent: var(--mantine-color-cyan-6);
+  --gl-accent-soft: var(--mantine-color-cyan-light);
+  --gl-accent-fg: var(--mantine-color-cyan-light-color);
+  --gl-ring: color-mix(in srgb, var(--mantine-color-cyan-6) 55%, transparent);
+}
+
 /* A colour bar along the top edge, fading out to the right. */
 .dc-analysis-panel[class*='dc-panel--']::before {
   content: '';
@@ -158,8 +173,20 @@
   --gl-badge-bg: var(--mantine-color-teal-6) !important;
   --gl-badge-fg: var(--mantine-color-white) !important;
 }
+.dc-dock--ai {
+  --dc-dock-soft: var(--mantine-color-cyan-light);
+  --dc-dock-ink: var(--mantine-color-cyan-light-color);
+  --gl-tone: var(--mantine-color-cyan-6) !important;
+  --gl-accent-fg: light-dark(var(--mantine-color-cyan-8), var(--mantine-color-cyan-2)) !important;
+  --gl-on-fg: light-dark(var(--mantine-color-cyan-8), var(--mantine-color-cyan-2)) !important;
+  --gl-on-bg: color-mix(in srgb, var(--mantine-color-cyan-6) 14%, var(--mantine-color-body)) !important;
+  --gl-on-ring: inset 0 0 0 1px color-mix(in srgb, var(--mantine-color-cyan-6) 32%, transparent) !important;
+  --gl-badge-bg: var(--mantine-color-cyan-6) !important;
+  --gl-badge-fg: var(--mantine-color-white) !important;
+}
 .dc-action.dc-dock--analysis[data-active],
-.dc-action.dc-dock--metadata[data-active] {
+.dc-action.dc-dock--metadata[data-active],
+.dc-action.dc-dock--ai[data-active] {
   --button-bg: var(--dc-dock-soft);
   --button-hover: var(--dc-dock-soft);
   --button-color: var(--dc-dock-ink);
@@ -167,34 +194,42 @@
 }
 .hy-dock .dc-dock--analysis.hy-key--on,
 .hy-dock .dc-dock--metadata.hy-key--on,
+.hy-dock .dc-dock--ai.hy-key--on,
 .dc-dock--analysis.hy-key--on,
-.dc-dock--metadata.hy-key--on {
+.dc-dock--metadata.hy-key--on,
+.dc-dock--ai.hy-key--on {
   color: var(--gl-on-fg) !important;
 }
 .dc-dock--analysis .hy-bubble,
-.dc-dock--metadata .hy-bubble {
+.dc-dock--metadata .hy-bubble,
+.dc-dock--ai .hy-bubble {
   background: var(--gl-badge-bg);
   color: var(--gl-badge-fg);
 }
 
 /* The lit state's label and glyph take the ink of the same hue. */
 .dc-dock--analysis.hy-key--on .hy-well,
-.dc-dock--metadata.hy-key--on .hy-well {
+.dc-dock--metadata.hy-key--on .hy-well,
+.dc-dock--ai.hy-key--on .hy-well {
   background: none !important;
   box-shadow: none !important;
 }
 .dc-dock--analysis.hy-key--on .hy-key-label,
 .dc-dock--metadata.hy-key--on .hy-key-label,
+.dc-dock--ai.hy-key--on .hy-key-label,
 .dc-dock--analysis.hy-key--on svg,
-.dc-dock--metadata.hy-key--on svg {
+.dc-dock--metadata.hy-key--on svg,
+.dc-dock--ai.hy-key--on svg {
   color: var(--gl-on-fg) !important;
 }
 .dc-dock--analysis.hy-key--on .hy-key-label,
-.dc-dock--metadata.hy-key--on .hy-key-label {
+.dc-dock--metadata.hy-key--on .hy-key-label,
+.dc-dock--ai.hy-key--on .hy-key-label {
   font-weight: 600;
   letter-spacing: -0.005em;
 }
 .dc-dock--analysis .hy-dot,
-.dc-dock--metadata .hy-dot {
+.dc-dock--metadata .hy-dot,
+.dc-dock--ai .hy-dot {
   background: var(--gl-tone) !important;
 }

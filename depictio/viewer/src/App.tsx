@@ -138,7 +138,7 @@ const FILTER_DEBOUNCE_MS = 250;
  *  out a whole burst of interaction. */
 const SAVE_FILTER_STATE_DEBOUNCE_MS = 800;
 
-/** Analysis and Metadata share the right edge: the Drawer slide (250 ms) and a
+/** Analysis, Ask AI and Metadata share the right edge: the Drawer slide (250 ms) and a
  *  margin, before the second one opens. */
 const RIGHT_PANEL_SWAP_MS = 280;
 import { notifications } from '@mantine/notifications';
@@ -166,6 +166,7 @@ import {
 } from './lib/filterStateStorage';
 import { FILTER_PANEL_RESIZER_WIDTH } from './components/FilterPanelResizer';
 import GroupingHeaderControl, { ANALYSIS_PANEL_WIDTH_PX } from './components/GroupingHeaderControl';
+import AIHeaderControl from './components/AIHeaderControl';
 import AnnotationPanel from './components/annotations/AnnotationPanel';
 import MetadataHeaderControl, {
   useMetadataPanelWidth,
@@ -1541,6 +1542,8 @@ const App: React.FC = () => {
   // edge with Analysis: opening one closes the other first, and opens once
   // that slide is over, so the grid sees one width change at a time.
   const [metadataOpen, setMetadataOpen] = useState(false);
+  // "Ask the dashboard" is the third occupant of that edge, with the same rule.
+  const [aiOpen, setAiOpen] = useState(false);
   const [metadataWidth, setMetadataWidth] = useMetadataPanelWidth();
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -1556,13 +1559,14 @@ const App: React.FC = () => {
     (next: boolean) => {
       if (next) {
         setMetadataOpen(false);
-        openAfter(metadataOpen, () => setAnalysisOpen(true));
+        setAiOpen(false);
+        openAfter(metadataOpen || aiOpen, () => setAnalysisOpen(true));
         setAnalysisArmed(true);
       } else {
         setAnalysisOpen(false);
       }
     },
-    [setAnalysisArmed, metadataOpen, openAfter],
+    [setAnalysisArmed, metadataOpen, aiOpen, openAfter],
   );
   const handleAnalysisToggle = useCallback(() => {
     const next = !analysisOpen;
@@ -1573,12 +1577,25 @@ const App: React.FC = () => {
     (next: boolean) => {
       if (next) {
         setAnalysisOpen(false);
-        openAfter(analysisOpen, () => setMetadataOpen(true));
+        setAiOpen(false);
+        openAfter(analysisOpen || aiOpen, () => setMetadataOpen(true));
       } else {
         setMetadataOpen(false);
       }
     },
-    [analysisOpen, openAfter],
+    [analysisOpen, aiOpen, openAfter],
+  );
+  const handleAiOpenChange = useCallback(
+    (next: boolean) => {
+      if (next) {
+        setAnalysisOpen(false);
+        setMetadataOpen(false);
+        openAfter(analysisOpen || metadataOpen, () => setAiOpen(true));
+      } else {
+        setAiOpen(false);
+      }
+    },
+    [analysisOpen, metadataOpen, openAfter],
   );
 
   // Session annotations: kept on the account for a signed-in account (and the
@@ -1789,6 +1806,7 @@ const App: React.FC = () => {
     if (guide.open) {
       setAnalysisOpen(false);
       setMetadataOpen(false);
+      setAiOpen(false);
     }
   }, [guide.open]);
   // Before the dashboard search lands on something of this tab: the Guide and,
@@ -1831,6 +1849,31 @@ const App: React.FC = () => {
         >
           {groupsSection}
         </GroupingHeaderControl>
+      ),
+    });
+  }
+  // "Ask the dashboard": the same gate the panel always had (the server's `ai`
+  // feature on a loaded dashboard), now a right-edge panel opened from here.
+  if (dashboard && aiEnabled && dashboardId) {
+    headerActions.push({
+      id: 'ai',
+      group: 'read',
+      node: (
+        <AIHeaderControl
+          opened={aiOpen}
+          onOpenedChange={handleAiOpenChange}
+          pushesContent={!isNarrow}
+        >
+          <AIAnalyzePanel
+            docked
+            dashboardId={dashboardId}
+            activeFilters={deferredFilters}
+            serverKeyAvailable={aiServerKeyAvailable}
+            onApplyActions={handleApplyAIActions}
+            agentsEnabled={serverFeatures.ai_agents}
+            onOpenThread={openCommentThread}
+          />
+        </AIHeaderControl>
       ),
     });
   }
@@ -2123,14 +2166,6 @@ const App: React.FC = () => {
         )}
         {aiEnabled && dashboardId && (
           <>
-            <AIAnalyzePanel
-              dashboardId={dashboardId}
-              activeFilters={deferredFilters}
-              serverKeyAvailable={aiServerKeyAvailable}
-              onApplyActions={handleApplyAIActions}
-              agentsEnabled={serverFeatures.ai_agents}
-              onOpenThread={openCommentThread}
-            />
             {(aiFilterCount > 0 || aiFigureOverrideCount > 0) && (
               <Group gap={6} mb={6}>
                 {aiFilterCount > 0 && (
@@ -2547,7 +2582,7 @@ const App: React.FC = () => {
           aside: inspectorAside,
         }}
         analysis={{
-          open: analysisOpen || metadataOpen,
+          open: analysisOpen || metadataOpen || aiOpen,
           widthPx: metadataOpen ? metadataWidth : ANALYSIS_PANEL_WIDTH_PX,
         }}
         guideOpen={guide.open}

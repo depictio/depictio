@@ -21,6 +21,7 @@ import {
   Settings,
   Sheet,
   SlidersHorizontal,
+  Sparkles,
   Waypoints,
   type LucideIcon,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ const GLASS: Record<ChromeIconName, LucideIcon> = {
   feedback: MessageSquareQuote,
   comments: MessagesSquare,
   analysis: ChartScatter,
+  ai: Sparkles,
   metadata: Sheet,
   filters: SlidersHorizontal,
   reset: Eraser,

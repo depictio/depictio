@@ -903,6 +903,8 @@ test.describe("AI assistant", () => {
     await loginAsAdmin();
     await openFirstDashboard(page);
 
+    // The panel lives in the right edge, opened from the header.
+    await page.getByTestId("ai-button").click({ timeout: 20_000 });
     const panel = page.getByText("Ask the dashboard");
     await expect(panel).toBeVisible({ timeout: 20_000 });
 
@@ -983,6 +985,7 @@ test.describe("AI assistant", () => {
     await loginAsAdmin();
     await openFirstDashboard(page);
 
+    await page.getByTestId("ai-button").click({ timeout: 20_000 });
     await expect(page.getByText("Ask the dashboard")).toBeVisible({
       timeout: 20_000,
     });

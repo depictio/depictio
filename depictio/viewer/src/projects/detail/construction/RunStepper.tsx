@@ -1,7 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Group, SimpleGrid, Stack, Table, Text, Title, UnstyledButton } from '@mantine/core';
+import { Box, Button, Group, SimpleGrid, Stack, Table, Text, Title, UnstyledButton } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { CircleCheck, CircleDollarSign, CircleX, FoldVertical, Timer } from 'lucide-react';
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  CircleCheck,
+  CircleDollarSign,
+  CircleX,
+  FoldVertical,
+  Timer,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { AgentCall, Decision, StepRecord, TraceCheck } from 'depictio-react-core';
 
@@ -24,6 +32,7 @@ import {
   OUTCOME_ORDER,
   outcomeOf,
   revealAndFlash,
+  StripFoldProvider,
   STATUS_ICONS,
   STATUS_LABELS,
   StatusBadge,
@@ -442,11 +451,7 @@ const StepRow: React.FC<RowProps> = ({ index, i, last, badge, gap, onOpen }) => 
           </Stack>
         )}
 
-        {stripRefs.length > 0 && (
-          <Section label={`Components (${stripRefs.length})`}>
-            <ComponentStrip refs={stripRefs} onOpen={onOpen} />
-          </Section>
-        )}
+        {stripRefs.length > 0 && <ComponentStrip refs={stripRefs} onOpen={onOpen} />}
 
         {other.length > 0 && (
           <Disclosure title={`Values the AI changed (${other.length})`}>
@@ -549,9 +554,37 @@ export const RunStepper: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
   const small = useMediaQuery('(max-width: 36em)');
   const badge = small ? 32 : 42;
   const active = useActiveStep(index.steps.length);
+  // Every component strip follows this control: the version counter makes each
+  // press count, even two in a row for the same direction.
+  const [fold, setFold] = useState<{ version: number; open: boolean | null }>({
+    version: 0,
+    open: null,
+  });
+  const allFolded = fold.open === false;
+  const press = () => setFold((f) => ({ version: f.version + 1, open: allFolded }));
   return (
+    <StripFoldProvider value={fold}>
     <Box style={{ display: 'flex', gap: 'var(--mantine-spacing-lg)', alignItems: 'flex-start' }}>
       <Stack gap={0} data-testid="run-timeline" style={{ flex: 1, minWidth: 0 }}>
+        {index.fiches.length > 0 && (
+          <Group justify="flex-end" pb="xs">
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              data-testid="strips-fold-all"
+              onClick={press}
+              leftSection={<Glyph icon={allFolded ? ChevronsUpDown : ChevronsDownUp} size={15} />}
+              style={
+                {
+                  '--button-color': 'var(--cn-accent-fg)',
+                  '--button-hover': 'var(--cn-accent-soft)',
+                } as React.CSSProperties
+              }
+            >
+              {allFolded ? 'Expand all' : 'Collapse all'}
+            </Button>
+          </Group>
+        )}
         {index.steps.map((s, i) => (
           <StepRow
             key={`${s.step}-${i}`}
@@ -568,5 +601,6 @@ export const RunStepper: React.FC<{ index: TraceIndex; onOpen: (tag: string) => 
         <StepIndex steps={index.steps} active={active} />
       </Box>
     </Box>
+    </StripFoldProvider>
   );
 };

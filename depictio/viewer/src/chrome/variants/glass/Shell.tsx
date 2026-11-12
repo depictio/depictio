@@ -117,7 +117,7 @@ function useFacing(tooltip: string, menu: string): MantineTheme {
  */
 const SURFACES: [string, string][] = [
   ['comments', '[data-testid="comments-drawer"]'],
-  ['analysis', '.dc-analysis-panel'],
+  ['analysis', '.dc-analysis-panel.dc-panel--analysis'],
   ['search', '[data-testid="dashboard-spotlight"]'],
   ['settings', '[data-testid="settings-modal"]'],
   ['notes', '.mantine-Drawer-root.dc-notes-drawer'],

@@ -68,6 +68,10 @@ interface Props {
   agentsEnabled?: boolean;
   /** Opens the comments drawer on a thread an agent team wrote. */
   onOpenThread?: (threadId: string) => void;
+  /** Rendered inside a docked drawer that already carries the title and the
+   *  panel border: no card chrome, no collapse toggle, and the working area is
+   *  always open. */
+  docked?: boolean;
 }
 
 /** "Update dashboard" (propose changes), or the agent team when the server
@@ -91,13 +95,15 @@ const AIAnalyzePanel: React.FC<Props> = ({
   onApplyActions,
   agentsEnabled = false,
   onOpenThread,
+  docked = false,
 }) => {
   const session = useAISession(dashboardId);
   const reset = useAIStore((s) => s.reset);
   const removeMessages = useAIStore((s) => s.removeMessages);
   const { run: runAnalyze, cancel } = useAnalyze(dashboardId);
   const [prompt, setPrompt] = useState('');
-  const [open, setOpen] = useState(true);
+  const [openState, setOpen] = useState(true);
+  const open = docked || openState;
   const [analysisOpen, setAnalysisOpen] = useState(false);
   // The report the analysis modal opens on (a team run's report link).
   const [analysisReportId, setAnalysisReportId] = useState<string | null>(null);
@@ -158,18 +164,23 @@ const AIAnalyzePanel: React.FC<Props> = ({
 
   return (
     <Paper
-      withBorder
+      withBorder={!docked}
       radius="md"
-      p="xs"
-      mb="xs"
-      style={{ borderColor: aiColorVar(3) }}
+      p={docked ? 0 : 'xs'}
+      mb={docked ? 0 : 'xs'}
+      bg={docked ? 'transparent' : undefined}
+      style={docked ? undefined : { borderColor: aiColorVar(3) }}
     >
       <Stack gap="xs">
-        <Group gap="xs" align="center" wrap="nowrap">
-          <Icon icon={AI_ICON} width={18} color={aiColorVar(6)} />
-          <Text size="sm" fw={600}>
-            Ask the dashboard
-          </Text>
+        <Group gap="xs" align="center" wrap={docked ? 'wrap' : 'nowrap'}>
+          {!docked && (
+            <>
+              <Icon icon={AI_ICON} width={18} color={aiColorVar(6)} />
+              <Text size="sm" fw={600}>
+                Ask the dashboard
+              </Text>
+            </>
+          )}
           {session.model && (
             <Badge size="xs" variant="light" color="blue">
               {session.model.split('/').pop()}
@@ -212,6 +223,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
                 </ActionIcon>
               </Tooltip>
             )}
+            {!docked && (
             <Tooltip label={open ? 'Collapse panel' : 'Expand panel'}>
               <ActionIcon
                 variant="subtle"
@@ -229,6 +241,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
                 />
               </ActionIcon>
             </Tooltip>
+            )}
           </Group>
         </Group>
 
@@ -313,7 +326,7 @@ const AIAnalyzePanel: React.FC<Props> = ({
         {!teamMode && hasTranscript && (
             <ScrollArea.Autosize
               viewportRef={scrollRef}
-              mah={420}
+              mah={docked ? '55vh' : 420}
               offsetScrollbars
             >
               <Stack gap={6} pr="xs">
