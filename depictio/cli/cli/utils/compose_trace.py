@@ -22,6 +22,8 @@ from depictio.models.models.fiche import ComponentFiche, FicheCheck, FicheDecisi
 from depictio.models.models.run_trace import RunTrace, StepRecord
 
 RUN_TRACE_FILE = "run_trace.yaml"
+#: Tag suffix of a tile's pre-revision copy; the live tag is the tag without it.
+BEFORE_SUFFIX = "--before"
 
 _STATUS = {"lead": "lead", "kept": "kept", "folded": "folded", "dropped": "dropped"}
 _KIND_STATUS = {"card": "card", "table": "table", "text": "text"}
@@ -447,9 +449,17 @@ def attach_fiches(
     # so the fiche is how the dashboard finds it again and says why it is out.
     aside_by_tag = {f.tag: f for f in fiches if f.status == "dropped"}
     for document in documents:
-        for key, fiches_of in (("components", by_tag), ("set_aside", aside_by_tag)):
+        for key, fiches_of in (
+            ("components", by_tag),
+            ("set_aside", aside_by_tag),
+            ("before_revision", by_tag),
+        ):
             for component in document.get(key) or []:
-                fiche = fiches_of.get(str(component.get("tag")))
+                tag = str(component.get("tag"))
+                if key == "before_revision":
+                    # The stored copy carries the fiche of its live tile.
+                    tag = tag.removesuffix(BEFORE_SUFFIX)
+                fiche = fiches_of.get(tag)
                 if fiche is not None:
                     component["ai_source"] = {
                         **(component.get("ai_source") or {}),

@@ -3845,7 +3845,16 @@ def write_template(
         set_aside = [*design.set_aside, *outcome.set_aside]
         if set_aside:
             tab["set_aside"] = set_aside
-        for component in [*tab["components"], *set_aside]:
+        # A revised tile's earlier state, only while the tile itself is on the tab.
+        live = {str(c.get("tag")) for c in tab["components"]}
+        before_revision = [
+            b
+            for b in outcome.before_revision
+            if str(b.get("tag")).removesuffix(compose_trace.BEFORE_SUFFIX) in live
+        ]
+        if before_revision:
+            tab["before_revision"] = before_revision
+        for component in [*tab["components"], *set_aside, *before_revision]:
             for private in (DESIGNED_KEY, CATALOG_MARKS_KEY, READING_KEY):
                 component.pop(private, None)  # private marks, never written
         designs[title] = design

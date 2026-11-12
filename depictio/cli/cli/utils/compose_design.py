@@ -285,6 +285,9 @@ class TabOutcome:
     revised: list[dict[str, Any]] = field(default_factory=list)
     #: Valid figures Jev set aside as adding nothing, with their definition (the dashboard lists them).
     set_aside: list[dict[str, Any]] = field(default_factory=list)
+    #: Each revised tile as it was before the revision, tag ``<live tag>--before``, so the
+    #: viewer can draw before and after side by side. Only successful revisions leave one.
+    before_revision: list[dict[str, Any]] = field(default_factory=list)
 
 
 def unsourced_marks(component: Mapping[str, Any]) -> list[str]:
@@ -436,11 +439,18 @@ def apply_answer(
         if component is None:
             outcome.unmarked.append((tag, "not a tile of this tab"))
             continue
+        original = copy.deepcopy(component)
         problem, changes = _apply_revision(component, entry, profiles, frame_of_tag, validate)
         if problem:
             outcome.unmarked.append((tag, problem))
         else:
             outcome.annotated.append(tag)
+            # A tile revised twice keeps its first state: that is what the user saw before.
+            before_tag = f"{tag}{compose_trace.BEFORE_SUFFIX}"
+            if not any(b.get("tag") == before_tag for b in outcome.before_revision):
+                original["tag"] = before_tag
+                original["index"] = hashlib.sha1(before_tag.encode()).hexdigest()[:16]
+                outcome.before_revision.append(original)
             reason = " ".join(str(entry.get("reason") or "").split())[:REASON_MAX]
             outcome.revised.append({"tag": tag, "changes": changes, "reason": reason})
     return outcome

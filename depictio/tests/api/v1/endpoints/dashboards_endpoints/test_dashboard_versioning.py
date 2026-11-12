@@ -629,6 +629,36 @@ def test_set_aside_components_are_content_and_are_hashed_only_when_present(store
     assert versioning.compute_content_hash(emptied) == before
 
 
+def test_before_revision_components_are_content_and_are_hashed_only_when_present(store) -> None:
+    """Same rule as set_aside_metadata: an empty list leaves the hash untouched."""
+    from bson import ObjectId
+
+    from depictio.api.v1.endpoints.dashboards_endpoints import versioning
+    from depictio.api.v1.endpoints.dashboards_endpoints.versions_routes import (
+        _RESTORABLE_FIELDS,
+        _rehydrate_ids,
+    )
+
+    assert "before_revision_metadata" in _RESTORABLE_FIELDS
+
+    did = _make_dashboard(store, components=[{"index": "a"}])
+    baseline = versioning.compute_content_hash(
+        versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    )
+    dc_id = ObjectId()
+    store["dashboards"].update_one(
+        {"_id": did},
+        {"$set": {"before_revision_metadata": [{"index": "b", "dc_id": dc_id, "dc_config": {}}]}},
+    )
+    tabs = versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    assert versioning.compute_content_hash(tabs) != baseline
+    assert _rehydrate_ids(tabs[0].before_revision_metadata)[0]["dc_id"] == dc_id
+
+    store["dashboards"].update_one({"_id": did}, {"$set": {"before_revision_metadata": []}})
+    emptied = versioning.build_tab_snapshots(versioning.load_family_docs(did))
+    assert versioning.compute_content_hash(emptied) == baseline
+
+
 def test_a_change_to_a_new_setting_alone_is_a_new_version(store) -> None:
     """The bug this guards: such a save was a no-op as far as the ledger knew."""
     did = _make_dashboard(store, components=[{"index": "a"}])

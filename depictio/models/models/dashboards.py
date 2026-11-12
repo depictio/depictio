@@ -840,6 +840,14 @@ class DashboardDataLite(BaseModel):
         description="Components kept out of the grid: validated like `components`, "
         "but with no layout, so the editor can offer them for adding back.",
     )
+    # A tile the composer revised, as it was before the revision (tag
+    # `<live tag>--before`). Same item type and tag rules as `set_aside`: no
+    # layout, no grid slot; the viewer draws it next to the revised tile.
+    before_revision: list[LiteComponent | dict[str, Any]] = Field(
+        default_factory=list,
+        description="Revised tiles as they were before the revision: validated like "
+        "`components`, with no layout. Tag is `<live tag>--before`.",
+    )
 
     # Map component_type string → typed Lite model for domain validation
     _COMPONENT_TYPE_MAP: ClassVar[dict[str, type[BaseModel]]] = {
@@ -865,7 +873,7 @@ class DashboardDataLite(BaseModel):
         to dict[str, Any] which always succeeds. This validator catches those cases.
         """
         errors: list[str] = []
-        for i, comp in enumerate([*self.components, *self.set_aside]):
+        for i, comp in enumerate([*self.components, *self.set_aside, *self.before_revision]):
             if not isinstance(comp, dict):
                 # Already validated as a typed model — skip
                 continue
@@ -975,14 +983,14 @@ class DashboardDataLite(BaseModel):
     def validate_unique_tags(self) -> "DashboardDataLite":
         """Refuse two components sharing a tag on one tab.
 
-        Set-aside components count too: they share the tab's id namespace.
+        Set-aside and before-revision components count too: they share the tab's id namespace.
 
         A tag is a component's identity: its id is derived from it. Two
         components with one tag got one id, so the second tile rendered the
         first one's definition and a card value computed for one landed on both.
         """
         counts: dict[str, int] = {}
-        for comp in [*self.components, *self.set_aside]:
+        for comp in [*self.components, *self.set_aside, *self.before_revision]:
             tag = comp.get("tag") if isinstance(comp, dict) else getattr(comp, "tag", None)
             tag = str(tag or "").strip()
             if tag:
@@ -1014,7 +1022,7 @@ class DashboardDataLite(BaseModel):
         is_main = data.get("is_main_tab", True) is not False
         scope = None if is_main else (data.get("title") or None)
         scoped: dict[str, Any] = {}
-        for key in ("components", "set_aside"):
+        for key in ("components", "set_aside", "before_revision"):
             if not isinstance(data.get(key), list):
                 continue
             items = []
@@ -1160,9 +1168,11 @@ class DashboardDataLite(BaseModel):
             ordered["components"] = data["components"]
         if "set_aside" in data:
             ordered["set_aside"] = data["set_aside"]
+        if "before_revision" in data:
+            ordered["before_revision"] = data["before_revision"]
 
         # Catch-all for any unexpected fields
-        known = {"title", "dashboard_id", "components", "set_aside"} | set(
+        known = {"title", "dashboard_id", "components", "set_aside", "before_revision"} | set(
             cls.OPTIONAL_DASHBOARD_FIELDS
         )
         for key, val in data.items():
@@ -1194,6 +1204,13 @@ class DashboardDataLite(BaseModel):
             ]
         else:
             data.pop("set_aside", None)
+        if data.get("before_revision"):
+            data["before_revision"] = [
+                self._clean_component_for_yaml(comp, self.tag_scope)
+                for comp in data["before_revision"]
+            ]
+        else:
+            data.pop("before_revision", None)
 
         ordered = self._build_ordered_dashboard_dict(data)
 
@@ -1632,11 +1649,14 @@ class DashboardDataLite(BaseModel):
 
         stored_components = list(dashboard_data.get("stored_metadata") or [])
         set_aside_components = list(dashboard_data.get("set_aside_metadata") or [])
+        before_components = list(dashboard_data.get("before_revision_metadata") or [])
         lite_set_aside: list[dict[str, Any]] = []
-        # Placed components first, then the set-aside ones: `seen_tags` makes a
-        # tag unique across both, as the tab's id namespace is shared.
-        for idx, comp in enumerate([*stored_components, *set_aside_components]):
+        lite_before: list[dict[str, Any]] = []
+        # Placed components first, then the set-aside and before-revision ones:
+        # `seen_tags` makes a tag unique across all, as the tab's id namespace is shared.
+        for idx, comp in enumerate([*stored_components, *set_aside_components, *before_components]):
             is_set_aside = idx >= len(stored_components)
+            is_before = idx >= len(stored_components) + len(set_aside_components)
             comp_type = comp.get("component_type", "figure")
 
             # Extract workflow and data collection tags (mandatory fields)
@@ -2037,7 +2057,10 @@ class DashboardDataLite(BaseModel):
             if comp_index and comp_index != index_from_tag(tag, scope):
                 lite_comp["index"] = comp_index
 
-            (lite_set_aside if is_set_aside else lite_components).append(lite_comp)
+            if is_before:
+                lite_before.append(lite_comp)
+            else:
+                (lite_set_aside if is_set_aside else lite_components).append(lite_comp)
 
         return cls.model_validate(
             dict(
@@ -2046,6 +2069,7 @@ class DashboardDataLite(BaseModel):
                 subtitle=dashboard_data.get("subtitle", ""),
                 components=lite_components,
                 set_aside=lite_set_aside,
+                before_revision=lite_before,
                 # Section presentation, so an exported dashboard keeps its accordion
                 # order, icons and default collapse rather than falling back to
                 # "declared nowhere, sorted by first appearance".
@@ -2219,7 +2243,7 @@ class DashboardDataLite(BaseModel):
         # Set-aside components go through the same conversion, after the placed
         # ones so positions in `self.components` stay valid; they are split off
         # below and get no layout item.
-        for comp in [*self.components, *self.set_aside]:
+        for comp in [*self.components, *self.set_aside, *self.before_revision]:
             comp_dict = comp if isinstance(comp, dict) else comp.model_dump()
 
             # Unpack nested layout dict (new format) into flat comp_dict fields
@@ -2542,7 +2566,9 @@ class DashboardDataLite(BaseModel):
 
             full_components.append(full_comp)
 
-        full_set_aside = full_components[len(self.components) :]
+        aside_end = len(self.components) + len(self.set_aside)
+        full_before = full_components[aside_end:]
+        full_set_aside = full_components[len(self.components) : aside_end]
         full_components = full_components[: len(self.components)]
 
         # A record card's `linked_component` is written as a tag, but selection
@@ -2562,6 +2588,7 @@ class DashboardDataLite(BaseModel):
 
         full_dict["stored_metadata"] = full_components
         full_dict["set_aside_metadata"] = full_set_aside
+        full_dict["before_revision_metadata"] = full_before
 
         # Generate layout using split-panel system:
         # - interactive components → left_panel_layout_data (w=1, static=False)
@@ -2659,6 +2686,9 @@ class DashboardData(MongoModel):
     # `stored_metadata`, but with no layout item: the viewer shows them as
     # thumbnails and the editor moves one into `stored_metadata` to add it back.
     set_aside_metadata: list = []
+    # Revised tiles as they were before the revision (tag `<live tag>--before`);
+    # content like `set_aside_metadata`, no layout item.
+    before_revision_metadata: list = []
     stored_edit_dashboard_mode_button: list = []
     # Dual-panel layout storage (for left/right grid layouts)
     left_panel_layout_data: list = []
@@ -2831,7 +2861,7 @@ class DashboardData(MongoModel):
     ) -> Optional[str]:
         return str(parent_dashboard_id) if parent_dashboard_id else None
 
-    @field_serializer("stored_metadata", "set_aside_metadata")
+    @field_serializer("stored_metadata", "set_aside_metadata", "before_revision_metadata")
     def serialize_stored_metadata(self, stored_metadata: list) -> list:
         return convert_objectid_to_str(stored_metadata)
 

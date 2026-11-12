@@ -350,9 +350,15 @@ def _render_component(
     # A figure set aside during composition renders too (the Construction view
     # draws it, the editor offers it back); it is not on the grid, so it is
     # found only when no placed component has the id.
-    live = _find_component(
-        dashboard_data.get("stored_metadata"), component_id, component_type
-    ) or _find_component(dashboard_data.get("set_aside_metadata"), component_id, component_type)
+    # A tile's pre-revision copy (`before_revision_metadata`) renders the same way,
+    # so the viewer can draw it next to the revised tile.
+    live = (
+        _find_component(dashboard_data.get("stored_metadata"), component_id, component_type)
+        or _find_component(dashboard_data.get("set_aside_metadata"), component_id, component_type)
+        or _find_component(
+            dashboard_data.get("before_revision_metadata"), component_id, component_type
+        )
+    )
     version_id = _definition_version_id(request)
     if version_id is None:
         if live is None:
@@ -1173,6 +1179,10 @@ async def save_dashboard(
         save_payload.pop("is_public", None)
         save_payload.pop("permissions", None)
         save_payload.pop("project_id", None)
+        # Written by the composer only. A client that never loaded the field
+        # would send the model's empty default and wipe the stored copies.
+        if "before_revision_metadata" not in data.model_fields_set:
+            save_payload.pop("before_revision_metadata", None)
 
         # Seed the ledger with the pre-write state, once per family. Every
         # other capture runs *after* a write and so describes a state the user
@@ -7385,6 +7395,7 @@ def _tag_derived_indices(lite: Any) -> set[str]:
     for component in [
         *(getattr(lite, "components", None) or []),
         *(getattr(lite, "set_aside", None) or []),
+        *(getattr(lite, "before_revision", None) or []),
     ]:
         data = component if isinstance(component, dict) else component.model_dump()
         tag = data.get("tag")
@@ -7425,10 +7436,12 @@ def _regenerate_component_indices(
     layout_keys = ["left_panel_layout_data", "right_panel_layout_data", "stored_layout_data"]
     renamed: dict[str, str] = {}
 
-    # Set-aside components have no layout item, but their ids follow the same rules.
+    # Set-aside and before-revision components have no layout item, but their ids
+    # follow the same rules.
     for component in [
         *dashboard_dict["stored_metadata"],
         *(dashboard_dict.get("set_aside_metadata") or []),
+        *(dashboard_dict.get("before_revision_metadata") or []),
     ]:
         old_index = component.get("index", "")
         # Keep semantic indexes (e.g. "multiqc-sampling-date"); only replace UUID-like ones
@@ -7821,22 +7834,26 @@ def _filter_unresolved_components(
 
 
 def _resolve_set_aside_components(dashboard_dict: dict, project_id: Any) -> None:
-    """Resolve an import's set-aside components like the placed ones.
+    """Resolve an import's set-aside and before-revision components like the placed ones.
 
     Tags become workflow / data collection ids and derived fields are rebuilt,
-    so the dashboard can draw them as thumbnails and the editor can add one back
-    as it stands. One whose data collection is absent or unpopulated is dropped,
-    as a placed component would be (there is no layout to re-pack).
+    so the dashboard can draw them as thumbnails (or a revised tile's earlier
+    state) and the editor can add one back as it stands. One whose data
+    collection is absent or unpopulated is dropped, as a placed component would
+    be (there is no layout to re-pack).
     """
-    set_aside = dashboard_dict.get("set_aside_metadata")
-    if not set_aside:
-        return
-    for component in set_aside:
-        _resolve_workflow_tags(component, project_id=project_id)
-        _resolve_text_value_tags(component, project_id)
-        _regenerate_component_fields(component, project_id=project_id)
-    dc_meta = _build_dc_meta(project_id)
-    dashboard_dict["set_aside_metadata"] = [c for c in set_aside if _component_has_data(c, dc_meta)]
+    dc_meta = None
+    for key in ("set_aside_metadata", "before_revision_metadata"):
+        components = dashboard_dict.get(key)
+        if not components:
+            continue
+        for component in components:
+            _resolve_workflow_tags(component, project_id=project_id)
+            _resolve_text_value_tags(component, project_id)
+            _regenerate_component_fields(component, project_id=project_id)
+        if dc_meta is None:
+            dc_meta = _build_dc_meta(project_id)
+        dashboard_dict[key] = [c for c in components if _component_has_data(c, dc_meta)]
 
 
 def _remove_components(dashboard_dict: dict, kept: list[dict], dropped: list[Any]) -> None:

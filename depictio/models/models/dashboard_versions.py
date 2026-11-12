@@ -139,6 +139,9 @@ class TabSnapshot(BaseModel):
     # restore), with no layout item. Hashed only when non-empty, so a family
     # that sets nothing aside keeps the hash it had before the field existed.
     set_aside_metadata: list[dict[str, Any]] = Field(default_factory=list)
+    # Revised tiles as they were before the revision (tag `<live tag>--before`).
+    # Same treatment as `set_aside_metadata`: hashed only when non-empty.
+    before_revision_metadata: list[dict[str, Any]] = Field(default_factory=list)
     # Identity, not content: never hashed and never written onto a live tab.
     # Kept so a tab a restore recreates is still the one its YAML refreshes.
     source_key: Optional[str] = None

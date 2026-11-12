@@ -1119,6 +1119,56 @@ def test_a_revision_reaches_the_fiche_as_revised_by_the_llm(tmp_path, designed):
     )
 
 
+def test_a_revision_keeps_the_tile_as_it_was_before_under_a_before_tag():
+    import hashlib
+
+    outcome, bar = _revised(_bar(), {"tag": "coverage-bar", "color": "arm", "title": "By arm"})
+    (before,) = outcome.before_revision
+    assert before["tag"] == "coverage-bar--before"
+    assert before["index"] == hashlib.sha1(b"coverage-bar--before").hexdigest()[:16]
+    # The copy holds the ORIGINAL values; the live tile holds the revised ones.
+    assert "color" not in before["dict_kwargs"] and "title" not in before
+    assert bar["dict_kwargs"]["color"] == "arm" and bar["title"] == "By arm"
+    assert before["dict_kwargs"] == {"x": "start", "y": "coverage"}
+
+
+def test_a_refused_revision_leaves_no_before_copy():
+    outcome, _ = _revised(_bar(), {"tag": "coverage-bar", "color": "name", "title": "New"})
+    assert outcome.unmarked and outcome.before_revision == []
+
+
+def test_a_tile_revised_twice_keeps_its_first_state():
+    outcome, _ = _revised(
+        _bar(),
+        {"tag": "coverage-bar", "color": "arm"},
+        {"tag": "coverage-bar", "title": "Second"},
+    )
+    (before,) = outcome.before_revision
+    assert "color" not in before["dict_kwargs"] and "title" not in before
+
+
+def test_a_revision_reaches_the_dashboard_with_the_live_tiles_fiche(tmp_path, designed):
+    _, first = designed
+    (track,) = next(t for t in first.requests[0]["tabs"] if t["tab"] == TAB)["catalog"]
+    answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
+    answer["tabs"][0]["revised"] = [
+        {
+            "tag": track["tag"],
+            "title": "Coverage per amplicon",
+            "reason": "Plainer.",
+            "annotations": [],
+        }
+    ]
+    tab = _tab(_dashboard(_compose(tmp_path, Designer(answer))))
+    live = next(c for c in tab["components"] if c["tag"] == track["tag"])
+    (before,) = tab["before_revision"]
+    assert before["tag"] == f"{track['tag']}--before"
+    assert before.get("title") != "Coverage per amplicon"
+    assert before["ai_source"]["fiche"]["tag"] == track["tag"]
+    assert before["ai_source"]["fiche"]["tag"] == live["ai_source"]["fiche"]["tag"]
+    assert not _private_keys(tab)
+
+
 def test_a_jev_set_aside_reaches_the_dashboard_as_a_set_aside_figure(tmp_path):
     answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
     answer["tabs"][0]["rejected"] = [_jev_item(_scatter("jev-aside"))]

@@ -36,3 +36,12 @@ def test_an_unknown_id_is_still_404():
     with pytest.raises(HTTPException) as err:
         _render_component(dashboard, "c", "figure", None)
     assert err.value.status_code == 404
+
+
+def test_a_before_revision_figure_renders_from_its_definition():
+    dashboard = {
+        "stored_metadata": [_fig("a", "placed")],
+        "before_revision_metadata": [_fig("a--before", "earlier")],
+    }
+    assert _render_component(dashboard, "a--before", "figure", None)["title"] == "earlier"
+    assert _render_component(dashboard, "a", "figure", None)["title"] == "placed"
