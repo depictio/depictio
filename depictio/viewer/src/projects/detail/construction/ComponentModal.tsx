@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Group, Modal, Skeleton, Stack, Text } from '@mantine/core';
+import { Box, Group, Modal, Paper, Skeleton, Stack, Text } from '@mantine/core';
 import { useElementSize, useMediaQuery } from '@mantine/hooks';
 import { useBrandScopeAttributes, Z_LAYERS } from 'depictio-react-core';
+import type { AgentCall, StepRecord } from 'depictio-react-core';
 
 import { FicheStatusBadge, FicheView } from '../FicheView';
 import { CallBlock } from './CallBlock';
@@ -15,9 +16,17 @@ import {
 } from './ComponentPreview';
 import { AttributionPill } from './ComponentStrip';
 import { DiffRow } from './Diff';
-import { stepTitle, useConstructionScope } from './shared';
+import {
+  Disclosure,
+  modelLabel,
+  shortRole,
+  stepLabel,
+  stepTitle,
+  useConstructionScope,
+} from './shared';
 import {
   componentDiffs,
+  howItGotHere,
   producersOf,
   RULE_ATTRIBUTION,
   type TraceIndex,
@@ -27,6 +36,16 @@ const NARROW_QUERY = '(max-width: 40em)';
 /** A card or a filter stays card-sized: stretching a KPI across the modal says nothing. */
 const NARROW_TYPES = new Set(['card', 'interactive']);
 const MIN_PREVIEW_HEIGHT = 280;
+
+/** A call's title in plain words: "Texts · Quality control · Sonnet 5.5". */
+const callTitle = (step: StepRecord, call: AgentCall): string =>
+  [
+    stepLabel(step),
+    shortRole(call.role).replace(/^.*? of /, '').replace(/^texts: /, ''),
+    modelLabel(call.model),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
 const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <Text size="xs" c="dimmed" fw={700} tt="uppercase">
@@ -75,6 +94,13 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
         )}
       </Box>
 
+      <Paper radius="md" p="sm" className="cn-card" data-testid="in-short">
+        <Stack gap={2}>
+          <Heading>In short</Heading>
+          <Text size="sm">{howItGotHere(index, tag)}</Text>
+        </Stack>
+      </Paper>
+
       <FicheView
         fiche={fiche}
         description={
@@ -88,7 +114,7 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
           {diffs.map(({ step, artefact }, k) => (
             <Stack gap={2} key={`${artefact.subject}-${k}`}>
               <Text size="xs" c="dimmed">
-                {step + 1}. {stepTitle(index.steps[step])}
+                {stepTitle(index.steps[step])}
               </Text>
               <DiffRow artefact={artefact} />
             </Stack>
@@ -97,22 +123,21 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
       )}
 
       {producers.length > 0 && (
-        <Stack gap="xs">
-          <Heading>Agent calls that produced it</Heading>
-          {producers.map((p) => (
-            <Stack gap={2} key={`${p.step}:${p.call}`}>
-              <Text size="xs" c="dimmed">
-                {p.step + 1}. {stepTitle(p.stepRecord)}
-              </Text>
+        <Disclosure title={`Agent calls (${producers.length})`}>
+          <Stack gap="sm">
+            {producers.map((p) => (
               <CallBlock
+                key={`${p.step}:${p.call}`}
                 call={p.callRecord}
                 stepIndex={p.step}
                 callIndex={p.call}
                 anchor={false}
+                numbered={false}
+                title={callTitle(p.stepRecord, p.callRecord)}
               />
-            </Stack>
-          ))}
-        </Stack>
+            ))}
+          </Stack>
+        </Disclosure>
       )}
     </Stack>
   );

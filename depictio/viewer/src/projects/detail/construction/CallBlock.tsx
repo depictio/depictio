@@ -41,6 +41,10 @@ interface CallBlockProps {
   wrote?: string[];
   /** Give the block the id the summary band scrolls to; off where the call is shown a second time. */
   anchor?: boolean;
+  /** Show the call's number ("6.2"). Off where the run's steps are not on screen. */
+  numbered?: boolean;
+  /** Replaces the call's role as its title. */
+  title?: string;
   /** What the call produced: the components it wrote, the tab texts. */
   children?: React.ReactNode;
 }
@@ -55,6 +59,8 @@ export const CallBlock: React.FC<CallBlockProps> = ({
   callIndex,
   wrote,
   anchor = true,
+  numbered = true,
+  title,
   children,
 }) => {
   const meta = engineMeta(c.agent);
@@ -70,10 +76,10 @@ export const CallBlock: React.FC<CallBlockProps> = ({
     >
       <Stack gap="xs">
         <Group gap="xs" wrap="wrap">
-          <CallNumber n={n} tone={meta.tone} />
+          {numbered && <CallNumber n={n} tone={meta.tone} />}
           <EngineChip engine={c.agent} />
           <Text size="sm" fw={600} style={{ wordBreak: 'break-word' }}>
-            {c.role}
+            {title ?? c.role}
           </Text>
           <IconPill
             icon={OUTCOME_ICONS[outcomeOf(c)] ?? CircleQuestionMark}

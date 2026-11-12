@@ -1,16 +1,33 @@
 import React, { useMemo, useState } from 'react';
-import { Group, Paper, Stack, Title } from '@mantine/core';
-import { Route } from 'lucide-react';
+import { Box, Group, Paper, Stack, Text, Title } from '@mantine/core';
+import {
+  Cog,
+  CircleDollarSign,
+  LayoutDashboard,
+  PencilLine,
+  Timer,
+  WandSparkles,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { RunStepStatus, RunTrace, StepRecord } from 'depictio-react-core';
 
-import { DecisionsPanel } from './DecisionsPanel';
+import { DecisionsPanel, formatCost } from './DecisionsPanel';
 import { PreviewStoreProvider, useStoreFor } from './construction/ComponentPreview';
 import { ComponentModal } from './construction/ComponentModal';
+import { engineMeta } from './construction/engines';
 import { RunSetup } from './construction/RunSetup';
 import { RunStepper } from './construction/RunStepper';
-import { TabGallery } from './construction/TabGallery';
-import { Glyph, useConstructionScope } from './construction/shared';
-import { buildTraceIndex } from './construction/traceModel';
+import { buildRunSetup } from './construction/setupModel';
+import {
+  duration,
+  Disclosure,
+  Glyph,
+  IconPill,
+  StatusBadge,
+  useConstructionScope,
+} from './construction/shared';
+import { TabStoryCard } from './construction/TabStory';
+import { buildTraceIndex, runNumbers, tabStories } from './construction/traceModel';
 
 function readTrace(templateOrigin: unknown): RunTrace | null {
   if (!templateOrigin || typeof templateOrigin !== 'object') return null;
@@ -27,13 +44,91 @@ function traceStatus(steps: StepRecord[]): RunStepStatus | null {
   return states.has('warn') ? 'warn' : 'ok';
 }
 
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const Fact: React.FC<{ icon: LucideIcon; children: React.ReactNode }> = ({ icon, children }) => (
+  <Group gap={6} wrap="nowrap" align="center">
+    <Glyph icon={icon} size={16} className="cn-muted-icon" />
+    <Text size="sm">{children}</Text>
+  </Group>
+);
+
 /**
- * How the AI built this project: the run's setup (pipeline, template, the models
- * of each engine and their numbers), the run as one stepper (each agent call with
- * the components it made, drawn live at their dashboard size), then the dashboard
- * by tab. A click on a component opens its sheet. Read from
- * `template_origin.run_trace`; a project whose run left no trace falls back to
- * the flat decision list.
+ * The run in one glance: what was built, the models that built it and the
+ * numbers a newcomer asks for first. The full setup sits in the technical detail.
+ */
+const RunSummary: React.FC<{
+  trace: RunTrace;
+  status: RunStepStatus | null;
+  tabs: number;
+  aiFigures: number;
+}> = ({ trace, status, tabs, aiFigures }) => {
+  const setup = useMemo(() => buildRunSetup(trace), [trace]);
+  const numbers = useMemo(() => runNumbers(trace.steps ?? []), [trace]);
+  const name = [setup.pipeline, setup.version].filter(Boolean).join(' ');
+  return (
+    <Stack gap="xs" data-testid="run-summary">
+      <Group gap="sm" align="center" wrap="nowrap">
+        <span className="cn-chip" data-tone="accent" style={{ width: 40, height: 40 }}>
+          <Glyph icon={Cog} size={20} />
+        </span>
+        <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
+          <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+            How this dashboard was built
+          </Text>
+          <Group gap="xs" align="center">
+            <Title order={3} style={{ wordBreak: 'break-word' }}>
+              {name || 'Construction'}
+            </Title>
+            {status && <StatusBadge status={status} />}
+          </Group>
+        </Stack>
+      </Group>
+      {setup.templateMode && (
+        <Text size="sm" c="dimmed">
+          {setup.templateMode === 'composed'
+            ? 'Composed from the catalog, then completed by AI models.'
+            : 'Started from a bundled template, then completed by AI models.'}
+        </Text>
+      )}
+      <Group gap="lg" style={{ rowGap: 6 }} data-testid="run-facts">
+        <Fact icon={LayoutDashboard}>{plural(tabs, 'tab')}</Fact>
+        <Fact icon={WandSparkles}>
+          {aiFigures === 0 ? 'no figure added by the AI' : `${plural(aiFigures, 'figure')} added by the AI`}
+        </Fact>
+        <Fact icon={PencilLine}>{plural(numbers.texts, 'text')} written</Fact>
+        {numbers.cost > 0 && <Fact icon={CircleDollarSign}>{formatCost(numbers.cost)}</Fact>}
+        {numbers.timeMs > 0 && <Fact icon={Timer}>{duration(numbers.timeMs)}</Fact>}
+      </Group>
+      {setup.models.length > 0 && (
+        <Group gap={6} style={{ rowGap: 6 }} data-testid="run-models">
+          <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+            Built with
+          </Text>
+          {setup.models.map((m) => (
+            <IconPill
+              key={`${m.engine}|${m.model}`}
+              icon={engineMeta(m.engine).icon}
+              color="accent"
+              title={m.model || undefined}
+            >
+              {m.label}
+              {m.engine === 'jev' ? ' · decision model' : ' · language model'}
+            </IconPill>
+          ))}
+        </Group>
+      )}
+    </Stack>
+  );
+};
+
+/**
+ * How the AI built this project, told by dashboard tab: for each, what the
+ * catalog proposed, what the AI added, what ended on the dashboard and when the
+ * decision model arbitrated. A click on a figure opens its sheet. The run
+ * itself (setup, steps, agent calls) is folded under "Technical detail". Read
+ * from `template_origin.run_trace`; a project whose run left no trace falls
+ * back to the flat decision list.
  */
 export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: string }> = ({
   templateOrigin,
@@ -44,10 +139,17 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
   const fiches = useMemo(() => trace?.fiches ?? [], [trace]);
   const store = useStoreFor(projectId);
   const index = useMemo(() => buildTraceIndex(steps, fiches), [steps, fiches]);
+  const stories = useMemo(() => tabStories(index), [index]);
   const [open, setOpen] = useState<string | null>(null);
   const scope = useConstructionScope();
 
   if (!trace) return <DecisionsPanel templateOrigin={templateOrigin} />;
+
+  const aiFigures = stories.reduce(
+    (n, s) => n + s.ai.filter((t) => index.byTag.get(t)?.status !== 'dropped').length,
+    0,
+  );
+  const calls = steps.reduce((n, s) => n + (s.calls?.length ?? 0), 0);
 
   return (
     <PreviewStoreProvider value={store}>
@@ -60,21 +162,29 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
         style={{ minWidth: 0, ...scope.style }}
       >
         <Stack gap="xl">
-          <RunSetup trace={trace} status={traceStatus(steps)} />
+          <RunSummary trace={trace} status={traceStatus(steps)} tabs={stories.length} aiFigures={aiFigures} />
 
-          {steps.length > 0 && (
-            <Stack gap="md" data-testid="construction-steps">
-              <Group gap="sm" align="center">
-                <span className="cn-chip" data-tone="paper" style={{ width: 32, height: 32 }}>
-                  <Glyph icon={Route} size={18} />
-                </span>
-                <Title order={5}>Step by step</Title>
-              </Group>
-              <RunStepper index={index} onOpen={setOpen} />
+          {stories.length > 0 && (
+            <Stack gap="md" data-testid="construction-tabs">
+              {stories.map((story) => (
+                <TabStoryCard key={story.tab} story={story} index={index} onOpen={setOpen} />
+              ))}
             </Stack>
           )}
 
-          <TabGallery index={index} onOpen={setOpen} />
+          <Box data-testid="construction-technical">
+            <Disclosure title={`Technical detail (${plural(steps.length, 'step')}, ${plural(calls, 'agent call')})`}>
+              <Stack gap="xl" pt="sm">
+                <RunSetup trace={trace} status={traceStatus(steps)} />
+                {steps.length > 0 && (
+                  <Stack gap="md" data-testid="construction-steps">
+                    <Title order={5}>Step by step</Title>
+                    <RunStepper index={index} onOpen={setOpen} />
+                  </Stack>
+                )}
+              </Stack>
+            </Disclosure>
+          </Box>
         </Stack>
       </Paper>
       <ComponentModal index={index} tag={open} onClose={() => setOpen(null)} />

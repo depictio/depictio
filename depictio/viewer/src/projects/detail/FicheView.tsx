@@ -1,8 +1,12 @@
-import React from 'react';
-import { Badge, Box, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core';
+import React, { useState } from 'react';
+import { Anchor, Badge, Box, Button, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core';
+import { CircleQuestionMark, Database, EyeOff, Gavel, Ruler, ShieldCheck } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ComponentFiche, FicheStatus, TraceCheck } from 'depictio-react-core';
 
 import { DecisionsTable } from './DecisionsPanel';
+import { Glyph } from './construction/shared';
+import { modelLabel } from './construction/tracePure';
 
 /** Mantine palette names, so the badges follow the theme (light and dark). */
 export const FICHE_STATUS_COLORS: Record<FicheStatus, string> = {
@@ -82,11 +86,116 @@ const Lines: React.FC<{ items: React.ReactNode[] }> = ({ items }) => (
   </Stack>
 );
 
+/** A titled group of fields: a small dimmed header with a light icon, then its rows. */
+const Section: React.FC<{
+  icon: LucideIcon;
+  title: string;
+  compact?: boolean;
+  /** Rows of label / value pairs (`Row`); false puts `children` as they are. */
+  rows?: boolean;
+  children: React.ReactNode;
+}> = ({ icon, title, compact, rows = true, children }) => (
+  <Stack gap={6} data-testid="fiche-section" data-section={title}>
+    <Group gap={6} wrap="nowrap" align="center">
+      <Glyph icon={icon} size={15} className="cn-muted-icon" />
+      <Text size="xs" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.04em' }}>
+        {title}
+      </Text>
+    </Group>
+    {rows ? (
+      <Box
+        style={{
+          display: 'grid',
+          gridTemplateColumns: compact ? '1fr' : 'max-content minmax(0, 1fr)',
+          gap: compact ? '2px 0' : '6px 16px',
+          alignContent: 'start',
+          minWidth: 0,
+        }}
+      >
+        {children}
+      </Box>
+    ) : (
+      children
+    )}
+  </Stack>
+);
+
+/** Files beyond this many are folded behind "Show N more". */
+const FILES_SHOWN = 3;
+
+const FileList: React.FC<{ files: string[] }> = ({ files }) => {
+  const [all, setAll] = useState(false);
+  const shown = all ? files : files.slice(0, FILES_SHOWN);
+  const rest = files.length - FILES_SHOWN;
+  return (
+    <Stack gap={2}>
+      <Lines items={shown.map((p) => <Code key={p}>{p}</Code>)} />
+      {rest > 0 && (
+        <Button
+          variant="subtle"
+          size="compact-xs"
+          onClick={() => setAll((a) => !a)}
+          style={{ alignSelf: 'flex-start' }}
+        >
+          {all ? 'Show fewer' : `Show ${rest} more`}
+        </Button>
+      )}
+    </Stack>
+  );
+};
+
+const LINK_PATTERN = /(https?:\/\/[^\s)]+|\b10\.\d{4,9}\/[^\s)]+)/g;
+
+/** A mark's source with any URL or DOI in it turned into a link. */
+export function linkifySource(source: string): React.ReactNode[] {
+  return source.split(LINK_PATTERN).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const trailing = /[.,;:]+$/.exec(part)?.[0] ?? '';
+    const target = trailing ? part.slice(0, -trailing.length) : part;
+    const href = /^https?:/i.test(target) ? target : `https://doi.org/${target}`;
+    return (
+      <React.Fragment key={i}>
+        <Anchor href={href} target="_blank" rel="noopener noreferrer" size="xs">
+          {target}
+        </Anchor>
+        {trailing}
+      </React.Fragment>
+    );
+  });
+}
+
+/** `FicheDecision` in decisions.ts, which the package entry does not re-export. */
+type FicheDecision = NonNullable<ComponentFiche['decided']>;
+
+const ENGINE_NAMES: Record<FicheDecision['by'], string> = {
+  rule: 'The composer\'s rules',
+  llm: 'The language model',
+  jev: 'Jev',
+  default: 'The default',
+  user: 'A person',
+};
+
+/** "Jev 1.13 chose among 5 options, 81% sure (floor 70%)", as the sheet says who decided. */
+function decidedSentence(d: FicheDecision): string {
+  const who =
+    d.by === 'rule' || d.by === 'default' || d.by === 'user'
+      ? ENGINE_NAMES[d.by]
+      : modelLabel(d.model) || ENGINE_NAMES[d.by];
+  const verb = d.what ? `${d.what}` : 'decided';
+  const parts = [`${who} ${verb}`];
+  if (d.options != null && d.options > 1) parts.push(`among ${d.options} options`);
+  if (d.confidence != null) {
+    const floor = d.floor != null ? ` (floor ${Math.round(d.floor * 100)}%)` : '';
+    parts.push(`${Math.round(d.confidence * 100)}% sure${floor}`);
+  }
+  return parts.join(', ');
+}
+
 interface FicheViewProps {
   fiche: ComponentFiche;
   /** Rendered under "Written by": the agent calls that wrote this tile. */
   writtenBy?: React.ReactNode;
-  /** Narrow container (the Inspector): stack label above value. */
+  /** Narrow container (the Inspector): stack label above value, one column. */
   compact?: boolean;
   /** The component drawn live: beside the fields on a wide screen, above them on a narrow one. */
   preview?: React.ReactNode;
@@ -95,11 +204,11 @@ interface FicheViewProps {
 }
 
 /**
- * A component's provenance sheet: where its data comes from (files, recipe,
- * collection, columns), the question of its tab and the reading it gives, why
- * it is on the dashboard, the marks it draws with their source, what was set
- * aside, and the checks it passed. Decisions, when the sheet carries any (the
- * run trace's copy does, the one on `ai_source` does not), come last.
+ * A component's provenance sheet, in sections: its question and reading, its
+ * data (tool, collection, columns, files), the marks it draws and where they
+ * come from, the checks it passed, what was set aside instead and who decided.
+ * Decisions, when the sheet carries any (the run trace's copy does, the one on
+ * `ai_source` does not), come last.
  * Shared by the project's Construction tab and the Inspector's Fiche tab.
  */
 export const FicheView: React.FC<FicheViewProps> = ({
@@ -111,6 +220,8 @@ export const FicheView: React.FC<FicheViewProps> = ({
 }) => {
   const component = [f.component_type, f.kind].filter(Boolean).join(' · ');
   const decisions = f.decisions ?? [];
+  const hasData = !!(f.tool || f.collection || f.columns?.length || f.files?.length);
+  const checks = f.checks ?? [];
   return (
     <Stack gap="sm" data-testid="fiche-view">
       <Group gap="xs" wrap="wrap">
@@ -125,108 +236,125 @@ export const FicheView: React.FC<FicheViewProps> = ({
             {preview}
           </Box>
         )}
-        <Box
-          style={{
-            display: 'grid',
-            gridTemplateColumns: compact ? '1fr' : 'max-content minmax(0, 1fr)',
-            gap: compact ? '2px 0' : '6px 16px',
-            alignContent: 'start',
-            minWidth: 0,
-          }}
-        >
-          <Row label="Tab">
-            <Text size="sm">
-              {f.tab}
-              {f.section ? ` › ${f.section}` : ''}
-            </Text>
-          </Row>
-          {f.question && (
-            <Row label="Question">
-              <Text size="sm">{f.question}</Text>
-            </Row>
-          )}
-          {f.form && (
-            <Row label="Reading">
-              <Text size="sm">{f.form.replace(/_/g, ' ')}</Text>
-            </Row>
-          )}
-          {description && (
-            <Row label="Description">
-              <Text size="sm" style={{ whiteSpace: 'pre-line' }}>
-                {description}
-              </Text>
-            </Row>
-          )}
-          {f.interest && (
-            <Row label="Why here">
-              <Text size="sm">{f.interest}</Text>
-            </Row>
-          )}
-          <Row label="Component">
-            <Text size="sm">{component}</Text>
-          </Row>
-          {f.tool && (
-            <Row label="Tool">
-              <Text size="sm">{f.tool}</Text>
-            </Row>
-          )}
-          {f.collection && (
-            <Row label="Collection">
+        <Stack gap="md" style={{ minWidth: 0 }}>
+          <Section icon={CircleQuestionMark} title="Question and reading" compact={compact}>
+            <Row label="Tab">
               <Text size="sm">
-                {f.collection}
-                {f.recipe ? (
-                  <Text span size="xs" c="dimmed">
-                    {' '}
-                    (recipe {f.recipe})
-                  </Text>
-                ) : null}
+                {f.tab}
+                {f.section ? ` › ${f.section}` : ''}
               </Text>
             </Row>
-          )}
-          {(f.columns?.length ?? 0) > 0 && (
-            <Row label="Columns">
-              <Group gap={4}>
-                {f.columns!.map((c) => (
-                  <Code key={c}>{c}</Code>
-                ))}
-              </Group>
+            <Row label="Component">
+              <Text size="sm">{component}</Text>
             </Row>
+            {f.question && (
+              <Row label="Question">
+                <Text size="sm">{f.question}</Text>
+              </Row>
+            )}
+            {f.form && (
+              <Row label="Reading">
+                <Text size="sm">{f.form.replace(/_/g, ' ')}</Text>
+              </Row>
+            )}
+            {description && (
+              <Row label="Description">
+                <Text size="sm" style={{ whiteSpace: 'pre-line' }}>
+                  {description}
+                </Text>
+              </Row>
+            )}
+            {f.interest && (
+              <Row label="Why here">
+                <Text size="sm">{f.interest}</Text>
+              </Row>
+            )}
+          </Section>
+
+          {hasData && (
+            <Section icon={Database} title="Data" compact={compact}>
+              {f.tool && (
+                <Row label="Tool">
+                  <Text size="sm">{f.tool}</Text>
+                </Row>
+              )}
+              {f.collection && (
+                <Row label="Collection">
+                  <Text size="sm">
+                    {f.collection}
+                    {f.recipe ? (
+                      <Text span size="xs" c="dimmed">
+                        {' '}
+                        (recipe {f.recipe})
+                      </Text>
+                    ) : null}
+                  </Text>
+                </Row>
+              )}
+              {(f.columns?.length ?? 0) > 0 && (
+                <Row label="Columns">
+                  <Group gap={4}>
+                    {f.columns!.map((c) => (
+                      <Code key={c}>{c}</Code>
+                    ))}
+                  </Group>
+                </Row>
+              )}
+              {(f.files?.length ?? 0) > 0 && (
+                <Row label="Files">
+                  <FileList files={f.files!} />
+                </Row>
+              )}
+            </Section>
           )}
-          {(f.files?.length ?? 0) > 0 && (
-            <Row label="Files">
-              <Lines items={f.files!.map((p) => <Code key={p}>{p}</Code>)} />
-            </Row>
-          )}
+
           {(f.marks?.length ?? 0) > 0 && (
-            <Row label="Drawn">
+            <Section icon={Ruler} title="Marks and interpretation" compact={compact} rows={false}>
               <Lines
                 items={f.marks!.map((m, i) => (
                   <React.Fragment key={`${m.kind}-${i}`}>
                     {m.kind}: {m.value}{' '}
                     <Text span size="xs" c="dimmed">
-                      (source: {m.source})
+                      (source: {linkifySource(m.source)})
                     </Text>
                   </React.Fragment>
                 ))}
               />
-            </Row>
+            </Section>
           )}
+
+          {checks.length > 0 && (
+            <Section icon={ShieldCheck} title="Checks" compact={compact} rows={false}>
+              <Text size="sm" fw={600}>
+                {checks.filter((c) => c.passed).length} of {checks.length} passed
+              </Text>
+              <ChecksList checks={checks} />
+            </Section>
+          )}
+
           {(f.alternatives?.length ?? 0) > 0 && (
-            <Row label="Set aside">
+            <Section icon={EyeOff} title="Set aside instead" compact={compact} rows={false}>
               <Lines items={f.alternatives!} />
-            </Row>
+            </Section>
           )}
-          {writtenBy && <Row label="Written by">{writtenBy}</Row>}
-        </Box>
-      </SimpleGrid>
-      {(f.checks?.length ?? 0) > 0 && (
-        <Stack gap={4}>
-          <Text size="sm" fw={600}>
-            Checks ({f.checks!.filter((c) => c.passed).length} of {f.checks!.length} passed)
-          </Text>
-          <ChecksList checks={f.checks} />
+
+          {(f.decided || writtenBy) && (
+            <Section icon={Gavel} title="Decided by" compact={compact}>
+              {f.decided && (
+                <Row label="Decision">
+                  <Text size="sm">{decidedSentence(f.decided)}</Text>
+                </Row>
+              )}
+              {f.decided?.reason && (
+                <Row label="Reason">
+                  <Text size="sm">{f.decided.reason}</Text>
+                </Row>
+              )}
+              {writtenBy && <Row label="Written by">{writtenBy}</Row>}
+            </Section>
+          )}
         </Stack>
-      )}
+      </SimpleGrid>
       {decisions.length > 0 && (
         <Stack gap={4}>
           <Text size="sm" fw={600}>

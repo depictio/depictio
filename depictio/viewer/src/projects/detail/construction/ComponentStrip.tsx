@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
+import { Star } from 'lucide-react';
 import type { ComponentFiche, TraceArtefact } from 'depictio-react-core';
 
 import { DiffRow } from './Diff';
@@ -12,7 +13,7 @@ import {
   useTabComponents,
 } from './ComponentPreview';
 import { engineMeta } from './engines';
-import { Disclosure, useStripOpen } from './shared';
+import { Disclosure, Glyph, useStripOpen } from './shared';
 import type { Attribution } from './traceModel';
 
 /** A component on its way to the screen: its fiche, who put it there, what the AI changed in it. */
@@ -20,6 +21,12 @@ export interface ComponentRef {
   fiche: ComponentFiche;
   attribution: Attribution;
   diffs: TraceArtefact[];
+  /** A line under the title (why it was set aside...). */
+  caption?: string;
+  /** Drawn faded: a figure that is not on the dashboard. */
+  dimmed?: boolean;
+  /** Marked with a star: the lead of its tab. */
+  starred?: boolean;
 }
 
 /** "written by Sonnet 5.5", "chosen by Jev (0.82)", "rule": the accent for an agent, a neutral for the rest. */
@@ -57,9 +64,11 @@ const STRIP_SCALE = 0.55;
 const StripItem: React.FC<{
   item: ComponentRef;
   containerWidth: number;
+  scale: number;
+  quiet: boolean;
   onOpen: (tag: string) => void;
-}> = ({ item, containerWidth, onOpen }) => {
-  const { fiche, attribution, diffs } = item;
+}> = ({ item, containerWidth, scale: stripScale, quiet, onOpen }) => {
+  const { fiche, attribution, diffs, caption, dimmed, starred } = item;
   const store = usePreviewStore();
   const map = useTabComponents(store, fiche.tab);
   const live = map ? liveFor(map, fiche) : undefined;
@@ -72,9 +81,9 @@ const StripItem: React.FC<{
       : (() => {
           // The box it has on a dashboard as wide as this container, shrunk.
           const full = previewSize(fiche.component_type, live?.layout, containerWidth);
-          return { width: full.width * STRIP_SCALE, height: full.height * STRIP_SCALE };
+          return { width: full.width * stripScale, height: full.height * stripScale };
         })();
-  const scale = fiche.status === 'dropped' ? 1 : STRIP_SCALE;
+  const scale = fiche.status === 'dropped' ? 1 : stripScale;
 
   return (
     <Stack
@@ -87,6 +96,7 @@ const StripItem: React.FC<{
         style={{
           position: 'relative',
           borderRadius: 'var(--mantine-radius-md)',
+          opacity: dimmed ? 0.55 : 1,
           outline: hovered ? '2px solid var(--cn-ring)' : '2px solid transparent',
           outlineOffset: 1,
         }}
@@ -99,6 +109,17 @@ const StripItem: React.FC<{
           height={size.height}
           scale={scale}
         />
+        {starred && (
+          <span
+            className="cn-chip"
+            data-tone="accent"
+            data-size="sm"
+            title="Lead of the tab"
+            style={{ position: 'absolute', top: 4, left: 4, zIndex: 3, width: 22, height: 22 }}
+          >
+            <Glyph icon={Star} size={13} label="Lead of the tab" />
+          </span>
+        )}
         {/* The component is shown, not used: one click anywhere on it opens its sheet. */}
         <UnstyledButton
           aria-label={`Open ${title}`}
@@ -120,8 +141,13 @@ const StripItem: React.FC<{
         <Text size="xs" fw={600} style={{ wordBreak: 'break-word', minWidth: 0 }}>
           {title}
         </Text>
-        <AttributionPill attribution={attribution} />
+        {!quiet && <AttributionPill attribution={attribution} />}
       </Group>
+      {caption && (
+        <Text size="xs" c="dimmed" style={{ wordBreak: 'break-word' }}>
+          {caption}
+        </Text>
+      )}
       {diffs.length > 0 && (
         <Disclosure title="Before and after">
           <Stack gap="xs">
@@ -144,6 +170,10 @@ interface StripProps {
   collapsible?: boolean;
   /** Open at first; folded by default, opened by its toggle or "Expand all". */
   defaultOpen?: boolean;
+  /** Thumbnail scale against the dashboard size. */
+  scale?: number;
+  /** Leave out the "who put it there" pill (the caller says it another way). */
+  quiet?: boolean;
 }
 
 /**
@@ -157,6 +187,8 @@ export const ComponentStrip: React.FC<StripProps> = ({
   limit = 8,
   collapsible = true,
   defaultOpen,
+  scale = STRIP_SCALE,
+  quiet = false,
 }) => {
   const { ref, width } = useElementSize<HTMLDivElement>();
   const [all, setAll] = useState(false);
@@ -177,7 +209,14 @@ export const ComponentStrip: React.FC<StripProps> = ({
       >
         {width > 0 &&
           shown.map((r) => (
-            <StripItem key={r.fiche.tag} item={r} containerWidth={width} onOpen={onOpen} />
+            <StripItem
+              key={r.fiche.tag}
+              item={r}
+              containerWidth={width}
+              scale={scale}
+              quiet={quiet}
+              onOpen={onOpen}
+            />
           ))}
       </Box>
       {refs.length > limit && (
