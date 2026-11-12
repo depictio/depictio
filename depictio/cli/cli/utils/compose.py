@@ -2087,13 +2087,6 @@ def _has_chart(tab: dict[str, Any]) -> bool:
     return any(c.get("component_type") in CHART_TYPES for c in tab.get("components") or [])
 
 
-def _drop_empty_sections(tab: dict[str, Any]) -> None:
-    """Leave out the grid sections no component sits in (a tool whose figures and
-    cards all moved to the tab's form sections and strip): an empty header is a hole."""
-    used = {c.get("section") for c in tab.get("components") or []}
-    tab["grid_sections"] = [s for s in tab.get("grid_sections") or [] if s.get("name") in used]
-
-
 def _collection_frame(
     collection: Collection,
     data_root: Path,
@@ -3305,7 +3298,6 @@ def write_template(
     slots: list[Slot] = []
     for tab, info in zip(tabs, ordered, strict=True):
         slots += apply_child_chrome(tab, info, tagger, headline_tags.get(info.title, ()))
-        _drop_empty_sections(tab)
 
     for tab, info in zip(tabs, ordered, strict=True):
         # A MultiQC tab's sections are stages: they keep the stages' icons.

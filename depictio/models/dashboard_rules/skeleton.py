@@ -692,7 +692,11 @@ def apply_child_chrome(
     # The strip first: the intro says whether the tab opens on one.
     if info.kind != "multiqc":
         _kpi_strip(tab, info, headline_tags, tagger)
-    sections: list[dict[str, Any]] = tab.get("grid_sections") or []
+    # A section the strip emptied (a tool's cards, now on top), or whose figures
+    # moved to a form section, is left out before the intro names the sections.
+    used = {c.get("section") for c in comps}
+    tab["grid_sections"] = [s for s in tab.get("grid_sections") or [] if s.get("name") in used]
+    sections: list[dict[str, Any]] = tab["grid_sections"]
     strip = any(s.get("name") == f"{info.title} at a glance" for s in sections)
     filtered = any(c.get("component_type") == "interactive" for c in comps)
     intro = _component(

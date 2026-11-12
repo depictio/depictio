@@ -213,6 +213,11 @@ def style_cards(cards: Sequence[dict[str, Any]], tab_color: str) -> None:
                 ),
             )
             display.setdefault("icon_color", colour)
+            if card.get("aggregation") == "sum" and not (
+                card.get("format") or display.get("format")
+            ):
+                # A total of reads runs to ten digits: 1.77 G fits the card, 1,774,179,165 wraps.
+                card["format"] = "si"
             if not display.get("caption") and not card.get("caption"):
                 display["caption"] = card_caption(card)
 
