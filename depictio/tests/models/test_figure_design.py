@@ -111,6 +111,21 @@ def test_a_collection_drawn_open_gets_no_folded_second_figure():
     assert "an open section already draws this collection" in dropped.values()
 
 
+def test_a_genome_view_of_a_drawn_collection_folds_rather_than_drops():
+    # Three sections open on busco, then its genome view: the table cannot say
+    # where the rows fall, so the view is no repeat of what the sections show.
+    comps = [
+        _bar("q1"),
+        {**_bar("d1"), "visu_type": "histogram", "dict_kwargs": {"x": "complete_pct"}},
+        _viz("c1", "stacked_bar", x_col="assembly_id"),
+        _viz("g1", "genome_view", chr_col="lineage", pos_col="complete_pct"),
+    ]
+    design = _design(comps)
+    status = {c.tag: c.status for c in design.choices}
+    assert status["g1"] == "folded"
+    assert "g1" in [c["tag"] for c in comps]
+
+
 def test_sections_by_form_at_most_three_open_then_folded_then_dropped():
     comps = [
         _bar("q1"),
