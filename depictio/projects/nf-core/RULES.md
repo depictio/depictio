@@ -253,6 +253,13 @@ main_dashboard:
   collection with the most values), first in its panel, and links (`direct`) from that
   collection to every other one naming the key; a filter the tab already has on such a
   column is linked the same way. Samples stay the hub's.
+- **Sample groups**: the Samples hub reads the sheet the run started from
+  (`pipeline_info/` or `input/`, `*samplesheet*` or `*design*`, `.valid` first). Its columns
+  holding one value per sample and 2 to 12 values in all (not a path, not how to run) join
+  the hub; a sheet id extending a sample at a separator is that sample. Without such a
+  sheet, names that mostly read `<condition>_REP<n>` give `condition` and `replicate`. The
+  group (condition, treatment, group, status... first) filters every tab and colours the
+  dashboard. Run-wide rows (`all`, `total`) are not samples.
 - A tab has at least one figure. A count over a table answers nothing: leave the tab out (its
   collections stay ingested), and compose nothing from a collection whose recipe fails on the
   run's files (ingestion skips it, and its tab would be dropped at import, leaving holes).

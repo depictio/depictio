@@ -1285,3 +1285,45 @@ def test_a_file_every_pipeline_writes_is_a_tool_s_only_beside_its_own_outputs():
         [versions, "reports/hamronization_summarize/hamronization_combined_report.tsv"]
     )
     assert "funcscan_software_versions" in {m.output_id for m in beside}
+
+
+def test_the_samples_get_their_groups_from_the_run_sheet_or_their_names(tmp_path):
+    """The reference templates read the sheet a run started from (condition, status,
+    replicate). Its columns holding one value per sample and a few in all are groups;
+    a sheet id extending a sample at a separator (a technical repeat) is that sample."""
+    from depictio.cli.cli.utils.compose import sample_groups
+
+    run = tmp_path / "run"
+    (run / "pipeline_info").mkdir(parents=True)
+    (run / "pipeline_info" / "samplesheet.valid.csv").write_text(
+        "sample,fastq_1,strandedness,condition,description\n"
+        "S1_T1,a/S1.fastq.gz,reverse,ctrl,first\n"
+        "S1_T2,a/S1b.fastq.gz,reverse,ctrl,first again\n"
+        "S2_T1,a/S2.fastq.gz,reverse,ctrl,second\n"
+        "S3_T1,a/S3.fastq.gz,reverse,treated,third\n"
+        "S4_T1,a/S4.fastq.gz,reverse,treated,fourth\n"
+    )
+    groups = sample_groups(run, ["S1", "S2", "S3", "S4"])
+    assert groups == {"condition": {"S1": "ctrl", "S2": "ctrl", "S3": "treated", "S4": "treated"}}
+
+    # A tumour and its normal: one sample each, still a group (its name says so).
+    (run / "pipeline_info" / "samplesheet.valid.csv").write_text(
+        "sample_id,sample_type\nP1.normal,normal\nP1.tumor,tumor\n"
+    )
+    assert sample_groups(run, ["P1.normal", "P1.tumor"]) == {
+        "sample_type": {"P1.normal": "normal", "P1.tumor": "tumor"}
+    }
+
+    # No sheet: the names, when most read <condition>_REP<n>; a stray total stays out.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    names = ["WT_REP1", "WT_REP2", "KO_REP1", "KO_REP2", "NanoStats"]
+    groups = sample_groups(bare, names)
+    assert groups["condition"] == {
+        "WT_REP1": "WT",
+        "WT_REP2": "WT",
+        "KO_REP1": "KO",
+        "KO_REP2": "KO",
+    }
+    assert groups["replicate"]["KO_REP2"] == "2"
+    assert sample_groups(bare, ["a", "b", "c", "d"]) == {}

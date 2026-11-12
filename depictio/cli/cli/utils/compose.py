@@ -2365,6 +2365,8 @@ class SampleHub:
     collection: Collection
     links: list[dict[str, Any]]
     samples: list[str]
+    # The column grouping the samples (a condition, a status), when the run says one.
+    group_column: str | None = None
 
 
 def canonical_samples(values: Iterable[str]) -> dict[str, str]:
@@ -2429,6 +2431,113 @@ def _sample_values(
         return None
 
 
+#: Where a run keeps the sheet it was started from: nf-core copies it to
+#: ``pipeline_info/`` (``samplesheet.valid.csv``), most runs also ship ``input/``.
+_SHEET_FILE = re.compile(
+    r"(?:^|/)(?:input|inputs|pipeline_info)/[^/]*(?:samplesheet|sample_sheet|design)[^/]*\.(?:csv|tsv)$",
+    re.IGNORECASE,
+)
+_SHEET_ID_COLUMNS = ("sample", "sample_id", "sampleid", "id", "sample_name")
+#: Columns of a sheet that say where the reads are or how to run, never a group.
+_SHEET_RUN_WORDS = frozenset(
+    "fastq fastq_1 fastq_2 bam bai cram fasta gtf gff input_file filepath path file "
+    "single_end is_transcripts nanopolish_fast5 barcode lane control control_id is_control "
+    "strandedness".split()
+)
+MAX_SHEET_GROUPS = 4
+MAX_GROUP_VALUES = 12
+_NAME_GROUP = re.compile(r"^(?P<condition>.+?)[_.-](?:rep|r|replicate)(?P<replicate>\d+)$", re.I)
+
+
+def _sheet_sample(value: str, samples: Sequence[str]) -> str | None:
+    """The hub sample a sheet's id names: itself, or the sample it extends at a
+    separator (``SRR536350_T1`` is ``SRR536350``, a technical repeat)."""
+    if value in samples:
+        return value
+    found = [s for s in samples if value.startswith(s) and value[len(s) : len(s) + 1] in "_-. "]
+    return max(found, key=len) if found else None
+
+
+def sample_groups(data_root: Path, samples: Sequence[str]) -> dict[str, dict[str, str]]:
+    """Group columns of the run's samples: ``{column: {sample: value}}``.
+
+    Read from the sheet the run was started from (a condition, a treatment, a
+    tumour/normal status, a time point, a replicate), the columns that hold one
+    value per sample and 2 to 12 values in all. Without a sheet, from the names
+    when every one reads ``<condition>_REP<n>`` (``GM12878_REP1``, ``A549_R2``)
+    and at least two conditions come out.
+    """
+    import polars as pl
+
+    groups: dict[str, dict[str, str]] = {}
+    sheets = sorted(
+        (
+            f
+            for f in data_root.rglob("*")
+            if f.is_file()
+            and _SHEET_FILE.search(f.relative_to(data_root).as_posix())
+            and "_mqc" not in f.name
+        ),
+        key=lambda f: (".valid" not in f.name, len(f.parts), f.name),
+    )[:6]
+    for sheet in sheets:
+        try:
+            frame = pl.read_csv(
+                sheet, separator="\t" if sheet.suffix == ".tsv" else ",", infer_schema_length=0
+            )
+        except Exception:  # noqa: BLE001 - a sheet the reader cannot parse adds nothing
+            continue
+        id_col = next(
+            (c for c in frame.columns if c.lower() in _SHEET_ID_COLUMNS),
+            None,
+        )
+        if id_col is None:
+            continue
+        frame = frame.with_columns(
+            pl.col(id_col)
+            .map_elements(lambda v: _sheet_sample(str(v), samples), return_dtype=pl.String)
+            .alias("_hub")
+        ).filter(pl.col("_hub").is_not_null())
+        if frame["_hub"].n_unique() < 2:
+            continue
+        for column in frame.columns:
+            if (
+                column in (id_col, "_hub")
+                or column in groups
+                or column.lower() in _SHEET_RUN_WORDS
+                or len(groups) >= MAX_SHEET_GROUPS
+            ):
+                continue
+            pairs = frame.select("_hub", column).drop_nulls().unique()
+            if pairs.is_empty() or pairs["_hub"].n_unique() != pairs.height:
+                continue  # not one value per sample
+            n_values = pairs[column].n_unique()
+            named_group = any(w in column.lower() for w in _GROUP_WORDS)
+            if not 2 <= n_values <= MAX_GROUP_VALUES or (
+                n_values >= pairs.height and not named_group
+            ):
+                continue  # one group, or a name per sample (a tumour and its normal: two)
+            if any(_FILE_VALUE.search(str(v)) for v in pairs[column].head(10).to_list()):
+                continue
+            groups[column] = dict(zip(pairs["_hub"].to_list(), pairs[column].to_list()))
+        if groups:
+            return groups
+    named = {s: m for s in samples if (m := _NAME_GROUP.match(s))}
+    # Most names, not all: a stray row (a tool's run-wide total) stays without a group.
+    if len(named) >= 4 and 3 * len(named) >= 2 * len(samples):
+        condition = {s: m.group("condition") for s, m in named.items()}
+        if 2 <= len(set(condition.values())) < len(named):
+            replicate = {s: m.group("replicate") for s, m in named.items() if m}
+            return {"condition": condition, "replicate": replicate}
+    return {}
+
+
+#: Rows a tool adds for the whole run beside its samples' (``all``, ``total``).
+AGGREGATE_ROWS = frozenset(
+    "all total totals summary combined merged overall average mean none na nan null".split()
+)
+
+
 def sample_hub(
     collections: Sequence[Collection], data_root: Path, out: Path, frame_of
 ) -> SampleHub | None:
@@ -2449,7 +2558,9 @@ def sample_hub(
         elif collection.kind == "multiqc":
             # No General Statistics to read names from: the server maps them live.
             sources.append((collection, "sample", []))
-    values = {v for _, _, vs in sources for v in vs}
+    values = {
+        v for _, _, vs in sources for v in vs if v.strip() and v.lower() not in AGGREGATE_ROWS
+    }
     if not sources or len(values) > MAX_SAMPLE_VALUES:
         return None
     canon = canonical_samples(values)
@@ -2457,7 +2568,10 @@ def sample_hub(
     if len(samples) < 2:
         return None
     path = out / SAMPLES_FILE
-    pl.DataFrame({"sample": samples}).write_csv(path, separator="\t")
+    groups = sample_groups(data_root, samples)
+    pl.DataFrame(
+        {"sample": samples, **{c: [g.get(s) for s in samples] for c, g in groups.items()}}
+    ).write_csv(path, separator="\t")
     taken = {c.tag for c in collections}
     tag = next(t for t in ("samples", "run_samples", "all_samples_of_the_run") if t not in taken)
     hub = Collection(
@@ -2471,13 +2585,14 @@ def sample_hub(
             "dc_specific_properties": {"format": "tsv", "polars_kwargs": {"separator": "\t"}},
         },
         stage="qc",
-        columns={"sample": "object"},
+        columns={"sample": "object", **{c: "object" for c in groups}},
     )
     links = []
     for collection, column, names in sources:
         mapping: dict[str, list[str]] = {}
         for name in names:
-            mapping.setdefault(canon[name], []).append(name)
+            if name in canon:
+                mapping.setdefault(canon[name], []).append(name)
         same = all(variants == [sample] for sample, variants in mapping.items())
         if collection.kind == "multiqc":
             target_type = "multiqc"
@@ -2498,7 +2613,14 @@ def sample_hub(
                 "enabled": True,
             }
         )
-    return SampleHub(collection=hub, links=links, samples=samples)
+    ranked = sorted(
+        (c for c in groups if "replicate" not in c.lower()),
+        key=lambda c: next(
+            (i for i, w in enumerate(_GROUP_WORDS) if w in c.lower()), len(_GROUP_WORDS)
+        ),
+    )
+    group = ranked[0] if ranked else None
+    return SampleHub(collection=hub, links=links, samples=samples, group_column=group)
 
 
 # ---------------------------------------------------------------------------
@@ -3335,7 +3457,10 @@ def write_template(
     sample_info: SampleInfo | None = None
     if hub is not None:
         sample_info = SampleInfo(
-            collection=hub.collection.tag, column="sample", columns=dict(hub.collection.columns)
+            collection=hub.collection.tag,
+            column="sample",
+            group_column=hub.group_column,
+            columns=dict(hub.collection.columns),
         )
     elif multiqc:
         sample_info = SampleInfo(collection=multiqc[0].tag, column="sample", table=False)
