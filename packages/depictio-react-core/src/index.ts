@@ -500,6 +500,8 @@ export {
   useDraftReview,
 } from './components/chrome/ComponentChrome';
 export type { DraftReviewControl } from './components/chrome/ComponentChrome';
+// A description as markdown (lead, labelled sections, callouts, bold, lists, links).
+export { DescriptionBody } from './components/chrome/ComponentInfo';
 
 // API surface — fetchers, payload types, filter types
 export {

@@ -208,6 +208,7 @@ import {
 } from './components/annotations/useDashboardAnnotations';
 import SectionsModal from './components/sections/SectionsModal';
 import { applySectionOp, groupWith, sectionsFor } from './components/sections/sectionMutations';
+import { moveSetAsideToDashboard } from './setAside';
 import type { SectionKind, SectionOp } from './components/sections/sectionMutations';
 import { Sidebar, RunParametersHost, SettingsDrawer, TabIntro, TabModal, tabIntroShown } from './chrome';
 import type { HeaderAction } from './chrome/Header';
@@ -2710,6 +2711,40 @@ const EditorApp: React.FC = () => {
     onUpdate: onRealtimeUpdate,
   });
 
+  /** Move a figure the AI composition set aside onto this tab. A user action
+   *  by definition (so the save is armed), saved through the ordinary
+   *  debounced `/save` like a layout change, which also records the version. */
+  const handleAddSetAside = useCallback(
+    (index: string) => {
+      const cur = dashboardRef.current;
+      if (!cur) return;
+      const move = moveSetAsideToDashboard(cur, index);
+      if (move.status === 'missing') return;
+      if (move.status === 'collision') {
+        notifications.show({
+          color: 'yellow',
+          title: 'Not added',
+          message: 'A component with the same id is already on this dashboard.',
+        });
+        return;
+      }
+      userActedRef.current = true;
+      scheduleSave(move.dashboard);
+      notifications.show({
+        color: 'teal',
+        title: 'Added to dashboard',
+        message: String(move.component.title || move.component.tag || 'Component'),
+        autoClose: 1500,
+      });
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          focusComponent(String(move.component.index), { defer: false });
+        }),
+      );
+    },
+    [scheduleSave],
+  );
+
   const handleAddComponent = useCallback(() => {
     if (!dashboardId) return;
     const newId =
@@ -3944,6 +3979,7 @@ const EditorApp: React.FC = () => {
         mode: 'edit',
         onAddComponent: handleAddComponent,
         onAddSection: handleAddSection,
+        onAddSetAside: handleAddSetAside,
         onSave: handleForceSave,
         isOwner,
         extraActions: headerActions,

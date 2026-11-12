@@ -825,6 +825,11 @@ export interface DashboardData {
   title?: string;
   project_id?: string;
   stored_metadata?: StoredMetadata[];
+  /** Figures that passed every gate during AI composition but were set aside
+   *  rather than placed. Same shape as `stored_metadata` entries, no layout.
+   *  The editor offers them under "Set aside during composition"; adding one
+   *  moves it into `stored_metadata`. */
+  set_aside_metadata?: StoredMetadata[];
   stored_layout_data?: unknown;
   left_panel_layout_data?: unknown;
   right_panel_layout_data?: unknown;

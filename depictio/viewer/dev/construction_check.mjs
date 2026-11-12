@@ -6,10 +6,13 @@
  * Builds the real trace index over a recorded run trace (the oncoanalyser
  * composition) and asserts what a newcomer is told: per tab, what the AI added,
  * why it added nothing, when the decision model arbitrated and how a component
- * got where it is. Executes the real `tabStories`, `duels` and `howItGotHere`.
+ * got where it is. Executes the real `tabStories`, `duels`, `provenanceOf`,
+ * `howItGotHere` and the shared filter on a small synthetic run (origin per
+ * figure, revisions, usefulness judgements, set aside and its recoverable flag),
+ * then on a real run.
  *
- * The fixture is a full RunTrace as JSON. Point CONSTRUCTION_FIXTURE at it; the
- * check skips (exit 0) when the file is not there, since it is not committed.
+ * The real run is a full RunTrace as JSON. Point CONSTRUCTION_FIXTURE at it; that
+ * part skips when the file is not there, since it is not committed.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -17,25 +20,168 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   buildTraceIndex,
   duels,
+  howCounts,
   howItGotHere,
+  provenanceOf,
   runNumbers,
   tabStories,
 } from '../src/projects/detail/construction/traceModel.ts';
+import {
+  matchesFilter,
+  revisionLine,
+} from '../src/projects/detail/construction/tracePure.ts';
 
 const DEFAULT_FIXTURE =
   '/private/tmp/claude-502/-Users-tweber-Gits-workspaces-depictio-workspace-depictio/bb976e6a-d383-4229-bfe2-54dd9650aa10/scratchpad/oncoanalyser_trace.json';
 const path = process.env.CONSTRUCTION_FIXTURE || DEFAULT_FIXTURE;
-
-if (!existsSync(path)) {
-  console.log(`SKIP  fixture not found: ${path} (set CONSTRUCTION_FIXTURE)`);
-  process.exit(0);
-}
 
 let failures = 0;
 function check(label, ok, detail) {
   if (!ok) failures++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}`);
   if (!ok && detail !== undefined) console.log(`        ${JSON.stringify(detail)}`);
+}
+
+// ---------------------------------------------------------------------------
+// A small synthetic run: provenance, revisions, usefulness judgements, set aside
+// ---------------------------------------------------------------------------
+{
+  const fig = (tag, title, status, extra = {}) => ({
+    tag,
+    tab: 'Genome',
+    title,
+    component_type: 'figure',
+    kind: 'scatter',
+    status,
+    ...extra,
+  });
+  const fiches = [
+    fig('cat-lead', 'Lead', 'lead', { question: 'Where are the variants?' }),
+    fig('ai-genome-1', 'AI fig', 'kept'),
+    fig('cat-rev', 'Revised', 'kept', { decided: { by: 'llm', model: 'anthropic/claude-sonnet-5.5', what: 'revised' } }),
+    fig('cat-folded', 'Folded', 'folded'),
+    fig('cat-dropped', 'Dropped by rule', 'dropped'),
+    fig('cat-judged-aside', 'Judged aside', 'dropped'),
+    { tag: 'qc-card', tab: 'QC', title: 'A card', component_type: 'card', status: 'card' },
+  ];
+  const judgement = (tag, title, answer, confidence, reason) => ({
+    step: 'figure',
+    subject: tag,
+    question: `Does '${title}' help answer the tab's question?`,
+    answer,
+    by: 'jev',
+    options: ['keep', 'set aside'],
+    confidence,
+    reason,
+  });
+  const steps = [
+    {
+      step: 'figures',
+      outputs: {
+        Genome: {
+          question: 'Where are the variants?',
+          kept: ['cat-lead', 'cat-rev', 'cat-folded'],
+          dropped: ['cat-dropped', 'cat-judged-aside'],
+        },
+      },
+      decisions: [
+        { step: 'figure', subject: 'cat-dropped', question: 'q', answer: 'drop', by: 'rule', reason: 'redundant with the lead' },
+      ],
+    },
+    {
+      step: 'figure_design',
+      calls: [
+        {
+          agent: 'llm',
+          model: 'anthropic/claude-sonnet-5.5',
+          role: 'figures of Genome',
+          components: ['ai-genome-1'],
+          response: '{}',
+        },
+      ],
+      outputs: {
+        kept: { Genome: ['ai-genome-1'] },
+        revised: {
+          Genome: [{ tag: 'cat-rev', changes: { color: { before: null, after: 'likelihood' } }, reason: 'colour by likelihood' }],
+        },
+        judged: { kept: ['cat-lead'], set_aside: ['cat-judged-aside'] },
+      },
+      decisions: [
+        {
+          step: 'figure',
+          subject: 'ai-genome-1',
+          question: 'Which figure should lead?',
+          answer: 'AI fig (figure, c)',
+          by: 'jev',
+          options: ['Lead (figure, c)', 'AI fig (figure, c)'],
+          probabilities: { 'Lead (figure, c)': 0.2, 'AI fig (figure, c)': 0.8 },
+          confidence: 0.8,
+        },
+        judgement('cat-lead', 'Lead', 'keep', 0.9),
+        judgement('cat-judged-aside', 'Judged aside', 'set aside', 0.75, 'does not answer the question'),
+        { step: 'figure', subject: 'cat-rev', question: 'Revise?', answer: 'revised', by: 'llm', model: 'anthropic/claude-sonnet-5.5', reason: 'colour by likelihood' },
+      ],
+    },
+  ];
+  const idx = buildTraceIndex(steps, fiches);
+  const aside = new Set(['cat-judged-aside']);
+  const [genome] = tabStories(idx, aside);
+  const by = (tag) => genome.figures.find((f) => f.tag === tag);
+  const prov = (tag) => provenanceOf(idx, tag);
+
+  check('synthetic: only the figure tab is a story', tabStories(idx).length === 1 && genome.tab === 'Genome');
+  check('origin: a catalog figure', by('cat-lead')?.origin === 'catalog', by('cat-lead'));
+  check('origin: an AI figure', by('ai-genome-1')?.origin === 'ai', by('ai-genome-1'));
+  check('origin: a catalog figure the AI revised', by('cat-rev')?.origin === 'revised', by('cat-rev'));
+  check('figures: lead, kept, folded, each once', genome.figures.map((f) => f.status).join() === 'lead,kept,kept,folded', genome.figures.map((f) => [f.tag, f.status]));
+  check('figures: set-aside figures are not on the grid', !genome.figures.some((f) => /dropped|aside/.test(f.tag)), genome.figures.map((f) => f.tag));
+  check('revision: the field change is read', by('cat-rev')?.revisions.length === 1 && by('cat-rev').revisions[0].after === 'likelihood', by('cat-rev')?.revisions);
+  check('revision line reads before → after', revisionLine(by('cat-rev').revisions) === 'color: none → likelihood', revisionLine(by('cat-rev').revisions));
+  check('revision line folds extra changes', revisionLine([{ field: 'a', before: 1, after: 2 }, { field: 'b', before: 1, after: 2 }, { field: 'c', before: 1, after: 2 }]) === 'a: 1 → 2; b: 1 → 2; +1 more');
+  check('decider: the AI figure that won the duel is Jev, with its confidence', by('ai-genome-1')?.decider.engine === 'jev' && by('ai-genome-1').decider.confidence === 0.8, by('ai-genome-1')?.decider);
+  check('decider: a revised figure is the language model', by('cat-rev')?.decider.engine === 'llm' && /Sonnet 5\.5/.test(by('cat-rev').decider.label), by('cat-rev')?.decider);
+  check('decider: a kept catalog figure judged useful says Jev', prov('cat-lead').decider.engine === 'jev' && /judged useful/.test(prov('cat-lead').decider.label), prov('cat-lead').decider);
+  check('decider: a folded catalog figure is the composer', by('cat-folded')?.decider.engine === 'rule', by('cat-folded')?.decider);
+
+  check('set aside: both dropped figures, in order', genome.setAside.map((x) => x.tag).join() === 'cat-dropped,cat-judged-aside', genome.setAside.map((x) => x.tag));
+  const sa = (tag) => genome.setAside.find((x) => x.tag === tag);
+  check('set aside: recoverable only when the tab kept its definition', sa('cat-judged-aside')?.recoverable === true && sa('cat-dropped')?.recoverable === false, genome.setAside.map((x) => [x.tag, x.recoverable]));
+  check('set aside: nothing is recoverable without the set', tabStories(idx)[0].setAside.every((x) => x.recoverable === false));
+  check('set aside: the rule reason is kept', sa('cat-dropped')?.reason === 'redundant with the lead', sa('cat-dropped'));
+  check('set aside: Jev gives its reason and decides', sa('cat-judged-aside')?.reason === 'does not answer the question' && sa('cat-judged-aside').decider.engine === 'jev', sa('cat-judged-aside'));
+  check('set aside: a rule-dropped figure is decided by a rule', sa('cat-dropped')?.decider.engine === 'rule', sa('cat-dropped')?.decider);
+
+  check('judged: two judgements, keep and set aside', genome.judged.length === 2 && genome.judged.find((j) => j.tag === 'cat-lead')?.answer === 'keep' && genome.judged.find((j) => j.tag === 'cat-judged-aside')?.answer === 'set aside', genome.judged);
+  check('judged: confidence is carried', genome.judged.find((j) => j.tag === 'cat-lead')?.confidence === 0.9);
+  check('judged: a judgement is not a duel', genome.duels.length === 1 && duels(idx).length === 1, genome.duels.length);
+  check('provenance flags Jev on duel candidates and judged figures', prov('ai-genome-1').jev && prov('cat-lead').jev && !prov('cat-folded').jev);
+  check('provenance of an unknown tag is the catalog', provenanceOf(idx, 'nope').origin === 'catalog');
+  check('howItGotHere mentions the revision and the judgement', /Revised by Sonnet 5\.5: colour by likelihood/.test(howItGotHere(idx, 'cat-rev')) && /Jev judged it useful \(90%\)/.test(howItGotHere(idx, 'cat-lead')), [howItGotHere(idx, 'cat-rev'), howItGotHere(idx, 'cat-lead')]);
+
+  const n = runNumbers(steps);
+  check('run numbers: 1 revised, 2 judged', n.revised === 1 && n.judged === 2, n);
+  const counts = howCounts([genome], n);
+  check('how counts', counts.catalog === 3 && counts.proposed === 1 && counts.kept === 1 && counts.revised === 1 && counts.duels === 1 && counts.judged === 2 && counts.setAside === 2, counts);
+
+  const ai = { origin: 'ai' };
+  const rev = { origin: 'revised' };
+  const cat = { origin: 'catalog', jev: true };
+  const gone = { origin: 'catalog', aside: true };
+  check('filter all lights everything', [ai, rev, cat, gone].every((x) => matchesFilter('all', x)));
+  check('filter ai lights AI figures only', matchesFilter('ai', ai) && !matchesFilter('ai', rev) && !matchesFilter('ai', cat));
+  check('filter revised lights revised figures only', matchesFilter('revised', rev) && !matchesFilter('revised', ai));
+  check('filter jev lights figures Jev weighed', matchesFilter('jev', cat) && !matchesFilter('jev', ai));
+  check('filter aside lights set-aside rows only', matchesFilter('aside', gone) && !matchesFilter('aside', cat));
+}
+
+if (!existsSync(path)) {
+  console.log(`SKIP  fixture not found: ${path} (set CONSTRUCTION_FIXTURE)`);
+  if (failures > 0) {
+    console.log(`\n${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\nall construction checks passed (synthetic run only)');
+  process.exit(0);
 }
 
 const trace = JSON.parse(readFileSync(path, 'utf8'));
@@ -51,10 +197,11 @@ const genome = byTab.get('Genome');
 check('Genome has a story', !!genome);
 check('Genome has at least one AI figure', (genome?.ai.length ?? 0) >= 1, genome?.ai);
 check('Genome AI figures include the winner', genome?.ai.includes(WINNER), genome?.ai);
-check('Genome puts the AI winner first on the dashboard', genome?.onDashboard[0] === WINNER && genome?.lead === WINNER, genome?.onDashboard);
-check('a dropped AI figure is not on the dashboard', !genome?.onDashboard.includes('ai-genome-manhattan-1'));
-check('the catalog column holds no AI figure', !genome?.catalog.some((t) => genome.ai.includes(t)), genome?.catalog);
-check('the catalog column keeps a set-aside figure last', genome?.catalog.at(-1) === 'purple-protein-changes-advanced-viz' || index.byTag.get(genome?.catalog.at(-1))?.status === 'dropped', genome?.catalog);
+check('Genome puts the AI winner first on the dashboard', genome?.figures[0]?.tag === WINNER && genome?.lead === WINNER, genome?.figures.map((f) => f.tag));
+check('a dropped AI figure is not on the dashboard', !genome?.figures.some((f) => f.tag === 'ai-genome-manhattan-1'));
+check('a dropped AI figure is set aside, from the AI', genome?.setAside.some((x) => x.tag === 'ai-genome-manhattan-1' && x.origin === 'ai'), genome?.setAside.map((x) => [x.tag, x.origin]));
+check('no AI figure is counted as a catalog one', !genome?.figures.some((f) => f.origin === 'catalog' && genome.ai.includes(f.tag)), genome?.figures);
+check('set-aside rows are never recoverable without the tab\'s definitions', genome?.setAside.every((x) => !x.recoverable));
 
 const duel = genome?.duels.find((d) => d.winnerTag === WINNER);
 check('Genome has a duel won by the AI figure', !!duel, genome?.duels);
@@ -67,11 +214,10 @@ check('duels() lists the same duel', duels(index).some((d) => d.winnerTag === WI
 const qc = byTab.get('Quality control');
 check('Quality control added nothing', qc?.ai.length === 0, qc?.ai);
 check('Quality control says why', typeof qc?.aiWhy === 'string' && qc.aiWhy.length > 20, qc?.aiWhy);
-check('the summary repeats the reason', /^The AI added nothing: /.test(qc?.summary ?? ''), qc?.summary);
 check('Quality control has no duel', qc?.duels.length === 0);
 
 for (const s of stories) {
-  console.log(`      ${s.tab}: ${s.summary} [catalog ${s.catalog.length}, ai ${s.ai.length}, dashboard ${s.onDashboard.length}]`);
+  console.log(`      ${s.tab}: ai ${s.ai.length}, figures ${s.figures.length}, set aside ${s.setAside.length}, duels ${s.duels.length}, judged ${s.judged.length}`);
 }
 const how = howItGotHere(index, WINNER);
 console.log(`      ${how}`);

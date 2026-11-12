@@ -4,7 +4,7 @@ import { Check, Crown, Scale } from 'lucide-react';
 import type { ComponentFiche } from 'depictio-react-core';
 
 import { ComponentStrip } from './ComponentStrip';
-import { cssColor, Disclosure, Glyph } from './shared';
+import { cssColor, Disclosure, Glyph, OriginChip } from './shared';
 import { RULE_ATTRIBUTION, type Duel, type DuelCandidate, type TraceIndex } from './traceModel';
 
 /** At most this many candidates are drawn side by side; the rest are listed. */
@@ -90,21 +90,19 @@ const Candidate: React.FC<{
   onOpen: (tag: string) => void;
 }> = ({ candidate, fiche, winner, crowned, index, onOpen }) => (
   <Stack
-    gap={6}
+    gap={4}
     data-testid="duel-candidate"
     data-winner={winner || undefined}
     style={{
       minWidth: 0,
-      padding: 8,
+      padding: 6,
       borderRadius: 'var(--cn-radius)',
       outline: winner ? '2px solid var(--cn-accent)' : '1px solid var(--cn-hair)',
       outlineOffset: winner ? 0 : -1,
     }}
   >
     <Group gap={6} wrap="nowrap" justify="space-between">
-      <Text size="xs" c="dimmed" fw={600}>
-        {candidate.byAi ? 'Proposed by the AI' : 'From the catalog'}
-      </Text>
+      <OriginChip origin={candidate.byAi ? 'ai' : 'catalog'} />
       {winner && (
         <Group gap={4} wrap="nowrap" style={{ color: 'var(--cn-accent-fg)' }}>
           <Glyph icon={crowned ? Crown : Check} size={14} />
@@ -125,7 +123,7 @@ const Candidate: React.FC<{
         ]}
         onOpen={onOpen}
         collapsible={false}
-        scale={0.8}
+        scale={0.4}
         quiet
       />
     ) : (
@@ -157,17 +155,17 @@ export const DuelCard: React.FC<{
   const shown = ordered.slice(0, SHOWN);
   const more = ordered.slice(SHOWN);
   return (
-    <Paper radius="md" p="sm" className="cn-card" data-testid="duel-card" style={{ minWidth: 0 }}>
-      <Stack gap="sm">
+    <Paper radius="md" p="xs" className="cn-card" data-testid="duel-card" style={{ minWidth: 0 }}>
+      <Stack gap="xs">
         <Group gap={8} wrap="nowrap" align="center">
-          <span className="cn-chip" data-tone="accent" data-size="sm" style={{ width: 28, height: 28 }}>
-            <Glyph icon={Scale} size={16} />
+          <span className="cn-chip" data-tone="accent" data-size="sm" style={{ width: 24, height: 24 }}>
+            <Glyph icon={Scale} size={14} />
           </span>
           <Text size="sm" fw={600} style={{ minWidth: 0 }}>
             {duel.question}
           </Text>
         </Group>
-        <SimpleGrid cols={{ base: 1, sm: Math.min(3, shown.length) }} spacing="sm">
+        <SimpleGrid cols={{ base: 1, sm: Math.min(3, shown.length) }} spacing="xs">
           {shown.map(({ c, i }) => (
             <Candidate
               key={c.label}
@@ -187,7 +185,7 @@ export const DuelCard: React.FC<{
                 <Text key={c.label} size="sm">
                   {c.title}
                   <Text span size="xs" c="dimmed">
-                    {c.byAi ? ' (proposed by the AI)' : ' (from the catalog)'}
+                    {c.byAi ? ' (AI)' : ' (catalog)'}
                   </Text>
                 </Text>
               ))}

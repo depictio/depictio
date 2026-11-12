@@ -6,7 +6,14 @@ import type {
   TraceArtefact,
 } from 'depictio-react-core';
 
-import { DECISION_REVIEW_BELOW, makeFicheResolver, modelLabel } from './tracePure';
+import {
+  DECISION_REVIEW_BELOW,
+  makeFicheResolver,
+  modelLabel,
+  readChanges,
+  type Origin,
+  type Revision,
+} from './tracePure';
 
 // ---------------------------------------------------------------------------
 // Joining the trace to the components it is about.
@@ -24,9 +31,17 @@ export interface Attribution {
   engine: string;
   /** "written by Sonnet 5.5", "chosen by Jev (0.82)", "rule". */
   label: string;
+  /** How sure the model was, when it said. */
+  confidence?: number | null;
 }
 
 export const RULE_ATTRIBUTION: Attribution = { engine: 'rule', label: 'rule' };
+
+/** A figure the composer's rules placed, as a tooltip says it. */
+export const COMPOSER_ATTRIBUTION: Attribution = {
+  engine: 'rule',
+  label: "placed by the composer's rules",
+};
 
 const MODEL_ENGINES = new Set(['jev', 'llm', 'subagent', 'user']);
 
@@ -43,7 +58,7 @@ function engineAttribution(
     case 'subagent':
       return { engine, label: `written by ${modelLabel(model) || 'an LLM'}` };
     case 'jev':
-      return { engine, label: withConfidence('chosen by Jev', confidence) };
+      return { engine, label: withConfidence('chosen by Jev', confidence), confidence };
     case 'user':
       return { engine, label: 'chosen by a person' };
     case 'default':
@@ -290,22 +305,57 @@ export interface RejectedProposal {
   reason: string;
 }
 
+/** How a figure got to the dashboard, as its tile says it. */
+export interface FigureEntry {
+  tag: string;
+  title: string;
+  origin: Origin;
+  /** Where it sits on the tab: the lead first, folded ones last. */
+  status: 'lead' | 'kept' | 'folded';
+  /** The decision model weighed it (a duel candidate or a usefulness judgement). */
+  jev: boolean;
+  /** Who put it there, as the decider icon says it. */
+  decider: Attribution;
+  /** What the AI changed in it, for a catalog figure it revised. */
+  revisions: Revision[];
+}
+
+/** A figure that never reached the dashboard. */
+export interface SetAsideEntry {
+  tag: string;
+  title: string;
+  reason: string;
+  origin: Origin;
+  jev: boolean;
+  /** The tab holds its definition (`set_aside_metadata`), so a thumbnail can be drawn. */
+  recoverable: boolean;
+  decider: Attribution;
+}
+
+/** Jev's verdict on whether one figure helps answer the tab's question. */
+export interface JudgedEntry {
+  tag: string;
+  title: string;
+  answer: 'keep' | 'set aside';
+  confidence?: number;
+}
+
 export interface TabStory {
   tab: string;
   question: string;
-  /** What the catalog offered, set aside ones included. */
-  catalog: string[];
   /** What the AI proposed, set aside ones included. */
   ai: string[];
-  /** On the dashboard: the lead first, folded ones last. */
-  onDashboard: string[];
+  /** On the dashboard, once each: the lead first, folded ones last. */
+  figures: FigureEntry[];
+  /** Figures left off the dashboard, with why. */
+  setAside: SetAsideEntry[];
+  /** Jev's usefulness judgements on this tab's figures. */
+  judged: JudgedEntry[];
   lead?: string;
   /** Why the AI proposed nothing, in its own words. */
   aiWhy?: string;
   rejected: RejectedProposal[];
   duels: Duel[];
-  /** One sentence for the card's header. */
-  summary: string;
 }
 
 const FIGURE_TYPES = new Set(['figure', 'advanced_viz']);
@@ -327,11 +377,6 @@ const capitalise = (s: string): string => (s ? s[0].toUpperCase() + s.slice(1) :
 const sentence = (s: string): string => {
   const t = s.trim().replace(/\s+/g, ' ');
   return /[.!?]$/.test(t) ? t : `${t}.`;
-};
-
-const firstSentence = (s: string, max = 170): string => {
-  const first = s.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
-  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
 };
 
 /** The JSON object of a model answer, tolerating a code fence around it. */
@@ -371,6 +416,21 @@ interface Design {
   aiWhy: Map<string, string>;
   rejected: Map<string, RejectedProposal[]>;
   duels: Duel[];
+  /** Catalog figures the AI revised, by tag. */
+  revised: Map<string, RevisionRecord>;
+  /** Jev's usefulness judgement of each figure, by tag. */
+  judged: Map<string, Judgement>;
+}
+
+interface RevisionRecord {
+  revisions: Revision[];
+  reason?: string;
+  model?: string | null;
+}
+
+interface Judgement extends JudgedEntry {
+  by: string;
+  reason?: string;
 }
 
 const designCache = new WeakMap<TraceIndex, Design>();
@@ -390,6 +450,23 @@ function readFigureSets(index: TraceIndex): Map<string, FigureSet> {
     });
   }
   return out;
+}
+
+/** A usefulness judgement ("Does 'X' help answer ...?" keep / set aside), not a choice among figures. */
+const isJudgement = (d: Decision): boolean =>
+  d.answer === 'keep' || d.answer === 'set aside' || /^Does '/.test(d.question ?? '');
+
+/** The rows of a figure_design step's `revised` output: {tab: [row]} or a bare list. */
+function revisedRows(outputs: Record<string, unknown>): unknown[] {
+  const raw = outputs.revised;
+  const groups = Array.isArray(raw) ? [raw] : Object.values(asRecord(raw) ?? {});
+  return groups.flatMap((g) => (Array.isArray(g) ? g : []));
+}
+
+/** Strings of a list, or of every list of a {tab: [..]} map. */
+function flatStrings(v: unknown): string[] {
+  if (Array.isArray(v)) return strings(v);
+  return Object.values(asRecord(v) ?? {}).flatMap(strings);
 }
 
 const labelTitle = (label: string): string => {
@@ -416,6 +493,8 @@ function designOf(index: TraceIndex): Design {
     aiWhy: new Map(),
     rejected: new Map(),
     duels: [],
+    revised: new Map(),
+    judged: new Map(),
   };
   const addAi = (tab: string, tag: string, model?: string | null): void => {
     const list = design.aiByTab.get(tab) ?? [];
@@ -453,6 +532,47 @@ function designOf(index: TraceIndex): Design {
       }
     }
 
+    // Catalog figures the AI revised, and Jev's judgement of each figure's usefulness.
+    for (const rows of revisedRows(outputs)) {
+      const r = asRecord(rows);
+      const tag = typeof r?.tag === 'string' ? tagOf(r.tag) : null;
+      if (!r || !tag) continue;
+      design.revised.set(tag, {
+        revisions: readChanges(r.changes),
+        reason: typeof r.reason === 'string' ? r.reason : undefined,
+      });
+    }
+    for (const d of step.decisions ?? []) {
+      const tag = d.step === 'figure' ? tagOf(d.subject) : null;
+      if (!tag) continue;
+      if (isJudgement(d)) {
+        design.judged.set(tag, {
+          tag,
+          title: index.byTag.get(tag)?.title || tag,
+          answer: /keep/i.test(d.answer) ? 'keep' : 'set aside',
+          confidence: parseConfidence(d),
+          by: d.by,
+          reason: d.reason,
+        });
+      } else if (d.by === 'llm' && d.answer === 'revised') {
+        const known = design.revised.get(tag) ?? { revisions: [] };
+        design.revised.set(tag, { ...known, model: d.model, reason: known.reason ?? d.reason });
+      }
+    }
+    const verdicts = asRecord(outputs.judged);
+    for (const [key, answer] of [['kept', 'keep'], ['set_aside', 'set aside']] as const) {
+      for (const id of flatStrings(verdicts?.[key])) {
+        const tag = tagOf(id);
+        if (!tag || design.judged.has(tag)) continue;
+        design.judged.set(tag, {
+          tag,
+          title: index.byTag.get(tag)?.title || tag,
+          answer,
+          by: 'jev',
+        });
+      }
+    }
+
     // Proposals that never became a component.
     for (const key of ['dropped_locally', 'rejected_by_server']) {
       const rows = outputs[key];
@@ -471,6 +591,26 @@ function designOf(index: TraceIndex): Design {
     }
   });
 
+  for (const f of index.fiches) {
+    const what = f.decided?.what;
+    if (what === 'revised' && !design.revised.has(f.tag)) {
+      design.revised.set(f.tag, {
+        revisions: [],
+        reason: f.decided?.reason,
+        model: f.decided?.model,
+      });
+    } else if (what === 'judged' && f.decided?.by === 'jev' && !design.judged.has(f.tag)) {
+      design.judged.set(f.tag, {
+        tag: f.tag,
+        title: f.title || f.tag,
+        answer: f.status === 'dropped' ? 'set aside' : 'keep',
+        confidence: f.decided.confidence ?? undefined,
+        by: 'jev',
+        reason: f.decided.reason,
+      });
+    }
+  }
+
   design.duels = readDuels(index, design);
   designCache.set(index, design);
   return design;
@@ -486,7 +626,7 @@ function readDuels(index: TraceIndex, design: Design): Duel[] {
     const configFloor = typeof cfg?.jev_min_confidence === 'number' ? cfg.jev_min_confidence : undefined;
     for (const d of step.decisions ?? []) {
       const options = d.options ?? [];
-      if (d.step !== 'figure' || options.length < 2 || (d.by !== 'jev' && d.by !== 'llm')) continue;
+      if (d.step !== 'figure' || isJudgement(d) || options.length < 2 || (d.by !== 'jev' && d.by !== 'llm')) continue;
       const subject = tagOf(d.subject) ?? undefined;
       const tab =
         (subject && index.byTag.get(subject)?.tab) ||
@@ -542,54 +682,78 @@ const sortedByRank = (tags: string[], index: TraceIndex): string[] =>
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map((x) => x.tag);
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 /** The tab's question: the lead's, else the first fiche that carries one (the fill refreshes them). */
 function questionOf(fiches: ComponentFiche[], fallback: string): string {
   const lead = fiches.find((f) => f.status === 'lead' && f.question);
   return (lead ?? fiches.find((f) => f.question))?.question ?? fallback;
 }
 
-function summaryOf(story: Omit<TabStory, 'summary'>, index: TraceIndex, design: Design): string {
-  const parts: string[] = [];
-  const kept = story.ai.filter((t) => index.byTag.get(t)?.status !== 'dropped').length;
-  if (!design.designed) {
-    parts.push(`Composed from the catalog: ${plural(story.onDashboard.length, 'figure')}.`);
-  } else if (story.ai.length === 0) {
-    parts.push(
-      story.aiWhy ? `The AI added nothing: ${firstSentence(story.aiWhy)}` : 'The AI added nothing.',
-    );
-  } else {
-    const outcome = kept === story.ai.length ? 'all kept' : kept === 0 ? 'none kept' : `${kept} kept`;
-    parts.push(`The AI proposed ${plural(story.ai.length, 'figure')}, ${outcome}.`);
+/** Where a figure came from: an AI proposal, a catalog figure the AI revised, else the catalog. */
+export interface Provenance {
+  origin: Origin;
+  /** The decision model weighed it (a duel candidate or a usefulness judgement). */
+  jev: boolean;
+  /** Who put it where it is, as the decider icon says it. */
+  decider: Attribution;
+  revisions: Revision[];
+  revisionReason?: string;
+  judged?: JudgedEntry;
+}
+
+const jevAttribution = (verb: string, confidence?: number | null): Attribution => ({
+  engine: 'jev',
+  label: withConfidence(verb, confidence),
+  confidence,
+});
+
+/** Where one component came from and who put it there. Unknown tags read as the catalog's. */
+export function provenanceOf(index: TraceIndex, tag: string): Provenance {
+  const design = designOf(index);
+  const fiche = index.byTag.get(tag);
+  const origin: Origin = design.aiTags.has(tag) ? 'ai' : design.revised.has(tag) ? 'revised' : 'catalog';
+  const duel = design.duels.find((d) => d.candidates.some((c) => c.tag === tag));
+  const judged = design.judged.get(tag);
+  const revision = design.revised.get(tag);
+  const jev = !!duel || judged?.by === 'jev';
+
+  let decider: Attribution = COMPOSER_ATTRIBUTION;
+  if (fiche?.status === 'dropped') {
+    decider =
+      judged?.by === 'jev' && judged.answer === 'set aside'
+        ? jevAttribution('set aside by Jev', judged.confidence)
+        : { engine: 'rule', label: "set aside by the composer's rules" };
+  } else if (duel?.decided === 'jev' && duel.winnerTag === tag) {
+    decider = jevAttribution('put first by Jev', duel.confidence);
+  } else if (origin === 'ai') {
+    decider = {
+      engine: 'llm',
+      label: `written by ${modelLabel(design.aiModel.get(tag)) || 'an LLM'}`,
+    };
+  } else if (origin === 'revised') {
+    decider = {
+      engine: 'llm',
+      label: `revised by ${modelLabel(revision?.model) || 'an LLM'}`,
+    };
+  } else if (judged?.by === 'jev' && judged.answer === 'keep') {
+    decider = jevAttribution('judged useful by Jev', judged.confidence);
   }
-  for (const duel of story.duels) {
-    const title = (tag?: string) => (tag && index.byTag.get(tag)?.title) || 'a figure';
-    if (duel.decided === 'unsure') {
-      parts.push(
-        `Jev was unsure${duel.confidence != null ? ` (${pct(duel.confidence)}%)` : ''}, so the AI's own order stood.`,
-      );
-      continue;
-    }
-    const winner = duel.candidates.find((c) => c.label === duel.winnerLabel);
-    const runnerUp = duel.candidates
-      .filter((c) => c !== winner && (c.probability ?? 0) > 0)
-      .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))[0];
-    const others = duel.candidates.length - 1;
-    parts.push(
-      `Jev preferred ${winner?.title ?? title(duel.winnerTag)} to ${
-        runnerUp ? runnerUp.title : `${others} other candidate${others === 1 ? '' : 's'}`
-      }.`,
-    );
-  }
-  return parts.join(' ');
+  return {
+    origin,
+    jev,
+    decider,
+    revisions: revision?.revisions ?? [],
+    revisionReason: revision?.reason,
+    judged,
+  };
 }
 
 /**
  * One story per dashboard tab that holds figures, in dashboard order (the order
  * the fiches first name the tabs). A tab with no figure, the overview, is left out.
+ * `recoverable` holds the tags whose definition a tab kept as set aside
+ * (`set_aside_metadata`): only those can be drawn.
  */
-export function tabStories(index: TraceIndex): TabStory[] {
+export function tabStories(index: TraceIndex, recoverable?: ReadonlySet<string>): TabStory[] {
   const design = designOf(index);
   const tabs = [...new Set(index.fiches.map((f) => f.tab))];
   const stories: TabStory[] = [];
@@ -600,7 +764,7 @@ export function tabStories(index: TraceIndex): TabStory[] {
     const aiTags = (design.aiByTab.get(tab) ?? []).filter((t) => index.byTag.has(t));
     const aiSet = new Set(aiTags);
     // Figures the composer ruled on; without a `figures` step, every figure.
-    const figures = here.filter(
+    const figureFiches = here.filter(
       (f) =>
         isFigureLike(f) &&
         (design.figures.size === 0 ||
@@ -608,27 +772,57 @@ export function tabStories(index: TraceIndex): TabStory[] {
           named.has(f.tag) ||
           aiSet.has(f.tag)),
     );
-    if (figures.length === 0) continue;
-    const tags = figures.map((f) => f.tag);
-    const onDashboard = sortedByRank(
-      tags.filter((t) => index.byTag.get(t)?.status !== 'dropped'),
+    if (figureFiches.length === 0) continue;
+    const ranked = sortedByRank(
+      figureFiches.map((f) => f.tag),
       index,
     );
-    const base = {
+    const onDashboard = ranked.filter((t) => index.byTag.get(t)?.status !== 'dropped');
+    const figures: FigureEntry[] = onDashboard.map((tag) => {
+      const f = index.byTag.get(tag)!;
+      const prov = provenanceOf(index, tag);
+      return {
+        tag,
+        title: f.title || tag,
+        origin: prov.origin,
+        status: f.status === 'lead' || f.status === 'folded' ? f.status : 'kept',
+        jev: prov.jev,
+        decider: prov.decider,
+        revisions: prov.revisions,
+      };
+    });
+    const setAside: SetAsideEntry[] = ranked
+      .filter((t) => index.byTag.get(t)?.status === 'dropped')
+      .map((tag) => {
+        const f = index.byTag.get(tag)!;
+        const prov = provenanceOf(index, tag);
+        const judgedReason = prov.judged?.answer === 'set aside' ? design.judged.get(tag)?.reason : '';
+        return {
+          tag,
+          title: f.title || tag,
+          reason: (judgedReason || ruleReason(index, tag) || f.interest || '').trim(),
+          origin: aiSet.has(tag) ? 'ai' : 'catalog',
+          jev: prov.jev,
+          recoverable: recoverable?.has(tag) ?? false,
+          decider: prov.decider,
+        };
+      });
+    const judged: JudgedEntry[] = here
+      .map((f) => design.judged.get(f.tag))
+      .filter((j): j is Judgement => !!j)
+      .map(({ tag, title, answer, confidence }) => ({ tag, title, answer, confidence }));
+    stories.push({
       tab,
       question: questionOf(here, set?.question ?? ''),
-      catalog: sortedByRank(
-        tags.filter((t) => !aiSet.has(t)),
-        index,
-      ),
       ai: aiTags,
-      onDashboard,
-      lead: onDashboard.find((t) => index.byTag.get(t)?.status === 'lead'),
+      figures,
+      setAside,
+      judged,
+      lead: figures.find((x) => x.status === 'lead')?.tag,
       aiWhy: aiTags.length === 0 ? design.aiWhy.get(tab) : undefined,
       rejected: design.rejected.get(tab) ?? [],
       duels: design.duels.filter((d) => d.tab === tab),
-    };
-    stories.push({ ...base, summary: summaryOf(base, index, design) });
+    });
   }
   return stories;
 }
@@ -648,6 +842,25 @@ function ruleDecision(index: TraceIndex, tag: string): Decision | undefined {
  * put it first, or which rule placed it.
  */
 export function howItGotHere(index: TraceIndex, tag: string): string {
+  const base = placementSentence(index, tag);
+  if (!base) return '';
+  const design = designOf(index);
+  const revision = design.revised.get(tag);
+  const judged = design.judged.get(tag);
+  const more: string[] = [];
+  if (revision && !design.aiTags.has(tag)) {
+    more.push(
+      `Revised by ${modelLabel(revision.model) || 'the AI'}${revision.reason ? `: ${revision.reason}` : ''}`,
+    );
+  }
+  if (judged?.by === 'jev') {
+    const conf = judged.confidence != null ? ` (${pct(judged.confidence)}%)` : '';
+    more.push(`Jev judged it ${judged.answer === 'keep' ? 'useful' : 'not useful enough'}${conf}`);
+  }
+  return [base, ...more.map(sentence)].join(' ');
+}
+
+function placementSentence(index: TraceIndex, tag: string): string {
   const f = index.byTag.get(tag);
   if (!f) return '';
   const design = designOf(index);
@@ -693,6 +906,10 @@ export interface RunNumbers {
   calls: number;
   /** Texts the LLM wrote (the fill step's slots). */
   texts: number;
+  /** Catalog figures the AI revised. */
+  revised: number;
+  /** Figures Jev judged for usefulness. */
+  judged: number;
   cost: number;
   timeMs: number;
 }
@@ -701,6 +918,8 @@ export function runNumbers(steps: StepRecord[]): RunNumbers {
   const calls = steps.flatMap((s) => s.calls ?? []);
   const fill = steps.find((s) => s.step === 'fill');
   const filled = fill?.outputs?.filled;
+  const design = steps.filter((st) => st.step === 'figure_design');
+  const judgedDecisions = design.flatMap((st) => (st.decisions ?? []).filter((d) => d.step === 'figure' && isJudgement(d)));
   return {
     steps: steps.length,
     calls: calls.length,
@@ -708,6 +927,13 @@ export function runNumbers(steps: StepRecord[]): RunNumbers {
       typeof filled === 'number'
         ? filled
         : (fill?.calls ?? []).reduce((n, c) => n + (c.filled?.length ?? 0), 0),
+    revised: design.reduce((n, st) => n + revisedRows(st.outputs ?? {}).length, 0),
+    judged:
+      judgedDecisions.length ||
+      design.reduce((n, st) => {
+        const verdicts = asRecord(st.outputs?.judged);
+        return n + flatStrings(verdicts?.kept).length + flatStrings(verdicts?.set_aside).length;
+      }, 0),
     cost: calls.reduce((sum, c) => sum + (c.cost_usd ?? 0), 0),
     timeMs: steps.reduce((sum, s) => sum + (s.duration_ms ?? 0), 0),
   };
@@ -718,4 +944,33 @@ export function ruleReason(index: TraceIndex, tag: string): string {
   const f = index.byTag.get(tag);
   const reason = ruleDecision(index, tag)?.reason ?? (f?.status === 'dropped' ? f.interest : '');
   return (reason ?? '').trim();
+}
+
+/** The headline counts of the "how it works" strip, one per step of the build. */
+export interface HowCounts {
+  /** Figures on the dashboard that the catalog's rules placed (revised ones included). */
+  catalog: number;
+  /** Figures the AI proposed, set aside ones included. */
+  proposed: number;
+  /** Proposals that reached the dashboard. */
+  kept: number;
+  revised: number;
+  duels: number;
+  judged: number;
+  setAside: number;
+  texts: number;
+}
+
+export function howCounts(stories: TabStory[], numbers: RunNumbers): HowCounts {
+  const sum = (f: (s: TabStory) => number): number => stories.reduce((n, s) => n + f(s), 0);
+  return {
+    catalog: sum((s) => s.figures.filter((x) => x.origin !== 'ai').length),
+    proposed: sum((s) => s.ai.length),
+    kept: sum((s) => s.figures.filter((x) => x.origin === 'ai').length),
+    revised: numbers.revised,
+    duels: sum((s) => s.duels.length),
+    judged: numbers.judged,
+    setAside: sum((s) => s.setAside.length + s.rejected.length),
+    texts: numbers.texts,
+  };
 }

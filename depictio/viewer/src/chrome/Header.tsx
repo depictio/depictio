@@ -1,9 +1,10 @@
 import React from 'react';
-import { Box, Divider, Group, Loader, Menu, Title, useMantineColorScheme } from '@mantine/core';
+import { Box, Divider, Group, Loader, Menu, Text, Title, useMantineColorScheme } from '@mantine/core';
 import {
   BRAND_PALETTES,
   ChromeButton,
   ChromeButtonGroup,
+  componentTypeVisual,
   useBranding,
   useChromeStyle,
 } from 'depictio-react-core';
@@ -106,6 +107,10 @@ export interface HeaderProps {
   /** Edit-mode only: opens the add-section dialog. The "Add" menu is add-only —
    *  editing sections happens from the "…" on each section header. */
   onAddSection?: () => void;
+  /** Edit-mode only: moves one figure the AI composition set aside onto the
+   *  dashboard (by `index`). The "Set aside" menu is shown only when the
+   *  dashboard has any and this is given. */
+  onAddSetAside?: (index: string) => void;
   /** Edit-mode only: invoked when the user clicks "Save". Should force-flush any pending debounced save. */
   onSave?: () => void;
   /** True when the current user owns this dashboard. When false, the
@@ -171,6 +176,7 @@ export function useHeaderModel({
   mode = 'view',
   onAddComponent,
   onAddSection,
+  onAddSetAside,
   onSave,
   isOwner = true,
   extraActions,
@@ -330,6 +336,62 @@ export function useHeaderModel({
                 Section
               </Menu.Item>
             )}
+          </Menu.Dropdown>
+        </Menu>
+      ),
+    });
+  }
+  // Figures the AI composition set aside, offered back beside "Add".
+  const setAside = dashboard?.set_aside_metadata ?? [];
+  if (mode === 'edit' && onAddSetAside && setAside.length > 0) {
+    actions.push({
+      id: 'set-aside',
+      group: 'author',
+      node: (
+        <Menu shadow="md" width={340} position="bottom-end">
+          <Menu.Target>
+            <ChromeButton
+              role="secondary"
+              collapse
+              icon="ai"
+              rightIcon="chevronDown"
+              label={`Set aside during composition (${setAside.length})`}
+              tooltip={isOwner ? undefined : OWNER_ONLY_EDIT}
+              disabled={!dashboardId || !isOwner}
+              data-testid="set-aside-menu"
+            />
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Label>Valid figures the composition left out</Menu.Label>
+            {setAside.map((m) => {
+              const visual = componentTypeVisual(m.component_type);
+              const title = typeof m.title === 'string' && m.title ? m.title : visual.label;
+              return (
+                <Menu.Item
+                  key={String(m.index)}
+                  leftSection={<Icon icon={visual.icon} width={16} />}
+                  onClick={() => onAddSetAside(String(m.index))}
+                  data-testid="set-aside-item"
+                  aria-label={`Add ${title} to dashboard`}
+                >
+                  <Group justify="space-between" wrap="nowrap" gap="xs">
+                    <Box style={{ minWidth: 0 }}>
+                      <Text size="sm" truncate>
+                        {title}
+                      </Text>
+                      {typeof m.tag === 'string' && m.tag && (
+                        <Text size="xs" c="dimmed" truncate>
+                          {m.tag}
+                        </Text>
+                      )}
+                    </Box>
+                    <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+                      Add to dashboard
+                    </Text>
+                  </Group>
+                </Menu.Item>
+              );
+            })}
           </Menu.Dropdown>
         </Menu>
       ),

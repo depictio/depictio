@@ -50,3 +50,85 @@ export function makeFicheResolver(fiches: ComponentFiche[]): (id: string) => str
     return null;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Provenance of a figure: where it came from, and the filter that shows it
+// ---------------------------------------------------------------------------
+
+/** Where a figure came from: the catalog's rules, the AI, or a catalog figure the AI revised. */
+export type Origin = 'catalog' | 'ai' | 'revised';
+
+/** The shared filter of the page: which figures stay lit in every tab's grid. */
+export type FilterKey = 'all' | 'ai' | 'revised' | 'jev' | 'aside';
+
+export const FILTER_LABELS: Record<FilterKey, string> = {
+  all: 'All',
+  ai: 'AI',
+  revised: 'Revised',
+  jev: 'Jev',
+  aside: 'Set aside',
+};
+
+/** What the filter reads off a figure or a set-aside row. */
+export interface Filterable {
+  origin: Origin;
+  /** The decision model weighed it (a duel candidate or a usefulness judgement). */
+  jev?: boolean;
+  /** A set-aside row, not a figure on the dashboard. */
+  aside?: boolean;
+}
+
+/** Does the figure stay lit under this filter? */
+export function matchesFilter(filter: FilterKey, item: Filterable): boolean {
+  switch (filter) {
+    case 'ai':
+      return item.origin === 'ai';
+    case 'revised':
+      return item.origin === 'revised';
+    case 'jev':
+      return !!item.jev;
+    case 'aside':
+      return !!item.aside;
+    default:
+      return true;
+  }
+}
+
+export const ORIGIN_LABELS: Record<Origin, string> = {
+  catalog: 'Catalog',
+  ai: 'AI',
+  revised: 'Catalog, revised by the AI',
+};
+
+/** One field of a figure the AI revised. */
+export interface Revision {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+const showValue = (v: unknown): string => {
+  if (v == null || v === '') return 'none';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(showValue).join(', ');
+  return JSON.stringify(v);
+};
+
+/** "colour: none → likelihood", for the first `max` changes, then "+2 more". */
+export function revisionLine(revisions: Revision[], max = 2): string {
+  const shown = revisions
+    .slice(0, max)
+    .map((r) => `${r.field.replace(/_/g, ' ')}: ${showValue(r.before)} → ${showValue(r.after)}`);
+  const rest = revisions.length - shown.length;
+  return rest > 0 ? `${shown.join('; ')}; +${rest} more` : shown.join('; ');
+}
+
+/** The `changes` object of a revision ({field: {before, after}}) as a list. */
+export function readChanges(changes: unknown): Revision[] {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return [];
+  return Object.entries(changes as Record<string, unknown>).map(([field, raw]) => {
+    const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    return { field, before: r.before, after: r.after };
+  });
+}

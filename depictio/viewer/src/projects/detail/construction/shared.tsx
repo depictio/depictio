@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { Badge, Box, Code, Collapse, Group, Stack, Text, UnstyledButton } from '@mantine/core';
+import { Badge, Box, Code, Collapse, Group, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import {
   BadgeCheck,
+  BookOpen,
   ChartColumn,
   ChevronDown,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   CircleMinus,
   CircleQuestionMark,
   CircleX,
+  Cog,
   Contrast,
   DatabaseZap,
   FileText,
@@ -23,7 +25,7 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useBrandAccents } from 'depictio-react-core';
+import { useBrandAccents, Z_LAYERS } from 'depictio-react-core';
 import type {
   AgentCall,
   RunStepStatus,
@@ -31,6 +33,9 @@ import type {
 } from 'depictio-react-core';
 
 import { STROKE, useGlassPages } from '../../../chrome/variants/glass/pages';
+import { engineMeta } from './engines';
+import type { Origin } from './tracePure';
+import type { Attribution } from './traceModel';
 import './construction.css';
 
 // Pure helpers live apart so the node checks can import them without React.
@@ -438,4 +443,74 @@ export const CallNumber: React.FC<{ n: string; tone: Tone }> = ({ n, tone }) => 
   <Box component="span" className="cn-callnum" data-tone={tone}>
     {n}
   </Box>
+);
+
+/**
+ * Who decided, as an icon alone: a gear for the composer's rules, the model's
+ * own icon for a language model, a scale (with its confidence) for Jev. The
+ * long label ("written by Sonnet 5.5", "put first by Jev (0.81)") is the tooltip.
+ */
+export const DeciderIcon: React.FC<{ attribution: Attribution; size?: number }> = ({
+  attribution,
+  size = 14,
+}) => {
+  const meta = engineMeta(attribution.engine);
+  const DeciderGlyph = attribution.engine === 'rule' ? Cog : meta.icon;
+  const sure =
+    attribution.engine === 'jev' && attribution.confidence != null
+      ? `${Math.round(attribution.confidence * 100)}%`
+      : null;
+  return (
+    <Tooltip label={attribution.label} withArrow openDelay={120} zIndex={Z_LAYERS.tooltip}>
+      <Box
+        component="span"
+        className="cn-decider"
+        data-tone={meta.tone}
+        data-engine={attribution.engine}
+        data-testid="decider-icon"
+        tabIndex={0}
+        role="img"
+        aria-label={attribution.label}
+      >
+        <Glyph icon={DeciderGlyph} size={size} />
+        {sure && <span>{sure}</span>}
+      </Box>
+    </Tooltip>
+  );
+};
+
+/** Where a figure came from: the catalog, the AI, or a catalog figure the AI revised. */
+export const OriginChip: React.FC<{ origin: Origin }> = ({ origin }) => (
+  <Tooltip
+    label={origin === 'revised' ? 'From the catalog, then revised by the AI' : origin === 'ai' ? 'Proposed by the AI' : 'Placed by the catalog'}
+    withArrow
+    openDelay={120}
+    zIndex={Z_LAYERS.tooltip}
+  >
+    <Box
+      component="span"
+      className="cn-pill cn-origin"
+      data-tone={origin === 'catalog' ? 'neutral' : 'accent'}
+      data-origin={origin}
+      data-testid="origin-chip"
+    >
+      {origin === 'ai' ? (
+        <>
+          <Glyph icon={WandSparkles} size={12} />
+          AI
+        </>
+      ) : (
+        <>
+          <Glyph icon={BookOpen} size={12} />
+          Catalog
+          {origin === 'revised' && (
+            <>
+              <Glyph icon={PencilLine} size={12} />
+              AI
+            </>
+          )}
+        </>
+      )}
+    </Box>
+  </Tooltip>
 );

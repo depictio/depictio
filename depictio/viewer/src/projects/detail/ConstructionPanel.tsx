@@ -1,20 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Group, Paper, Stack, Text, Title } from '@mantine/core';
-import {
-  Cog,
-  CircleDollarSign,
-  LayoutDashboard,
-  PencilLine,
-  Timer,
-  WandSparkles,
-} from 'lucide-react';
+import { Cog, CircleDollarSign, LayoutDashboard, Timer } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { RunStepStatus, RunTrace, StepRecord } from 'depictio-react-core';
 
 import { DecisionsPanel, formatCost } from './DecisionsPanel';
-import { PreviewStoreProvider, useStoreFor } from './construction/ComponentPreview';
+import {
+  PreviewStoreProvider,
+  useRecoverableTags,
+  useStoreFor,
+} from './construction/ComponentPreview';
 import { ComponentModal } from './construction/ComponentModal';
 import { engineMeta } from './construction/engines';
+import { FigureFilterProvider } from './construction/FigureFilter';
+import { HowItWorks } from './construction/HowItWorks';
 import { RunSetup } from './construction/RunSetup';
 import { RunStepper } from './construction/RunStepper';
 import { buildRunSetup } from './construction/setupModel';
@@ -26,8 +25,8 @@ import {
   StatusBadge,
   useConstructionScope,
 } from './construction/shared';
-import { TabStoryCard } from './construction/TabStory';
-import { buildTraceIndex, runNumbers, tabStories } from './construction/traceModel';
+import { TabAccordion } from './construction/TabAccordion';
+import { buildTraceIndex, howCounts, runNumbers, tabStories } from './construction/traceModel';
 
 function readTrace(templateOrigin: unknown): RunTrace | null {
   if (!templateOrigin || typeof templateOrigin !== 'object') return null;
@@ -61,8 +60,7 @@ const RunSummary: React.FC<{
   trace: RunTrace;
   status: RunStepStatus | null;
   tabs: number;
-  aiFigures: number;
-}> = ({ trace, status, tabs, aiFigures }) => {
+}> = ({ trace, status, tabs }) => {
   const setup = useMemo(() => buildRunSetup(trace), [trace]);
   const numbers = useMemo(() => runNumbers(trace.steps ?? []), [trace]);
   const name = [setup.pipeline, setup.version].filter(Boolean).join(' ');
@@ -74,7 +72,7 @@ const RunSummary: React.FC<{
         </span>
         <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
           <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-            How this dashboard was built
+            Construction run
           </Text>
           <Group gap="xs" align="center">
             <Title order={3} style={{ wordBreak: 'break-word' }}>
@@ -93,10 +91,6 @@ const RunSummary: React.FC<{
       )}
       <Group gap="lg" style={{ rowGap: 6 }} data-testid="run-facts">
         <Fact icon={LayoutDashboard}>{plural(tabs, 'tab')}</Fact>
-        <Fact icon={WandSparkles}>
-          {aiFigures === 0 ? 'no figure added by the AI' : `${plural(aiFigures, 'figure')} added by the AI`}
-        </Fact>
-        <Fact icon={PencilLine}>{plural(numbers.texts, 'text')} written</Fact>
         {numbers.cost > 0 && <Fact icon={CircleDollarSign}>{formatCost(numbers.cost)}</Fact>}
         {numbers.timeMs > 0 && <Fact icon={Timer}>{duration(numbers.timeMs)}</Fact>}
       </Group>
@@ -123,12 +117,12 @@ const RunSummary: React.FC<{
 };
 
 /**
- * How the AI built this project, told by dashboard tab: for each, what the
- * catalog proposed, what the AI added, what ended on the dashboard and when the
- * decision model arbitrated. A click on a figure opens its sheet. The run
- * itself (setup, steps, agent calls) is folded under "Technical detail". Read
- * from `template_origin.run_trace`; a project whose run left no trace falls
- * back to the flat decision list.
+ * How the AI built this project: the build in four steps, then one foldable
+ * item per dashboard tab (its figures with where they came from and who put
+ * them there, Jev's arbitration, what was set aside). A click on a figure opens
+ * its sheet. The run itself (setup, steps, agent calls) is folded under
+ * "Technical detail". Read from `template_origin.run_trace`; a project whose
+ * run left no trace falls back to the flat decision list.
  */
 export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: string }> = ({
   templateOrigin,
@@ -139,16 +133,15 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
   const fiches = useMemo(() => trace?.fiches ?? [], [trace]);
   const store = useStoreFor(projectId);
   const index = useMemo(() => buildTraceIndex(steps, fiches), [steps, fiches]);
-  const stories = useMemo(() => tabStories(index), [index]);
+  const tabNames = useMemo(() => [...new Set(fiches.map((f) => f.tab))], [fiches]);
+  const recoverable = useRecoverableTags(store, tabNames);
+  const stories = useMemo(() => tabStories(index, recoverable), [index, recoverable]);
+  const counts = useMemo(() => howCounts(stories, runNumbers(steps)), [stories, steps]);
   const [open, setOpen] = useState<string | null>(null);
   const scope = useConstructionScope();
 
   if (!trace) return <DecisionsPanel templateOrigin={templateOrigin} />;
 
-  const aiFigures = stories.reduce(
-    (n, s) => n + s.ai.filter((t) => index.byTag.get(t)?.status !== 'dropped').length,
-    0,
-  );
   const calls = steps.reduce((n, s) => n + (s.calls?.length ?? 0), 0);
 
   return (
@@ -162,15 +155,12 @@ export const ConstructionPanel: React.FC<{ templateOrigin: unknown; projectId?: 
         style={{ minWidth: 0, ...scope.style }}
       >
         <Stack gap="xl">
-          <RunSummary trace={trace} status={traceStatus(steps)} tabs={stories.length} aiFigures={aiFigures} />
+          <RunSummary trace={trace} status={traceStatus(steps)} tabs={stories.length} />
 
-          {stories.length > 0 && (
-            <Stack gap="md" data-testid="construction-tabs">
-              {stories.map((story) => (
-                <TabStoryCard key={story.tab} story={story} index={index} onOpen={setOpen} />
-              ))}
-            </Stack>
-          )}
+          <FigureFilterProvider>
+            <HowItWorks counts={counts} />
+            {stories.length > 0 && <TabAccordion stories={stories} index={index} onOpen={setOpen} />}
+          </FigureFilterProvider>
 
           <Box data-testid="construction-technical">
             <Disclosure title={`Technical detail (${plural(steps.length, 'step')}, ${plural(calls, 'agent call')})`}>

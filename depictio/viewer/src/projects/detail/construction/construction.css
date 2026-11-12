@@ -186,3 +186,144 @@
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* Who decided: an icon alone (a tooltip carries the words). */
+.cn-decider {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-decider[data-tone='accent'] {
+  background: var(--cn-accent-soft);
+  color: var(--cn-accent-fg);
+}
+.cn-decider:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 1px;
+}
+
+/* A small origin chip (Catalog / AI / Catalog + AI). */
+.cn-origin {
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+/* "How it works": a strip of four steps that double as filters. */
+.cn-how {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.cn-how-step {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: var(--cn-radius);
+  background: var(--cn-paper);
+  box-shadow: 0 0 0 1px var(--cn-hair);
+  color: inherit;
+}
+.cn-how-step[data-filter] {
+  cursor: pointer;
+}
+.cn-how-step[data-filter]:hover {
+  background: var(--cn-well);
+}
+.cn-how-step[data-active] {
+  background: var(--cn-accent-soft);
+  box-shadow: 0 0 0 2px var(--cn-accent);
+}
+.cn-how-step:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 2px;
+}
+
+/* The shared filter's buttons. */
+.cn-filter-btn {
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 24px;
+  background: var(--cn-well);
+  color: var(--cn-muted);
+}
+.cn-filter-btn[aria-pressed='true'] {
+  background: var(--cn-accent);
+  color: var(--cn-on-accent);
+}
+.cn-filter-btn:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: 2px;
+}
+
+/* A figure tile of a tab's grid. */
+.cn-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.cn-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 120ms ease;
+}
+.cn-tile[data-dim] {
+  opacity: 0.35;
+}
+.cn-tile-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+}
+.cn-tile-open:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: -2px;
+}
+
+/* A thumbnail of a figure the run set aside: greyed, it is not on the dashboard. */
+.cn-aside-thumb {
+  filter: grayscale(1);
+  opacity: 0.65;
+}
+
+/* A row of a list (set aside, judgements). */
+.cn-row {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--cn-well);
+  transition: opacity 120ms ease;
+}
+.cn-row[data-dim] {
+  opacity: 0.35;
+}
+
+/* A tab's accordion item: the card's paper, a roomier header. */
+.cn-acc-control {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.cn-acc-control:focus-visible {
+  outline: 2px solid var(--cn-ring);
+  outline-offset: -2px;
+}

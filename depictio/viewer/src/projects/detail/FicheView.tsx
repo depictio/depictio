@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Anchor, Badge, Box, Button, Code, Group, SimpleGrid, Stack, Text } from '@mantine/core';
 import { CircleQuestionMark, Database, EyeOff, Gavel, Ruler, ShieldCheck } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { DescriptionBody } from 'depictio-react-core';
 import type { ComponentFiche, FicheStatus, TraceCheck } from 'depictio-react-core';
 
 import { DecisionsTable } from './DecisionsPanel';
@@ -175,13 +176,19 @@ const ENGINE_NAMES: Record<FicheDecision['by'], string> = {
   user: 'A person',
 };
 
+/** What a fiche's `what` reads as after the deciding party. */
+const WHAT_VERBS: Record<string, string> = {
+  revised: 'revised it',
+  judged: "judged that it helps answer the tab's question",
+};
+
 /** "Jev 1.13 chose among 5 options, 81% sure (floor 70%)", as the sheet says who decided. */
 function decidedSentence(d: FicheDecision): string {
   const who =
     d.by === 'rule' || d.by === 'default' || d.by === 'user'
       ? ENGINE_NAMES[d.by]
       : modelLabel(d.model) || ENGINE_NAMES[d.by];
-  const verb = d.what ? `${d.what}` : 'decided';
+  const verb = (d.what && WHAT_VERBS[d.what]) || d.what || 'decided';
   const parts = [`${who} ${verb}`];
   if (d.options != null && d.options > 1) parts.push(`among ${d.options} options`);
   if (d.confidence != null) {
@@ -259,9 +266,7 @@ export const FicheView: React.FC<FicheViewProps> = ({
             )}
             {description && (
               <Row label="Description">
-                <Text size="sm" style={{ whiteSpace: 'pre-line' }}>
-                  {description}
-                </Text>
+                <DescriptionBody text={description} />
               </Row>
             )}
             {f.interest && (

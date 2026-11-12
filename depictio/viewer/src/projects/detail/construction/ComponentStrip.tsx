@@ -5,15 +5,8 @@ import { Star } from 'lucide-react';
 import type { ComponentFiche, TraceArtefact } from 'depictio-react-core';
 
 import { DiffRow } from './Diff';
-import {
-  ComponentPreview,
-  liveFor,
-  previewSize,
-  usePreviewStore,
-  useTabComponents,
-} from './ComponentPreview';
-import { engineMeta } from './engines';
-import { Disclosure, Glyph, useStripOpen } from './shared';
+import { ComponentPreview, previewSize, useFicheLive, usePreviewStore } from './ComponentPreview';
+import { DeciderIcon, Disclosure, Glyph, useStripOpen } from './shared';
 import type { Attribution } from './traceModel';
 
 /** A component on its way to the screen: its fiche, who put it there, what the AI changed in it. */
@@ -29,33 +22,7 @@ export interface ComponentRef {
   starred?: boolean;
 }
 
-/** "written by Sonnet 5.5", "chosen by Jev (0.82)", "rule": the accent for an agent, a neutral for the rest. */
-export const AttributionPill: React.FC<{ attribution: Attribution }> = ({ attribution }) => {
-  const { tone } = engineMeta(attribution.engine);
-  return (
-    <Box
-      component="span"
-      className="cn-pill"
-      data-tone={tone}
-      data-testid="attribution-pill"
-      data-engine={attribution.engine}
-      title={attribution.label}
-      style={{
-        display: 'inline-block',
-        padding: '0 8px',
-        borderRadius: 10,
-        fontSize: 11,
-        lineHeight: '18px',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-      }}
-    >
-      {attribution.label}
-    </Box>
-  );
-};
-
-/** A set-aside component has no box on the dashboard: a small placeholder. */
+/** What stands in for a set-aside figure whose definition is gone. */
 const SET_ASIDE_SIZE = { width: 220, height: 110 };
 
 /** Strip thumbnails: each component laid out at its dashboard size, then shrunk. */
@@ -70,20 +37,20 @@ const StripItem: React.FC<{
 }> = ({ item, containerWidth, scale: stripScale, quiet, onOpen }) => {
   const { fiche, attribution, diffs, caption, dimmed, starred } = item;
   const store = usePreviewStore();
-  const map = useTabComponents(store, fiche.tab);
-  const live = map ? liveFor(map, fiche) : undefined;
+  const live = useFicheLive(store, fiche);
   const [hovered, setHovered] = useState(false);
   const title = fiche.title || fiche.tag;
 
-  const size =
-    fiche.status === 'dropped'
+  // A set-aside figure with no definition has no box on the dashboard: a small placeholder.
+  const placeholder = fiche.status === 'dropped' && live === null;
+  const size = placeholder
       ? { width: Math.min(containerWidth, SET_ASIDE_SIZE.width), height: SET_ASIDE_SIZE.height }
       : (() => {
           // The box it has on a dashboard as wide as this container, shrunk.
           const full = previewSize(fiche.component_type, live?.layout, containerWidth);
           return { width: full.width * stripScale, height: full.height * stripScale };
         })();
-  const scale = fiche.status === 'dropped' ? 1 : stripScale;
+  const scale = placeholder ? 1 : stripScale;
 
   return (
     <Stack
@@ -141,7 +108,7 @@ const StripItem: React.FC<{
         <Text size="xs" fw={600} style={{ wordBreak: 'break-word', minWidth: 0 }}>
           {title}
         </Text>
-        {!quiet && <AttributionPill attribution={attribution} />}
+        {!quiet && <DeciderIcon attribution={attribution} />}
       </Group>
       {caption && (
         <Text size="xs" c="dimmed" style={{ wordBreak: 'break-word' }}>
@@ -172,7 +139,7 @@ interface StripProps {
   defaultOpen?: boolean;
   /** Thumbnail scale against the dashboard size. */
   scale?: number;
-  /** Leave out the "who put it there" pill (the caller says it another way). */
+  /** Leave out the "who put it there" icon (the caller says it another way). */
   quiet?: boolean;
 }
 

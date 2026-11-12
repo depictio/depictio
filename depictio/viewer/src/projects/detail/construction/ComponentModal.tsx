@@ -9,15 +9,15 @@ import { CallBlock } from './CallBlock';
 import {
   ComponentPreview,
   largeHeight,
-  liveFor,
   previewSize,
+  useFicheLive,
   usePreviewStore,
-  useTabComponents,
 } from './ComponentPreview';
-import { AttributionPill } from './ComponentStrip';
 import { DiffRow } from './Diff';
 import {
+  DeciderIcon,
   Disclosure,
+  OriginChip,
   modelLabel,
   shortRole,
   stepLabel,
@@ -28,9 +28,10 @@ import {
   componentDiffs,
   howItGotHere,
   producersOf,
-  RULE_ATTRIBUTION,
+  provenanceOf,
   type TraceIndex,
 } from './traceModel';
+import { revisionLine } from './tracePure';
 
 const NARROW_QUERY = '(max-width: 40em)';
 /** A card or a filter stays card-sized: stretching a KPI across the modal says nothing. */
@@ -57,9 +58,10 @@ const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
   const fiche = index.byTag.get(tag);
   const store = usePreviewStore();
-  const map = useTabComponents(store, fiche?.tab ?? null);
+  const live = useFicheLive(store, fiche);
   const { ref, width } = useElementSize<HTMLDivElement>();
   const producers = useMemo(() => producersOf(index, tag), [index, tag]);
+  const revisions = useMemo(() => provenanceOf(index, tag).revisions, [index, tag]);
   const diffs = useMemo(
     () =>
       index.steps.flatMap((s, i) =>
@@ -69,7 +71,6 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
   );
   if (!fiche) return null;
 
-  const live = map ? liveFor(map, fiche) : undefined;
   const size = previewSize(fiche.component_type, live?.layout, width);
   const previewWidth = NARROW_TYPES.has(fiche.component_type)
     ? Math.min(width, 480)
@@ -98,6 +99,11 @@ const Body: React.FC<{ index: TraceIndex; tag: string }> = ({ index, tag }) => {
         <Stack gap={2}>
           <Heading>In short</Heading>
           <Text size="sm">{howItGotHere(index, tag)}</Text>
+          {revisions.length > 0 && (
+            <Text size="sm" c="dimmed" data-testid="revision-line">
+              {revisionLine(revisions, 6)}
+            </Text>
+          )}
         </Stack>
       </Paper>
 
@@ -170,7 +176,7 @@ export const ComponentModal: React.FC<ModalProps> = ({ index, tag, onClose }) =>
     if (!tag) setReady(false);
   }, [tag]);
 
-  const attribution = (shown && index.attribution.get(shown)) || RULE_ATTRIBUTION;
+  const provenance = shown && fiche ? provenanceOf(index, shown) : null;
 
   return (
     <Modal
@@ -189,7 +195,8 @@ export const ComponentModal: React.FC<ModalProps> = ({ index, tag, onClose }) =>
             {fiche?.title || shown}
           </Text>
           {fiche && <FicheStatusBadge status={fiche.status} />}
-          <AttributionPill attribution={attribution} />
+          {provenance && <OriginChip origin={provenance.origin} />}
+          {provenance && <DeciderIcon attribution={provenance.decider} />}
         </Group>
       }
       data-testid="component-modal"

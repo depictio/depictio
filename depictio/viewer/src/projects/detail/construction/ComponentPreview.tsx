@@ -54,6 +54,11 @@ export interface LiveComponent {
 
 const NO_FILTERS: InteractiveFilter[] = [];
 
+interface TabComponents {
+  live: Map<string, LiveComponent>;
+  setAside: Map<string, LiveComponent>;
+}
+
 /** The tags a stored component answers to. */
 function tagsOf(m: StoredMetadata): string[] {
   const ai = m.ai_source;
@@ -83,7 +88,7 @@ export class PreviewStore {
   private dashboards = new Map<string, Promise<DashboardData | null>>();
   private cards = new Map<string, Promise<BulkComputeResponse | null>>();
   private entries: Promise<{ id: string; title: string; saved: string }[]> | null = null;
-  private tabs = new Map<string, Promise<Map<string, LiveComponent>>>();
+  private tabs = new Map<string, Promise<TabComponents>>();
 
   constructor(private readonly projectId: string) {}
 
@@ -115,31 +120,49 @@ export class PreviewStore {
     return p;
   }
 
-  /** Every component of the tab titled `tab`, by tag. Falls back to all the project's tabs. */
-  tab(tab: string): Promise<Map<string, LiveComponent>> {
+  /**
+   * Every component of the tab titled `tab`, by tag (falls back to all the
+   * project's tabs), and, apart, the figures its composition set aside
+   * (`set_aside_metadata`, shaped like `stored_metadata`).
+   */
+  private load(tab: string): Promise<TabComponents> {
     let p = this.tabs.get(tab);
     if (!p) {
       p = this.list().then(async (entries) => {
         const named = entries.filter((e) => e.title === tab);
         const candidates = named.length > 0 ? named : entries;
-        const found = new Map<string, LiveComponent>();
+        const live = new Map<string, LiveComponent>();
+        const setAside = new Map<string, LiveComponent>();
         const loaded = await Promise.all(candidates.map((e) => this.dashboard(e.id)));
         loaded.forEach((d, i) => {
           const boxes = layoutBoxes(d);
-          for (const m of d?.stored_metadata ?? []) {
-            const layout = boxes.get(String(m.index));
-            for (const t of tagsOf(m)) {
-              if (!found.has(t)) {
-                found.set(t, { metadata: m, dashboardId: candidates[i].id, layout });
+          const add = (into: Map<string, LiveComponent>, rows: StoredMetadata[] | undefined) => {
+            for (const m of rows ?? []) {
+              const layout = boxes.get(String(m.index));
+              for (const t of tagsOf(m)) {
+                if (!into.has(t)) {
+                  into.set(t, { metadata: m, dashboardId: candidates[i].id, layout });
+                }
               }
             }
-          }
+          };
+          add(live, d?.stored_metadata);
+          add(setAside, (d as { set_aside_metadata?: StoredMetadata[] } | null)?.set_aside_metadata);
         });
-        return found;
+        return { live, setAside };
       });
       this.tabs.set(tab, p);
     }
     return p;
+  }
+
+  tab(tab: string): Promise<Map<string, LiveComponent>> {
+    return this.load(tab).then((t) => t.live);
+  }
+
+  /** The figures the tab titled `tab` set aside, by tag. */
+  setAside(tab: string): Promise<Map<string, LiveComponent>> {
+    return this.load(tab).then((t) => t.setAside);
   }
 
   /** Every card's value on one tab, in one request. */
@@ -164,10 +187,11 @@ const StoreContext = createContext<PreviewStore | null>(null);
 export const PreviewStoreProvider = StoreContext.Provider;
 export const usePreviewStore = (): PreviewStore | null => useContext(StoreContext);
 
-/** The live components of a tab, once they are read (`null` while loading). */
-export function useTabComponents(
+/** One of a store's per-tab maps, once it is read (`null` while loading). */
+function useTabMap(
   store: PreviewStore | null,
   tab: string | null,
+  read: (store: PreviewStore, tab: string) => Promise<Map<string, LiveComponent>>,
 ): Map<string, LiveComponent> | null {
   const [state, setState] = useState<{ tab: string | null; map: Map<string, LiveComponent> } | null>(
     null,
@@ -175,22 +199,61 @@ export function useTabComponents(
   useEffect(() => {
     if (!store || tab == null) return;
     let live = true;
-    store
-      .tab(tab)
+    read(store, tab)
       .then((map) => live && setState({ tab, map }))
       .catch(() => live && setState({ tab, map: new Map() }));
     return () => {
       live = false;
     };
-  }, [store, tab]);
+  }, [store, tab, read]);
   return state && state.tab === tab ? state.map : null;
 }
 
-export function liveFor(
-  map: Map<string, LiveComponent> | null,
-  fiche: ComponentFiche,
-): LiveComponent | null {
-  return map?.get(fiche.tag) ?? null;
+const readLive = (store: PreviewStore, tab: string) => store.tab(tab);
+const readSetAside = (store: PreviewStore, tab: string) => store.setAside(tab);
+
+/** The live components of a tab, once they are read (`null` while loading). */
+export const useTabComponents = (
+  store: PreviewStore | null,
+  tab: string | null,
+): Map<string, LiveComponent> | null => useTabMap(store, tab, readLive);
+
+/**
+ * The component a fiche stands for: on its tab, or, for a set-aside figure,
+ * among the figures the tab kept aside. `undefined` while loading, `null` when
+ * the tab holds no definition of it.
+ */
+export function useFicheLive(
+  store: PreviewStore | null,
+  fiche: ComponentFiche | undefined,
+): LiveComponent | null | undefined {
+  const map = useTabMap(
+    store,
+    fiche?.tab ?? null,
+    fiche?.status === 'dropped' ? readSetAside : readLive,
+  );
+  return map && fiche ? (map.get(fiche.tag) ?? null) : undefined;
+}
+
+/** The tags of every set-aside figure whose definition the dashboards kept, over `tabs`. */
+export function useRecoverableTags(
+  store: PreviewStore | null,
+  tabs: string[],
+): ReadonlySet<string> {
+  const [tags, setTags] = useState<ReadonlySet<string>>(() => new Set());
+  const key = tabs.join('\u0000');
+  useEffect(() => {
+    if (!store) return;
+    let alive = true;
+    Promise.all(tabs.map((t) => store.setAside(t).catch(() => new Map<string, LiveComponent>())))
+      .then((maps) => alive && setTags(new Set(maps.flatMap((m) => [...m.keys()]))))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // `key` stands for `tabs`, which is a new array at each render.
+  }, [store, key]);
+  return tags;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,13 +262,14 @@ export function liveFor(
 
 export const PreviewPlaceholder: React.FC<{
   fiche: ComponentFiche;
-  /** One line under the kind, e.g. "Set aside: not on the dashboard". */
+  /** One line under the kind, e.g. "Open to preview". */
   note?: string;
   detail?: string;
   tone?: 'default' | 'muted';
 }> = ({ fiche, note, detail, tone = 'default' }) => {
   const visual = componentTypeVisual(fiche.component_type);
   const columns = (fiche.columns ?? []).slice(0, 4);
+  const quiet = tone === 'muted';
   return (
     <Stack
       gap={4}
@@ -215,20 +279,20 @@ export const PreviewPlaceholder: React.FC<{
       p="xs"
       style={{
         background: 'var(--mantine-color-default-hover)',
-        opacity: tone === 'muted' ? 0.85 : 1,
+        opacity: quiet ? 0.75 : 1,
         textAlign: 'center',
         overflow: 'hidden',
       }}
       data-testid="preview-placeholder"
     >
       <Group gap={6} wrap="nowrap">
-        <Icon icon={visual.icon} width={18} color={visual.color} aria-hidden />
-        <Text size="sm" fw={600}>
+        <Icon icon={visual.icon} width={quiet ? 14 : 18} color={visual.color} aria-hidden />
+        <Text size={quiet ? 'xs' : 'sm'} fw={600}>
           {[visual.label, fiche.kind].filter(Boolean).join(' · ')}
         </Text>
       </Group>
       {note && (
-        <Text size="xs" fw={600}>
+        <Text size={quiet ? '10px' : 'xs'} fw={quiet ? 500 : 600} c={quiet ? 'dimmed' : undefined}>
           {note}
         </Text>
       )}
@@ -423,8 +487,10 @@ interface ComponentPreviewProps {
  * A fiche's component, drawn live. In a tile the real renderer is laid out at
  * the width it has on a dashboard and scaled down to the tile's width, so a
  * figure keeps its legibility cues; it mounts only once the tile scrolls near
- * the viewport. A set-aside fiche, a missing component, a type too heavy for a
- * tile and a failed render all show a placeholder with the kind and columns.
+ * the viewport. A set-aside fiche is drawn greyed when the tab kept its
+ * definition, else shows a quiet placeholder; a missing component, a type too
+ * heavy for a tile and a failed render show a placeholder with the kind and
+ * columns.
  */
 export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
   fiche,
@@ -454,8 +520,9 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
   const boxHeight =
     height ?? (mode === 'large' ? largeHeight(type) : TILE_HEIGHT);
 
-  if (fiche.status === 'dropped') {
-    body = placeholder('Set aside: not on the dashboard', fiche.interest);
+  const aside = fiche.status === 'dropped';
+  if (aside && live === null) {
+    body = <PreviewPlaceholder fiche={fiche} note="Not kept, no definition" tone="muted" />;
   } else if (live === undefined || !visible) {
     body = <Skeleton h="100%" radius={0} />;
   } else if (live === null) {
@@ -493,6 +560,7 @@ export const ComponentPreview: React.FC<ComponentPreviewProps> = ({
     <Box
       ref={visibleRef}
       h={boxHeight}
+      className={aside ? 'cn-aside-thumb' : undefined}
       data-testid={mode === 'tile' ? 'tile-preview' : 'large-preview'}
       style={{
         overflow: 'hidden',
