@@ -16,7 +16,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from depictio.recipes import execute_recipe
+from depictio.recipes import RecipeError, execute_recipe
 
 RECIPE = "gtf/transcripts.py"
 
@@ -252,7 +252,9 @@ def test_missing_source_path_is_an_explicit_failure(tmp_path: Path) -> None:
     raw = _raw([("chr1", "x", "exon", 10, 40, ".", "+", ".", attrs)], "/data/S1.gtf").drop(
         "source_path"
     )
-    with pytest.raises(ValueError, match="source_path"):
+    # The input schema names `source_path` (the composer adds it to the raw scan from
+    # there), so the source is refused before the transform runs.
+    with pytest.raises(RecipeError, match="source_path"):
         _run(raw, tmp_path)
 
 

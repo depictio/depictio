@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 from depictio.recipes.lib.mag_bins import bin_id_lookup, file_stem
 
 RAW_DC_TAG = "prokka_gff_raw"
@@ -76,6 +76,26 @@ SOURCES: list[RecipeSource] = [
             "source_path": pl.Utf8,
         },
         dc_ref=RAW_DC_TAG,
+        # Prokka's GFF3: `##` header lines, nine tab-separated columns, `"` can occur
+        # in the attributes, and the `##FASTA` tail holds shorter lines.
+        raw_scan=RawScan(
+            has_header=False,
+            comment_prefix="#",
+            quoting=False,
+            truncate_ragged_lines=True,
+            new_columns=[
+                "seqid",
+                "source",
+                "ftype",
+                "start",
+                "end",
+                "score",
+                "strand",
+                "phase",
+                "attributes",
+            ],
+            as_text=True,
+        ),
     ),
 ]
 

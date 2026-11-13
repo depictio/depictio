@@ -34,10 +34,26 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 TRANSCRIPTS_DC_TAG = "tama_transcripts"
 RAW_DC_TAG = "tama_merge_bed_raw"
+
+#: Columns the raw BED scan names, in order (BED12 as `tama_merge` writes it).
+BED_COLUMNS = [
+    "chrom",
+    "chrom_start",
+    "chrom_end",
+    "name",
+    "score",
+    "strand",
+    "thick_start",
+    "thick_end",
+    "item_rgb",
+    "block_count",
+    "block_sizes",
+    "block_starts",
+]
 
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
@@ -56,6 +72,7 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="bed",
         dc_ref=RAW_DC_TAG,
+        raw_scan=RawScan(has_header=False, quoting=False, new_columns=BED_COLUMNS, as_text=True),
         # The raw scan reads every column as text (infer_schema_length 0).
         input_schema={
             "chrom": pl.Utf8,

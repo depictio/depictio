@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 #: Data-collection tag the recipe reads (see module docstring).
 RAW_DC_TAG = "seacr_fragment_lengths_raw"
@@ -51,6 +51,8 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="lengths",
         dc_ref=RAW_DC_TAG,
+        # Two headerless columns per sample file (`100\t433`).
+        raw_scan=RawScan(has_header=False, new_columns=["fragment_length", "count"], as_text=True),
         input_schema={
             "fragment_length": pl.Utf8,
             "count": pl.Utf8,

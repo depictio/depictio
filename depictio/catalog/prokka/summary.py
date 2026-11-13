@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 from depictio.recipes.lib.mag_bins import bin_id_lookup, file_stem
 
 RAW_DC_TAG = "prokka_summary_raw"
@@ -91,6 +91,14 @@ SOURCES: list[RecipeSource] = [
             "value": pl.Utf8,
         },
         dc_ref=RAW_DC_TAG,
+        # `key: value` lines (`organism: ...`, `contigs: 3`), one file per sample.
+        raw_scan=RawScan(
+            separator=":",
+            has_header=False,
+            truncate_ragged_lines=True,
+            new_columns=["key", "value"],
+            as_text=True,
+        ),
     ),
     # Names the rRNA genes; declared before this collection in the workflow.
     RecipeSource(

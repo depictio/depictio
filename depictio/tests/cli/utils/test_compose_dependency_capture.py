@@ -30,6 +30,7 @@ from depictio.cli.cli.utils.compose import (
     read_sample,
     table_format,
 )
+from depictio.models.models.transforms import RawScan
 
 
 def _put(root: Path, rel: str, text: str) -> str:
@@ -277,3 +278,188 @@ def test_a_scan_built_for_a_recipe_without_rows_is_not_written(tmp_path: Path) -
     }
     assert "genomescope_raw" not in tags
     assert {"seqfu_stats_raw", "seqfu_stats"} <= tags
+
+
+# ---------------------------------------------------------------------------
+# 6. A source that declares how its raw files are scanned
+# ---------------------------------------------------------------------------
+
+BED_SCAN = RawScan(
+    has_header=False,
+    new_columns=["chr", "start", "end", "total_signal"],
+    as_text=True,
+)
+BED_NEEDS = {"x_raw": ["chr", "start", "total_signal", "source_path"]}
+
+
+def _declared(files: list[str], scan: RawScan = BED_SCAN, **kwargs) -> Collection:
+    kwargs.setdefault("need_columns", BED_NEEDS)
+    return _dependent(files, need_scans={"x_raw": scan}, **kwargs)
+
+
+def test_a_headerless_bed_is_dropped_without_a_declared_scan(tmp_path: Path) -> None:
+    rel = _put(tmp_path, "a/S1.peaks.bed", "chr1\t10\t20\t5.5\n")
+    skipped: list[Skipped] = []
+    ordered = _resolve_dependencies([_dependent([rel], need_columns=BED_NEEDS)], skipped, tmp_path)
+    assert ordered == [] and "not found" in skipped[0].why
+
+
+def test_a_declared_scan_makes_a_headerless_bed_a_provider(tmp_path: Path) -> None:
+    rel = _put(tmp_path, "a/S1.peaks.bed", "chr1\t10\t20\t5.5\n")
+    skipped: list[Skipped] = []
+    ordered = _resolve_dependencies([_declared([rel])], skipped, tmp_path)
+    assert skipped == []
+    provider = _provider(ordered)
+    assert provider.files == [rel]
+    assert provider.config["dc_specific_properties"]["format"] == "tsv"
+    assert _kwargs(provider) == {
+        "separator": "\t",
+        "has_header": False,
+        "new_columns": ["chr", "start", "end", "total_signal"],
+        "include_file_paths": "source_path",
+        "infer_schema_length": 0,
+    }
+
+
+def test_the_declared_scan_is_what_compose_reads_the_provider_with(tmp_path: Path) -> None:
+    rel = _put(tmp_path, "a/S1.peaks.bed", "chr1\t10\t20\t5.5\nchr2\t30\t40\t6.5\n")
+    provider = _provider(_resolve_dependencies([_declared([rel])], [], tmp_path))
+    frame = _collection_frame(provider, tmp_path)
+    assert frame is not None
+    assert frame.columns == ["chr", "start", "end", "total_signal", "source_path"]
+    assert frame["chr"].to_list() == ["chr1", "chr2"]
+
+
+def test_a_file_of_another_width_is_not_taken_for_the_declared_scan(tmp_path: Path) -> None:
+    fits = _put(tmp_path, "a/S1.peaks.bed", "chr1\t10\t20\t5.5\n")
+    other = _put(tmp_path, "a/S1.other.bed", "chr1\t10\t20\n")
+    provider = _provider(_resolve_dependencies([_declared([fits, other])], [], tmp_path))
+    assert provider.files == [fits]
+
+
+def test_a_column_the_scan_does_not_name_is_not_found(tmp_path: Path) -> None:
+    rel = _put(tmp_path, "a/S1.peaks.bed", "chr1\t10\t20\t5.5\n")
+    skipped: list[Skipped] = []
+    dependent = _declared([rel], need_columns={"x_raw": ["chr", "summit", "source_path"]})
+    assert _resolve_dependencies([dependent], skipped, tmp_path) == []
+    assert "not found" in skipped[0].why
+
+
+def test_comment_lines_are_skipped_when_the_scan_says_so(tmp_path: Path) -> None:
+    text = "# plot_type: 'bargraph'\n# id: 'x'\nCluster Size,Number of Clusters\n3,10\n4,12\n"
+    rel = _put(tmp_path, "a/S1_clustering_distribution_mqc.csv", text)
+    needs = {"x_raw": ["Cluster Size", "Number of Clusters", "source_path"]}
+    scan = RawScan(format="csv", comment_prefix="#", as_text=True)
+    assert not _has_columns(tmp_path, rel, needs["x_raw"][:2])
+    assert _has_columns(tmp_path, rel, needs["x_raw"][:2], scan=scan)
+    provider = _provider(
+        _resolve_dependencies(
+            [_dependent([rel], need_columns=needs, need_scans={"x_raw": scan})], [], tmp_path
+        )
+    )
+    assert _kwargs(provider) == {
+        "separator": ",",
+        "comment_prefix": "#",
+        "include_file_paths": "source_path",
+        "infer_schema_length": 0,
+    }
+    frame = _collection_frame(provider, tmp_path)
+    assert frame is not None
+    assert frame.columns == ["Cluster Size", "Number of Clusters", "source_path"]
+    assert frame.height == 2
+
+
+def test_a_gtf_with_comments_and_quotes_is_a_provider(tmp_path: Path) -> None:
+    columns = [
+        "seqname",
+        "source",
+        "feature",
+        "start",
+        "end",
+        "score",
+        "strand",
+        "frame",
+        "attributes",
+    ]
+    scan = RawScan(
+        has_header=False,
+        comment_prefix="#",
+        quoting=False,
+        truncate_ragged_lines=True,
+        new_columns=columns,
+        as_text=True,
+    )
+    gtf = (
+        "#!genome-build x\n"
+        'chr1\tbambu\ttranscript\t1\t100\t.\t+\t.\tgene_id "g1"; transcript_id "t1";\n'
+    )
+    rel = _put(tmp_path, "bambu/extended_annotations.gtf", gtf)
+    needs = {"x_raw": ["seqname", "feature", "start", "attributes"]}
+    ordered = _resolve_dependencies(
+        [_dependent([rel], need_columns=needs, need_scans={"x_raw": scan})], skipped := [], tmp_path
+    )
+    assert skipped == []
+    kwargs = _kwargs(_provider(ordered))
+    assert kwargs["comment_prefix"] == "#" and kwargs["quote_char"] is None
+    assert kwargs["truncate_ragged_lines"] is True and kwargs["new_columns"] == columns
+
+
+def test_skip_rows_is_part_of_the_check_and_the_scan(tmp_path: Path) -> None:
+    rel = _put(tmp_path, "a/S1.txt", "a banner\nchr1\t10\t20\t5.5\n")
+    scan = RawScan(
+        has_header=False, new_columns=["chr", "start", "end", "total_signal"], skip_rows=1
+    )
+    assert _has_columns(tmp_path, rel, ["chr"], scan=scan)
+    assert (
+        _kwargs(_provider(_resolve_dependencies([_declared([rel], scan)], [], tmp_path)))[
+            "skip_rows"
+        ]
+        == 1
+    )
+
+
+def test_raw_scan_validates_its_fields() -> None:
+    with pytest.raises(ValueError):
+        RawScan(format="parquet")
+    with pytest.raises(ValueError):
+        RawScan(separator="ab")
+    with pytest.raises(ValueError):
+        RawScan(skip_rows=-1)
+    assert RawScan(format="CSV").sep == ","
+    assert RawScan().polars_kwargs() == {"separator": "\t"}
+
+
+def test_a_recipe_source_declaring_a_scan_reaches_its_collection() -> None:
+    from depictio.cli.cli.utils.compose import _recipe_collection
+    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+
+    entries = load_catalog_entries()
+    members = []
+    for entry in entries:
+        for output in entry.outputs:
+            if output.recipe == "seacr/peaks.py":
+                members.append((entry, output, ["x/S1.seacr.peaks.stringent.bed"]))
+    assert members
+    collection, _ = _recipe_collection("seacr/peaks.py", members, set())
+    assert not isinstance(collection, Skipped)
+    scan = collection.need_scans["seacr_peaks_raw"]
+    assert scan.has_header is False and scan.new_columns[:3] == ["chr", "start", "end"]
+
+
+def test_seacr_beds_and_fragment_lengths_get_their_raw_scans(tmp_path: Path) -> None:
+    bed = "chr1\t100\t400\t12.5\t3.0\tchr1:150-160\nchr2\t900\t1200\t30.1\t8.2\tchr2:950-960\n"
+    for sample in ("h3k4me3_R1", "h3k4me3_R2"):
+        _put(tmp_path, f"peaks/{sample}.seacr.peaks.stringent.bed", bed)
+        _put(tmp_path, f"frags/{sample}.frags.len.txt", "100\t433\n150\t800\n200\t120\n")
+    composition = compose_run(tmp_path)
+    by_tag = {c.tag: c for c in composition.collections}
+    whys = [f"{s.what}: {s.why}" for s in composition.skipped if "not found" in s.why]
+    assert not whys, whys
+    assert {"seacr_peaks", "seacr_fragment_lengths"} <= set(by_tag)
+    peaks_raw = by_tag["seacr_peaks_raw"]
+    assert peaks_raw.kind == "provider" and len(peaks_raw.files) == 2
+    kwargs = _kwargs(peaks_raw)
+    assert kwargs["has_header"] is False and kwargs["include_file_paths"] == "source_path"
+    assert kwargs["new_columns"][:3] == ["chr", "start", "end"]
+    lengths_raw = by_tag["seacr_fragment_lengths_raw"]
+    assert _kwargs(lengths_raw)["new_columns"] == ["fragment_length", "count"]

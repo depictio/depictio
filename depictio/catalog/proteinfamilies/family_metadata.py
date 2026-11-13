@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 from depictio.recipes.lib.msa import msa_frame, parse_fasta_alignment
 from depictio.recipes.lib.protein_families import (
     column_conservation,
@@ -65,6 +65,8 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="family_meta",
         dc_ref=META_DC_TAG,
+        # MultiQC custom-content CSV: `#` lines of plot configuration, then the table.
+        raw_scan=RawScan(format="csv", comment_prefix="#", as_text=True),
         input_schema={
             "Family Id": pl.Utf8,
             "Size": pl.Utf8,

@@ -36,14 +36,25 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 from depictio.recipes.lib import strand_coverage as sc
 
 RAW_DC_TAG = "bedgraph_strand_index"
 
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
-    RecipeSource(ref="index", dc_ref=RAW_DC_TAG, input_schema={sc.SOURCE_PATH_COL: pl.Utf8}),
+    RecipeSource(
+        ref="index",
+        dc_ref=RAW_DC_TAG,
+        # One row per bedGraph is enough: the recipe streams the files itself.
+        raw_scan=RawScan(
+            has_header=False,
+            new_columns=["chrom", "start", "end", "depth"],
+            as_text=True,
+            n_rows=1,
+        ),
+        input_schema={sc.SOURCE_PATH_COL: pl.Utf8},
+    ),
 ]
 
 # OUTPUT SCHEMA: the columns transform() returns, checked after it.

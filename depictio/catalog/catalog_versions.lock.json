@@ -51,8 +51,8 @@
       "content_hash": "888b604c3bc3d0850bc5cb11ba14554f2c3186fe0addf3dc8eb1e53b9d183ad7"
     },
     "bedtools": {
-      "version": "1.0.0",
-      "content_hash": "e087db86a18cffb499f01576916478298ee7642a7283d8c7a68b66f27d3110ce"
+      "version": "1.1.0",
+      "content_hash": "e3c6f5249a6ed02aca7a9798416174d5feaba29001bc16b6ba05785d4607d133"
     },
     "bismark": {
       "version": "1.0.0",
@@ -203,8 +203,8 @@
       "content_hash": "b8b8fb5d8adfd305dd7660b7d2af6f7f57a724186470e421eeccd99310a8a174"
     },
     "gtf": {
-      "version": "1.0.0",
-      "content_hash": "c40b62c0af9e106cfadda5908b94f400ce964be35a5e1a5abd9aa47b40ffcea3"
+      "version": "1.1.0",
+      "content_hash": "bf881210f73563ba5637469c2e49c3b0ed2548b6406565e23af0c4e1a6ff0edf"
     },
     "hamronization": {
       "version": "1.0.0",
@@ -367,16 +367,16 @@
       "content_hash": "a316cd6f70b7e05043c6eaddb37db5ba27c866c4da270cffdc42b917cfc9989c"
     },
     "prokka": {
-      "version": "1.1.0",
-      "content_hash": "15b0f994d4c3f78a1d7d24905e47322261e186af7e83f7391f515a6dcd96ee82"
+      "version": "1.2.0",
+      "content_hash": "a3998e154dc1d0d31b530df55139ee9082d5ef0591e734c92480aeaab5497818"
     },
     "proteinannotator": {
       "version": "1.1.0",
       "content_hash": "33a9a3ee971b46280307693052390f509608d65c67cdf012060ced8f26fa1a5d"
     },
     "proteinfamilies": {
-      "version": "1.0.0",
-      "content_hash": "35914f86407e4386742930d9fe906a52c9c356121242c3c0e0248cba9789e2fc"
+      "version": "1.1.0",
+      "content_hash": "a4efa8fc577e391e7668e400f79c41ba2ecab023b9473a2cfd6715a929bd6dc5"
     },
     "proteinfold": {
       "version": "1.0.0",
@@ -447,8 +447,8 @@
       "content_hash": "4fc6990cb017fd2bdb36f69ee1a40f5b2acad05404051a916d9ef2a41f38b715"
     },
     "seacr": {
-      "version": "1.0.0",
-      "content_hash": "8748f6925a77791072580c52069903f8c70d1435a3526f507ff48b40731149cf"
+      "version": "1.1.0",
+      "content_hash": "f358357de9a6839e6d59098ec8adcddd97bec952b21a6df97bdd20183cb8ae69"
     },
     "seqfu": {
       "version": "1.0.0",
@@ -511,8 +511,8 @@
       "content_hash": "13b56c21cb84a82ccb68aa489c690baf29f67a43abc03fc8e9c1b601c32617fd"
     },
     "tama": {
-      "version": "1.0.0",
-      "content_hash": "fb64815128622021572457794028c839a88217cab5c9493cb0c76fc41ab8ae45"
+      "version": "1.1.0",
+      "content_hash": "9dd37bba544edc37823961fb2a82e41076faa83f04a7c7c21109a9af6062cecf"
     },
     "taxpasta": {
       "version": "1.0.0",

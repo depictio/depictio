@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "3.0.0",
-      "content_hash": "70e89d56d44c85f0422a32769b4a69ca48b26a412c639d9e685d5adb1cb993b6",
+      "version": "3.1.0",
+      "content_hash": "fdacdc6209393294ff6dcce1954cd9ba90c0cd17a68f7d8f318123fac7f7bf3c",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
@@ -22,7 +22,7 @@
         "bcftools": "1.1.0",
         "bcl2fastq": "1.0.0",
         "bclconvert": "1.0.0",
-        "bedtools": "1.0.0",
+        "bedtools": "1.1.0",
         "bismark": "1.0.0",
         "bowtie2": "1.0.0",
         "busco": "2.0.0",
@@ -59,7 +59,7 @@
         "genomescope": "1.0.0",
         "gsea": "1.0.0",
         "gtdbtk": "1.0.0",
-        "gtf": "1.0.0",
+        "gtf": "1.1.0",
         "hamronization": "1.0.0",
         "happy": "1.0.0",
         "hicexplorer": "1.0.0",
@@ -100,9 +100,9 @@
         "pbccs": "1.0.0",
         "picard": "1.1.0",
         "preseq": "1.0.0",
-        "prokka": "1.1.0",
+        "prokka": "1.2.0",
         "proteinannotator": "1.1.0",
-        "proteinfamilies": "1.0.0",
+        "proteinfamilies": "1.1.0",
         "proteinfold": "1.0.0",
         "purple": "1.2.0",
         "qcatch": "1.0.0",
@@ -120,7 +120,7 @@
         "s4pred": "1.0.0",
         "salmon": "1.0.0",
         "samtools": "1.1.0",
-        "seacr": "1.0.0",
+        "seacr": "1.1.0",
         "seqfu": "1.0.0",
         "seqkit": "1.0.0",
         "seqtk": "1.0.0",
@@ -136,7 +136,7 @@
         "suppa": "1.0.0",
         "svanalyzer": "1.0.0",
         "sylph": "1.0.0",
-        "tama": "1.0.0",
+        "tama": "1.1.0",
         "taxpasta": "1.0.0",
         "tiara": "1.0.0",
         "tidk": "1.0.0",
@@ -259,8 +259,8 @@
       }
     },
     "nf-core/cutandrun/3.1": {
-      "version": "2.2.0",
-      "content_hash": "a6cd89c44c2843dd0d238bbf81a7ef2f311e975ad4122ebd356f2526ad8307d0",
+      "version": "2.3.0",
+      "content_hash": "f4bf09b5e3f7042bd2a09ea36b63e0e25a3ca170ca94888b157ba1c18a6eed49",
       "catalog": {
         "bowtie2": "1.0.0",
         "cutandrun": "1.0.0",
@@ -268,12 +268,12 @@
         "macs2": "1.1.0",
         "multiqc": "1.0.1",
         "samtools": "1.1.0",
-        "seacr": "1.0.0"
+        "seacr": "1.1.0"
       }
     },
     "nf-core/cutandrun/3.2.2": {
-      "version": "2.2.0",
-      "content_hash": "feb210c457e3d0cff755b9659c0d162afff9d4669200707a189eb057703a5ac7",
+      "version": "2.3.0",
+      "content_hash": "b56ff4c74937f05a041fb443b5aed19e302de0ff8d608ab79614bbf7480fd784",
       "catalog": {
         "bowtie2": "1.0.0",
         "cutandrun": "1.0.0",
@@ -281,7 +281,7 @@
         "macs2": "1.1.0",
         "multiqc": "1.0.1",
         "samtools": "1.1.0",
-        "seacr": "1.0.0"
+        "seacr": "1.1.0"
       }
     },
     "nf-core/demultiplex/1.8.0": {
@@ -398,24 +398,24 @@
       }
     },
     "nf-core/isoseq/3.0.1": {
-      "version": "1.1.0",
-      "content_hash": "416dd4eefef4092ebf512e8a500719958a1e80dea82fd6484b59b97d2c82dc9f",
+      "version": "1.2.0",
+      "content_hash": "b8ff29019b87c5eda00ab73a2a9e458e8c3f4239b7865cf3471a8e4c580ea4c3",
       "catalog": {
         "isoseq": "1.0.0",
         "multiqc": "1.0.1",
         "pbccs": "1.0.0",
-        "tama": "1.0.0"
+        "tama": "1.1.0"
       }
     },
     "nf-core/mag/5.5.0": {
-      "version": "2.1.0",
-      "content_hash": "013c7455fe1f3cf97a737ccf55f7d8f810398fdb126697a31a1eaa072c467593",
+      "version": "2.2.0",
+      "content_hash": "9db67e2a71760b8b35dab5b0b77ad83b6cd55104ae2b815c0e1917f035fe4b64",
       "catalog": {
         "checkm2": "1.1.0",
         "gtdbtk": "1.0.0",
         "mag": "1.1.0",
         "multiqc": "1.0.1",
-        "prokka": "1.1.0",
+        "prokka": "1.2.0",
         "quast": "1.0.0"
       }
     },
@@ -445,23 +445,23 @@
       }
     },
     "nf-core/nanoseq/3.0.0": {
-      "version": "3.2.0",
-      "content_hash": "7a3b7aeccf65f76e78c56016d7d82d4c97cfb83e2d7f78d8c5fce14add95d0dc",
+      "version": "3.3.0",
+      "content_hash": "4b6d67582ac0d72b9f4cb06588b12406847a10fb56bc9721d1a11a69d55433e3",
       "catalog": {
         "bambu": "1.0.0",
         "deseq2": "1.1.0",
         "dexseq": "1.0.0",
-        "gtf": "1.0.0",
+        "gtf": "1.1.0",
         "multiqc": "1.0.1",
         "nanoplot": "1.0.0",
         "samtools": "1.1.0"
       }
     },
     "nf-core/nascent/2.3.0": {
-      "version": "2.0.1",
-      "content_hash": "a95bd85c091c429121153c9260dd81f15e524fb439f4e009d452ffded35a7b1e",
+      "version": "2.1.0",
+      "content_hash": "3ce4525d31b36fa38e94d8574582256c9824cef9f6c53629393dafa9262e3cbb",
       "catalog": {
-        "bedtools": "1.0.0",
+        "bedtools": "1.1.0",
         "subread": "1.0.0"
       }
     },
@@ -503,12 +503,12 @@
       }
     },
     "nf-core/proteinfamilies/2.5.0": {
-      "version": "1.1.2",
-      "content_hash": "affdc8d694ee6a23647150d60a8d4de4375bb20550f7300ecd763b1af5a9af9b",
+      "version": "1.2.0",
+      "content_hash": "c65c38f62e0afd3ecb69e6fcb6f53e5e745225a46adeec01d65ad3284e36472e",
       "catalog": {
         "famsa": "1.0.0",
         "hmmer": "1.0.0",
-        "proteinfamilies": "1.0.0",
+        "proteinfamilies": "1.1.0",
         "seqfu": "1.0.0"
       }
     },

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 RAW_DC_TAG = "proteinfamilies_cluster_distribution_raw"
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
@@ -32,6 +32,8 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="distribution",
         dc_ref=RAW_DC_TAG,
+        # MultiQC custom-content CSV: `#` lines of plot configuration, then the table.
+        raw_scan=RawScan(format="csv", comment_prefix="#", as_text=True),
         input_schema={
             "Cluster Size": pl.Utf8,
             "Number of Clusters": pl.Utf8,

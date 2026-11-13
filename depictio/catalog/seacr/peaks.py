@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 #: Data-collection tag the recipe reads. A template reusing this recipe must
 #: scan its per-sample SEACR beds into a DC with this tag (see module docstring).
@@ -64,6 +64,19 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="peaks",
         dc_ref=RAW_DC_TAG,
+        # The headerless BED a composer scans when no template declares the collection.
+        raw_scan=RawScan(
+            has_header=False,
+            new_columns=[
+                "chr",
+                "start",
+                "end",
+                "total_signal",
+                "max_signal",
+                "max_signal_region",
+            ],
+            as_text=True,
+        ),
         input_schema={
             "chr": pl.Utf8,
             "start": pl.Utf8,

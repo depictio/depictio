@@ -60,7 +60,7 @@ from pathlib import Path
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 from depictio.recipes.lib.sample_ids import strip_stage_suffixes
 
 #: Data-collection tag the template must scan the raw annotations into (see the
@@ -72,8 +72,26 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="gtf",
         dc_ref=RAW_DC_TAG,
-        # The scan reads every column as text (infer_schema_length: 0). source_path is
-        # left out: transform() explains how the scan must be declared when it is missing.
+        raw_scan=RawScan(
+            has_header=False,
+            comment_prefix="#",
+            quoting=False,
+            truncate_ragged_lines=True,
+            new_columns=[
+                "seqname",
+                "source",
+                "feature",
+                "start",
+                "end",
+                "score",
+                "strand",
+                "frame",
+                "attributes",
+            ],
+            as_text=True,
+        ),
+        # The scan reads every column as text (infer_schema_length: 0). The sample is
+        # only in the file name, so the scan adds the path of each row's file.
         input_schema={
             "seqname": pl.Utf8,
             "feature": pl.Utf8,
@@ -81,6 +99,7 @@ SOURCES: list[RecipeSource] = [
             "end": pl.Utf8,
             "strand": pl.Utf8,
             "attributes": pl.Utf8,
+            "source_path": pl.Utf8,
         },
     ),
 ]

@@ -67,7 +67,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 RAW_DC_TAG = "tama_merge_bed_raw"
 
@@ -105,6 +105,7 @@ SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="bed",
         dc_ref=RAW_DC_TAG,
+        raw_scan=RawScan(has_header=False, quoting=False, new_columns=BED_COLUMNS, as_text=True),
         # The raw scan reads every column as text (infer_schema_length 0).
         input_schema={
             "chrom": pl.Utf8,

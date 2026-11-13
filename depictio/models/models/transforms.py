@@ -7,6 +7,101 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, field_serializer, field_validator, model_validator
 
 
+class RawScan(BaseModel):
+    """How the raw files behind a ``dc_ref`` source are scanned into a table.
+
+    A recipe reading another collection (``dc_ref``) expects that collection to be a
+    scan of the tool's own output files. When those files carry no header (a BED,
+    a GTF, ``key: value`` text) or lead with comment lines, the columns the recipe
+    reads exist only as the names a scan gives them, so the recipe declares the scan
+    here and a composer can build the collection (and check that a file fits it)
+    instead of dropping the recipe. The fields mirror the Polars CSV scan options a
+    data collection's ``polars_kwargs`` take; each one left at its default is not
+    written.
+    """
+
+    format: str = "tsv"  # csv or tsv: the format the data collection declares
+    separator: str | None = None  # None: a comma for csv, a tab for tsv
+    has_header: bool = True
+    # Names for the columns, in file order. They replace the header's when there is one.
+    new_columns: list[str] | None = None
+    # Lines starting with this are skipped (``#`` for a GFF or a MultiQC custom table).
+    comment_prefix: str | None = None
+    skip_rows: int = 0
+    # False: no quote character, for text a ``"`` can occur in (GFF attributes).
+    quoting: bool = True
+    # Rows with more fields than columns are cut instead of failing the scan.
+    truncate_ragged_lines: bool = False
+    # Read every column as text, for numbers written in scientific notation or mixed
+    # with ``nan``/``X`` that per-file inference would type differently.
+    as_text: bool = False
+    # Rows read from each file; 1 for a scan that only indexes the files (the recipe
+    # then opens them itself) instead of loading them.
+    n_rows: int | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("format")
+    @classmethod
+    def _format(cls, v: str) -> str:
+        if v.lower() not in {"csv", "tsv"}:
+            raise ValueError(f"raw scan format must be csv or tsv, got {v!r}")
+        return v.lower()
+
+    @field_validator("separator")
+    @classmethod
+    def _separator(cls, v: str | None) -> str | None:
+        if v is not None and len(v) != 1:
+            raise ValueError(f"separator must be one character, got {v!r}")
+        return v
+
+    @field_validator("skip_rows")
+    @classmethod
+    def _skip(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("skip_rows cannot be negative")
+        return v
+
+    @field_validator("n_rows")
+    @classmethod
+    def _rows(cls, v: int | None) -> int | None:
+        if v is not None and v < 1:
+            raise ValueError("n_rows must be at least 1")
+        return v
+
+    @property
+    def sep(self) -> str:
+        """The separator the scan reads with."""
+        return self.separator or ("," if self.format == "csv" else "\t")
+
+    def polars_kwargs(self, path_column: str | None = None) -> dict[str, Any]:
+        """The ``polars_kwargs`` of the data collection that scans these files.
+
+        ``path_column`` adds the column holding each row's source file
+        (``include_file_paths``).
+        """
+        kwargs: dict[str, Any] = {"separator": self.sep}
+        if not self.has_header:
+            kwargs["has_header"] = False
+        if self.comment_prefix:
+            kwargs["comment_prefix"] = self.comment_prefix
+        if self.skip_rows:
+            kwargs["skip_rows"] = self.skip_rows
+        if not self.quoting:
+            kwargs["quote_char"] = None
+        if self.truncate_ragged_lines:
+            kwargs["truncate_ragged_lines"] = True
+        if self.n_rows:
+            kwargs["n_rows"] = self.n_rows
+        if self.new_columns:
+            kwargs["new_columns"] = list(self.new_columns)
+        if path_column:
+            kwargs["include_file_paths"] = path_column
+        if self.as_text:
+            kwargs["infer_schema_length"] = 0
+        return kwargs
+
+
 class RecipeSource(BaseModel):
     """Declares one input source for a recipe."""
 
@@ -27,8 +122,17 @@ class RecipeSource(BaseModel):
     # derive a key the file content lacks, e.g. the sample of a per-sample fusion
     # table: `pl.col("source_path").map_elements(...)` or a `str.extract`.
     source_path: str | None = None
+    # For a ``dc_ref`` source: how its raw files are scanned, when they are not a
+    # headed csv/tsv (a headerless BED or GTF, a table under comment lines).
+    raw_scan: RawScan | None = None
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _raw_scan_needs_a_collection(self) -> RecipeSource:
+        if self.raw_scan is not None and self.dc_ref is None:
+            raise ValueError("raw_scan describes the files behind a dc_ref source")
+        return self
 
     @field_serializer("input_schema", when_used="json")
     def _dtype_names(self, schema: dict[str, Any] | None) -> dict[str, str] | None:

@@ -77,7 +77,7 @@ import bisect
 
 import polars as pl
 
-from depictio.models.models.transforms import RecipeSource
+from depictio.models.models.transforms import RawScan, RecipeSource
 
 #: Raw fragment BEDs, scanned with the file path (see module docstring).
 RAW_DC_TAG = "seacr_frags_raw"
@@ -101,6 +101,9 @@ SOURCES: list[RecipeSource] = [
             "end": pl.Int64,
         },
         dc_ref=RAW_DC_TAG,
+        # One fragment per row, three headerless columns; read with inferred types,
+        # the positions are integers.
+        raw_scan=RawScan(has_header=False, new_columns=["chr", "start", "end"]),
     ),
     RecipeSource(
         ref="peaks",
