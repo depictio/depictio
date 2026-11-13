@@ -1757,3 +1757,28 @@ def test_a_copy_no_chart_read_is_removed_with_its_file_and_link(tmp_path):
         "stats",
         "reads",
     ]
+
+
+def test_a_copied_collection_moves_with_its_chart():
+    """Filters and cards of a collection follow its chart onto the copy that carries the
+    sample attribute, or a filter would narrow nothing the chart draws."""
+    from depictio.cli.cli.utils.compose import _repoint_to_copies
+
+    tab = {
+        "components": [
+            {"component_type": "figure", "data_collection_tag": "dups_by_group"},
+            {"component_type": "interactive", "data_collection_tag": "dups"},
+            {"component_type": "card", "data_collection_tag": "dups"},
+            {"component_type": "card", "data_collection_tag": "other"},
+        ]
+    }
+    unused = {"components": [{"component_type": "card", "data_collection_tag": "peaks"}]}
+    copies = {"dups_by_group": "dups", "peaks_by_group": "peaks"}
+    _repoint_to_copies([tab, unused], copies, {"dups_by_group", "other", "peaks"})
+    assert [c["data_collection_tag"] for c in tab["components"]] == [
+        "dups_by_group",
+        "dups_by_group",
+        "dups_by_group",
+        "other",
+    ]
+    assert unused["components"][0]["data_collection_tag"] == "peaks"

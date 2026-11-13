@@ -3034,6 +3034,26 @@ class AttributeCarriers:
         return kept
 
 
+def _repoint_to_copies(
+    documents: list[dict[str, Any]], copies: Mapping[str, str], used: set[str]
+) -> None:
+    """Every component of a copied collection reads the copy, in place.
+
+    A chart moved to the copy (to be coloured by the sample attribute) no longer
+    answered the filters, cards and tables left on the collection it copies: a filter
+    on the original narrowed nothing the chart drew. The copy holds every column of the
+    original plus the attribute, so the whole collection moves with its chart.
+    """
+    moved = {original: copy for copy, original in copies.items() if copy in used}
+    if not moved:
+        return
+    for document in documents:
+        for component in document.get("components", []):
+            tag = component.get("data_collection_tag")
+            if tag in moved:
+                component["data_collection_tag"] = moved[tag]
+
+
 # ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
@@ -4858,6 +4878,8 @@ def write_template(
             check=lambda trial: veto(trial, draws=False),
         )
         analysis_log.append((str(document.get("title")), found, already))
+    if carriers is not None:
+        _repoint_to_copies([main, *tabs], carriers.copies, _collections_read([main, *tabs]))
     _check_dashboard(main, tabs)
 
     for document in (main, *tabs):  # a tile no design placed carries no private mark either
