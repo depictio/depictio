@@ -902,6 +902,16 @@ class FigureCatalogTileIn(BaseModel):
     color: str | None = None
 
 
+class FigureCardIn(BaseModel):
+    """A number card the composer put on the tab, with the title it would carry by default."""
+
+    tag: str
+    title: str = ""
+    column: str = ""
+    aggregation: str = ""
+    collection: str = ""
+
+
 class FigureTabIn(BaseModel):
     tab: str
     stage: str = "other"
@@ -909,6 +919,8 @@ class FigureTabIn(BaseModel):
     tools: list[str] = Field(default_factory=list)
     collections: list[FigureCollectionIn] = Field(default_factory=list)
     catalog: list[FigureCatalogTileIn] = Field(default_factory=list)
+    #: The tab's cards, whose titles the designer may rewrite (optional: older callers omit it).
+    cards: list[FigureCardIn] = Field(default_factory=list)
 
 
 class FigureRunIn(BaseModel):
@@ -983,6 +995,8 @@ class FigureTabOut(BaseModel):
     rejected: list[FigureRejectedOut] = Field(default_factory=list)
     #: Component tags (proposal or catalog tile), most preferred first.
     preferred: list[str] = Field(default_factory=list)
+    #: Card tag -> the title the designer wrote for it (at most 40 characters, checked).
+    card_titles: dict[str, str] = Field(default_factory=dict)
 
 
 class DesignFiguresResponse(BaseModel):

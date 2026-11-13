@@ -59,6 +59,7 @@ from depictio.models.components.advanced_viz.catalog import role_config_key
 from depictio.models.components.advanced_viz.configs import _VizConfigUnion
 from depictio.models.components.advanced_viz.schemas import kind_descriptors
 from depictio.models.dashboard_rules import figure_design as rules
+from depictio.models.dashboard_rules import figure_text
 from depictio.models.models.decisions import Decision
 from depictio.models.models.run_trace import StepRecord
 
@@ -204,6 +205,8 @@ class _Run:
     #: Jev's usefulness verdicts the floor let through.
     jev_kept: int = 0
     jev_set_aside: int = 0
+    #: Card titles the rules let through.
+    card_titles: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +427,24 @@ def _docs_lines(tab: dict[str, Any]) -> str:
     return "\n".join(f"- {tool}: {url}" for tool, url in seen.items()) or "(none listed)"
 
 
+def _card_lines(tab: dict[str, Any]) -> str:
+    """The tab's cards, numbered, with the mechanical title each carries now."""
+    lines = []
+    for i, card in enumerate(tab.get("cards") or [], start=1):
+        what = " of ".join(part for part in (card.get("aggregation"), card.get("column")) if part)
+        lines.append(
+            f"{i}. [{card.get('tag')}] '{card.get('title') or card.get('tag')}'"
+            + (
+                f" ({what}"
+                + (f", collection {card['collection']}" if card.get("collection") else "")
+                + ")"
+                if what
+                else ""
+            )
+        )
+    return "\n".join(lines) or "(none)"
+
+
 def _messages(
     run: dict[str, Any], tab: dict[str, Any], max_per_tab: int, kinds: list[str]
 ) -> list[dict[str, Any]]:
@@ -468,8 +489,17 @@ def _messages(
         "replicates cluster. Otherwise prefer sorted bars with a sourced reference, or "
         "propose nothing.\n"
         "- A figure that needs many rows (a heatmap, a distribution) needs enough of them.\n"
-        "- Plain English titles and 'interest' (one sentence: what the reader learns), no em "
-        "or en dashes, no numbers from the data.\n"
+        "- Plain English titles, descriptions and 'interest' (one sentence: what the reader "
+        "learns), no em or en dashes. A title or description carries no number from the data "
+        "(no count, share or value read off the rows): a title is a fixed label, true for any "
+        "run. Digits are accepted only in a name (chrX, TP53, GRCh38, SBS96, N50, log2) or an "
+        "explicit cut such as 'Top 20'; anything else is refused and sent back.\n"
+        "- Cards (the small number tiles listed under 'Cards on the tab') carry a mechanical "
+        "title built from the column name. Retitle a card only when that reads badly: give "
+        f'\'card_titles\' as {{"<card tag or its number>": "<title>"}} with at most '
+        f"{figure_text.CARD_TITLE_MAX} characters, plain words a reader of the run knows, no "
+        "digits, no dashes, and no two cards with the same title. Leave 'card_titles' out "
+        "when the titles read well.\n"
         f"Propose at most {max_per_tab} figures, fewer when fewer earn their place, none when "
         "the catalog tiles already answer the question. Always reply with JSON only, never "
         'prose; when no figure earns its place say why in "why". The shape: '
@@ -482,6 +512,7 @@ def _messages(
         '"annotations":[{"kind":"line","value":"...","source":"..."}]},'
         '{"tag":"<tile tag>","set":{"<mark, colour or display field>":0.0},"reason":"...",'
         '"annotations":[...]}],'
+        '"card_titles":{"<card tag>":"<title>"},'
         '"why":"<one sentence when proposals is empty>"}.'
     )
     run_line = ", ".join(f"{k}: {v}" for k in ("title", "pipeline", "version") if (v := run.get(k)))
@@ -493,6 +524,8 @@ def _messages(
         "Tool documentation (cite these for a tool's default):\n" + _docs_lines(tab) + "\n\n"
         "Already on the tab:\n"
         + _catalog_lines(tab)
+        + "\n\nCards on the tab:\n"
+        + _card_lines(tab)
         + "\n\nCollections:\n"
         + "\n\n".join(_profile(c) for c in tab.get("collections") or [])
         + "\n\nVisualisations you may use:\n\n"
@@ -655,6 +688,14 @@ def _check(raw: Any, tab: dict[str, Any], run: _Run, counts: dict[str, int]) -> 
             ),
             dropped=dropped,
         )
+    description = raw.get("description")
+    for what, text in (("title", title), ("description", description)):
+        if (
+            isinstance(text, str)
+            and text.strip()
+            and (problem := figure_text.text_problem(text, what))
+        ):
+            return _Verdict(title, reason=problem, dropped=dropped)
     slug = _slug(str(tab["tab"]))
     n = counts.get(f"{slug}-{kind}", 0) + 1
     while f"ai-{slug}-{kind}-{n}" in run.used_tags:
@@ -671,7 +712,6 @@ def _check(raw: Any, tab: dict[str, Any], run: _Run, counts: dict[str, int]) -> 
         "viz_kind": kind,
         "config": config,
     }
-    description = raw.get("description")
     if isinstance(description, str) and description.strip():
         component["description"] = description.strip()
     _, problem = dashboard_gen.validate_component(component)
@@ -963,6 +1003,8 @@ def _check_revise(raw: Any, tab: dict[str, Any]) -> tuple[dict[str, Any] | None,
         text = " ".join(title.split()) if isinstance(title, str) else ""
         if not text or len(text) > _TITLE_MAX:
             return None, f"a title is 1 to {_TITLE_MAX} characters", dropped
+        if problem := figure_text.text_problem(text, "title"):
+            return None, problem, dropped
         if text != str(tile.get("title") or ""):
             entry["title"] = text
     revise = _revise_figure if ctype == "figure" else _revise_advanced
@@ -1058,6 +1100,83 @@ def _revise(
             )
         )
     return kept, refused
+
+
+def _card_of(key: Any, cards: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A card named by its tag, or by its 1-based number in the prompt's list."""
+    text = str(key).strip()
+    found = next((c for c in cards if str(c.get("tag")) == text), None)
+    if found is None and text.isdigit() and 1 <= int(text) <= len(cards):
+        found = cards[int(text) - 1]
+    return found
+
+
+def _check_card_titles(
+    raw: Any, tab: dict[str, Any], kept: dict[str, str] | None = None
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The card titles the LLM wrote that pass the rules, and the ones that do not, with why.
+
+    A title is 1 to ``CARD_TITLE_MAX`` characters with no digit (but in a name) and no
+    dash (:mod:`figure_text`), and no two cards of the tab share one. ``kept`` holds the
+    titles a first answer already settled; the result is ``(kept + new, refused)``,
+    ``refused`` pairing each card key with the reason, for the repair turn.
+    """
+    kept = dict(kept or {})
+    refused: list[tuple[str, str]] = []
+    if not isinstance(raw, dict):
+        return kept, refused
+    cards = [c for c in tab.get("cards") or [] if c.get("tag")]
+    now = {str(c["tag"]): kept.get(str(c["tag"]), str(c.get("title") or "")) for c in cards}
+    for key, value in raw.items():
+        card = _card_of(key, cards)
+        if card is None:
+            refused.append((str(key), f"'{key}' is not a card of this tab"))
+            continue
+        tag = str(card["tag"])
+        problem = figure_text.card_title_problem(value)
+        if problem:
+            refused.append((tag, problem))
+            continue
+        title = " ".join(str(value).split())
+        if title == now[tag]:
+            continue
+        taken = {t.casefold() for other, t in now.items() if other != tag}
+        if title.casefold() in taken:
+            refused.append((tag, f"another card of the tab is already titled '{title}'"))
+            continue
+        now[tag] = title
+        kept[tag] = title
+    return kept, refused
+
+
+def _card_titles(
+    answers: dict[str, Any],
+    tab: dict[str, Any],
+    run: _Run,
+    model: str,
+    kept: dict[str, str] | None = None,
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Check the answer's ``card_titles``; record each kept one as a revision of its card."""
+    raw = answers.get("card_titles") if isinstance(answers, dict) else None
+    before = dict(kept or {})
+    titles, refused = _check_card_titles(raw, tab, kept)
+    current = {str(c.get("tag")): str(c.get("title") or "") for c in tab.get("cards") or []}
+    for tag, title in titles.items():
+        if tag in before:
+            continue
+        run.card_titles += 1
+        run.decisions.append(
+            Decision(
+                step="figure",
+                subject=tag,
+                question=f"Does card '{tag}' read better as '{title}' on tab '{tab['tab']}'?",
+                answer="revised",
+                by="llm",
+                model=model,
+                reason=f"card title: '{current.get(tag, '')}' to '{title}'"[:500],
+            )
+        )
+    return titles, refused
 
 
 def _settle_call(call: Any, outcome: _Outcome) -> None:
@@ -1352,6 +1471,7 @@ def _repair_messages(
     answers: dict[str, Any],
     outcome: _Outcome,
     refused_revisions: list[tuple[str, str]],
+    refused_cards: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The first answer replayed, then every refused item with its reason."""
     lines = []
@@ -1362,6 +1482,10 @@ def _repair_messages(
             "Revisions refused:\n"
             + "\n".join(f"- [{tag}]: {why}" for tag, why in refused_revisions)
         )
+    if refused_cards:
+        lines.append(
+            "Card titles refused:\n" + "\n".join(f"- [{tag}]: {why}" for tag, why in refused_cards)
+        )
     return [
         *messages,
         {"role": "assistant", "content": json.dumps(answers, ensure_ascii=False)[:6000]},
@@ -1370,9 +1494,10 @@ def _repair_messages(
             "content": (
                 "\n\n".join(lines) + "\n\nThe other items of your answer are kept. Answer with "
                 "the same JSON shape and resend only the corrected items (proposals under "
-                "'proposals', revisions under 'revise'): fix the bindings using only the columns "
-                'listed for the collection, or drop what cannot be fixed. Return {"proposals": '
-                '[], "revise": []} when nothing can be corrected.'
+                "'proposals', revisions under 'revise', card titles under 'card_titles'): fix the "
+                "bindings using only the columns listed for the collection, write titles without "
+                "numbers from the data, or drop what cannot be fixed. Return "
+                '{"proposals": [], "revise": [], "card_titles": {}} when nothing can be corrected.'
             ),
         },
     ]
@@ -1411,11 +1536,12 @@ def _design_tab(
     outcome = _judge(answers, tab, max_per_tab, run, counts)
     _settle_call(call, outcome)
     revised, refused_revisions = _revise(answers, tab, run, model)
-    if outcome.refused or refused_revisions:
+    card_titles, refused_cards = _card_titles(answers, tab, run, model)
+    if outcome.refused or refused_revisions or refused_cards:
         # Something was refused: one repair turn with every reason, not more than one.
         repaired = author._ask(
             complete,
-            _repair_messages(messages, answers, outcome, refused_revisions),
+            _repair_messages(messages, answers, outcome, refused_revisions, refused_cards),
             model,
             out,
             what,
@@ -1429,7 +1555,10 @@ def _design_tab(
             # Refused in the first answer, not resent and not repaired: still refused.
             held = {e["tag"] for e in revised} | {tag for tag, _ in still}
             refused_revisions = [r for r in refused_revisions if r[0] not in held] + still
-    for tag, why in refused_revisions:
+            card_titles, still_cards = _card_titles(repaired, tab, run, model, card_titles)
+            held_cards = set(card_titles) | {tag for tag, _ in still_cards}
+            refused_cards = [r for r in refused_cards if r[0] not in held_cards] + still_cards
+    for tag, why in [*refused_revisions, *refused_cards]:
         _trace_refused_revision(run, tab, tag, why)
 
     for p in outcome.accepted:
@@ -1479,6 +1608,7 @@ def _design_tab(
         "rejected": outcome.rejected,
         "preferred": preferred,
         "revised": revised,
+        "card_titles": card_titles,
     }
 
 
@@ -1530,6 +1660,9 @@ def _figure_step(
     revised = {t["tab"]: [e["tag"] for e in t["revised"]] for t in out.tabs if t.get("revised")}
     if revised:
         step.outputs["revised"] = revised
+    retitled = {t["tab"]: sorted(t["card_titles"]) for t in out.tabs if t.get("card_titles")}
+    if retitled:
+        step.outputs["card_titles"] = retitled
     if run.jev_kept or run.jev_set_aside:
         step.outputs["judged"] = {"kept": run.jev_kept, "set_aside": run.jev_set_aside}
         if run.jev_set_aside:

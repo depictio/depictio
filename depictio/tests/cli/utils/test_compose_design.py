@@ -316,8 +316,8 @@ def test_a_cut_off_outside_the_data_is_refused(tmp_path):
 
 def test_only_max_per_tab_proposals_are_kept(tmp_path):
     proposals = [
-        _proposal(_scatter(f"s{i}", x_col="start", y_col="end") | {"title": f"Scatter {i}"})
-        for i in range(5)
+        _proposal(_scatter(f"s{i}", x_col="start", y_col="end") | {"title": f"Scatter {word}"})
+        for i, word in enumerate(["alpha", "beta", "gamma", "delta", "epsilon"])
     ]
     result = _compose(tmp_path, Designer(_answer(*proposals)))
     step = result.trace.get("figure_design")
@@ -1205,3 +1205,123 @@ def test_a_colour_role_with_a_single_value_is_dropped_on_an_advanced_viz():
     two = {**component, "config": {**component["config"], "color_col": "arm"}}
     frame = frame.with_columns(pl.Series("arm", ["p", "p", "q", "q"]))
     assert compose_trace.tidy_display(two, frame) == []
+
+
+# ---------------------------------------------------------------------------
+# Card titles, and no data numbers in the designer's titles
+# ---------------------------------------------------------------------------
+
+
+def _card(tag: str, title: str, column: str = "coverage") -> dict[str, Any]:
+    return {
+        "component_type": "card",
+        "tag": tag,
+        "title": title,
+        "column_name": column,
+        "aggregation": "count",
+        "data_collection_tag": DC,
+    }
+
+
+def _retitled(titles: dict[str, Any], cards: list[dict[str, Any]] | None = None):
+    from depictio.cli.cli.utils import compose_design
+
+    components = cards or [_card("c1", "Coverage count"), _card("c2", "Start count", "start")]
+    outcome = compose_design.apply_answer(
+        TAB,
+        components,
+        {"proposals": [], "card_titles": titles},
+        profiles={},
+        frame_of_tag=lambda tag: None,
+        validate=lambda c: None,
+        new_tag=lambda base: base,
+        workflow="whatever",
+    )
+    return outcome, components
+
+
+def test_the_brief_lists_the_cards_of_a_tab():
+    from depictio.cli.cli.utils import compose_design
+
+    brief = compose_design.tab_brief(
+        tab=TAB,
+        stage="alignment",
+        question="q?",
+        tools=[],
+        collections=[],
+        components=[_card("c1", "Coverage count")],
+        workflow="whatever",
+    )
+    assert brief["cards"] == [
+        {
+            "tag": "c1",
+            "title": "Coverage count",
+            "column": "coverage",
+            "aggregation": "count",
+            "collection": DC,
+        }
+    ]
+
+
+def test_a_card_title_is_written_and_recorded_as_a_revision():
+    outcome, cards = _retitled({"c1": "Amplicons covered"})
+    assert [c["title"] for c in cards] == ["Amplicons covered", "Start count"]
+    (row,) = outcome.revised
+    assert row["tag"] == "c1"
+    assert row["changes"] == {"title": {"before": "Coverage count", "after": "Amplicons covered"}}
+    assert not outcome.before_revision  # a card title is no figure revision to show side by side
+
+
+@pytest.mark.parametrize(
+    ("title", "why"),
+    [
+        ("x" * 41, "at most 40"),
+        ("12 amplicons", "number '12'"),
+        (f"Amplicons {chr(0x2013)} covered", "dash"),
+        ("Start count", "already titled"),
+    ],
+)
+def test_a_card_title_the_composer_would_refuse_is_not_written(title, why):
+    outcome, cards = _retitled({"c1": title})
+    assert cards[0]["title"] == "Coverage count" and outcome.revised == []
+    assert why in outcome.unmarked[0][1]
+
+
+def test_an_unknown_card_or_a_figure_tag_is_refused():
+    outcome, _ = _retitled({"nope": "Anything"})
+    assert outcome.unmarked == [("nope", "not a card of this tab")]
+
+
+def test_a_designer_title_with_a_number_is_dropped_locally(tmp_path):
+    proposal = _proposal(_scatter() | {"title": "Coverage of 40 amplicons"})
+    result = _compose(tmp_path, Designer(_answer(proposal)))
+    tags = {c["tag"] for t in _dashboard(result)["tabs"] for c in t["components"]}
+    assert "start-vs-coverage" not in tags
+    step = result.trace.get("figure_design")
+    assert step is not None and "number '40'" in step.outputs["dropped_locally"][0]["reason"]
+
+
+def test_a_revision_title_with_a_number_leaves_the_tile_as_it_was():
+    outcome, bar = _revised(_bar(), {"tag": "coverage-bar", "title": "Top of 3 arms"})
+    assert outcome.revised == [] and "number '3'" in outcome.unmarked[0][1]
+    assert bar.get("title") != "Top of 3 arms"
+
+
+def test_a_card_title_from_the_designer_reaches_the_dashboard_and_the_trace(tmp_path, designed):
+    _, first = designed
+    (tab_brief,) = [t for t in first.requests[0]["tabs"] if t["tab"] == TAB]
+    cards = tab_brief["cards"]
+    assert cards and {"tag", "title", "column", "aggregation", "collection"} <= set(cards[0])
+    answer = _answer(_proposal(_scatter()), preferred=["start-vs-coverage"])
+    answer["tabs"][0]["card_titles"] = {cards[0]["tag"]: "Amplicons seen"}
+    result = _compose(tmp_path, Designer(answer))
+    components = _tab(_dashboard(result))["components"]
+    card = next(c for c in components if c["tag"] == cards[0]["tag"])
+    assert card["title"] == "Amplicons seen"
+    step = result.trace.get("figure_design")
+    assert step is not None
+    assert step.outputs["revised"][TAB][0]["changes"]["title"]["after"] == "Amplicons seen"
+    assert any(
+        d.subject == cards[0]["tag"] and d.answer == "revised" and "Amplicons seen" in d.reason
+        for d in step.decisions
+    )

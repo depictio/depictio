@@ -31,6 +31,7 @@ from typing import Any
 
 from depictio.cli.cli.utils import compose_trace
 from depictio.models.components.advanced_viz.catalog import CatalogMark
+from depictio.models.dashboard_rules import figure_text
 from depictio.models.dashboard_rules.figure_design import (
     CATALOG_MARKS_KEY,
     DESIGNED_KEY,
@@ -177,6 +178,17 @@ def tab_brief(
 ) -> dict[str, Any]:
     """One tab's brief: its question, its collections, the figures the catalog already gives."""
     profiles = {c.tag: p for c, p in collections}
+    cards = [
+        {
+            "tag": str(component.get("tag")),
+            "title": str(component.get("title") or ""),
+            "column": str(component.get("column_name") or ""),
+            "aggregation": str(component.get("aggregation") or ""),
+            "collection": str(component.get("data_collection_tag") or ""),
+        }
+        for component in components
+        if component.get("component_type") == "card"
+    ]
     catalog = []
     for component in components:
         dc = str(component.get("data_collection_tag"))
@@ -201,6 +213,7 @@ def tab_brief(
         "tools": list(tools),
         "collections": [collection_brief(c, workflow, p) for c, p in collections],
         "catalog": catalog,
+        "cards": cards,
     }
 
 
@@ -453,7 +466,48 @@ def apply_answer(
                 outcome.before_revision.append(original)
             reason = " ".join(str(entry.get("reason") or "").split())[:REASON_MAX]
             outcome.revised.append({"tag": tag, "changes": changes, "reason": reason})
+    _apply_card_titles(components, answer.get("card_titles"), outcome)
     return outcome
+
+
+def _apply_card_titles(components: list[dict[str, Any]], titles: Any, outcome: TabOutcome) -> None:
+    """Write the card titles the designer gave, each checked again here, and record them.
+
+    The server checked them; the composer does not trust a reply it did not write. A title
+    is kept only if it is 1 to ``CARD_TITLE_MAX`` characters with no digit (but in a
+    name) and no dash, and no other card of the tab carries it. Each kept one is a
+    ``revised`` row (``changes.title``), so it reaches the run trace like any revision.
+    """
+    if not isinstance(titles, Mapping):
+        return
+    cards = {str(c.get("tag")): c for c in components if c.get("component_type") == "card"}
+    for tag, raw in titles.items():
+        card = cards.get(str(tag))
+        if card is None:
+            outcome.unmarked.append((str(tag), "not a card of this tab"))
+            continue
+        problem = figure_text.card_title_problem(raw)
+        title = " ".join(str(raw).split()) if problem is None else ""
+        if problem is None and any(
+            str(other.get("title") or "").casefold() == title.casefold()
+            for other_tag, other in cards.items()
+            if other_tag != str(tag)
+        ):
+            problem = f"another card of the tab is already titled '{title}'"
+        if problem:
+            outcome.unmarked.append((str(tag), problem))
+            continue
+        before = card.get("title")
+        if title == before:
+            continue
+        card["title"] = title
+        outcome.revised.append(
+            {
+                "tag": str(tag),
+                "changes": {"title": {"before": before, "after": title}},
+                "reason": "the designer wrote the card's title",
+            }
+        )
 
 
 def _set_aside(
@@ -595,6 +649,8 @@ def _apply_revision(
         text = " ".join(title.split()) if isinstance(title, str) else ""
         if not text or len(text) > TITLE_MAX:
             return f"a title is 1 to {TITLE_MAX} characters", {}
+        if problem := figure_text.text_problem(text, "title"):
+            return problem, {}
         if text != component.get("title"):
             changes["title"] = {"before": component.get("title"), "after": text}
             trial["title"] = text
@@ -715,4 +771,8 @@ def _admit(
             return "an advanced visualisation without a viz_kind and a config"
         config.setdefault("viz_kind", component["viz_kind"])
     component.setdefault("title", str(proposal.get("title") or component.get("tag") or "Figure"))
+    for what in ("title", "description"):
+        text = component.get(what)
+        if isinstance(text, str) and (problem := figure_text.text_problem(text, what)):
+            return problem
     return None

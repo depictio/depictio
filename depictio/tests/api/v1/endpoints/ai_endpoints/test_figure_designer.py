@@ -852,3 +852,130 @@ def test_the_prompt_lets_a_few_samples_through_when_a_group_colours_them():
     run(fake)
     system = fake.calls[0][0]["content"]
     assert "unless a sample-group column colours it" in system and "PCA coloured" in system
+
+
+# ---------------------------------------------------------------------------
+# No data numbers in titles; card titles written by the designer
+# ---------------------------------------------------------------------------
+
+CARDS = [
+    {
+        "tag": "deseq2-card-genes",
+        "title": "Gene id count",
+        "column": "gene_id",
+        "aggregation": "count",
+        "collection": "deseq2",
+    },
+    {
+        "tag": "deseq2-card-padj",
+        "title": "Median padj",
+        "column": "padj",
+        "aggregation": "median",
+        "collection": "deseq2",
+    },
+]
+
+
+def _with_cards():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["cards"] = CARDS
+    return request
+
+
+def test_a_proposal_title_with_a_number_from_the_data_is_refused_and_repaired():
+    numbered = with_(VOLCANO, title="Which of the 5000 genes change?")
+    fake = FakeLLM(proposals(numbered), proposals(VOLCANO))
+    out = run(fake)
+    assert len(fake.calls) == 2
+    assert "the title contains the number '5000'" in fake.calls[1][-1]["content"]
+    assert [p["component"]["title"] for p in out.tabs[0]["proposals"]] == [VOLCANO["title"]]
+
+
+def test_a_proposal_description_with_a_number_or_a_dash_is_refused():
+    for text in ("Shows 12 genes at the top", f"Genes {chr(0x2013)} their change"):
+        out = run(FakeLLM(proposals(with_(VOLCANO, description=text))))
+        assert out.tabs[0]["proposals"] == []
+        assert out.tabs[0]["rejected"][0]["by"] == "rule"
+
+
+def test_names_with_digits_and_an_explicit_cut_pass_in_a_title():
+    ok = with_(VOLCANO, title="Top 20 genes on chrX with TP53 marked")
+    out = run(FakeLLM(proposals(ok)))
+    assert len(out.tabs[0]["proposals"]) == 1
+
+
+def test_a_revision_title_with_a_number_is_refused():
+    out = _revising({"tag": "deseq2-bar", "title": "Top genes of 3 conditions", "reason": "r"})
+    assert out.tabs[0]["revised"] == []
+    refused = next(d for d in out.step.decisions if d.answer == "revision refused")
+    assert "number '3'" in refused.reason
+
+
+def test_the_prompt_forbids_numbers_in_titles_and_lists_the_cards():
+    fake = FakeLLM(proposals())
+    run(fake, _with_cards())
+    system, user = fake.calls[0][0]["content"], fake.calls[0][1]["content"]
+    assert "no number from the data" in system and "card_titles" in system
+    assert "Cards on the tab" in user and "1. [deseq2-card-genes] 'Gene id count'" in user
+
+
+def test_a_card_title_is_kept_checked_and_recorded_like_a_revision():
+    answer = {"proposals": [], "card_titles": {"deseq2-card-genes": "Genes tested"}}
+    out = run(FakeLLM(answer), _with_cards())
+    assert out.tabs[0]["card_titles"] == {"deseq2-card-genes": "Genes tested"}
+    decision = next(d for d in out.step.decisions if d.subject == "deseq2-card-genes")
+    assert decision.answer == "revised" and decision.by == "llm"
+    assert "Gene id count" in decision.reason and "Genes tested" in decision.reason
+    assert out.step.outputs["card_titles"] == {"Differential expression": ["deseq2-card-genes"]}
+
+
+def test_a_card_may_be_named_by_its_number():
+    out = run(FakeLLM({"card_titles": {"2": "Typical adjusted p"}}), _with_cards())
+    assert out.tabs[0]["card_titles"] == {"deseq2-card-padj": "Typical adjusted p"}
+
+
+@pytest.mark.parametrize(
+    ("title", "why"),
+    [
+        ("x" * 41, "at most 40 characters"),
+        ("12 genes", "number '12'"),
+        (f"Genes {chr(0x2013)} tested", "dash"),
+        ("Median padj", None),  # unchanged: nothing to apply, nothing to refuse
+    ],
+)
+def test_a_bad_card_title_is_refused_with_its_reason_and_sent_back(title, why):
+    fake = FakeLLM({"card_titles": {"deseq2-card-genes": title}}, {"card_titles": {}})
+    out = run(fake, _with_cards())
+    assert out.tabs[0]["card_titles"] == {}
+    if why is None:
+        return
+    assert len(fake.calls) == 2 and why in fake.calls[1][-1]["content"]
+    refused = next(d for d in out.step.decisions if d.answer == "revision refused")
+    assert refused.subject == "deseq2-card-genes" and why in refused.reason
+
+
+def test_two_cards_never_share_a_title_and_an_unknown_card_is_refused():
+    answer = {"card_titles": {"deseq2-card-genes": "Median padj", "nope": "Anything"}}
+    fake = FakeLLM(answer, {"card_titles": {}})
+    out = run(fake, _with_cards())
+    assert out.tabs[0]["card_titles"] == {}
+    repair = fake.calls[1][-1]["content"]
+    assert "already titled" in repair and "is not a card of this tab" in repair
+
+
+def test_a_repaired_card_title_joins_the_first_answers_kept_ones():
+    first = {"card_titles": {"deseq2-card-genes": "Genes tested", "deseq2-card-padj": "5 values"}}
+    second = {"card_titles": {"deseq2-card-padj": "Typical adjusted p"}}
+    fake = FakeLLM(first, second)
+    out = run(fake, _with_cards())
+    assert out.tabs[0]["card_titles"] == {
+        "deseq2-card-genes": "Genes tested",
+        "deseq2-card-padj": "Typical adjusted p",
+    }
+
+
+def test_the_contract_stays_backward_compatible_without_cards():
+    request = DesignFiguresRequest.model_validate(REQUEST)
+    assert request.tabs[0].cards == []
+    out = run(FakeLLM(proposals()))
+    assert out.tabs[0]["card_titles"] == {}

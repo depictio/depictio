@@ -94,6 +94,7 @@ from depictio.models.dashboard_rules.skeleton import (
     short_text,
 )
 from depictio.models.dashboard_rules.slots import Slot, SlotSet
+from depictio.models.dashboard_rules.tab_plan import MIN_TAB_FIGURES
 from depictio.models.models.decisions import DecisionLog
 from depictio.models.models.run_trace import RunTrace, StepRecord
 
@@ -3287,6 +3288,179 @@ SUBJECT_KEEP = 3
 SUBJECT_MIN = 2
 
 
+#: The parts of a stage tab's grid sections, in the order they are laid out.
+_SECTION_PARTS = ("bar", "open", "tools", "folded", "explorer", "tables")
+
+
+def _arrange(parts: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """A tab's grid sections: its filter bar, the open sections by form, the tools'
+    sections, the folded one, the record explorer, the tables."""
+    return [section for part in _SECTION_PARTS for section in parts.get(part, [])]
+
+
+@dataclass
+class TabMerge:
+    """A tab folded into its neighbour, and why (for the decisions)."""
+
+    tab: str
+    into: str
+    group: str
+    charts: int
+
+
+#: Components that are views of their own (a genome browser, a map, an image, a MultiQC
+#: plot): a tab holding one is not thin, however few figures it draws beside it.
+_OWN_VIEW_TYPES = frozenset({"jbrowse", "map", "image", "multiqc"})
+
+
+def _figure_count(tab: Mapping[str, Any]) -> int:
+    """How many figures and advanced viz a tab draws; a record card reads one row, it charts nothing."""
+    return sum(
+        1
+        for c in tab.get("components") or []
+        if c.get("component_type") in ("figure", "advanced_viz")
+        and c.get("viz_kind") != "record_card"
+    )
+
+
+def _is_thin(tab: Mapping[str, Any], info: TabInfo) -> bool:
+    """A stage tab with fewer than ``MIN_TAB_FIGURES`` figures and no view of its own."""
+    if info.kind != "stage":
+        return False
+    if any(c.get("component_type") in _OWN_VIEW_TYPES for c in tab.get("components") or []):
+        return False
+    return _figure_count(tab) < MIN_TAB_FIGURES
+
+
+def _undo_explorer(tab: dict[str, Any], parts: dict[str, list[dict[str, Any]]]) -> None:
+    """Take a tab's record explorer apart: its table returns to the tables, its card goes."""
+    names = {section["name"] for section in parts.get("explorer", [])}
+    kept = []
+    for c in tab.get("components") or []:
+        if c.get("section") in names and c.get("viz_kind") == "record_card":
+            continue
+        if c.get("section") in names and c.get("component_type") == "table":
+            c["section"] = "Tables"
+            for key in ("row_selection_enabled", "row_selection_column", "layout"):
+                c.pop(key, None)
+        kept.append(c)
+    tab["components"] = kept
+    parts["explorer"] = []
+
+
+def _absorb(
+    tab: dict[str, Any],
+    info: TabInfo,
+    parts: dict[str, list[dict[str, Any]]],
+    design: TabDesign | None,
+    other: dict[str, Any],
+    other_info: TabInfo,
+    other_parts: dict[str, list[dict[str, Any]]],
+    other_design: TabDesign | None,
+) -> None:
+    """Fold the tab ``other`` into ``tab``: components, sections, tools, collections, design."""
+    # One record explorer (a table and the card of its picked row) per tab: when both have
+    # one, the absorbed tab's table goes back among the tables and its card is dropped.
+    if parts.get("explorer") and other_parts.get("explorer"):
+        _undo_explorer(other, other_parts)
+    filtered = {
+        (c.get("interactive_component_type"), c.get("column_name"))
+        for c in tab.get("components") or []
+        if c.get("component_type") == "interactive"
+    }
+    # A filter group (a tool's filters, shown together) must sit in one section: the
+    # absorbed tab's members of a group the tab already has move to that section.
+    group_section = {
+        c["group"]: c.get("section")
+        for c in tab.get("components") or []
+        if c.get("component_type") == "interactive" and c.get("group")
+    }
+    for c in other.get("components") or []:
+        interactive = c.get("component_type") == "interactive"
+        if interactive and (c.get("interactive_component_type"), c.get("column_name")) in filtered:
+            continue  # the same column narrows every collection of the tab already
+        if interactive and c.get("group") in group_section:
+            c["section"] = group_section[c["group"]]
+        tab.setdefault("components", []).append(c)
+    for part in _SECTION_PARTS:
+        names = {s["name"] for p in parts.values() for s in p}
+        parts.setdefault(part, []).extend(
+            s for s in other_parts.get(part, []) if s["name"] not in names
+        )
+    for key in ("set_aside", "before_revision"):
+        if other.get(key):
+            tab[key] = [*tab.get(key, []), *other[key]]
+    used = {c.get("section") for c in tab.get("components") or []}
+    tab_filters = {s["name"]: s for s in tab.get("filter_sections") or []}
+    for s in other.get("filter_sections") or []:
+        tab_filters.setdefault(s["name"], s)
+    filter_sections = [s for name, s in tab_filters.items() if name in used]
+    if filter_sections:
+        tab["filter_sections"] = filter_sections
+    else:
+        tab.pop("filter_sections", None)
+    tab["grid_sections"] = _arrange(parts)
+    info.tools += [t for t in other_info.tools if t.name not in {x.name for x in info.tools}]
+    info.collections += other_info.collections
+    if design is not None and other_design is not None:
+        for choice in other_design.choices:
+            if choice.status == "lead":
+                choice.status = "kept"  # one lead per tab
+        design.choices += other_design.choices
+        design.set_aside += other_design.set_aside
+
+
+def _merge_thin_tabs(
+    tabs: list[dict[str, Any]],
+    infos: dict[str, TabInfo],
+    designs: dict[str, TabDesign],
+    layout_of: dict[str, dict[str, list[dict[str, Any]]]],
+    headline_tags: dict[str, set[str]],
+) -> list[TabMerge]:
+    """Merge each stage tab that draws fewer than two charts into its neighbour, in place.
+
+    The neighbour is the previous tab of the same group (``assign_groups`` decides the
+    groups, with or without a tab plan), else the next one. A tab with no stage
+    neighbour in its group stays: the only analysis tab of a run, the stage tab beside the
+    MultiQC report. The MultiQC tab and a tab holding a view of its own (a genome
+    browser, a map) are never merged. Repeats until every tab stands, since a merged
+    tab may still be thin.
+    """
+    merges: list[TabMerge] = []
+    while True:
+        ordered = assign_groups(list(infos.values()))
+        by_title = {t["title"]: t for t in tabs}
+        pick: tuple[TabInfo, TabInfo] | None = None
+        for i, info in enumerate(ordered):
+            if not _is_thin(by_title[info.title], info):
+                continue
+            same = [o for o in ordered if o.kind == "stage" and o.group == info.group]
+            before = [o for o in same if ordered.index(o) < i]
+            after = [o for o in same if ordered.index(o) > i]
+            target = before[-1] if before else (after[0] if after else None)
+            if target is not None:
+                pick = (info, target)
+                break
+        if pick is None:
+            return merges
+        thin, into = pick
+        thin_tab, tab = by_title[thin.title], by_title[into.title]
+        merges.append(TabMerge(thin.title, into.title, into.group, _figure_count(thin_tab)))
+        _absorb(
+            tab,
+            into,
+            layout_of[into.title],
+            designs.get(into.title),
+            thin_tab,
+            thin,
+            layout_of.pop(thin.title),
+            designs.pop(thin.title, None),
+        )
+        headline_tags.setdefault(into.title, set()).update(headline_tags.pop(thin.title, set()))
+        tabs.remove(thin_tab)
+        del infos[thin.title]
+
+
 def _figure_tiles(tiles: Iterable[Tile]) -> list[dict[str, Any]]:
     return [
         t.component
@@ -3523,6 +3697,7 @@ def write_template(
     by_tag = {c.tag: c for c in collections}
     tabs: list[dict[str, Any]] = []
     designs: dict[str, TabDesign] = {}  # by tab title: how its figures were chosen
+    layout_of: dict[str, dict[str, list[dict[str, Any]]]] = {}  # tab title -> its sections by part
     infos: dict[str, TabInfo] = {}  # by tab title
     headline_tags: dict[str, set[str]] = {}  # tab title -> tags of its catalog headline cards
     card_meta: dict[str, tuple[str, str]] = {}  # card tag -> (tool, output label)
@@ -3923,14 +4098,15 @@ def write_template(
                 _vary_linked(tab, section, opened)
         bar = tab.pop("_filter_bar", None)
         explorer = _explorer(tab, by_tag, frame_of, tagger, models, STAGE_STYLE[stage][1])
-        tab["grid_sections"] = [
-            *([bar] if bar else []),
-            *opened,
-            *[s for s in tool_sections if s["name"] != "Tables"],
-            *folded_sections,
-            *([explorer] if explorer else []),
-            *[s for s in tool_sections if s["name"] == "Tables"],
-        ]
+        layout_of[title] = {
+            "bar": [bar] if bar else [],
+            "open": opened,
+            "tools": [s for s in tool_sections if s["name"] != "Tables"],
+            "folded": folded_sections,
+            "explorer": [explorer] if explorer else [],
+            "tables": [s for s in tool_sections if s["name"] == "Tables"],
+        }
+        tab["grid_sections"] = _arrange(layout_of[title])
         infos[title] = TabInfo(
             title=title,
             stage=stage,
@@ -4019,6 +4195,9 @@ def write_template(
         skipped.append(Skipped(tab["title"], "a tab without a figure: only tables and counts"))
         tabs.remove(tab)
         del infos[tab["title"]]
+
+    # A tab that draws fewer than two charts joins its neighbour of the same group.
+    merges = _merge_thin_tabs(tabs, infos, designs, layout_of, headline_tags)
 
     # The family: Data & QC first, a unique hue per tab, then the chrome of each.
     ordered = assign_groups(list(infos.values()))
@@ -4174,7 +4353,7 @@ def write_template(
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
     slot_set = SlotSet(slots=slots)
-    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag, plan)
+    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag, plan, merges)
     trace = compose_trace.build_trace(
         run={
             k: v
@@ -4252,6 +4431,7 @@ def _decisions(
     designs: Mapping[str, TabDesign] | None = None,
     models: Mapping[str, str] | None = None,
     plan: compose_tabs.PlanOutcome | None = None,
+    merges: Sequence[TabMerge] = (),
 ) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
@@ -4299,6 +4479,19 @@ def _decisions(
         ", ".join(t.title for t in tabs),
         **_tabs_decision(plan),
     )
+    for merge in merges:
+        log.add(
+            "tabs",
+            merge.tab,
+            f"Does '{merge.tab}' stand as a tab of its own?",
+            f"no, merged into '{merge.into}'",
+            by="rule",
+            reason=(
+                f"it drew {merge.charts} chart(s) and a tab needs at least {MIN_TAB_FIGURES}; "
+                f"its figures, cards and tables joined the neighbouring tab of the group "
+                f"'{merge.group}'"
+            ),
+        )
     for fd in compose_trace.figure_decisions(designs or {}):
         agent = {"by": fd.by, "confidence": fd.confidence}
         if fd.by != "rule" and models and fd.subject in models:

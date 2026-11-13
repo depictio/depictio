@@ -347,6 +347,8 @@ def _is_sample_axis(column: Any, profile: CollectionProfile | None) -> bool:
     lowered = column.lower()
     if lowered in _SAMPLE_WORDS or lowered.endswith(("_sample", "_id", "_name")):
         return True
+    if _norm_column(column) in _SAMPLE_COLUMN_NAMES:  # sampleId, SampleName
+        return True
     if profile is not None and profile.n_rows:
         col = profile.columns.get(column)
         return bool(col and col.n_unique == profile.n_rows and col.dtype in _TEXT_DTYPES)
@@ -1334,6 +1336,158 @@ def _kept_choice(
     )
 
 
+# ---------------------------------------------------------------------------
+# One reading once
+# ---------------------------------------------------------------------------
+
+_SAMPLE_COLUMN_NAMES = frozenset({"sample", "samples", "sampleid", "sampleids", "samplename"})
+
+
+def _norm_column(name: Any) -> str:
+    """A column name compared across collections: lower case, no ``_`` or other punctuation,
+    and ``sample`` / ``sample_id`` / ``sampleId`` one and the same."""
+    text = re.sub(r"[^a-z0-9]+", "", str(name).lower())
+    return "sample" if text in _SAMPLE_COLUMN_NAMES else text
+
+
+def _norm_title(title: Any) -> str:
+    """A title compared across collections: its words, lower case, sample spelled one way."""
+    words = [
+        "sample" if _norm_column(w) == "sample" else w
+        for w in re.findall(
+            r"[a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(title or "")).lower()
+        )
+    ]
+    return " ".join(words)
+
+
+def reading_keys(component: Mapping[str, Any], form: str) -> list[tuple[Any, ...]]:
+    """What makes two tiles of a tab one reading: the same form and chart type on the same
+    x and y columns (after :func:`_norm_column`), or the same title (after :func:`_norm_title`).
+
+    Only a figure is compared by its columns: an advanced visualisation binds roles that
+    ``x`` and ``y`` do not name (a heatmap's sample column alone says little), so it
+    is compared by title only.
+    """
+    keys: list[tuple[Any, ...]] = []
+    if component.get("component_type") == "figure":
+        x, y = axes(component)
+        if x is not None or y is not None:
+            keys.append(
+                (
+                    "columns",
+                    form,
+                    component.get("visu_type"),
+                    _norm_column(x) if x is not None else "",
+                    _norm_column(y) if y is not None else "",
+                )
+            )
+    title = _norm_title(component.get("title"))
+    if title:
+        keys.append(("title", title))
+    return keys
+
+
+_TITLE_STOPWORDS = frozenset(
+    {"a", "an", "the", "of", "per", "by", "in", "on", "and", "for", "to", "sample"}
+)
+#: Shared title words two same-axis figures need to be one reading. The axes alone
+#: say too little: gene and transcript counts per sample, or peak calls and peak
+#: overlap, bind the same columns and read different things.
+_SAME_READING_WORDS = 0.5
+
+
+def _title_words(title: Any) -> frozenset[str]:
+    """The content words of a title, plural ``s`` stripped."""
+    return frozenset(
+        w[:-1] if len(w) > 3 and w.endswith("s") else w
+        for w in _norm_title(title).split()
+        if w not in _TITLE_STOPWORDS
+    )
+
+
+def _same_reading(
+    keys: set[tuple[Any, ...]], other: set[tuple[Any, ...]], title: Any, other_title: Any
+) -> bool:
+    """One reading: the same title, or the same axes with titles that share most words."""
+    shared = keys & other
+    if any(k[1] == "title" for k in shared):
+        return True
+    if not shared:
+        return False
+    a, b = _title_words(title), _title_words(other_title)
+    return bool(a and b) and len(a & b) / len(a | b) >= _SAME_READING_WORDS
+
+
+def _weight(
+    component: Mapping[str, Any], profiles: Mapping[str, CollectionProfile]
+) -> tuple[int, int]:
+    """How much data a tile stands on: its collection's rows, then its columns."""
+    profile = profiles.get(str(component.get("data_collection_tag")))
+    if profile is None:
+        return (0, 0)
+    return (profile.n_rows or 0, len(profile.columns))
+
+
+def _same_reading_dups(
+    candidates: list[tuple[dict[str, Any], str]],
+    profiles: Mapping[str, CollectionProfile],
+    design: TabDesign,
+) -> list[tuple[dict[str, Any], str]]:
+    """Keep one tile of each reading a tab shows twice across collections; drop the others.
+
+    The same reading from two collections of the same calls (variants per sample as a
+    bar, once per caller output) fills a tab with repeats. The tile of the collection
+    with more rows is kept, then the one with more columns, then the first. A catalog
+    render and an agent's proposal never stand in for one another (the same rule as the
+    exact-duplicate check in :func:`design_tab`).
+    """
+    kept: list[tuple[dict[str, Any], str]] = []
+    keys_of: list[set[tuple[Any, ...]]] = []
+    for item in candidates:
+        c, form = item
+        designed = bool(_designed(c))
+        keys = {(designed, *k) for k in reading_keys(c, form)}
+        dc = c.get("data_collection_tag")
+        # Two tiles of one collection are the exact-duplicate and "already drawn" rules' business.
+        twin = next(
+            (
+                i
+                for i, other in enumerate(keys_of)
+                if kept[i][0].get("data_collection_tag") != dc
+                and _same_reading(keys, other, c.get("title"), kept[i][0].get("title"))
+            ),
+            None,
+        )
+        if twin is None:
+            kept.append(item)
+            keys_of.append(keys)
+            continue
+        incumbent = kept[twin]
+        keys_of[twin] |= keys
+        if _weight(c, profiles) > _weight(incumbent[0], profiles):
+            winner, loser = item, incumbent
+            kept[twin] = item
+        else:
+            winner, loser = incumbent, item
+        more = _weight(winner[0], profiles) != _weight(loser[0], profiles)
+        design.choices.append(
+            FigureChoice(
+                str(loser[0].get("tag")),
+                str(loser[0].get("title") or ""),
+                loser[1],
+                loser[0].get("data_collection_tag"),
+                "dropped",
+                reason=(
+                    f"the same reading as '{winner[0].get('title')}' "
+                    f"({winner[0].get('data_collection_tag')}), "
+                    + ("which has more rows or columns" if more else "listed first")
+                ),
+            )
+        )
+    return kept
+
+
 def design_tab(
     components: list[dict[str, Any]],
     *,
@@ -1406,6 +1560,7 @@ def design_tab(
             continue
         seen_keys.add(key)
         candidates.append((c, form))
+    candidates = _same_reading_dups(candidates, profiles, design)
     ranked = {tag: i for i, tag in enumerate(dict.fromkeys(preferred))}
     candidates.sort(
         key=lambda cf: (

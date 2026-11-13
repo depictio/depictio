@@ -146,7 +146,7 @@ def test_sections_by_form_at_most_three_open_then_folded_then_dropped():
         _viz("r1", "scatter_xy", x_col="complete_pct", y_col="complete_pct"),
         _viz("p1", "profile", x_col="complete_pct"),
         # Other collections: a collection an open section draws gets no second figure.
-        *[_bar(f"extra{i}", data_collection_tag=f"other{i}") for i in range(8)],
+        *[_bar(f"extra{i}", y=f"measure{i}", data_collection_tag=f"other{i}") for i in range(8)],
     ]
     for i, c in enumerate(comps[5:]):
         c["title"] = f"Extra {i}"
@@ -642,7 +642,7 @@ def test_a_rule_mark_names_the_run_as_its_source():
 def test_the_charts_the_placement_leaves_out_are_kept_as_set_aside_definitions():
     comps = [
         _bar("q1"),
-        *[_bar(f"extra{i}", data_collection_tag=f"other{i}") for i in range(8)],
+        *[_bar(f"extra{i}", y=f"measure{i}", data_collection_tag=f"other{i}") for i in range(8)],
         {"component_type": "text", "tag": "intro", "title": "Intro"},
     ]
     for i, c in enumerate(comps[1:-1]):
@@ -820,3 +820,99 @@ def test_description_names_the_colour_the_tile_draws() -> None:
 
     plain = {**hist, "dict_kwargs": {"x": "purple_af"}}
     assert "coloured by" not in describe(plain, "distribution", [], ["PURPLE"], profile)
+
+
+# ---------------------------------------------------------------------------
+# One reading once: the same chart of the same measures from two collections
+# ---------------------------------------------------------------------------
+
+
+def _calls_profiles(rows_a: int, rows_b: int, cols_b: int = 3):
+    def profile(tag: str, n: int, extra: int):
+        columns = {
+            "sample_id": ColumnProfile("String", n),
+            "n_variants": ColumnProfile("Int64", n),
+            "caller": ColumnProfile("String", 2),
+        }
+        columns.update({f"c{i}": ColumnProfile("Float64", n) for i in range(extra)})
+        return CollectionProfile(tag, n_rows=n, columns=columns)
+
+    return {
+        "calls_a": profile("calls_a", rows_a, 0),
+        "calls_b": profile("calls_b", rows_b, cols_b - 3),
+    }
+
+
+def _variants_bar(tag: str, dc: str, x: str = "sample_id", y: str = "n_variants", title=None):
+    return {
+        "component_type": "figure",
+        "tag": tag,
+        "title": title or f"Variants per sample ({dc})",
+        "data_collection_tag": dc,
+        "visu_type": "bar",
+        "dict_kwargs": {"x": x, "y": y},
+    }
+
+
+def _design_calls(comps, profiles):
+    return design_tab(comps, stage="variants", question="What was called?", profiles=profiles)
+
+
+def test_the_same_reading_from_two_collections_keeps_the_one_with_more_rows():
+    comps = [_variants_bar("a", "calls_a"), _variants_bar("b", "calls_b")]
+    design = _design_calls(comps, _calls_profiles(rows_a=10, rows_b=40))
+    assert [c["tag"] for c in comps] == ["b"]
+    reasons = {c.tag: c.reason for c in design.dropped}
+    assert "same reading" in reasons["a"] and "calls_b" in reasons["a"]
+
+
+def test_equal_rows_fall_back_to_more_columns_then_to_the_first():
+    comps = [_variants_bar("a", "calls_a"), _variants_bar("b", "calls_b")]
+    _design_calls(comps, _calls_profiles(rows_a=10, rows_b=10, cols_b=5))
+    assert [c["tag"] for c in comps] == ["b"]
+    comps = [_variants_bar("a", "calls_a"), _variants_bar("b", "calls_b")]
+    design = _design_calls(comps, _calls_profiles(rows_a=10, rows_b=10))
+    assert [c["tag"] for c in comps] == ["a"]
+    assert "listed first" in {c.tag: c.reason for c in design.dropped}["b"]
+
+
+def test_sample_spellings_and_underscores_are_one_column():
+    comps = [
+        _variants_bar("a", "calls_a", x="sample_id", y="n_variants", title="Variants per sample"),
+        _variants_bar("b", "calls_b", x="sampleId", y="nVariants", title="Variants by sample"),
+    ]
+    _design_calls(comps, {})
+    assert [c["tag"] for c in comps] == ["a"]
+
+
+def test_the_same_axes_under_different_subjects_are_two_readings():
+    """Gene and transcript counts per sample bind the same columns and read two things."""
+    comps = [
+        _variants_bar("a", "calls_a", x="sample", y="count", title="Gene counts per sample"),
+        _variants_bar("b", "calls_b", x="sample", y="count", title="Transcript counts per sample"),
+    ]
+    _design_calls(comps, {})
+    assert [c["tag"] for c in comps] == ["a", "b"]
+
+
+def test_the_same_title_is_the_same_reading_whatever_the_columns():
+    comps = [
+        _variants_bar("a", "calls_a", y="n_variants", title="Variants per sample"),
+        _variants_bar("b", "calls_b", y="n_snvs", title="variants  per Sample!"),
+    ]
+    _design_calls(comps, {})
+    assert [c["tag"] for c in comps] == ["a"]
+
+
+def test_other_columns_or_another_chart_type_are_another_reading():
+    other_measure = _variants_bar("b", "calls_b", y="n_indels", title="Indels per sample")
+    other_chart = {**_variants_bar("c", "calls_b", title="Variants as spread"), "visu_type": "box"}
+    comps = [_variants_bar("a", "calls_a"), other_measure, other_chart]
+    _design_calls(comps, {})
+    assert {c["tag"] for c in comps} == {"a", "b", "c"}
+
+
+def test_a_dropped_twin_stays_available_as_a_set_aside_definition():
+    comps = [_variants_bar("a", "calls_a"), _variants_bar("b", "calls_b")]
+    design = _design_calls(comps, _calls_profiles(rows_a=10, rows_b=40))
+    assert [c["tag"] for c in design.set_aside] == ["a"]

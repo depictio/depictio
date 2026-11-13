@@ -108,12 +108,11 @@ def test_tabs_follow_the_pipeline_stages(conformance):
         # Data & QC first: the MultiQC report, then the quality-control stage.
         "MultiQC",
         "Quality control",
-        "Alignment & coverage",
-        # No Quantification: the merged gene counts have no figure in the catalog,
-        # and a tab of one count over a table answers nothing.
+        # Alignment & coverage, Taxonomy & diversity and Other results (TEAL and CHORD,
+        # stage "other") each draw one chart: a tab needs two, so they are one tab.
+        # No Quantification either: the merged gene counts have no figure in the
+        # catalog, and a tab of one count over a table answers nothing.
         "Taxonomy & diversity",
-        # TEAL and CHORD (stage "other") come last.
-        "Other results",
     ]
     assert any(
         s.what == "Quantification" and "without a figure" in s.why
@@ -1032,8 +1031,10 @@ def test_a_composed_template_writes_its_slots_and_decisions(conformance):
     recognised = {c.tag for c in conformance.composition.recognised}
     assert {d.subject for d in decisions.by_step("recognise")} == recognised
     assert all(d.by == "rule" for d in decisions.decisions if d.step != "slot")
-    (tabs,) = decisions.by_step("tabs")
+    tabs, *merged = decisions.by_step("tabs")
     assert tabs.answer.split(", ")[0] == "MultiQC"
+    assert [d.subject for d in merged] == ["Alignment & coverage", "Other results"]
+    assert all(d.by == "rule" and "at least 2" in d.reason for d in merged)
 
 
 def test_a_small_run_composes_a_clean_skeleton(tmp_path):
@@ -1397,3 +1398,172 @@ def test_a_catalog_render_with_marks_becomes_a_drawn_tile_that_carries_its_sourc
     assert "fig.add_hline(y=5.0" in tile["code_content"]
     assert tile[CATALOG_MARKS_KEY][0]["source"] == "A paper (https://doi.org/10.1/abc)"
     assert tile[READING_KEY] == {"text": "Read it against the floor.", "url": "https://x.org/doc"}
+
+
+# ---------------------------------------------------------------------------
+# A tab with fewer than two charts joins its neighbour
+# ---------------------------------------------------------------------------
+
+
+def _charts(tab: dict) -> int:
+    return sum(
+        1
+        for c in tab["components"]
+        if c["component_type"] in ("figure", "advanced_viz") and c.get("viz_kind") != "record_card"
+    )
+
+
+def test_no_stage_tab_is_left_with_fewer_than_two_charts(conformance):
+    _, dashboard = _load(conformance)
+    stage = [t for t in dashboard["tabs"] if t["title"] != "MultiQC"]
+    assert stage and all(_charts(t) >= 2 for t in stage)
+
+
+def test_a_merged_tab_keeps_one_group_one_hue_and_one_explorer(conformance):
+    _, dashboard = _load(conformance)
+    merged = next(t for t in dashboard["tabs"] if t["title"] == "Taxonomy & diversity")
+    assert merged["tab_group"] == "Results"
+    hues = [t["tab_icon_color"] for t in dashboard["tabs"]]
+    assert len(set(hues)) == len(hues)
+    assert (
+        sum(1 for c in merged["components"] if (c.get("config") or {}).get("linked_component")) <= 1
+    )
+    declared = {s["name"] for s in merged["grid_sections"] + merged.get("filter_sections", [])}
+    assert {c["section"] for c in merged["components"] if c.get("section")} <= declared
+    assert _violations(dashboard) == []
+
+
+def test_a_merged_tab_keeps_every_chart_of_the_tabs_it_absorbed(conformance, tmp_path, monkeypatch):
+    from depictio.cli.cli.utils import compose
+
+    monkeypatch.setattr(compose, "_merge_thin_tabs", lambda *a, **k: [])
+    plain = compose_template(CONFORMANCE, out_dir=tmp_path)
+    assert isinstance(plain, ComposedTemplate)
+    _, before = _load(plain)
+    _, after = _load(conformance)
+    absorbed = [
+        t for t in before["tabs"] if t["title"] in ("Alignment & coverage", "Other results")
+    ]
+    charts = {
+        c["tag"]
+        for t in absorbed
+        for c in t["components"]
+        if c["component_type"] in ("figure", "advanced_viz") and c.get("viz_kind") != "record_card"
+    }
+    merged = next(t for t in after["tabs"] if t["title"] == "Taxonomy & diversity")
+    assert absorbed and charts <= {c["tag"] for c in merged["components"]}
+    tags = [c["tag"] for c in merged["components"]]
+    assert len(tags) == len(set(tags))
+
+
+def test_a_tab_with_a_view_of_its_own_or_no_neighbour_stays():
+    from depictio.cli.cli.utils.compose import _is_thin
+    from depictio.models.dashboard_rules.skeleton import TabInfo
+
+    thin = {"components": [{"component_type": "figure", "tag": "f"}]}
+    assert _is_thin(thin, TabInfo("Genome"))
+    assert not _is_thin(thin, TabInfo("MultiQC", kind="multiqc"))
+    genome = {"components": [*thin["components"], {"component_type": "jbrowse", "tag": "j"}]}
+    assert not _is_thin(genome, TabInfo("Genome"))
+    two = {"components": [{"component_type": "figure"}, {"component_type": "advanced_viz"}]}
+    assert not _is_thin(two, TabInfo("Genome"))
+    record = {
+        "components": [
+            {"component_type": "figure"},
+            {"component_type": "advanced_viz", "viz_kind": "record_card"},
+        ]
+    }
+    assert _is_thin(record, TabInfo("Genome"))  # a record card charts nothing
+
+
+def test_merging_follows_the_group_and_prefers_the_previous_tab():
+    from depictio.cli.cli.utils.compose import _merge_thin_tabs
+    from depictio.models.dashboard_rules.figure_design import TabDesign
+    from depictio.models.dashboard_rules.skeleton import TabInfo
+
+    def tab(title: str, n: int) -> dict:
+        return {
+            "title": title,
+            "components": [
+                {"component_type": "figure", "tag": f"{title}-{i}", "section": "S"}
+                for i in range(n)
+            ],
+            "grid_sections": [{"name": "S"}],
+        }
+
+    def info(title: str, group: str, stage: str = "variants") -> TabInfo:
+        return TabInfo(title, stage=stage, planned_group=group)
+
+    tabs = [tab("A", 3), tab("B", 1), tab("C", 3), tab("D", 1)]
+    infos = {
+        "A": info("A", "Results"),
+        "B": info("B", "Results"),
+        "C": info("C", "Downstream"),
+        "D": info("D", "Downstream"),
+    }
+    layout = {t: {"open": [{"name": "S"}]} for t in infos}
+    designs = {t: TabDesign(question="q?") for t in infos}
+    merges = _merge_thin_tabs(tabs, infos, designs, layout, {})
+    assert [(m.tab, m.into, m.group) for m in merges] == [
+        ("B", "A", "Results"),
+        ("D", "C", "Downstream"),
+    ]
+    assert [t["title"] for t in tabs] == ["A", "C"]
+    assert _charts(tabs[0]) == 4 and list(infos) == ["A", "C"]
+    # A lone tab of a group has no neighbour in it: it stays, even when thin.
+    alone = [tab("A", 3), tab("B", 1)]
+    infos = {"A": info("A", "Results"), "B": info("B", "Downstream")}
+    assert (
+        _merge_thin_tabs(
+            alone, infos, {t: TabDesign(question="q?") for t in infos}, {t: {} for t in infos}, {}
+        )
+        == []
+    )
+
+
+def test_a_filter_group_stays_in_one_section_and_a_repeated_filter_is_dropped_when_tabs_merge():
+    from depictio.cli.cli.utils.compose import _merge_thin_tabs
+    from depictio.models.dashboard_rules.figure_design import TabDesign
+    from depictio.models.dashboard_rules.skeleton import TabInfo
+
+    def filt(tag: str, column: str, section: str, group: str | None = None) -> dict:
+        return {
+            "component_type": "interactive",
+            "interactive_component_type": "MultiSelect",
+            "tag": tag,
+            "column_name": column,
+            "section": section,
+            **({"group": group} if group else {}),
+        }
+
+    def fig(tag: str) -> dict:
+        return {"component_type": "figure", "tag": tag, "section": "S"}
+
+    big = {
+        "title": "Big",
+        "components": [fig("f1"), fig("f2"), filt("a1", "caller", "Big filters", "QIIME 2")],
+        "grid_sections": [{"name": "S"}],
+        "filter_sections": [{"name": "Big filters"}],
+    }
+    thin = {
+        "title": "Thin",
+        "components": [
+            fig("f3"),
+            filt("b1", "rank", "Thin filters", "QIIME 2"),
+            filt("b2", "caller", "Thin filters"),
+            filt("b3", "other", "Thin filters"),
+        ],
+        "grid_sections": [{"name": "S"}],
+        "filter_sections": [{"name": "Thin filters"}],
+    }
+    tabs = [big, thin]
+    infos = {t: TabInfo(t, stage="variants", planned_group="Results") for t in ("Big", "Thin")}
+    layout = {t: {"open": [{"name": "S"}]} for t in infos}
+    designs = {t: TabDesign(question="q?") for t in infos}
+    assert [m.tab for m in _merge_thin_tabs(tabs, infos, designs, layout, {})] == ["Thin"]
+    sections = {
+        c["tag"]: c["section"] for c in big["components"] if "group" in c or c["tag"] == "b3"
+    }
+    assert sections == {"a1": "Big filters", "b1": "Big filters", "b3": "Thin filters"}
+    assert "b2" not in {c["tag"] for c in big["components"]}  # `caller` is filtered already
+    assert [s["name"] for s in big["filter_sections"]] == ["Big filters", "Thin filters"]
