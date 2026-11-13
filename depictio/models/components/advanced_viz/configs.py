@@ -608,6 +608,20 @@ class StackedBarConfig(_BaseVizConfig):
         default=None,
         description="If rank_col carries multiple ranks, default-filter to this one",
     )
+
+    @model_validator(mode="after")
+    def _rank_is_not_the_category(self) -> StackedBarConfig:
+        """A rank column that is the category column filters the stack to one category.
+
+        The viewer draws one rank at a time: with ``rank_col == taxon_col`` it showed a
+        single segment (every bar 100% of the first value). It reads as a single-level
+        composition instead.
+        """
+        if self.rank_col is not None and self.rank_col == self.taxon_col:
+            self.rank_col = None
+            self.default_rank = None
+        return self
+
     top_n: int = Field(default=20, ge=1, description="Show top-N taxa, lump rest into 'Other'")
     sort_by: Literal["abundance", "alphabetical"] = Field(default="abundance")
     normalise_to_one: bool = Field(

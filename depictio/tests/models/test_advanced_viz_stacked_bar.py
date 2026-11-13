@@ -263,3 +263,19 @@ def test_the_retired_name_keeps_its_sampling_policy() -> None:
 
     assert policy_for_kind("stacked_bar") == "none"
     assert policy_for_kind("stacked_taxonomy") == "none"
+
+
+def test_a_rank_column_equal_to_the_category_is_dropped():
+    config = StackedBarConfig(
+        sample_id_col="callset",
+        taxon_col="indel_class",
+        rank_col="indel_class",
+        default_rank="deletion",
+        abundance_col="count",
+    )
+    assert config.rank_col is None and config.default_rank is None
+
+
+def test_a_real_rank_column_stays():
+    config = StackedBarConfig(taxon_col="taxon", rank_col="rank", default_rank="genus")
+    assert config.rank_col == "rank" and config.default_rank == "genus"
