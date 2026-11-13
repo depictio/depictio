@@ -68,7 +68,12 @@ from depictio.models.dashboard_rules.analysis_ready import (
     ready_count,
 )
 from depictio.models.dashboard_rules.analysis_ready import describe as describe_analysis
-from depictio.models.dashboard_rules.colouring import GROUP_WORDS, Coloured, colour_flat_charts
+from depictio.models.dashboard_rules.colouring import (
+    GROUP_WORDS,
+    Carrier,
+    Coloured,
+    colour_flat_charts,
+)
 from depictio.models.dashboard_rules.figure_design import (
     CATALOG_MARKS_KEY,
     DESIGNED_KEY,
@@ -84,6 +89,11 @@ from depictio.models.dashboard_rules.figure_design import (
     form_of,
 )
 from depictio.models.dashboard_rules.lint import lint_dashboard
+from depictio.models.dashboard_rules.sample_attributes import (
+    NOT_SET,
+    AttributeChoice,
+    pick_attribute,
+)
 from depictio.models.dashboard_rules.skeleton import (
     STAGE_QUESTIONS,
     CollectionInfo,
@@ -2590,6 +2600,13 @@ class SampleHub:
     samples: list[str]
     # The column grouping the samples (a condition, a status), when the run says one.
     group_column: str | None = None
+    # The one attribute of the samples that colours charts (``pick_attribute``), the value
+    # of each sample, and why it was chosen; ``None`` when no column of the sheet can colour.
+    attribute: AttributeChoice | None = None
+    # How each collection names its samples: its sample column, and each of its values'
+    # sample (``canonical_samples``), so an attribute can be copied onto its rows.
+    sample_columns: dict[str, str] = field(default_factory=dict)
+    canon: dict[str, str] = field(default_factory=dict)
 
 
 def canonical_samples(values: Iterable[str]) -> dict[str, str]:
@@ -2655,9 +2672,10 @@ def _sample_values(
 
 
 #: Where a run keeps the sheet it was started from: nf-core copies it to
-#: ``pipeline_info/`` (``samplesheet.valid.csv``), most runs also ship ``input/``.
+#: ``pipeline_info/`` (``samplesheet.valid.csv``), most runs also ship ``input/``, with the
+#: metadata table that describes the samples (ampliseq's ``Metadata.tsv``) beside it.
 _SHEET_FILE = re.compile(
-    r"(?:^|/)(?:input|inputs|pipeline_info)/[^/]*(?:samplesheet|sample_sheet|design)[^/]*\.(?:csv|tsv)$",
+    r"(?:^|/)(?:input|inputs|pipeline_info)/[^/]*(?:samplesheet|sample_sheet|design|metadata)[^/]*\.(?:csv|tsv)$",
     re.IGNORECASE,
 )
 _SHEET_ID_COLUMNS = ("sample", "sample_id", "sampleid", "id", "sample_name")
@@ -2842,8 +2860,178 @@ def sample_hub(
             (i for i, w in enumerate(_GROUP_WORDS) if w in c.lower()), len(_GROUP_WORDS)
         ),
     )
-    group = ranked[0] if ranked else None
-    return SampleHub(collection=hub, links=links, samples=samples, group_column=group)
+    attribute = pick_attribute(groups, samples)
+    group = attribute.column if attribute else (ranked[0] if ranked else None)
+    return SampleHub(
+        collection=hub,
+        links=links,
+        samples=samples,
+        group_column=group,
+        attribute=attribute,
+        sample_columns={collection.tag: column for collection, column, _ in sources},
+        canon=canon,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The samples' attribute on the rows that plot
+# ---------------------------------------------------------------------------
+
+#: Rows a collection may have to be copied with the attribute: a per-sample table, not a
+#: table of reads or variants.
+CARRIER_MAX_ROWS = 100_000
+#: Share of a collection's rows whose sample the sheet describes, for the copy to be worth it.
+CARRIER_MIN_COVERAGE = 0.5
+CARRIER_DIR = "annotated"
+CARRIER_KIND = "annotated"
+
+
+def _attribute_column(frame, column: str, hub: SampleHub):
+    """``frame`` with the sample attribute added, read off its ``column`` of sample names.
+
+    A row whose sample the sheet does not describe reads ``NOT_SET``. ``None`` when the
+    sheet describes fewer than ``CARRIER_MIN_COVERAGE`` of the rows.
+    """
+    import polars as pl
+
+    attribute = hub.attribute
+    if attribute is None or frame.is_empty():
+        return None
+    names = frame[column].cast(pl.String).drop_nulls().unique().to_list()
+    mapping = {
+        n: attribute.values[hub.canon[n]]
+        for n in names
+        if n in hub.canon and hub.canon[n] in attribute.values
+    }
+    if not mapping:
+        return None
+    carried = frame.with_columns(
+        pl.col(column)
+        .cast(pl.String)
+        .replace_strict(mapping, default=None, return_dtype=pl.String)
+        .alias(attribute.column)
+    )
+    if carried[attribute.column].null_count() > (1 - CARRIER_MIN_COVERAGE) * carried.height:
+        return None
+    return carried.with_columns(pl.col(attribute.column).fill_null(NOT_SET))
+
+
+class AttributeCarriers:
+    """Copies of collections whose rows name samples, with the run's sample attribute added.
+
+    The sample sheet's attribute (a condition, a habitat) lives on the samples collection
+    only, and a figure draws one collection, so a chart of samples had nothing to colour by.
+    The platform has no render-time join, so the attribute is carried onto the rows at
+    compose time, like ``samples.tsv`` and ``general_stats.tsv``: a copy of the collection
+    written next to the template, scanned as a table, linked to the Samples hub through the
+    same link as the collection it copies (same sample column, same name mapping). Made on
+    demand, for a chart that would otherwise stay flat; ``drop_unused`` removes the copies
+    no chart ended up reading.
+    """
+
+    def __init__(
+        self,
+        hub: SampleHub,
+        out: Path,
+        collections: list[Collection],
+        by_tag: dict[str, Collection],
+        frames: dict[str, Any],
+        frame_of,
+    ) -> None:
+        self.hub = hub
+        self.out = out
+        self.collections = collections
+        self.by_tag = by_tag
+        self.frames = frames
+        self.frame_of = frame_of
+        self.made: dict[str, Carrier | None] = {}  # by the collection copied
+        self.copies: dict[str, str] = {}  # copy tag -> collection tag
+
+    def carrier_of(self, tag: str) -> Carrier | None:
+        if tag not in self.made:
+            try:
+                self.made[tag] = self._make(tag)
+            except Exception as exc:  # noqa: BLE001, a collection that cannot be copied stays as is
+                logger.info(f"Samples attribute: {tag} not copied ({exc})")
+                self.made[tag] = None
+        return self.made[tag]
+
+    def _make(self, tag: str) -> Carrier | None:
+        import polars as pl
+
+        attribute = self.hub.attribute
+        source = self.by_tag.get(tag)
+        column = self.hub.sample_columns.get(tag)
+        if attribute is None or source is None or column is None:
+            return None
+        if source.kind not in ("raw", "recipe", "unknown"):
+            return None
+        frame = self.frame_of(source)
+        if (
+            frame is None
+            or column not in frame.columns
+            or attribute.column in frame.columns
+            or not 0 < frame.height <= CARRIER_MAX_ROWS
+        ):
+            return None
+        carried = _attribute_column(frame, column, self.hub)
+        if carried is None:
+            return None
+        new_tag = f"{tag}_by_{slug(attribute.column)}"
+        while new_tag in self.by_tag:
+            new_tag += "_"
+        path = self.out / CARRIER_DIR / f"{new_tag}.tsv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        carried.write_csv(path, separator="\t")
+        # What ingestion will read back, so the checks run on the rows the viewer gets.
+        read = pl.read_csv(path, separator="\t", infer_schema_length=10000)
+        copy = Collection(
+            tag=new_tag,
+            kind=CARRIER_KIND,
+            description=f"{tag} with the run's {attribute.column} added to each row, so its "
+            f"charts of samples can be coloured by it (copied by depictio at compose time)",
+            config={
+                "type": "Table",
+                "scan": {"mode": "single", "scan_parameters": {"filename": str(path)}},
+                "dc_specific_properties": {"format": "tsv", "polars_kwargs": {"separator": "\t"}},
+            },
+            stage=source.stage,
+            tool=source.tool,
+            columns={k: _dtype_name(v) for k, v in read.schema.items()},
+        )
+        self.collections.append(copy)
+        self.by_tag[new_tag] = copy
+        self.frames[new_tag] = read
+        self.copies[new_tag] = tag
+        for link in [lk for lk in self.hub.links if lk["target_dc_tag"] == tag]:
+            self.hub.links.append(
+                {
+                    **link,
+                    "target_dc_tag": new_tag,
+                    "description": f"The Samples filter narrows {new_tag}",
+                }
+            )
+        profile = _profile(copy, self.frame_of, prefer=attribute.column)
+        return Carrier(new_tag, profile, attribute.column, column)
+
+    def drop_unused(self, used: set[str]) -> list[str]:
+        """Remove the copies no component reads; the tags kept."""
+        kept: list[str] = []
+        for new_tag, tag in list(self.copies.items()):
+            if new_tag in used:
+                kept.append(new_tag)
+                continue
+            copy = self.by_tag.pop(new_tag)
+            self.collections.remove(copy)
+            self.frames.pop(new_tag, None)
+            self.hub.links[:] = [lk for lk in self.hub.links if lk["target_dc_tag"] != new_tag]
+            Path(copy.config["scan"]["scan_parameters"]["filename"]).unlink(missing_ok=True)
+            del self.copies[new_tag]
+            self.made[tag] = None
+        directory = self.out / CARRIER_DIR
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+        return kept
 
 
 # ---------------------------------------------------------------------------
@@ -3770,11 +3958,19 @@ class _StageDraft:
 _GROUP_WORDS = GROUP_WORDS
 
 
-def _profile(collection: Collection, frame_of, sample_column: str = "sample", detail: bool = False):
+def _profile(
+    collection: Collection,
+    frame_of,
+    sample_column: str = "sample",
+    detail: bool = False,
+    prefer: str | None = None,
+):
     """A collection's rows and columns, for the figure design (RULES 21).
 
     ``detail``: also the range of each numeric column and a few values of each text one,
     which a figure designer (an agent) reads to place a cut-off or choose an axis.
+    ``prefer``: the run's sample attribute; a collection holding it takes it as its group
+    column, whatever its name.
     """
     from depictio.models.dashboard_rules.figure_design import CollectionProfile, ColumnProfile
 
@@ -3792,16 +3988,26 @@ def _profile(collection: Collection, frame_of, sample_column: str = "sample", de
         except Exception:  # unhashable (lists, structs)
             n_unique = None
         columns[name] = ColumnProfile(str(dtype), n_unique, series.null_count())
-    group = next(
-        (
-            name
-            for name, col in columns.items()
-            if any(w in name.lower() for w in _GROUP_WORDS)
-            and col.n_unique is not None
+
+    def groups_samples(name: str) -> bool:
+        col = columns[name]
+        return (
+            col.n_unique is not None
             and 2 <= col.n_unique <= 12
             and col.dtype in ("String", "Categorical", "Utf8")
-        ),
-        None,
+        )
+
+    group = (
+        prefer
+        if prefer in columns and groups_samples(prefer)
+        else next(
+            (
+                name
+                for name in columns
+                if any(w in name.lower() for w in _GROUP_WORDS) and groups_samples(name)
+            ),
+            None,
+        )
     )
     return CollectionProfile(
         collection.tag,
@@ -3906,6 +4112,16 @@ def write_template(
     hub = sample_hub(collections, root, out, frame_of)
     if hub is not None:
         collections.append(hub.collection)
+    # The sample attribute that colours charts of samples: the headline table of the run is
+    # one row per sample, so it simply gains the column.
+    attribute_name = hub.attribute.column if hub is not None and hub.attribute else None
+    if hub is not None and stats is not None and stats_collection is not None:
+        carried = _attribute_column(stats, "sample", hub) if attribute_name else None
+        if carried is not None and attribute_name not in stats.columns:
+            stats = carried
+            stats.write_csv(general_path, separator="\t")
+            frames[stats_collection.tag] = stats
+            stats_collection.columns = {k: _dtype_name(v) for k, v in stats.schema.items()}
     keys = entity_keys(collections, frame_of)
     entity_links: list[dict[str, Any]] = []
 
@@ -3941,6 +4157,11 @@ def write_template(
             homes = placed.setdefault(group.home.stage, {})
             homes.setdefault(group.home.name, []).append((proposal, collection))
     by_tag = {c.tag: c for c in collections}
+    carriers = (
+        AttributeCarriers(hub, out, collections, by_tag, frames, frame_of)
+        if hub is not None and hub.attribute is not None
+        else None
+    )
     tabs: list[dict[str, Any]] = []
     designs: dict[str, TabDesign] = {}  # by tab title: how its figures were chosen
     layout_of: dict[str, dict[str, list[dict[str, Any]]]] = {}  # tab title -> its sections by part
@@ -4202,7 +4423,8 @@ def write_template(
     if designer is not None:
         for draft in drafts:
             profile_of[draft.title] = {
-                c.tag: _profile(c, frame_of, detail=True) for c in draft.members
+                c.tag: _profile(c, frame_of, detail=True, prefer=attribute_name)
+                for c in draft.members
             }
             if draft.members:
                 briefs.append(
@@ -4258,7 +4480,7 @@ def write_template(
         if known and tag in known:
             return known[tag]
         if tag not in profile_cache and tag in by_tag:
-            profile_cache[tag] = _profile(by_tag[tag], frame_of)
+            profile_cache[tag] = _profile(by_tag[tag], frame_of, prefer=attribute_name)
         return profile_cache.get(tag)
 
     def veto(component: dict[str, Any], draws: bool = True) -> str | None:
@@ -4287,7 +4509,9 @@ def write_template(
             draft.extra_filters,
         )
         question = draft.question
-        profiles = profile_of.get(title) or {c.tag: _profile(c, frame_of) for c in members}
+        profiles = profile_of.get(title) or {
+            c.tag: _profile(c, frame_of, prefer=attribute_name) for c in members
+        }
         outcome = compose_design.TabOutcome()
         if designer is not None and title in answers:
             outcome = compose_design.apply_answer(
@@ -4327,15 +4551,31 @@ def write_template(
             )
             for c in tab["components"]
         }
+        held_tiles = {str(c.get("tag")): c for c in tab["components"]}
+
+        def colour_veto(trial: dict[str, Any], held_tiles=held_tiles) -> str | None:
+            """The problem a colour introduces: one the tile already had is not the colour's."""
+            problem = veto(trial)
+            current = held_tiles.get(str(trial.get("tag")))
+            if problem is not None and current is not None and veto(current) == problem:
+                return None
+            return problem
+
         coloured_log += [
             (title, found)
             for found in colour_flat_charts(
                 tab["components"],
                 {t: p for t, p in tab_profiles.items() if p is not None},
                 group_columns,
-                check=veto,
+                check=colour_veto,
+                carrier_of=carriers.carrier_of if carriers is not None else None,
             )
         ]
+        if carriers is not None:  # a chart that moved to a copy is designed on the copy's rows
+            for component in tab["components"]:
+                moved = str(component.get("data_collection_tag"))
+                if moved in carriers.copies and moved not in profiles:
+                    profiles[moved] = profile_for(moved) or profiles[carriers.copies[moved]]
         # The figures answer the tab's question (RULES 21): pick, annotate, describe.
         design = design_tab(
             tab["components"],
@@ -4626,6 +4866,12 @@ def write_template(
                 component.pop(private, None)
 
     dashboard = {"main_dashboard": main, "tabs": tabs}
+    # Copies of collections that carry the sample attribute: only the ones a chart reads stay.
+    copies: dict[str, str] = {}
+    if carriers is not None:
+        used = _collections_read([main, *tabs])
+        carriers.drop_unused(used)
+        copies = dict(carriers.copies)
 
     unrecognised = [
         UnrecognisedFile.model_validate({k: v for k, v in p.items() if not k.startswith("_")})
@@ -4675,6 +4921,8 @@ def write_template(
         merges,
         coloured=coloured_log,
         analysis=analysis_log,
+        attribute=(hub.attribute, len(hub.samples)) if hub is not None and hub.attribute else None,
+        copies=copies,
     )
     trace = compose_trace.build_trace(
         run={
@@ -4756,6 +5004,8 @@ def _decisions(
     merges: Sequence[TabMerge] = (),
     coloured: Sequence[tuple[str, Coloured]] = (),
     analysis: Sequence[tuple[str, Sequence[Enabled], int]] = (),
+    attribute: tuple[AttributeChoice, int] | None = None,
+    copies: Mapping[str, str] | None = None,
 ) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
@@ -4821,6 +5071,24 @@ def _decisions(
         if fd.by != "rule" and models and fd.subject in models:
             agent["model"] = models[fd.subject]
         log.add("figure", fd.subject, fd.question, fd.answer, reason=fd.reason, **agent)
+    if attribute is not None:
+        choice, n_samples = attribute
+        carried = (
+            f"copied onto the rows of {', '.join(sorted(set((copies or {}).values())))} "
+            f"(the copies are {', '.join(sorted(copies or {}))}, linked to the Samples filter "
+            "like the collections they copy)"
+            if copies
+            else "no chart needed a copy of a collection"
+        )
+        log.add(
+            "colour",
+            "samples",
+            "Which attribute of the samples colours the charts of samples?",
+            choice.column,
+            by="rule",
+            reason=f"{choice.reason(n_samples)}. The platform joins no collection when it "
+            f"draws a figure, so the column is {carried}",
+        )
     for tab_title, found in coloured:
         log.add(
             "colour",
@@ -4850,6 +5118,25 @@ def _decisions(
             reason="Deterministic default of the skeleton; an AI filler may replace it",
         )
     return log
+
+
+def _collections_read(documents: Sequence[Any]) -> set[str]:
+    """The collection tags any component of ``documents`` names, set-aside tiles included."""
+    found: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "data_collection_tag" and isinstance(value, str):
+                    found.add(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(list(documents))
+    return found
 
 
 def _check_dashboard(main: dict[str, Any], tabs: list[dict[str, Any]]) -> None:

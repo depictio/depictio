@@ -5,9 +5,12 @@ cluster? does a caller differ?). When the collection holds a categorical column 
 splits the marks, the chart takes it:
 
 1. the run's group column (condition, treatment, group, status...), 2 to 10 values;
-2. else a categorical role of the collection (caller, tool, class, type, category...),
+2. else an attribute of the run's samples (the sample sheet's habitat, antibody, tissue...),
+   when the collection names its samples: the composer copies the attribute onto the rows
+   (a ``Carrier``) and the chart moves to that copy, so the colour is a column like any other;
+3. else a categorical role of the collection (caller, tool, class, type, category...),
    2 to 12 values;
-3. else the chart stays as it is.
+4. else the chart stays as it is.
 
 Never the chart's own axes (a bar per sample coloured by sample says nothing twice), never
 a column that differs on every row, and never a chart that already encodes a category
@@ -56,17 +59,39 @@ COLOURABLE_VISU = frozenset(
 
 
 @dataclass(frozen=True)
+class Carrier:
+    """A collection's rows with the run's sample attribute added: what a chart moves to."""
+
+    tag: str
+    profile: CollectionProfile
+    column: str  # the sample attribute
+    sample_column: str  # the column of the rows that names the sample
+
+
+#: Gives the carrier of a collection (by tag), or ``None`` when its rows name no sample the
+#: run's sheet describes. Called only for a chart that would otherwise stay flat.
+CarrierOf = Callable[[str], Carrier | None]
+
+
+@dataclass(frozen=True)
 class Coloured:
     """One chart the rule coloured."""
 
     tag: str
     title: str
     column: str
-    source: str  # "group" (the run's group column) or "role" (a categorical role)
+    source: str  # "group" (the run's group column), "sample" (a sheet attribute), or "role"
     n_values: int
     kind: str  # the visu_type or viz_kind
+    moved_to: str | None = None  # the carrier collection the chart now reads
 
     def reason(self) -> str:
+        if self.source == "sample":
+            return (
+                f"{self.column} ({self.n_values} values) is an attribute of the run's samples; "
+                f"it is copied onto the rows of the collection ({self.moved_to}) so a chart of "
+                "samples is split by it, not drawn in a single colour"
+            )
         what = "the run's group column" if self.source == "group" else "a categorical role"
         return (
             f"{self.column} ({self.n_values} values) is {what} of the collection; a chart that "
@@ -156,18 +181,55 @@ def _figure_trial(
     return trial
 
 
+def _one_bar_per_sample(component: dict[str, Any], profile: CollectionProfile) -> bool:
+    """A plain bar with one row per sample on its x axis: the design colours it by the group."""
+    kw = component.get("dict_kwargs") or {}
+    x = kw.get("x")
+    x_profile = profile.columns.get(str(x))
+    return bool(
+        component.get("component_type") == "figure"
+        and component.get("visu_type") == "bar"
+        and component.get("mode") != "code"
+        and not kw.get("color")
+        and not profile.group_column  # the design already colours by it
+        and profile.sample_column
+        and x == profile.sample_column
+        and x_profile is not None
+        and x_profile.n_unique == profile.n_rows
+    )
+
+
+def _colour_per_point(component: Mapping[str, Any], profile: CollectionProfile) -> bool:
+    """A scatter coloured by the sample, one hue per point: it tells nothing a hover does not."""
+    color = (component.get("dict_kwargs") or {}).get("color")
+    return bool(
+        component.get("visu_type") in ("scatter", "scatter_3d")
+        and profile.sample_column
+        and color == profile.sample_column
+    )
+
+
 def _colour_one(
     component: dict[str, Any],
     profile: CollectionProfile,
     group_columns: Sequence[str],
     check: Callable[[dict[str, Any]], str | None] | None,
+    carrier_of: CarrierOf | None = None,
 ) -> Coloured | None:
     kind = component.get("component_type")
     kw = dict(component.get("dict_kwargs") or {})
     config = dict(component.get("config") or {})
     role = flat_role(component) if kind == "advanced_viz" else None
-    if kind == "figure":
-        if component.get("visu_type") not in COLOURABLE_VISU or kw.get("color"):
+    bar = carrier_of is not None and _one_bar_per_sample(component, profile)
+    if bar:
+        # Left to the figure design, which draws one sorted bar per sample coloured by the
+        # collection's group column: only the rows must carry the attribute for that.
+        axes = _strings(kw.values())
+        shown = "bar"
+    elif kind == "figure":
+        if component.get("visu_type") not in COLOURABLE_VISU or (
+            kw.get("color") and not _colour_per_point(component, profile)
+        ):
             return None
         axes = _strings(kw.values())
         shown = str(component.get("visu_type"))
@@ -178,17 +240,35 @@ def _colour_one(
         shown = str(component.get("viz_kind"))
     else:
         return None
-    for column, source in candidates(profile, group_columns, exclude=axes):
-        if role is None:
+    own = [] if bar else candidates(profile, group_columns, exclude=axes)
+    # The collection's own group column, then a sheet attribute copied onto its rows, then a
+    # categorical role of the rows.
+    steps: list[tuple[str | None, str]] = [(c, s) for c, s in own if s == "group"]
+    if carrier_of is not None:
+        steps.append((None, "sample"))
+    steps += [(c, s) for c, s in own if s == "role"]
+    tag = str(component.get("data_collection_tag"))
+    for column, source in steps:
+        target, moved = profile, None
+        if column is None:
+            carrier = carrier_of(tag) if carrier_of is not None else None
+            if carrier is None or carrier.column in axes:
+                continue
+            column, target, moved = carrier.column, carrier.profile, carrier.tag
+        if bar:
+            trial = copy.deepcopy(component)
+        elif role is None:
             trial = _figure_trial(component, column, kw)
             if trial is None:
                 return None  # code that is not the kwargs' chart cannot follow a new colour
         else:
             trial = copy.deepcopy(component)
             trial["config"] = {**config, role: column}
+        if moved is not None:
+            trial["data_collection_tag"] = moved
         if check is not None and check(trial) is not None:
             continue
-        for key in ("dict_kwargs", "config", "code_content"):
+        for key in ("dict_kwargs", "config", "code_content", "data_collection_tag"):
             if key in trial:
                 component[key] = trial[key]
         return Coloured(
@@ -196,8 +276,9 @@ def _colour_one(
             str(component.get("title") or ""),
             column,
             source,
-            profile.columns[column].n_unique or 0,
+            target.columns[column].n_unique or 0,
             shown,
+            moved,
         )
     return None
 
@@ -207,18 +288,21 @@ def colour_flat_charts(
     profiles: Mapping[str, CollectionProfile],
     group_columns: Sequence[str] = (),
     check: Callable[[dict[str, Any]], str | None] | None = None,
+    carrier_of: CarrierOf | None = None,
 ) -> list[Coloured]:
     """Colour, in place, each chart that compares samples or entities in one flat colour.
 
     ``profiles``: by collection tag. ``group_columns``: the run's group column names (the
     sample sheet's), tried before any other group-like column the collection holds.
     ``check``: a veto on the changed copy of a component (its problem, or ``None``).
+    ``carrier_of``: the copy of a collection that carries the run's sample attribute; a chart
+    whose collection has no group column of its own moves to it (``Coloured.moved_to``).
     """
     done: list[Coloured] = []
     for component in components:
         profile = profiles.get(str(component.get("data_collection_tag")))
         if profile is None:
             continue
-        if (found := _colour_one(component, profile, group_columns, check)) is not None:
+        if (found := _colour_one(component, profile, group_columns, check, carrier_of)) is not None:
             done.append(found)
     return done

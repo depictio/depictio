@@ -1648,3 +1648,112 @@ def test_a_loose_record_card_goes_when_the_explorer_reads_the_same_rows():
     tab = {"components": [card, linked, other]}
     assert _drop_loose_record_cards(tab) == {"PURPLE"}
     assert tab["components"] == [linked, other]
+
+
+def test_a_metadata_table_beside_a_sheet_of_reads_gives_the_samples_their_attributes(tmp_path):
+    """ampliseq keeps habitat in ``input/Metadata.tsv``; the sheet beside it holds only reads."""
+    from depictio.cli.cli.utils.compose import sample_groups
+
+    run = tmp_path / "run"
+    (run / "input").mkdir(parents=True)
+    samples = [f"S{i}" for i in range(12)]
+    (run / "input" / "Samplesheet.tsv").write_text(
+        "sampleID\tforwardReads\n" + "".join(f"{s}\t{s}.fq.gz\n" for s in samples)
+    )
+    habitats = ["river", "ground", "sediment", "soil"]
+    (run / "input" / "Metadata.tsv").write_text(
+        "ID\tname\thabitat\n"
+        + "".join(f"{s}\t{s}-x\t{habitats[i % 4]}\n" for i, s in enumerate(samples))
+    )
+    groups = sample_groups(run, samples)
+    assert list(groups) == ["habitat"] and groups["habitat"]["S5"] == "ground"
+
+
+def _carrier_fixture(tmp_path, rows: int = 8):
+    """A hub of 4 samples (S1..S4, 2 conditions, S4 unset), a per-sample collection and one of reads."""
+    import polars as pl
+
+    from depictio.cli.cli.utils.compose import AttributeCarriers, Collection, SampleHub
+    from depictio.models.dashboard_rules.sample_attributes import AttributeChoice
+
+    values = {"S1": "ctrl", "S2": "ctrl", "S3": "treated"}
+    attribute = AttributeChoice("condition", values, 3, 0.75, named_group=True)
+    stats = Collection(
+        tag="stats", kind="raw", config={"type": "Table"}, description="d", stage="qc"
+    )
+    reads = Collection(tag="reads", kind="raw", config={"type": "Table"}, description="d")
+    hub = SampleHub(
+        collection=Collection(tag="samples", kind="samples", config={}, description="d"),
+        links=[
+            {"source_dc_tag": "samples", "target_dc_tag": t, "target_type": "table"}
+            for t in ("stats", "reads")
+        ],
+        samples=["S1", "S2", "S3", "S4"],
+        group_column="condition",
+        attribute=attribute,
+        sample_columns={"stats": "sample", "reads": "sample"},
+        canon={"S1": "S1", "S2": "S2", "S3": "S3", "S4": "S4", "S1_T1": "S1"},
+    )
+    frames = {
+        "stats": pl.DataFrame({"sample": ["S1", "S2", "S3", "S4"], "n": [1, 2, 3, 4]}),
+        "reads": pl.DataFrame({"sample": ["S1_T1"] * rows, "n": list(range(rows))}),
+    }
+    collections = [stats, reads]
+    by_tag = {c.tag: c for c in collections}
+    carriers = AttributeCarriers(
+        hub, tmp_path, collections, by_tag, frames, lambda c: frames.get(c.tag)
+    )
+    return carriers, hub, frames, collections
+
+
+def test_a_collection_is_copied_with_the_attribute_and_linked_like_the_original(tmp_path):
+    import polars as pl
+
+    carriers, hub, frames, collections = _carrier_fixture(tmp_path)
+    carrier = carriers.carrier_of("stats")
+    assert carrier is not None and carrier.tag == "stats_by_condition"
+    assert carrier.column == "condition" and carrier.sample_column == "sample"
+    assert carrier.profile.group_column == "condition" and carrier.profile.n_rows == 4
+    # A sample the sheet does not describe reads "(not set)"; the file is what ingestion reads.
+    written = pl.read_csv(tmp_path / "annotated" / "stats_by_condition.tsv", separator="\t")
+    assert written["condition"].to_list() == ["ctrl", "ctrl", "treated", "(not set)"]
+    assert frames["stats_by_condition"].equals(written)
+    copy = next(c for c in collections if c.tag == "stats_by_condition")
+    assert copy.kind == "annotated" and copy.config["scan"]["scan_parameters"]["filename"].endswith(
+        "annotated/stats_by_condition.tsv"
+    )
+    assert {lk["target_dc_tag"] for lk in hub.links} == {"stats", "reads", "stats_by_condition"}
+    # A sample named by a variant (S1_T1) finds the sheet's row through the canonical name.
+    other = carriers.carrier_of("reads")
+    assert other is not None
+    assert frames["reads_by_condition"]["condition"].unique().to_list() == ["ctrl"]
+
+
+def test_a_collection_is_not_copied_when_it_cannot_or_need_not_be(tmp_path):
+    import polars as pl
+
+    carriers, hub, frames, _ = _carrier_fixture(tmp_path)
+    assert carriers.carrier_of("nowhere") is None
+    frames["stats"] = frames["stats"].with_columns(pl.lit("x").alias("condition"))
+    assert carriers.carrier_of("stats") is None  # it holds the column already
+    frames["reads"] = frames["reads"].with_columns(pl.lit("zzz").alias("sample"))
+    assert carriers.carrier_of("reads") is None  # no sample the sheet knows
+    assert not (tmp_path / "annotated").exists()
+
+
+def test_a_copy_no_chart_read_is_removed_with_its_file_and_link(tmp_path):
+    carriers, hub, frames, collections = _carrier_fixture(tmp_path)
+    carriers.carrier_of("stats")
+    carriers.carrier_of("reads")
+    kept = carriers.drop_unused({"stats_by_condition"})
+    assert kept == ["stats_by_condition"]
+    assert [c.tag for c in collections] == ["stats", "reads", "stats_by_condition"]
+    assert {lk["target_dc_tag"] for lk in hub.links} == {"stats", "reads", "stats_by_condition"}
+    assert (tmp_path / "annotated" / "stats_by_condition.tsv").exists()
+    assert not (tmp_path / "annotated" / "reads_by_condition.tsv").exists()
+    assert "reads_by_condition" not in frames
+    carriers.drop_unused(set())
+    assert not (tmp_path / "annotated").exists() and [c.tag for c in collections] == [
+        "stats",
+        "reads",
+    ]

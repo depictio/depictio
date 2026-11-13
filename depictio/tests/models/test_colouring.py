@@ -193,3 +193,133 @@ def test_the_run_group_column_is_used_even_when_its_name_matches_no_word():
     )
     assert candidates(habitat) == []
     assert candidates(habitat, group_columns=["habitat"]) == [("habitat", "group")]
+
+
+# ---------------------------------------------------------------------------
+# The sample sheet's attribute, copied onto a collection that lacks it
+# ---------------------------------------------------------------------------
+
+#: 12 samples, no group column of its own, a measure each.
+PER_SAMPLE = CollectionProfile(
+    "qc",
+    n_rows=12,
+    columns={
+        "sample": ColumnProfile("String", 12),
+        "depth": ColumnProfile("Float64", 12),
+        "vaf": ColumnProfile("Float64", 12),
+    },
+    sample_column="sample",
+)
+#: The same rows with the sheet's habitat added.
+WITH_HABITAT = CollectionProfile(
+    "qc_by_habitat",
+    n_rows=12,
+    columns={**PER_SAMPLE.columns, "habitat": ColumnProfile("String", 4)},
+    sample_column="sample",
+)
+
+
+def carrier_of_qc(tag: str):
+    from depictio.models.dashboard_rules.colouring import Carrier
+
+    return Carrier("qc_by_habitat", WITH_HABITAT, "habitat", "sample") if tag == "qc" else None
+
+
+def per_sample(component: dict[str, Any]) -> dict[str, Any]:
+    component["data_collection_tag"] = "qc"
+    return component
+
+
+def test_a_chart_of_a_collection_without_a_group_moves_to_the_copy_with_the_attribute():
+    scatter = per_sample(figure())
+    (done,) = colour_flat_charts([scatter], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc)
+    assert scatter["dict_kwargs"]["color"] == "habitat"
+    assert scatter["data_collection_tag"] == "qc_by_habitat"
+    assert (done.column, done.source, done.n_values, done.moved_to) == (
+        "habitat",
+        "sample",
+        4,
+        "qc_by_habitat",
+    )
+    assert "attribute of the run's samples" in done.reason()
+    FigureLiteComponent.model_validate(scatter)
+
+
+def test_an_advanced_viz_takes_the_attribute_through_its_colour_role():
+    xy = per_sample(viz("scatter_xy", x_col="depth", y_col="vaf", label_col="sample"))
+    (done,) = colour_flat_charts([xy], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc)
+    assert xy["config"]["color_col"] == "habitat" and xy["data_collection_tag"] == "qc_by_habitat"
+    assert done.kind == "scatter_xy"
+
+
+def test_the_collections_own_group_column_wins_over_the_attribute_copy():
+    scatter = figure()  # on RUNS, which has a condition column
+    (done,) = colour_flat_charts([scatter], {"runs": RUNS}, carrier_of=carrier_of_qc)
+    assert done.column == "condition" and scatter["data_collection_tag"] == "runs"
+
+
+def test_the_attribute_comes_before_a_categorical_role():
+    roles = profile("qc", 48, sample=("String", 16), caller=("String", 3), depth=("Float64", 48))
+    scatter = per_sample(figure(y="depth"))
+    (done,) = colour_flat_charts([scatter], {"qc": roles}, carrier_of=carrier_of_qc)
+    assert (done.column, done.source) == ("habitat", "sample")
+
+
+def test_a_veto_on_the_copy_leaves_the_chart_on_its_collection():
+    scatter = per_sample(figure())
+    assert (
+        colour_flat_charts(
+            [scatter], {"qc": PER_SAMPLE}, check=lambda _: "no", carrier_of=carrier_of_qc
+        )
+        == []
+    )
+    assert scatter["data_collection_tag"] == "qc" and "color" not in scatter["dict_kwargs"]
+
+
+def test_no_copy_means_no_change():
+    scatter = per_sample(figure())
+    assert colour_flat_charts([scatter], {"qc": PER_SAMPLE}, carrier_of=lambda _: None) == []
+    assert scatter["data_collection_tag"] == "qc"
+
+
+def test_a_bar_per_sample_moves_to_the_copy_and_leaves_its_colour_to_the_design():
+    bar = per_sample(figure("bar", x="sample", y="depth"))
+    (done,) = colour_flat_charts([bar], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc)
+    assert bar["data_collection_tag"] == "qc_by_habitat" and "color" not in bar["dict_kwargs"]
+    assert (done.kind, done.column) == ("bar", "habitat")
+
+
+def test_a_bar_stacking_several_rows_per_sample_or_already_coloured_stays():
+    many = CollectionProfile(
+        "qc",
+        n_rows=36,
+        columns={"sample": ColumnProfile("String", 12), "depth": ColumnProfile("Float64", 36)},
+        sample_column="sample",
+    )
+    stacked = per_sample(figure("bar", x="sample", y="depth"))
+    coloured = per_sample(figure("bar", x="sample", y="depth", color="part"))
+    assert colour_flat_charts([stacked], {"qc": many}, carrier_of=carrier_of_qc) == []
+    assert colour_flat_charts([coloured], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc) == []
+    assert stacked["data_collection_tag"] == coloured["data_collection_tag"] == "qc"
+
+
+def test_a_bar_of_a_collection_the_design_already_colours_is_not_moved():
+    grouped = CollectionProfile(
+        "qc",
+        n_rows=12,
+        columns={**PER_SAMPLE.columns, "condition": ColumnProfile("String", 2)},
+        group_column="condition",
+        sample_column="sample",
+    )
+    bar = per_sample(figure("bar", x="sample", y="depth"))
+    assert colour_flat_charts([bar], {"qc": grouped}, carrier_of=carrier_of_qc) == []
+
+
+def test_a_scatter_with_one_hue_per_sample_takes_the_attribute_instead():
+    each = per_sample(figure(color="sample"))
+    (done,) = colour_flat_charts([each], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc)
+    assert each["dict_kwargs"]["color"] == "habitat" and done.moved_to == "qc_by_habitat"
+    # A histogram overlaying one curve per sample is a comparison of samples, left alone.
+    overlay = per_sample(figure("histogram", x="depth", color="sample"))
+    assert colour_flat_charts([overlay], {"qc": PER_SAMPLE}, carrier_of=carrier_of_qc) == []
+    assert overlay["dict_kwargs"]["color"] == "sample"
