@@ -26,6 +26,7 @@ import {
   TriangleAlert,
   Upload,
   WandSparkles,
+  FolderTree,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useBrandAccents, Z_LAYERS } from 'depictio-react-core';
@@ -94,6 +95,7 @@ const STEP_NAMES: Record<string, string> = {
   detect: 'Detect',
   template: 'Template',
   capture: 'Capture',
+  tab_plan: 'Tab plan',
   skeleton: 'Layout',
   figures: 'Figures',
   figure_design: 'Figure design',
@@ -134,6 +136,7 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   detect: ScanSearch,
   template: FileText,
   capture: DatabaseZap,
+  tab_plan: FolderTree,
   skeleton: LayoutGrid,
   figures: ChartColumn,
   figure_design: WandSparkles,

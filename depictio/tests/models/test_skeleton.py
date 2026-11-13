@@ -801,3 +801,25 @@ def test_a_key_figure_swapped_for_another_card_keeps_nothing_of_the_old_one() ->
     card = next(c for c in filled["main_dashboard"]["components"] if c["tag"] == slot.tag)
     assert "aggregations" not in card and "secondary_layout" not in card
     assert card["column_name"] == "peak_id" and card["layout"] == target["layout"]
+
+
+def test_a_few_points_coloured_by_a_sample_group_are_not_thin() -> None:
+    grouped = CollectionInfo("t", n_rows=8, n_unique={"condition": 2, "sample": 8, "batch": 1})
+    pca = {
+        "component_type": "advanced_viz",
+        "viz_kind": "embedding",
+        "config": {"color_col": "condition"},
+    }
+    figure = {
+        "component_type": "figure",
+        "visu_type": "scatter",
+        "dict_kwargs": {"color": "condition"},
+    }
+    assert not is_thin_scatter(pca, grouped) and not is_thin_scatter(figure, grouped)
+    plain = {"component_type": "advanced_viz", "viz_kind": "embedding", "config": {}}
+    per_row = {**pca, "config": {"color_col": "sample"}}
+    constant = {**pca, "config": {"color_col": "batch"}}
+    unknown = {**pca, "config": {"color_col": "missing"}}
+    for thin in (plain, per_row, constant, unknown):
+        assert is_thin_scatter(thin, grouped)
+    assert is_thin_scatter(pca, CollectionInfo("t", n_rows=8))

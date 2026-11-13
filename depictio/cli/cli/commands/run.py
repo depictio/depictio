@@ -1554,7 +1554,16 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
             return api_design_figures(ai_config, request)
 
-        designer = design_figures if opts.ai and not dry_run and not skip_dashboard_import else None
+        # And they plan the tabs by question before the figures are designed.
+        def plan_tabs(request: dict) -> dict | None:
+            from depictio.cli.cli.utils.api_calls import api_plan_tabs
+
+            ai_config = load_depictio_config(yaml_config_path=CLI_config_path)
+            return api_plan_tabs(ai_config, request)
+
+        use_ai = opts.ai and not dry_run and not skip_dashboard_import
+        designer = design_figures if use_ai else None
+        planner = plan_tabs if use_ai else None
         result = compose_template(
             data_root,
             include_unknown=include_unknown,
@@ -1564,6 +1573,7 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             pipeline_version=detected_info.pipeline_version if detected_info else None,
             engine=detected_info.engine if detected_info else None,
             designer=designer,
+            planner=planner,
         )
         print_report(result)
         if not isinstance(result, ComposedTemplate):

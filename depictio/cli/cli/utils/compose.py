@@ -40,7 +40,7 @@ from typing import Any
 
 import yaml
 
-from depictio.cli.cli.utils import compose_design, compose_trace
+from depictio.cli.cli.utils import compose_design, compose_tabs, compose_trace
 from depictio.cli.cli.utils.compose_layout import (
     layout_dashboard,
     table_height,
@@ -88,6 +88,7 @@ from depictio.models.dashboard_rules.skeleton import (
     assign_groups,
     assign_hues,
     build_overview,
+    group_colour,
     is_scatter,
     is_thin_scatter,
     short_text,
@@ -3399,8 +3400,13 @@ def write_template(
     pipeline_version: str | None = None,
     engine: str | None = None,
     designer: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    planner: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> ComposedTemplate:
     """Write ``template.yaml`` and ``dashboards/composed.yaml`` for a composition.
+
+    ``planner``: an optional agent asked, once for the run, to plan the tabs by the
+    question each answers (``POST /ai/plan-tabs``); a plan the server validated
+    replaces the stage layout (:mod:`compose_tabs`), else the stage layout stands.
 
     ``designer``: an optional agent asked, once for the run, to propose richer figures
     for each stage tab (``POST /ai/design-figures``'s request in, its answer out). Its
@@ -3528,7 +3534,16 @@ def write_template(
         if not is_scatter(component):
             return False
         n_rows = _row_count(collection, frame_of, by_tag)
-        if not is_thin_scatter(component, CollectionInfo(collection.tag, n_rows=n_rows)):
+        info = CollectionInfo(collection.tag, n_rows=n_rows)
+        frame = frame_of(collection)
+        if frame is not None:
+            # A grouping colour (condition...) keeps a few points readable.
+            info.n_unique = {
+                name: frame.get_column(name).n_unique()
+                for name in (group_colour(component),)
+                if name and name in frame.columns
+            }
+        if not is_thin_scatter(component, info):
             return False
         skipped.append(
             Skipped(
@@ -3581,14 +3596,37 @@ def write_template(
 
     stages = set(by_stage) | (set(placed) - {"other"})
     drafts: list[_StageDraft] = []
-    units = [
-        (stage, subject, group)
+    units: list[compose_tabs.Unit] = [
+        (stage, subject, group, None)
         for stage in sorted(stages, key=_stage_rank)
         for subject, group in _subject_split(by_stage.get(stage, []), tiles)
     ]
+    # With --ai, an agent may plan the tabs by question instead of by stage.
+    plan = compose_tabs.PlanOutcome(units)
+    if planner is not None:
+        plan_error = ""
+        reply: Mapping[str, Any] | None = None
+        try:
+            request = compose_tabs.plan_request(
+                units,
+                tiles,
+                run={"title": name, "pipeline": pipeline_name, "version": pipeline_version},
+                n_samples=len(hub.samples) if hub is not None else None,
+                group_columns=[hub.group_column] if hub is not None and hub.group_column else [],
+                row_count=lambda c: _row_count(c, frame_of, by_tag),
+            )
+            reply = planner(request.model_dump(mode="json"))
+        except Exception as exc:  # noqa: BLE001, the stage layout stands
+            plan_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            logger.warning(f"Tab planner: {plan_error}")
+        plan = compose_tabs.plan_units(reply, units, tiles, by_tag, error=plan_error)
+        units = plan.units
+    homed: set[str] = set()  # stages whose files of unknown tools found a tab
     used_titles: set[str] = set()
-    for stage, subject, members in units:
-        if subject is None:
+    for stage, subject, members, planned in units:
+        if planned is not None:
+            title, question, icon = planned.title, planned.question, planned.icon
+        elif subject is None:
             title, question, icon = (
                 STAGE_LABELS[stage],
                 STAGE_QUESTIONS.get(stage, STAGE_QUESTIONS["other"]),
@@ -3684,8 +3722,11 @@ def write_template(
         ]
         # Files of unknown tools placed in a stage go to the stage's own tab.
         extra, extra_sections, extra_filters = (
-            home_sections(stage, recognised=tools) if subject is None else ([], [], [])
+            home_sections(stage, recognised=tools)
+            if subject is None and stage not in homed
+            else ([], [], [])
         )
+        homed.add(stage)
         named = {section["name"] for section in sections}
         sections += [section for section in extra_sections if section["name"] not in named]
         tools += [section["name"] for section in extra_sections if section["name"] not in tools]
@@ -3897,6 +3938,7 @@ def write_template(
             tools=tool_infos,
             collections=[_collection_info(c, frames) for c in members],
             question=question,
+            planned_group=plan.groups.get(title, next(reversed(plan.groups.values()), "")),
         )
         filter_sections = extra_filters
         if filters:
@@ -4132,7 +4174,7 @@ def write_template(
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
     slot_set = SlotSet(slots=slots)
-    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag)
+    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag, plan)
     trace = compose_trace.build_trace(
         run={
             k: v
@@ -4154,6 +4196,8 @@ def write_template(
         lint=lint_dashboard(dashboard),
     )
     trace.fiches = compose_trace.build_fiches([main, *tabs], designs, by_tag, decisions)
+    if plan.step is not None:
+        trace.add_step(plan.step)
     if designer_step is not None:
         trace.add_step(designer_step)
     trace.add_step(
@@ -4182,12 +4226,32 @@ def write_template(
     )
 
 
+_STAGE_LAYOUT = (
+    "One tab per catalog stage in stage order, the MultiQC report first in Data & QC; "
+    "included tables of unknown tools last"
+)
+
+
+def _tabs_decision(plan: compose_tabs.PlanOutcome | None) -> dict[str, Any]:
+    """Who split the collections into tabs, and why: the planner or the stage rule."""
+    if plan is None or plan.step is None and not plan.groups:
+        return {"by": "rule", "reason": _STAGE_LAYOUT}
+    if not plan.groups:  # a planner was asked, the stage layout stayed
+        return {
+            "by": plan.by if plan.by in ("jev", "rule") else "rule",
+            "confidence": plan.confidence,
+            "reason": f"{_STAGE_LAYOUT}: {plan.reason}",
+        }
+    return {"by": plan.by, "confidence": plan.confidence, "reason": plan.reason}
+
+
 def _decisions(
     composition: Composition,
     tabs: Sequence[TabInfo],
     slots: SlotSet,
     designs: Mapping[str, TabDesign] | None = None,
     models: Mapping[str, str] | None = None,
+    plan: compose_tabs.PlanOutcome | None = None,
 ) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
@@ -4233,9 +4297,7 @@ def _decisions(
         "tabs",
         "How do the collections split into tabs?",
         ", ".join(t.title for t in tabs),
-        by="rule",
-        reason="One tab per catalog stage in stage order, the MultiQC report first in Data & QC; "
-        "included tables of unknown tools last",
+        **_tabs_decision(plan),
     )
     for fd in compose_trace.figure_decisions(designs or {}):
         agent = {"by": fd.by, "confidence": fd.confidence}
@@ -4310,6 +4372,7 @@ def compose_template(
     pipeline_version: str | None = None,
     engine: str | None = None,
     designer: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    planner: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> ComposedTemplate | Composition:
     """Compose and write a template for ``data_root``.
 
@@ -4328,6 +4391,7 @@ def compose_template(
         pipeline_version=pipeline_version,
         engine=engine,
         designer=designer,
+        planner=planner,
     )
 
 

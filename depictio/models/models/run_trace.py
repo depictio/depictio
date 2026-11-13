@@ -31,6 +31,7 @@ StepName = Literal[
     "detect",  # which pipeline (and version) wrote the folder
     "template",  # a bundled template fits, or compose one
     "capture",  # the run's files become collections (catalog, unknown files)
+    "tab_plan",  # an LLM plans the tabs by question, Jev arbitrates against the stage layout
     "skeleton",  # the dashboard laid out by the rules, with its slots
     "figures",  # each tab's figures picked, annotated and described
     "figure_design",  # agents propose richer figures per tab question, Jev arbitrates
@@ -45,6 +46,7 @@ STEP_ORDER: tuple[str, ...] = (
     "detect",
     "template",
     "capture",
+    "tab_plan",
     "skeleton",
     "figures",
     "figure_design",
@@ -105,13 +107,29 @@ STEP_ABOUT: dict[str, StepAbout] = {
         why="The catalog knows each tool's output layout, so a match is exact and "
         "reproducible; only files outside the catalog need a judgement.",
     ),
+    "tab_plan": StepAbout(
+        label="Tab plan",
+        title="Plan the tabs by question",
+        purpose="Group the run's collections into tabs that each answer one question, the way "
+        "a hand-made dashboard does (Copy number, Drivers, Sample space), whatever stage "
+        "wrote them.",
+        engines=["llm", "jev", "rule"],
+        how="The LLM reads every collection (tool, description, columns, figures) and proposes "
+        "the tabs, their questions, icons and groups. Rules check the plan (each collection "
+        "once, no stage names, short questions, known icons, RULES 2 groups) and send the "
+        "errors back once. Jev places a collection that fits two tabs, and judges the plan "
+        "against the stage layout.",
+        why="Which question a collection serves is biology the catalog does not record, so "
+        "a model reads it; the rules keep the plan buildable, and a confident Jev can keep "
+        "the stage layout when the plan reads worse.",
+    ),
     "skeleton": StepAbout(
         label="Layout",
         title="Lay out the dashboard",
         purpose="Build the dashboard's structure from the authoring rules (RULES.md), and "
         "mark what the AI may write.",
         engines=["rule"],
-        how="An Overview, one tab per pipeline stage, a key-figure strip, sections, filters "
+        how="An Overview, the tabs of the tab plan (one per pipeline stage without it), a key-figure strip, sections, filters "
         "and tables; every text and key figure the AI may fill becomes a slot with a default "
         "the rules wrote.",
         why="Layout, colours and structure come from rules so every dashboard reads the same "

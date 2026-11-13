@@ -59,6 +59,7 @@ export type RunStepName =
   | 'detect'
   | 'template'
   | 'capture'
+  | 'tab_plan'
   | 'skeleton'
   | 'figures'
   | 'figure_design'

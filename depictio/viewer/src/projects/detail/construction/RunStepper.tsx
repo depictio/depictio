@@ -382,7 +382,9 @@ const StepRow: React.FC<RowProps> = ({ index, i, last, badge, gap, onOpen }) => 
 
         {s.summary && <Text size="sm">{s.summary}</Text>}
 
-        {(s.step === 'fill' || s.step === 'figure_design') && <OutcomeSummary calls={calls} />}
+        {(s.step === 'fill' || s.step === 'figure_design' || s.step === 'tab_plan') && (
+          <OutcomeSummary calls={calls} />
+        )}
         {s.step === 'figures' && <FigureCounts index={index} />}
 
         {(about?.purpose || about?.how || about?.why) && (

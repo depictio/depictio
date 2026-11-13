@@ -67,6 +67,7 @@ from depictio.api.v1.endpoints.ai_endpoints import (
     llm_client,
     prompts,
     routing,
+    tab_planner,
 )
 from depictio.api.v1.endpoints.ai_endpoints import suggest as suggest_mod
 from depictio.api.v1.endpoints.ai_endpoints.context import (
@@ -110,6 +111,7 @@ from depictio.api.v1.endpoints.user_endpoints.routes import (
     get_current_user,
     get_user_or_anonymous,
 )
+from depictio.models.dashboard_rules.tab_plan import TabPlanRequest, TabPlanResponse
 from depictio.models.models.users import User
 
 logger = logging.getLogger(__name__)
@@ -790,6 +792,24 @@ async def design_figures_route(
         tabs=designed.tabs,
         trace_step=designed.step.model_dump(mode="json", exclude_defaults=True),
     )
+
+
+@ai_endpoint_router.post("/plan-tabs", response_model=TabPlanResponse)
+async def plan_tabs_route(
+    body: TabPlanRequest,
+    current_user: User = Depends(get_current_user),
+    user_api_key: str | None = Depends(_llm_key),
+) -> TabPlanResponse:
+    """Plan the tabs of a composed dashboard by question; nothing is saved.
+
+    The generation gates apply (404 when generation is off, 403 in public mode
+    or for an anonymous user outside single-user mode). The answer is the plan
+    (tabs with question, icon, group and collections), or no plan when the
+    rules refused it or Jev preferred the stage layout; ``decided_by`` says who
+    settled it.
+    """
+    dashboard_gen.gate_generation_feature(current_user)
+    return await asyncio.to_thread(tab_planner.plan_tabs, body, user_api_key=user_api_key)
 
 
 @ai_endpoint_router.post("/generate-dashboard")

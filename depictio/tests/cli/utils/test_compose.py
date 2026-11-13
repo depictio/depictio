@@ -959,12 +959,16 @@ def _violations(dashboard: dict, severity: str = "error") -> list[str]:
     return [str(v) for v in lint_dashboard(dashboard) if v.severity == severity]
 
 
-def _small_run(tmp_path: Path, rows: int = 12) -> Path:
+def _small_run(tmp_path: Path, rows: int = 12, groups: bool = True) -> Path:
     run = tmp_path / "small_run"
     (run / "stats").mkdir(parents=True)
+    head = "sample\treads\tgc" + ("\tcondition" if groups else "") + "\n"
     (run / "stats" / "per_sample.tsv").write_text(
-        "sample\treads\tgc\tcondition\n"
-        + "".join(f"S{i}\t{1000 + i * 37}\t{40 + i % 7}\t{'ab'[i % 2]}\n" for i in range(rows))
+        head
+        + "".join(
+            f"S{i}\t{1000 + i * 37}\t{40 + i % 7}" + (f"\t{'ab'[i % 2]}" if groups else "") + "\n"
+            for i in range(rows)
+        )
     )
     return run
 
@@ -1053,8 +1057,18 @@ def test_a_small_run_composes_a_clean_skeleton(tmp_path):
     assert [(d.subject, d.answer) for d in unknown] == [("stats/per_sample.tsv", "included")]
 
 
-def test_a_scatter_of_few_points_is_left_out_and_said_so(tmp_path):
+def test_a_scatter_of_few_points_coloured_by_a_group_is_kept(tmp_path):
     run = _small_run(tmp_path, rows=5)
+    result = compose_template(run, out_dir=tmp_path / "out", include=["stats/*.tsv"])
+    assert isinstance(result, ComposedTemplate)
+    _, dashboard = _load(result)
+    figures = [c for c in dashboard["tabs"][0]["components"] if c["component_type"] == "figure"]
+    assert figures and figures[0]["dict_kwargs"]["color"] == "condition"
+    assert not any("fewer than 10" in d.reason for d in result.decisions.by_step("left_out"))
+
+
+def test_a_scatter_of_few_points_is_left_out_and_said_so(tmp_path):
+    run = _small_run(tmp_path, rows=5, groups=False)
     result = compose_template(run, out_dir=tmp_path / "out", include=["stats/*.tsv"])
     assert isinstance(result, ComposedTemplate)
     _, dashboard = _load(result)

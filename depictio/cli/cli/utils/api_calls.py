@@ -1689,6 +1689,30 @@ def api_design_figures(CLI_config: CLIConfig, request: dict) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
+def api_plan_tabs(CLI_config: CLIConfig, request: dict) -> dict | None:
+    """Ask the server's agents to plan a composed run's tabs by question.
+
+    ``request`` is a ``TabPlanRequest`` (``compose_tabs.plan_request``); the answer a
+    ``TabPlanResponse``. Raises ``RuntimeError`` with the server's reason when the
+    feature is off or the call fails; the composer then keeps the stage layout.
+    """
+    response = get_http_client().post(
+        f"{CLI_config.api_base_url}/depictio/api/v1/ai/plan-tabs",
+        headers=generate_api_headers(CLI_config),
+        json=request,
+        timeout=300.0,
+    )
+    if response.status_code == 404:
+        raise RuntimeError(
+            "AI tab planning is not enabled on this server "
+            "(DEPICTIO_AI_ENABLED and DEPICTIO_AI_GENERATE_DASHBOARD_ENABLED)."
+        )
+    if response.status_code != 200:
+        raise RuntimeError(f"AI tab planning failed ({response.status_code}): {response.text}")
+    body = response.json()
+    return body if isinstance(body, dict) else None
+
+
 def api_author_template(
     CLI_config: CLIConfig,
     template_dir: str | Path,

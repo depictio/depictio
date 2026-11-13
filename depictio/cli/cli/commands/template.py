@@ -303,12 +303,26 @@ def _figure_designer(server: str | None):
     return designer
 
 
+def _tab_planner(server: str | None):
+    """The agent that plans a composed run's tabs by question: one call to the server."""
+
+    def planner(request: dict) -> dict | None:
+        from depictio.cli.cli.utils.api_calls import api_plan_tabs
+        from depictio.cli.cli.utils.common import load_depictio_config
+
+        cli_config = load_depictio_config(yaml_config_path=resolve_server(server))
+        return api_plan_tabs(cli_config, request)
+
+    return planner
+
+
 def _compose_run_dir(
     run_dir: Path,
     out_dir: Path,
     include_unknown: bool = False,
     include: list[str] | None = None,
     designer=None,
+    planner=None,
 ):
     """Compose ``run_dir`` into ``out_dir``: the written template, or None when nothing is recognised."""
     from depictio.cli.cli.utils.compose import ComposedTemplate, compose_template
@@ -324,6 +338,7 @@ def _compose_run_dir(
         pipeline_version=info.pipeline_version if info else None,
         engine=info.engine if info else None,
         designer=designer,
+        planner=planner,
     )
     return (result if isinstance(result, ComposedTemplate) else None), result, info
 
@@ -423,7 +438,12 @@ def create(
         )
         raise typer.Exit(code=1)
     composed, result, info = _compose_run_dir(
-        run_dir, output, include_unknown, include, designer=_figure_designer(server) if ai else None
+        run_dir,
+        output,
+        include_unknown,
+        include,
+        designer=_figure_designer(server) if ai else None,
+        planner=_tab_planner(server) if ai else None,
     )
     if composed is None:
         print_report(result)

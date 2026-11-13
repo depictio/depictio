@@ -148,6 +148,8 @@ class CollectionInfo:
     description: str = ""
     n_rows: int | None = None
     tool: str = ""
+    #: Distinct values per column, when known (a grouping colour is told by it).
+    n_unique: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -165,6 +167,8 @@ class TabInfo:
     order: int = 0
     # A subject tab split off its stage (Sample space, Agreement...) asks its own question.
     question: str = ""
+    # The group a tab plan put it in (RULES 2), kept by ``assign_groups``.
+    planned_group: str = ""
 
     @property
     def slug(self) -> str:
@@ -343,6 +347,8 @@ def assign_groups(tabs: Sequence[TabInfo]) -> list[TabInfo]:
     stage_tabs = [t for t in tabs if t.kind == "stage"]
     multiqc = [t for t in tabs if t.kind == "multiqc"]
     other = [t for t in tabs if t.kind == "other"]
+    if stage_tabs and all(t.planned_group for t in stage_tabs):
+        return _planned_groups(multiqc, stage_tabs, other)
     qc = [t for t in stage_tabs if t.stage == "qc"]
     analysis = [t for t in stage_tabs if t.stage != "qc"] + other
     ordered = [*multiqc, *qc, *analysis]
@@ -350,6 +356,27 @@ def assign_groups(tabs: Sequence[TabInfo]) -> list[TabInfo]:
         t.group = DATA_QC
     for i, t in enumerate(analysis):
         t.group = "Results" if i < MAX_TABS_PER_GROUP else "Downstream"
+    counters: dict[str, int] = {}
+    for t in ordered:
+        counters[t.group] = counters.get(t.group, 0) + 1
+        t.order = counters[t.group]
+    return ordered
+
+
+def _planned_groups(
+    multiqc: list[TabInfo], planned: list[TabInfo], other: list[TabInfo]
+) -> list[TabInfo]:
+    """The groups and order a tab plan chose: MultiQC first in Data & QC, the
+    plan's tabs in its order (its Data & QC tabs first), included tables last."""
+    for t in multiqc:
+        t.group = DATA_QC
+    for t in planned:
+        t.group = t.planned_group
+    last = planned[-1].group if planned else DATA_QC
+    for t in other:
+        t.group = last
+    ordered = [*multiqc, *[t for t in planned if t.group == DATA_QC]]
+    ordered += [t for t in planned if t.group != DATA_QC] + other
     counters: dict[str, int] = {}
     for t in ordered:
         counters[t.group] = counters.get(t.group, 0) + 1
@@ -528,11 +555,33 @@ def is_scatter(component: dict[str, Any]) -> bool:
     return False
 
 
+def group_colour(component: dict[str, Any]) -> str | None:
+    """The column a point plot is coloured by: a figure's ``color``, an advanced viz's colour role."""
+    if component.get("component_type") == "advanced_viz":
+        config = component.get("config") or {}
+        found = config.get("color_col") or config.get("category_col") or config.get("group_col")
+    else:
+        found = (component.get("dict_kwargs") or {}).get("color")
+    return found if isinstance(found, str) and found else None
+
+
 def is_thin_scatter(component: dict[str, Any], collection: CollectionInfo | None) -> bool:
-    """A point plot of a collection with fewer rows than points worth drawing."""
+    """A point plot of a collection with fewer rows than points worth drawing.
+
+    Not thin when a grouping colour carries the reading: a few points coloured by
+    a column of 2 to ``MIN_FIGURE_POINTS`` values, fewer than the rows (a PCA of 8
+    samples coloured by condition shows whether replicates cluster).
+    """
     if collection is None or collection.n_rows is None or collection.n_rows >= MIN_FIGURE_POINTS:
         return False
-    return is_scatter(component)
+    if not is_scatter(component):
+        return False
+    colour = group_colour(component)
+    n_groups = collection.n_unique.get(colour) if colour else None
+    grouped = (
+        n_groups is not None and 2 <= n_groups <= MIN_FIGURE_POINTS and n_groups < collection.n_rows
+    )
+    return not grouped
 
 
 _SUMMARY_PREFIX = re.compile(r"^(median|mean|avg|average|log2|log10|log|total|sum)_")
