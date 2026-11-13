@@ -12,6 +12,8 @@ description: >-
   the evidence and the call on the same axis.
 find:
   path_glob: "**/variant_calling/cnvkit/*/*.cnr"
+  path_glob_alt:
+    - "**/variant_calling/cnvkit/*/*.call.cns"
 recipe: cnvkit/cnv_profile.py
 fixture: cnv_profile.tsv
 renders_as:

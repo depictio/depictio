@@ -1,0 +1,29 @@
+id: vcf_sv_calls
+name: Structural variants
+mode: per-variant/sv
+description: >-
+  One row per structural-variant record a caller wrote (Manta), with its type,
+  length, end, quality and filter. A small-variant caller's VCF has none of
+  these and stays in the variant calls alone. A breakend is two records that
+  name each other; `primary` marks one of them, so a count of events filters
+  on it.
+find:
+  path_glob: "**/*[sS][vV].vcf.gz"
+recipe: vcf/sv_calls.py
+fixture: sv_calls.tsv
+renders_as:
+  # Events by type, a breakend counted once: the first thing an SV callset is
+  # read for.
+  - { id: sv_events_by_type, component: card, column: chrom, aggregation: count,
+      filter_expr: "col('primary') == True", secondary_layout: composition,
+      breakdown_col: svtype, headline: true }
+  - { component: card, column: chrom, aggregation: count,
+      filter_expr: "col('primary') == True", secondary_layout: donut,
+      breakdown_col: sample }
+  # Length is read for its spread: a breakend has none and leaves the strip.
+  - { component: card, column: size_bp, aggregation: median,
+      filter_expr: "col('size_bp') > 0", aggregations: [box_plot_stats],
+      secondary_layout: box_plot }
+  - { id: sv_length_by_type, component: figure, visu_type: histogram,
+      dict_kwargs: {x: size_bp, color: svtype} }
+  - { component: table }

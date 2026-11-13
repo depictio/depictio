@@ -22,21 +22,15 @@ columns. Both the windows (``segment = "bin"``) and the recovered segments
 Control-FREEC writes ``-1`` for a value it could not assess, in both ``Ratio``
 and ``BAF``; those become nulls rather than a ratio of minus one.
 
-The file carries no sample column, so the raw data collection is a **scan**
-(``include_file_paths``) and the sample is recovered from the
+The file carries no sample column, so the recipe records each file's path
+(``source_path``) and the sample is recovered from the
 ``variant_calling/controlfreec/<sample>/`` directory nf-core/sarek publishes
 into.
 
-A template reusing this recipe declares one raw scan data collection::
-
-    # controlfreec_ratio_raw
-    regex_config: {pattern: 'variant_calling/controlfreec/[^/]+/[^/]+_ratio\\.txt$'}
-    dc_specific_properties:
-      format: CSV
-      polars_kwargs: {separator: "\\t", include_file_paths: source_path}
-
-``optional: true`` on a germline-only run, which publishes no
-``variant_calling/controlfreec/`` directory at all.
+The recipe reads the ``*_ratio.txt`` files itself (a glob source that records each
+file's path in ``source_path``), so a template declares no raw data collection for
+it. A germline-only run publishes no ``variant_calling/controlfreec/`` directory:
+no file matches and the collection is left out.
 
 Output schema: the canonical cnv_profile contract, see
 ``depictio/recipes/lib/cnv_profile.py``.
@@ -57,18 +51,34 @@ from depictio.recipes.lib.cnv_profile import (
     safe_log2,
 )
 
-RATIO_DC_TAG = "controlfreec_ratio_raw"
-
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="ratio",
+        glob_pattern="**/variant_calling/controlfreec/*/*_ratio.txt",
+        format="tsv",
+        # A chromosome column opens with 1..22 and ends with X: it stays text. The
+        # ratios open with whole numbers (the -1 sentinel) before the first
+        # fraction, so they are typed here rather than inferred from the top rows.
+        read_kwargs={
+            "schema_overrides": {
+                "Chromosome": pl.Utf8,
+                "Start": pl.Int64,
+                "Ratio": pl.Float64,
+                "MedianRatio": pl.Float64,
+                "CopyNumber": pl.Int64,
+                "BAF": pl.Float64,
+                "estimatedBAF": pl.Float64,
+                "Genotype": pl.Utf8,
+                "UncertaintyOfGT": pl.Float64,
+            }
+        },
+        source_path="source_path",
         input_schema={
             "Chromosome": pl.Utf8,
             "Start": pl.Int64,
             "Ratio": pl.Float64,
         },
-        dc_ref=RATIO_DC_TAG,
     ),
 ]
 

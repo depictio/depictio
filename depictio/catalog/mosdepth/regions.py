@@ -34,13 +34,22 @@ import polars as pl
 from depictio.models.models.transforms import RecipeSource
 from depictio.recipes.lib.mosdepth import keep_one_stage, region_depth
 
-RAW_DC_TAG = "mosdepth_regions_raw"
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="regions",
-        dc_ref=RAW_DC_TAG,
-        # The scan reads every column as text (infer_schema_length: 0).
+        # The files are read where mosdepth wrote them, wherever the pipeline
+        # published them. mosdepth writes no header: the four columns are named
+        # here, and every column is read as text.
+        glob_pattern="**/*.regions.bed.gz",
+        format="tsv",
+        read_kwargs={
+            "has_header": False,
+            "new_columns": ["chrom", "start", "end", "coverage"],
+            "infer_schema_length": 0,
+            "quote_char": None,
+        },
+        source_path="source_path",
         input_schema={
             "chrom": pl.Utf8,
             "start": pl.Utf8,

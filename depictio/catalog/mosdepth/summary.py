@@ -28,13 +28,17 @@ import polars as pl
 from depictio.models.models.transforms import RecipeSource
 from depictio.recipes.lib.mosdepth import keep_one_stage
 
-RAW_DC_TAG = "mosdepth_summary_raw"
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="summary",
-        dc_ref=RAW_DC_TAG,
-        # The scan reads every column as text (infer_schema_length: 0).
+        # The files are read where mosdepth wrote them, wherever the pipeline
+        # published them: the layout is the pipeline's choice, the file name is
+        # mosdepth's. Every column is read as text.
+        glob_pattern="**/*.mosdepth.summary.txt",
+        format="tsv",
+        read_kwargs={"infer_schema_length": 0},
+        source_path="source_path",
         input_schema={
             "chrom": pl.Utf8,
             "length": pl.Utf8,

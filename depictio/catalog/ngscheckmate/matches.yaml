@@ -1,0 +1,18 @@
+id: ngscheckmate_matches
+name: Sample identity matches
+mode: ncm
+description: >-
+  NGSCheckMate's verdict on every pair of samples it compared: whether the two
+  come from the same individual (`matched`) or not (`unmatched`), with the
+  genotype correlation and the average depth behind the call. The call is the
+  tool's own; no cut-off is added.
+find:
+  path_glob: "**/*ngscheckmate*_all.txt"
+recipe: ngscheckmate/matches.py
+fixture: matches.tsv
+renders_as:
+  - { id: ncm_correlation, component: figure, visu_type: bar,
+      dict_kwargs: {x: pair, y: correlation, color: match_call} }
+  - { component: card, column: pair, aggregation: count, secondary_layout: composition,
+      breakdown_col: match_call, headline: true }
+  - { component: table }

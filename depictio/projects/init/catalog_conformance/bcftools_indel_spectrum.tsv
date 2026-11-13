@@ -1,0 +1,13 @@
+sample	caller	callset	length	indel_class	count	fraction
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	-3	deletion	40	0.04819277108433735
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	-2	deletion	95	0.1144578313253012
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	-1	deletion	310	0.37349397590361444
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	1	insertion	280	0.3373493975903614
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	2	insertion	70	0.08433734939759036
+NA12878_75M	deepvariant	NA12878_75M / deepvariant	3	insertion	35	0.04216867469879518
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	-3	deletion	56	0.04819277108433735
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	-2	deletion	133	0.1144578313253012
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	-1	deletion	434	0.37349397590361444
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	1	insertion	392	0.3373493975903614
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	2	insertion	98	0.08433734939759036
+NA12878_75M	haplotypecaller	NA12878_75M / haplotypecaller	3	insertion	49	0.04216867469879518

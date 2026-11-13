@@ -14,26 +14,16 @@ tab-separated with a header row (CNVkit "File formats" documentation):
 ``cnvkit call`` adds the absolute-copy-number columns to the segment file:
 ``cn`` (total), ``cn1`` / ``cn2`` (allele-specific) and ``baf`` (the
 B-allele frequency of the segment) when a VCF of SNV sites was supplied.
-Neither file carries a sample column, so both raw data collections are
-**scans** (``include_file_paths``) and the sample is recovered from the
+Neither file carries a sample column, so the recipe records each file's path
+(``source_path``) and the sample is recovered from the
 ``variant_calling/cnvkit/<sample>/`` directory nf-core/sarek publishes into.
 
-A template reusing this recipe declares two raw scan data collections::
-
-    # cnvkit_bins_raw
-    regex_config: {pattern: 'variant_calling/cnvkit/[^/]+/[^/]+\\.cnr$'}
-    dc_specific_properties:
-      format: CSV
-      polars_kwargs: {separator: "\\t", include_file_paths: source_path}
-
-    # cnvkit_segments_raw (.call.cns preferred, .cns accepted)
-    regex_config: {pattern: 'variant_calling/cnvkit/[^/]+/[^/]+\\.cns$'}
-    dc_specific_properties:
-      format: CSV
-      polars_kwargs: {separator: "\\t", include_file_paths: source_path}
-
-Both are ``optional: true`` on a germline-only run, which publishes no
-``variant_calling/cnvkit/`` directory at all.
+The recipe reads the files itself (two glob sources, ``*.cnr`` and
+``*.call.cns``), so a template declares no raw data collection for it. The
+called segments (``.call.cns``) are read rather than the uncalled ``.cns``,
+which carries the same rows without the copy number and BAF. Both sources are
+optional, and a germline-only run, which publishes no ``variant_calling/cnvkit/``
+directory, has no file at all and leaves the collection out.
 
 Output schema: the canonical cnv_profile contract, see
 ``depictio/recipes/lib/cnv_profile.py``. Bins carry ``segment = "bin"``,
@@ -54,8 +44,19 @@ from depictio.recipes.lib.cnv_profile import (
     finalise,
 )
 
-BINS_DC_TAG = "cnvkit_bins_raw"
-SEGMENTS_DC_TAG = "cnvkit_segments_raw"
+#: How the two files are typed on reading: a value that opens with whole numbers
+#: (a depth of 0, a log2 of 0) is a float all the same, and a chromosome is text.
+_TYPES: dict[str, type[pl.DataType]] = {
+    "chromosome": pl.Utf8,
+    "gene": pl.Utf8,
+    "start": pl.Int64,
+    "end": pl.Int64,
+    "log2": pl.Float64,
+    "depth": pl.Float64,
+    "weight": pl.Float64,
+    "baf": pl.Float64,
+    "probes": pl.Int64,
+}
 
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
@@ -63,7 +64,11 @@ SOURCES: list[RecipeSource] = [
     # gene, depth, cn and baf are optional, so only the four coordinate columns are fixed.
     RecipeSource(
         ref="bins",
-        dc_ref=BINS_DC_TAG,
+        glob_pattern="**/variant_calling/cnvkit/*/*.cnr",
+        format="tsv",
+        # A chromosome column opens with 1..22 and ends with X: it stays text.
+        read_kwargs={"schema_overrides": _TYPES},
+        source_path="source_path",
         optional=True,
         input_schema={
             "chromosome": pl.Utf8,
@@ -74,7 +79,12 @@ SOURCES: list[RecipeSource] = [
     ),
     RecipeSource(
         ref="segments",
-        dc_ref=SEGMENTS_DC_TAG,
+        # `cnvkit call` writes `<sample>.call.cns`; sarek also tags the caller's
+        # mode in the name (`<sample>.somatic.call.cns`, `<sample>.germline.call.cns`).
+        glob_pattern="**/variant_calling/cnvkit/*/*.call.cns",
+        format="tsv",
+        read_kwargs={"schema_overrides": _TYPES},
+        source_path="source_path",
         optional=True,
         input_schema={
             "chromosome": pl.Utf8,

@@ -1,0 +1,16 @@
+entity	sample	changes	hotspots	max_af	worst_effect	driver_likelihood	gene_role	driver_types	reported
+ADNP2	TUMOR1	2	0	0.5263	MISSENSE	0.0	unlisted	""	false
+ABCA3	TUMOR1	1	0	0.6341	MISSENSE	0.0	unlisted	""	false
+ABL2	TUMOR1	1	0	0.3382	MISSENSE	0.0	unlisted	""	false
+ACO1	TUMOR1	1	0	0.1538	SYNONYMOUS	0.0	unlisted	""	false
+ACO2	TUMOR1	1	0	0.32	MISSENSE	0.0	unlisted	""	false
+ACOXL	TUMOR1	1	0	0.9375	MISSENSE	0.0	unlisted	""	false
+ADAM30	TUMOR1	1	0	0.1879	MISSENSE	0.0	unlisted	""	false
+ADAMTSL3	TUMOR1	1	0	0.3014	MISSENSE	0.0	unlisted	""	false
+ADAR	TUMOR1	1	0	0.382	MISSENSE	0.0	unlisted	""	false
+ADARB2	TUMOR1	1	0	0.2	SYNONYMOUS	0.0	unlisted	""	false
+ADGRB1	TUMOR1	1	0	0.0933	MISSENSE	0.0	unlisted	""	false
+ADGRF1	TUMOR1	1	0	0.4808	MISSENSE	0.0	unlisted	""	false
+AGBL4	TUMOR1	1	0	0.11	NONSENSE_OR_FRAMESHIFT	0.0	unlisted	""	false
+AGER	TUMOR1	1	0	0.2427	MISSENSE	0.0	unlisted	""	false
+AGRN	TUMOR1	1	0	0.9714	MISSENSE	0.0	unlisted	""	false

@@ -21,16 +21,10 @@ ratio-based caller:
   segment. A balanced segment sits at 0.5 and copy-neutral LOH (2+0) drops to
   0, which is exactly the split the renderer's BAF panel exists to show.
 
-A template reusing this recipe declares one raw scan data collection::
-
-    # ascat_segments_raw
-    regex_config: {pattern: 'variant_calling/ascat/[^/]+/[^/]+\\.cnvs\\.txt$'}
-    dc_specific_properties:
-      format: CSV
-      polars_kwargs: {separator: "\\t", include_file_paths: source_path}
-
-``optional: true`` on a germline-only run, which publishes no
-``variant_calling/ascat/`` directory at all.
+The recipe reads the ``.cnvs.txt`` files itself (a glob source that records each
+file's path in ``source_path``), so a template declares no raw data collection
+for it. On a germline-only run, which publishes no ``variant_calling/ascat/``
+directory, no file matches and the collection is left out.
 
 Output schema: the canonical cnv_profile contract, see
 ``depictio/recipes/lib/cnv_profile.py``. Every row is a segment
@@ -51,14 +45,16 @@ from depictio.recipes.lib.cnv_profile import (
     safe_log2,
 )
 
-SEGMENTS_DC_TAG = "ascat_segments_raw"
-
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     # `sample` is read when present, else taken from source_path, so neither is required.
     RecipeSource(
         ref="segments",
-        dc_ref=SEGMENTS_DC_TAG,
+        glob_pattern="**/variant_calling/ascat/*/*.cnvs.txt",
+        format="tsv",
+        # A chromosome column opens with 1..22 and ends with X: it stays text.
+        read_kwargs={"schema_overrides": {"chr": pl.Utf8}},
+        source_path="source_path",
         input_schema={
             "chr": pl.Utf8,
             "startpos": pl.Int64,

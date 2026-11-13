@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../module.schema.json
+# MSIsensor-pro: one summary per tumour/normal pair, beside its site tables.
+id: msisensorpro
+name: MSIsensor-pro
+version: "1.0.0"
+nf_core_url: https://github.com/nf-core/modules/tree/master/modules/nf-core/msisensorpro/msisomatic
+biotools_url: https://bio.tools/msisensor-pro
+description: >-
+  Microsatellite instability from sequencing data: the share of microsatellite
+  sites whose length distribution differs between a tumour and its matched
+  normal.
+homepage: https://github.com/xjtu-omics/msisensor-pro
+stage: variants

@@ -12,17 +12,13 @@ is implicitly read against. Both belong on the profile tab as cards: a log2
 track from a 20 percent pure sample is a flattened version of the same biology,
 and saying so next to the plot is what stops the reader under-calling it.
 
-Neither file carries a sample column, so the raw data collection is a **scan**
-(``include_file_paths``) and the sample is recovered from the
+Neither file carries a sample column, so the recipe records each file's path
+(``source_path``) and the sample is recovered from the
 ``variant_calling/ascat/<sample>/`` directory nf-core/sarek publishes into.
 
-A template reusing this recipe declares one raw scan data collection::
-
-    # ascat_purityploidy_raw
-    regex_config: {pattern: 'variant_calling/ascat/[^/]+/[^/]+\\.purityploidy\\.txt$'}
-    dc_specific_properties:
-      format: CSV
-      polars_kwargs: {separator: "\\t", include_file_paths: source_path}
+The recipe reads the ``.purityploidy.txt`` files itself (a glob source that records
+each file's path in ``source_path``), so a template declares no raw data collection
+for it.
 
 Output schema:
     sample : Utf8      tumour sample the estimate belongs to
@@ -36,14 +32,14 @@ import polars as pl
 
 from depictio.models.models.transforms import RecipeSource
 
-PURITY_PLOIDY_DC_TAG = "ascat_purityploidy_raw"
-
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     # `sample` is read when present, else taken from source_path, so neither is required.
     RecipeSource(
         ref="purityploidy",
-        dc_ref=PURITY_PLOIDY_DC_TAG,
+        glob_pattern="**/variant_calling/ascat/*/*.purityploidy.txt",
+        format="tsv",
+        source_path="source_path",
         input_schema={"AberrantCellFraction": pl.Float64, "Ploidy": pl.Float64},
     ),
 ]

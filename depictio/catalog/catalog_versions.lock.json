@@ -23,8 +23,8 @@
       "content_hash": "81c79ebed7a0589de940ca3ee53f3ce0701f44aeda1aba3d086d1e730cd9cec5"
     },
     "ascat": {
-      "version": "1.0.0",
-      "content_hash": "3fa92b23ca652d844e35b5f57327f187bb9c6b50a47de4d82d9946cbdbb86312"
+      "version": "1.1.0",
+      "content_hash": "e94d74fa7159560c5bfff80abde8a69d8177c630ac33a4cf2bcaf97794f5b83a"
     },
     "assemblyscan": {
       "version": "1.0.0",
@@ -39,8 +39,8 @@
       "content_hash": "9f3f04e2c8a986ec9dc8d2c8c0484ad381cb25afef1cf1009153584770f785e7"
     },
     "bcftools": {
-      "version": "1.0.1",
-      "content_hash": "d91838ca8d3de9c0b5bbf561d3f1e7309c8d4af21337658ebe4b1e1b06eab87c"
+      "version": "1.1.0",
+      "content_hash": "f7a087252444561241545f26054e617ee3b4169a794628a47e9b751cdf138f7a"
     },
     "bcl2fastq": {
       "version": "1.0.0",
@@ -91,16 +91,16 @@
       "content_hash": "09e1d203fdfa865c534dbc6f0ed579b02b7f36871b915b3a2cceadbea41d8c32"
     },
     "cnvkit": {
-      "version": "1.1.0",
-      "content_hash": "159cebf07af2b6cfe3d97175d1b2fa9cd1ca086705debecc653f067f1fb65e49"
+      "version": "1.2.0",
+      "content_hash": "7f34c408fc533d41a711b972f29d9e2821c1610e4a2b83f83568fe5e58dcf4d3"
     },
     "combgc": {
       "version": "1.0.0",
       "content_hash": "04fe786783f61a0319e49fcd1c054993fb4dd849d17c0625985b6be7af3d68d0"
     },
     "controlfreec": {
-      "version": "1.0.0",
-      "content_hash": "9c4b224a651221d4672f1d966dfad70a1058fd368766f5cbbd8d3c2ff23c2ca8"
+      "version": "1.1.0",
+      "content_hash": "58b5747be1d7ad0823a0ef3c59f83ecf64a01a0ced99ecd9145f63c8830b15f4"
     },
     "cooler": {
       "version": "1.0.0",
@@ -307,8 +307,12 @@
       "content_hash": "bce286943f35affc942a72c22eec187869ee93b8af43022262a4c4fd718b91f7"
     },
     "mosdepth": {
+      "version": "1.1.0",
+      "content_hash": "6cb24f27d4fa28f372435138ed414d2e3871c725794360b8e6005369d4855f21"
+    },
+    "msisensorpro": {
       "version": "1.0.0",
-      "content_hash": "c0c2dac40a3fa3655afe425969d9b08a8c936de771a7c874ea70e4885e6bfcc4"
+      "content_hash": "1dada44c1a5b53584e3ea9c54bed230b0e74b225939a41463d230c0e2cfa6555"
     },
     "multiqc": {
       "version": "1.0.1",
@@ -325,6 +329,10 @@
     "nextclade": {
       "version": "1.0.0",
       "content_hash": "bbadb93020acbe9497841070179bc9825035d2dd699d43342b138879a4f1961c"
+    },
+    "ngscheckmate": {
+      "version": "1.0.0",
+      "content_hash": "fe682426a5a25064d43733c7d74a318a0e2f8ac70e532dd674f3fbad80640401"
     },
     "nonpareil": {
       "version": "1.0.0",
@@ -375,8 +383,8 @@
       "content_hash": "101139f159a8b8b56ab87d0bbcb178174d7de63aacad41fdbb02307f0d40678f"
     },
     "purple": {
-      "version": "1.1.0",
-      "content_hash": "f9ffc3a9c74b8f191506bb7efae183dc7df5af0186f35bc45e95ec0c723d283b"
+      "version": "1.2.0",
+      "content_hash": "5245916ed12e8c5ad2df455526d967747f3a9c1745e1ed723994ed58967db95d"
     },
     "qcatch": {
       "version": "1.0.0",
@@ -527,12 +535,12 @@
       "content_hash": "b07a0a833db58e0edfe734c340dd56bc07d22456dd13ab03ad83bb030a13c4fb"
     },
     "vcf": {
-      "version": "1.0.1",
-      "content_hash": "1748078af9de8ee2fec9d487b99d1e4663d08fd9584c12cfb4c090de0d0b6f21"
+      "version": "1.1.0",
+      "content_hash": "a6cf4ac51146f083f28659d06fd5d2b75f2d5e402616bb02c6e046040ba558f1"
     },
     "vcftools": {
-      "version": "1.0.0",
-      "content_hash": "a5b592b6ff821da08a0b9c059660fb98bd8f64323fcfe80db43f1fc59b83e2b1"
+      "version": "1.1.0",
+      "content_hash": "02057707c326e5bd3810dc56d84b499c2d51de0f37884c67e3e2278223b10d64"
     },
     "viralmetagenome": {
       "version": "1.0.0",

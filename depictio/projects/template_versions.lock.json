@@ -7,19 +7,19 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "2.5.0",
-      "content_hash": "1aff89daa3c8db2dde89d9629c28a6fce59aa5809c67d34c250b07589248fadd",
+      "version": "3.0.0",
+      "content_hash": "70e89d56d44c85f0422a32769b4a69ca48b26a412c639d9e685d5adb1cb993b6",
       "catalog": {
         "adapterremoval": "1.0.0",
         "agat": "1.0.0",
         "ampcombi": "1.1.0",
         "anota2seq": "1.1.0",
         "arriba": "1.0.1",
-        "ascat": "1.0.0",
+        "ascat": "1.1.0",
         "assemblyscan": "1.0.0",
         "ataqv": "1.1.1",
         "bambu": "1.0.0",
-        "bcftools": "1.0.1",
+        "bcftools": "1.1.0",
         "bcl2fastq": "1.0.0",
         "bclconvert": "1.0.0",
         "bedtools": "1.0.0",
@@ -31,9 +31,9 @@
         "checkm2": "1.1.0",
         "checkv": "1.0.0",
         "cmaple": "1.0.0",
-        "cnvkit": "1.1.0",
+        "cnvkit": "1.2.0",
         "combgc": "1.0.0",
-        "controlfreec": "1.0.0",
+        "controlfreec": "1.1.0",
         "cooler": "1.0.0",
         "cooltools": "1.0.0",
         "crisprseq": "1.0.0",
@@ -85,11 +85,13 @@
         "mhcquant": "1.0.0",
         "mirdeep2": "1.0.0",
         "mirtop": "1.0.0",
-        "mosdepth": "1.0.0",
+        "mosdepth": "1.1.0",
+        "msisensorpro": "1.0.0",
         "multiqc": "1.0.1",
         "nanoplot": "1.0.0",
         "neo": "1.0.0",
         "nextclade": "1.0.0",
+        "ngscheckmate": "1.0.0",
         "nonpareil": "1.0.0",
         "openms": "1.0.0",
         "optitype": "1.0.0",
@@ -102,7 +104,7 @@
         "proteinannotator": "1.1.0",
         "proteinfamilies": "1.0.0",
         "proteinfold": "1.0.0",
-        "purple": "1.1.0",
+        "purple": "1.2.0",
         "qcatch": "1.0.0",
         "qiime2": "2.0.0",
         "qsee": "1.0.1",
@@ -139,8 +141,8 @@
         "tiara": "1.0.0",
         "tidk": "1.0.0",
         "truvari": "1.0.0",
-        "vcf": "1.0.1",
-        "vcftools": "1.0.0",
+        "vcf": "1.1.0",
+        "vcftools": "1.1.0",
         "viralmetagenome": "1.0.0",
         "vsearch": "1.0.0",
         "wittyer": "1.0.0"
@@ -305,11 +307,11 @@
       "content_hash": "5e684d5eea58107bf73ecf44c21563de512c342f4690bfff7a0fa17bc8d682d7"
     },
     "nf-core/eager/2.4.5": {
-      "version": "1.4.0",
-      "content_hash": "5082c17984bd4e62fb7727d8867f88ea15ae23c2ca545e9081bc8a47bb9bc2bd",
+      "version": "1.5.0",
+      "content_hash": "2558679ef766dfc394a8f948bfc81561573c440485f4b67b1f9c4c27b34732d5",
       "catalog": {
         "adapterremoval": "1.0.0",
-        "bcftools": "1.0.1",
+        "bcftools": "1.1.0",
         "damageprofiler": "1.0.0",
         "endorspy": "1.0.0",
         "multiqc": "1.0.1",
@@ -464,8 +466,8 @@
       }
     },
     "nf-core/oncoanalyser/3.0.0": {
-      "version": "2.5.0",
-      "content_hash": "a564ea6b5ac9f48645c9be843c29c22466d56fe0a0d8c8f429200c8bbace1caa",
+      "version": "2.6.0",
+      "content_hash": "ad864b4a49a36fa080b16106e16013d5ea16b422a7c5e665488aa52e7f27ac20",
       "catalog": {
         "chord": "1.0.1",
         "cuppa": "1.0.1",
@@ -473,7 +475,7 @@
         "lilac": "1.0.0",
         "linx": "1.1.0",
         "neo": "1.0.0",
-        "purple": "1.1.0",
+        "purple": "1.2.0",
         "qsee": "1.0.1",
         "sigs": "1.0.0",
         "teal": "1.0.0"
@@ -522,11 +524,11 @@
       "content_hash": "f6f764d65e93f268bcde10d4f3d9746d2d3200df8077e76c6810c1146d9916b3"
     },
     "nf-core/raredisease/3.1.2": {
-      "version": "2.1.0",
-      "content_hash": "2e516c4be9a75c386fc5bf860dd7336a646ad435d72c4faf431e07532678f419",
+      "version": "2.2.0",
+      "content_hash": "c1701a6f3bb4f339e354ae45e065c1ca2a208c677b7844378c6aa32dee84971a",
       "catalog": {
         "multiqc": "1.0.1",
-        "vcf": "1.0.1"
+        "vcf": "1.1.0"
       }
     },
     "nf-core/riboseq/2.0.0": {
@@ -577,39 +579,39 @@
       }
     },
     "nf-core/rnavar/1.3.0": {
-      "version": "1.2.0",
-      "content_hash": "77f413f0fd79219915a6a362172321508e631ef2e514cfb3a082af57c7433488",
+      "version": "1.3.0",
+      "content_hash": "e38731136cdcf55ff41ef29156c0ec09823a55629220a392d3bb54cb0c751788",
       "catalog": {
         "multiqc": "1.0.1",
         "picard": "1.1.0",
         "samtools": "1.1.0",
         "snpeff": "1.0.1",
         "star": "1.0.0",
-        "vcf": "1.0.1"
+        "vcf": "1.1.0"
       }
     },
     "nf-core/sarek/3.10.0": {
-      "version": "2.2.0",
-      "content_hash": "c17e9b08e6d67cc267326c548477eae998c9c14b3065d37224ae1a30f5a87a90",
+      "version": "2.3.0",
+      "content_hash": "1cc97d923f0a4e16c4572cc84efd7c4dd10ad3d0ed3ff62dfd44c8dd15fcb8c5",
       "catalog": {
-        "bcftools": "1.0.1",
-        "mosdepth": "1.0.0",
+        "bcftools": "1.1.0",
+        "mosdepth": "1.1.0",
         "multiqc": "1.0.1",
         "snpeff": "1.0.1",
-        "vcf": "1.0.1",
-        "vcftools": "1.0.0"
+        "vcf": "1.1.0",
+        "vcftools": "1.1.0"
       }
     },
     "nf-core/sarek/3.11.0": {
-      "version": "3.1.0",
-      "content_hash": "b50d81b2ffd8c8218e22ff019798300e19e4a0c602dae2a775b95ca524e857a4",
+      "version": "3.2.0",
+      "content_hash": "7d32ff19055f0e241adc2462cc080d19e26246b15ac7fb7123dc4cfa4002e5cd",
       "catalog": {
-        "bcftools": "1.0.1",
-        "mosdepth": "1.0.0",
+        "bcftools": "1.1.0",
+        "mosdepth": "1.1.0",
         "multiqc": "1.0.1",
         "snpeff": "1.0.1",
-        "vcf": "1.0.1",
-        "vcftools": "1.0.0"
+        "vcf": "1.1.0",
+        "vcftools": "1.1.0"
       }
     },
     "nf-core/scrnaseq/4.2.0": {
@@ -689,22 +691,22 @@
       }
     },
     "nf-core/viralmetagenome/1.2.0": {
-      "version": "1.3.0",
-      "content_hash": "b4add534e8feae24ef612ba4d858a578f5faf57868d647759705139cedb2ca9a",
+      "version": "1.4.0",
+      "content_hash": "2e176559067cc7aafffa59a60577a528b61e9b58bf7c81eb66aaf17f94ab764b",
       "catalog": {
         "checkv": "1.0.0",
         "ivar": "1.0.0",
-        "mosdepth": "1.0.0",
+        "mosdepth": "1.1.0",
         "multiqc": "1.0.1",
         "viralmetagenome": "1.0.0"
       }
     },
     "nf-core/viralrecon/3.0.0": {
-      "version": "2.2.0",
-      "content_hash": "7b0b4a98c11066f04807d53fa72113f988766f4a81c59bccbc8c9e25c0d846ff",
+      "version": "2.3.0",
+      "content_hash": "ab14a3bf22291ba13cdbe9980d43495ceafc76a5f06c0c4d011cc83b4ed17bac",
       "catalog": {
         "ivar": "1.0.0",
-        "mosdepth": "1.0.0",
+        "mosdepth": "1.1.0",
         "multiqc": "1.0.1",
         "nextclade": "1.0.0",
         "pangolin": "1.0.0"

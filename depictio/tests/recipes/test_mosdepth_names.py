@@ -8,6 +8,7 @@ single-token run carries a null key and every filter on it matches nothing.
 
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 
 import polars as pl
@@ -15,6 +16,24 @@ import pytest
 
 from depictio.catalog.mosdepth.regions import NO_STAGE
 from depictio.recipes import execute_recipe
+
+
+def _write_tables(root: Path, frame: pl.DataFrame, *, header: bool, compress: bool = False) -> None:
+    """Write each ``source_path`` of ``frame`` as the file the recipe's glob reads.
+
+    The recipes read mosdepth's own files from the data root, so a test lays them
+    out there. A column a file does not have (a bed with no name column) is left
+    out of that file, the way mosdepth leaves it out.
+    """
+    for path, rows in frame.partition_by("source_path", as_dict=True, include_key=False).items():
+        target = root / str(path[0] if isinstance(path, tuple) else path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        table = rows.select([c for c in rows.columns if rows[c].null_count() < rows.height])
+        text = table.write_csv(separator="\t", include_header=header)
+        if compress:
+            target.write_bytes(gzip.compress(text.encode()))
+        else:
+            target.write_text(text)
 
 
 def _regions(paths: list[str]) -> pl.DataFrame:
@@ -38,7 +57,8 @@ def test_regions_read_the_depth_after_a_named_capture_bed(tmp_path: Path) -> Non
     )
     plain = _regions(["N.recal.regions.bed.gz"])
     frame = pl.concat([named, plain], how="diagonal")
-    out = execute_recipe("mosdepth/regions.py", tmp_path, extra_sources={"regions": frame})
+    _write_tables(tmp_path, frame, header=False, compress=True)
+    out = execute_recipe("mosdepth/regions.py", tmp_path)
     depth = dict(zip(out["sample"], out["value"], strict=True))
     assert depth["T"] == pytest.approx((100 * 72.0 + 300 * 40.0) / 400)
     assert depth["N"] == pytest.approx(30.0)
@@ -54,28 +74,25 @@ def _summary(paths: list[str]) -> pl.DataFrame:
 
 
 def test_regions_reads_both_spellings(tmp_path: Path) -> None:
-    out = execute_recipe(
-        "mosdepth/regions.py",
+    _write_tables(
         tmp_path,
-        extra_sources={
-            "regions": _regions(["a/SAMPLE_A.regions.bed.gz", "b/NA12878.md.regions.bed.gz"])
-        },
-    ).sort("sample")
+        _regions(["a/SAMPLE_A.regions.bed.gz", "b/NA12878.md.regions.bed.gz"]),
+        header=False,
+        compress=True,
+    )
+    out = execute_recipe("mosdepth/regions.py", tmp_path).sort("sample")
     assert out["sample"].to_list() == ["NA12878", "SAMPLE_A"]
     assert out["stage"].to_list() == ["md", NO_STAGE]
     assert out["sample_stage"].to_list() == ["NA12878 (md)", f"SAMPLE_A ({NO_STAGE})"]
 
 
 def test_summary_reads_both_spellings(tmp_path: Path) -> None:
-    out = execute_recipe(
-        "mosdepth/summary.py",
+    _write_tables(
         tmp_path,
-        extra_sources={
-            "summary": _summary(
-                ["SAMPLE_A.mosdepth.summary.txt", "NA12878.recal.mosdepth.summary.txt"]
-            )
-        },
-    ).sort("sample")
+        _summary(["SAMPLE_A.mosdepth.summary.txt", "NA12878.recal.mosdepth.summary.txt"]),
+        header=True,
+    )
+    out = execute_recipe("mosdepth/summary.py", tmp_path).sort("sample")
     assert out["sample"].to_list() == ["NA12878", "SAMPLE_A"]
     assert out["stage"].to_list() == ["recal", NO_STAGE]
 

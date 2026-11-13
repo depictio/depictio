@@ -1,0 +1,19 @@
+id: msisensorpro_msi
+name: Microsatellite instability score
+mode: msi
+description: >-
+  MSIsensor-pro's headline number per tumour/normal pair: the sites it
+  evaluated, how many are unstable, and the unstable share in percent. The
+  tool publishes no cut-off with the score, so none is drawn.
+find:
+  path_glob: "**/msisensorpro/*/*"
+recipe: msisensorpro/msi.py
+fixture: msi.tsv
+renders_as:
+  - { id: msi_score_bars, component: figure, visu_type: bar,
+      dict_kwargs: {x: sample, y: msi_score} }
+  - { component: card, column: msi_score, aggregation: median,
+      aggregations: [box_plot_stats], secondary_layout: box_plot, headline: true }
+  - { component: card, column: unstable_sites, aggregation: sum,
+      secondary_layout: top_n, breakdown_col: sample, top_n_count: 3 }
+  - { component: table }

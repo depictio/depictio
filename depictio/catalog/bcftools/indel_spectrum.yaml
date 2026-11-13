@@ -1,0 +1,19 @@
+id: bcftools_indel_spectrum
+name: Indel length spectrum
+mode: per-callset/spectrum
+description: >-
+  The length of each callset's indels, deletions negative and insertions
+  positive, as a share of the callset's indels within 20 bp either side. In
+  coding sequence a real callset shows a frame signature (lengths 3 and 6
+  stand out) and a deletion excess; a caller whose one-base insertions tower
+  over everything else is usually calling homopolymer noise.
+find:
+  path_glob: "**/*.bcftools_stats.txt"
+recipe: bcftools/indel_spectrum.py
+fixture: indel_spectrum.tsv
+renders_as:
+  - { id: indel_length_bars, component: figure, visu_type: bar,
+      dict_kwargs: {x: length, y: fraction, color: caller, barmode: group} }
+  - { component: card, column: count, aggregation: sum, secondary_layout: composition,
+      breakdown_col: indel_class }
+  - { component: table }

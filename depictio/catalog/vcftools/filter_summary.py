@@ -16,13 +16,16 @@ import polars as pl
 from depictio.models.models.transforms import RecipeSource
 from depictio.recipes.lib.vcf import finite_float, sample_and_caller
 
-RAW_DC_TAG = "vcftools_filter_summary_raw"
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
     RecipeSource(
         ref="raw",
-        dc_ref=RAW_DC_TAG,
-        # The scan reads every column as text (infer_schema_length: 0).
+        # vcftools names its own tables (`<prefix>.FILTER.summary`), so the files are read
+        # where they were written. Every column is read as text.
+        glob_pattern="**/*.FILTER.summary",
+        format="tsv",
+        read_kwargs={"infer_schema_length": 0},
+        source_path="source_path",
         input_schema={
             "source_path": pl.Utf8,
             "FILTER": pl.Utf8,

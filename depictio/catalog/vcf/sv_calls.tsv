@@ -1,0 +1,13 @@
+sample	caller	chrom	pos	end	svtype	svlen	size_bp	qual	filter_status	is_pass	imprecise	primary	mate_chrom	mate_pos	link_chrom	link_pos
+NA12878_75M	manta	chr1	44139072	44139407	DEL	-335	335	999.0	PASS	true	false	true			chr1	44139407
+NA12878_75M	manta	chr1	109108009		BND			97.0	PASS	true	true	true	chr22	29769937	chr22	29769937
+NA12878_75M	manta	chr1	109108013		BND			169.0	PASS	true	false	true	chr22	29767384	chr22	29767384
+NA12878_75M	manta	chr10	103992646	103992755	DUP	109	109	180.0	PASS	true	false	true			chr10	103992755
+NA12878_75M	manta	chr11	223831	224048	DEL	-217	217	873.0	PASS	true	false	true			chr11	224048
+NA12878_75M	manta	chr11	10802029	10802029	INS	76	76	999.0	PASS	true	false	true				
+NA12878_75M	manta	chr12	40490439	40490439	INS	60	60	999.0	PASS	true	false	true				
+NA12878_75M	manta	chr12	103984902	103985603	DEL	-701	701	279.0	PASS	true	true	true			chr12	103985603
+NA12878_75M	manta	chr12	132490859	132508150	DEL	-17291	17291	386.0	PASS	true	false	true			chr12	132508150
+NA12878_75M	manta	chr14	106116879	106538019	DUP	421140	421140	126.0	PASS	true	true	true			chr14	106538019
+NA12878_75M	manta	chr17	41084513		BND			473.0	PASS	true	true	false	chr17	41140147		
+NA12878_75M	manta	chr17	41084612		BND			473.0	PASS	true	true	false	chr17	41139963		

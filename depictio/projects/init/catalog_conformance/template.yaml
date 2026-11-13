@@ -15,7 +15,7 @@
 template:
   template_id: init/catalog_conformance
   description: Every catalog output, staged from the catalog's own fixtures
-  version: 2.5.0
+  version: 3.0.0
   variables:
   - name: DATA_ROOT
     description: Project directory holding the recipe seeds and the run tree
@@ -365,6 +365,20 @@ workflows:
       source: transformed
       transform:
         recipe: bambu/top_variable_genes.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 87f4085906cd543007a76e99
+    data_collection_tag: bcftools_indel_spectrum
+    description: 'Indel length spectrum: recipe output (bcftools/indel_spectrum.py), seeded from the catalog
+      fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: bcftools/indel_spectrum.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:
@@ -3311,6 +3325,20 @@ workflows:
         format: TSV
         polars_kwargs:
           separator: "\t"
+  - id: eac2e7d56858b9a5ac57a8df
+    data_collection_tag: msisensorpro_msi
+    description: 'Microsatellite instability score: recipe output (msisensorpro/msi.py), seeded from the
+      catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: msisensorpro/msi.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
   - id: 9ff46dc39e0d725873116eb4
     data_collection_tag: multiqc_mirtrace_complexity
     description: 'miRNA complexity curve: recipe output (multiqc/mirtrace_complexity.py), seeded from
@@ -3515,6 +3543,20 @@ workflows:
       source: transformed
       transform:
         recipe: nf-core/viralrecon/oncoplot_canonical.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 60413f3710026f2d7d7ffdfb
+    data_collection_tag: ngscheckmate_matches
+    description: 'Sample identity matches: recipe output (ngscheckmate/matches.py), seeded from the catalog
+      fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: ngscheckmate/matches.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:
@@ -4000,6 +4042,20 @@ workflows:
       source: transformed
       transform:
         recipe: purple/protein_changes.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 80214a909c8081442c47b04b
+    data_collection_tag: purple_protein_genes
+    description: 'Genes with a protein change: recipe output (purple/protein_genes.py), seeded from the
+      catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: purple/protein_genes.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:
@@ -5418,6 +5474,19 @@ workflows:
       source: transformed
       transform:
         recipe: vcf/substitution_spectrum.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 4bdfcf97dc0d10a211e5b451
+    data_collection_tag: vcf_sv_calls
+    description: 'Structural variants: recipe output (vcf/sv_calls.py), seeded from the catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: vcf/sv_calls.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:

@@ -21,6 +21,8 @@ binding against the produced schema, which is the contract the renderer reads.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import polars as pl
 import pytest
 
@@ -40,6 +42,19 @@ CNV_PROFILE_BINDING = CnvProfileConfig(
     segment_col="segment",
     label_col="label",
 )
+
+
+def _lay_out(root: Path, frame: pl.DataFrame) -> None:
+    """Write ``frame`` as the tab-separated file its ``source_path`` names.
+
+    ASCAT and Control-FREEC are read from the files the tools wrote, found by a
+    glob under the data root, so a test lays the file out there. A ``sample``
+    column is kept in the file when the frame has one.
+    """
+    for (path,), rows in frame.partition_by("source_path", as_dict=True, include_key=False).items():
+        target = root / str(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rows.write_csv(separator="\t"))
 
 
 def _polars_schema_name(df: pl.DataFrame) -> dict[str, str]:
@@ -198,11 +213,8 @@ def _ascat_segments(*, with_sample_column: bool) -> pl.DataFrame:
 
 
 def test_ascat_segments_derive_log2_and_baf(tmp_path):
-    result = execute_recipe(
-        "ascat/cnv_segments.py",
-        tmp_path,
-        extra_sources={"segments": _ascat_segments(with_sample_column=True)},
-    )
+    _lay_out(tmp_path, _ascat_segments(with_sample_column=True))
+    result = execute_recipe("ascat/cnv_segments.py", tmp_path)
     _assert_canonical(result)
     assert result["segment"].unique().to_list() == ["segment"]
 
@@ -215,11 +227,8 @@ def test_ascat_segments_derive_log2_and_baf(tmp_path):
 
 
 def test_ascat_recovers_the_sample_from_the_path(tmp_path):
-    result = execute_recipe(
-        "ascat/cnv_segments.py",
-        tmp_path,
-        extra_sources={"segments": _ascat_segments(with_sample_column=False)},
-    )
+    _lay_out(tmp_path, _ascat_segments(with_sample_column=False))
+    result = execute_recipe("ascat/cnv_segments.py", tmp_path)
     assert result["sample"].unique().to_list() == ["TUMOUR1"]
 
 
@@ -248,9 +257,8 @@ def _freec_ratio(*, with_baf: bool) -> pl.DataFrame:
 
 
 def test_controlfreec_windows_and_recovered_segments(tmp_path):
-    result = execute_recipe(
-        "controlfreec/cnv_ratio.py", tmp_path, extra_sources={"ratio": _freec_ratio(with_baf=True)}
-    )
+    _lay_out(tmp_path, _freec_ratio(with_baf=True))
+    result = execute_recipe("controlfreec/cnv_ratio.py", tmp_path)
     _assert_canonical(result)
 
     counts = dict(result.group_by("segment").len().iter_rows())
@@ -271,9 +279,8 @@ def test_controlfreec_windows_and_recovered_segments(tmp_path):
 
 
 def test_controlfreec_without_baf(tmp_path):
-    result = execute_recipe(
-        "controlfreec/cnv_ratio.py", tmp_path, extra_sources={"ratio": _freec_ratio(with_baf=False)}
-    )
+    _lay_out(tmp_path, _freec_ratio(with_baf=False))
+    result = execute_recipe("controlfreec/cnv_ratio.py", tmp_path)
     _assert_canonical(result)
     assert result["baf"].null_count() == result.height
 
@@ -289,14 +296,9 @@ def test_controlfreec_floors_a_homozygous_deletion(tmp_path):
             "source_path": ["variant_calling/controlfreec/TUMOUR1/TUMOUR1_ratio.txt"] * 2,
         }
     )
-    result = execute_recipe("controlfreec/cnv_ratio.py", tmp_path, extra_sources={"ratio": raw})
+    _lay_out(tmp_path, raw)
+    result = execute_recipe("controlfreec/cnv_ratio.py", tmp_path)
     assert result["log2"].unique().to_list() == [LOG2_FLOOR]
-
-
-def test_controlfreec_needs_the_scanned_path(tmp_path):
-    raw = _freec_ratio(with_baf=False).drop("source_path")
-    with pytest.raises(Exception, match="include_file_paths"):
-        execute_recipe("controlfreec/cnv_ratio.py", tmp_path, extra_sources={"ratio": raw})
 
 
 def test_decimated_bins_keep_an_integer_copy_number() -> None:

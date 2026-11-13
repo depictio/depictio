@@ -1,0 +1,18 @@
+id: purple_protein_genes
+name: Genes with a protein change
+mode: purple
+description: >-
+  One row per tumor and gene with a protein change: how many changes, how many
+  at a known hotspot, the highest purity-adjusted allele frequency, the most
+  severe coding effect and PURPLE's driver likelihood for the gene. The unit the
+  protein views show one at a time, so a gene picked in this table moves the
+  lollipop and the 3D structure to it.
+find:
+  path_glob: "**/purple/*.purple.somatic.vcf.gz"
+recipe: purple/protein_genes.py
+fixture: protein_genes.tsv
+renders_as:
+  - { id: protein_gene_count, component: card, column: changes, aggregation: sum,
+      secondary_layout: top_n, breakdown_col: entity, top_n_count: 3 }
+  - { id: protein_gene_table, component: table, row_selection_enabled: true,
+      row_selection_column: entity }

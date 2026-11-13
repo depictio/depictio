@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../module.schema.json
+# NGSCheckMate: sample identity from the genotype at common SNPs.
+id: ngscheckmate
+name: NGSCheckMate
+version: "1.0.0"
+nf_core_url: https://github.com/nf-core/modules/tree/master/modules/nf-core/ngscheckmate/ncm
+biotools_url: https://bio.tools/ngscheckmate
+description: >-
+  Checks whether samples come from the same individual by comparing their
+  genotypes at a fixed set of common SNPs, from VCF, BAM or FASTQ.
+homepage: https://github.com/parklab/NGSCheckMate
+stage: qc
