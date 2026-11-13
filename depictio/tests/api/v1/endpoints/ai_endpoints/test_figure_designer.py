@@ -742,3 +742,113 @@ def test_a_single_colour_tile_is_flagged_for_revision():
     prompt = json.dumps(fake.calls[0])
     hint = "single colour: revise if a column with 2-20 values would split the reading"
     assert f"color: none ({hint})" in prompt
+
+
+EMBEDDING = {
+    "tag": "pca",
+    "title": "PCA",
+    "component_type": "advanced_viz",
+    "kind": "embedding",
+    "form": "similarity",
+    "collection": "deseq2",
+}
+
+
+def test_a_colour_on_an_advanced_viz_becomes_its_colour_role_field():
+    volcano = _revising(
+        {"tag": "deseq2-volcano", "color": "condition", "reason": "Condition splits the genes."},
+        collection=COLOUR_COLUMNS,
+    )
+    assert volcano.tabs[0]["revised"][0]["set"] == {"category_col": "condition"}
+    pca = _revising(
+        {"tag": "pca", "color": "condition", "reason": "Replicates should cluster by condition."},
+        catalog=[EMBEDDING],
+        collection=COLOUR_COLUMNS,
+    )
+    (entry,) = pca.tabs[0]["revised"]
+    assert entry["set"] == {"color_col": "condition"} and entry["color"] is None
+    bad = _revising(
+        {"tag": "pca", "color": "batch_id", "reason": "r"},
+        catalog=[EMBEDDING],
+        collection=COLOUR_COLUMNS,
+    )
+    assert bad.tabs[0]["revised"] == []
+
+
+def _repairable_request():
+    request = json.loads(json.dumps(REQUEST))
+    request["tabs"][0]["catalog"] = [CATALOG_BAR, CATALOG_VOLCANO]
+    request["tabs"][0]["collections"][0]["columns"].update(COLOUR_COLUMNS)
+    return request
+
+
+def test_one_repair_turn_replays_a_refused_proposal_and_a_refused_revision_and_merges():
+    good_bar = {"tag": "deseq2-bar", "color": "condition", "reason": "Condition splits the bars."}
+    bad_volcano = {
+        "tag": "deseq2-volcano",
+        "set": {"category_col": "batch_id"},
+        "reason": "Colour the genes.",
+    }
+    other = with_(
+        VOLCANO,
+        title="Another volcano",
+        config={**VOLCANO["config"], "show_labels": False},
+    )
+    bad = with_(VOLCANO, config={**VOLCANO["config"], "effect_size_col": "lfc"})
+    first = {"proposals": [other, bad], "revise": [good_bar, bad_volcano]}
+    fixed_volcano = {**bad_volcano, "set": {"category_col": "condition"}}
+    second = {"proposals": [VOLCANO], "revise": [fixed_volcano]}
+    fake = FakeLLM(first, second)
+    out = run(fake, _repairable_request())
+    assert len(fake.calls) == 2  # one repair turn, not more
+    repair = fake.calls[1][-1]["content"]
+    assert "lfc" in repair and "[deseq2-volcano]" in repair and "5000 distinct values" in repair
+    assert "Another volcano" not in repair.split("Proposals refused:")[1]
+    (tab,) = out.tabs
+    assert [p["component"]["title"] for p in tab["proposals"]] == [
+        "Another volcano",
+        VOLCANO["title"],
+    ]
+    assert tab["rejected"] == []
+    assert [e["tag"] for e in tab["revised"]] == ["deseq2-bar", "deseq2-volcano"]
+    assert tab["revised"][1]["set"] == {"category_col": "condition"}
+    assert not [d for d in out.step.decisions if d.answer == "revision refused"]
+    assert len(out.step.calls) == 2
+
+
+def test_the_repair_turn_is_limited_to_max_per_tab_and_does_not_repeat_a_figure():
+    request = _repairable_request()
+    request["max_per_tab"] = 1
+    bad = with_(VOLCANO, config={**VOLCANO["config"], "effect_size_col": "lfc"})
+    other = with_(VOLCANO, title="Other", config={**VOLCANO["config"], "show_labels": False})
+    out = run(FakeLLM(proposals(other, bad), proposals(VOLCANO)), request)
+    (tab,) = out.tabs
+    assert len(tab["proposals"]) == 1 and tab["proposals"][0]["component"]["title"] == "Other"
+    assert any("beyond the 1 figures" in r["reason"] for r in tab["rejected"])
+
+
+def test_revisions_of_the_first_answer_survive_a_repair_that_returns_none():
+    good = {"tag": "deseq2-bar", "color": "condition", "reason": "Condition splits the bars."}
+    bad = with_(VOLCANO, config={**VOLCANO["config"], "effect_size_col": "lfc"})
+    fake = FakeLLM({"proposals": [bad], "revise": [good]}, {"proposals": []})
+    out = run(fake, _repairable_request())
+    assert len(fake.calls) == 2
+    (tab,) = out.tabs
+    assert [e["tag"] for e in tab["revised"]] == ["deseq2-bar"]
+    assert tab["proposals"] == []
+
+
+def test_a_refused_revision_alone_triggers_the_repair_turn_and_is_traced_when_unfixed():
+    bad = {"tag": "deseq2-volcano", "set": {"effect_size_col": "padj"}, "reason": "swap"}
+    fake = FakeLLM({"proposals": [], "revise": [bad]}, {"proposals": [], "revise": []})
+    out = run(fake, _repairable_request())
+    assert len(fake.calls) == 2 and "data role" in fake.calls[1][-1]["content"]
+    (refused,) = [d for d in out.step.decisions if d.answer == "revision refused"]
+    assert refused.subject == "deseq2-volcano" and "data role" in refused.reason
+
+
+def test_the_prompt_lets_a_few_samples_through_when_a_group_colours_them():
+    fake = FakeLLM(proposals())
+    run(fake)
+    system = fake.calls[0][0]["content"]
+    assert "unless a sample-group column colours it" in system and "PCA coloured" in system

@@ -180,9 +180,13 @@ class _Outcome:
     schema_failed: list[str] = field(default_factory=list)
     unsourced: int = 0
     proposed: int = 0
+    #: The refusals that a corrected resend could settle (not duplicates, not the cap).
+    refused: list[dict[str, Any]] = field(default_factory=list)
+    #: Keys of the accepted figures, to spot the same figure proposed twice.
+    keys: set[str] = field(default_factory=set)
 
     def errors(self) -> str:
-        return "\n".join(f"- {r['title']}: {r['reason']}" for r in self.rejected)
+        return "\n".join(f"- {r['title']}: {r['reason']}" for r in self.refused)
 
 
 @dataclass
@@ -458,9 +462,11 @@ def _messages(
         "- Prefer the kinds that answer the question; each form of question has its figures:\n"
         f"{FORMS_TABLE}\n"
         "- Count the samples first. Below 10 samples, a scatter, an embedding or parallel "
-        "coordinates of samples says little: propose one only when zones, a sourced cut-off or "
-        "a gradient carry the verdict; otherwise prefer sorted bars with a sourced reference, "
-        "or propose nothing.\n"
+        "coordinates of samples says little unless a sample-group column colours it "
+        "(condition, treatment...), or zones, a sourced cut-off or a gradient carry the "
+        "verdict; a PCA coloured by the experimental group is the standard check of whether "
+        "replicates cluster. Otherwise prefer sorted bars with a sourced reference, or "
+        "propose nothing.\n"
         "- A figure that needs many rows (a heatmap, a distribution) needs enough of them.\n"
         "- Plain English titles and 'interest' (one sentence: what the reader learns), no em "
         "or en dashes, no numbers from the data.\n"
@@ -697,9 +703,14 @@ def _judge(
     max_per_tab: int,
     run: _Run,
     counts: dict[str, int],
+    prior: _Outcome | None = None,
 ) -> _Outcome:
+    """Run the answer's proposals through the rules; ``prior``: figures already kept for the tab."""
     outcome = _Outcome()
-    seen: set[str] = set()
+    seen = outcome.keys
+    held = len(prior.accepted) if prior is not None else 0
+    if prior is not None:
+        seen.update(prior.keys)
     raws = answers.get("proposals")
     for raw in raws if isinstance(raws, list) else []:
         outcome.proposed += 1
@@ -707,9 +718,9 @@ def _judge(
         outcome.unsourced += verdict.dropped
         proposal = verdict.proposal
         if proposal is None:
-            outcome.rejected.append(
-                {"title": verdict.title, "reason": verdict.reason, "by": "rule"}
-            )
+            refusal = {"title": verdict.title, "reason": verdict.reason, "by": "rule"}
+            outcome.rejected.append(refusal)
+            outcome.refused.append(refusal)
             if verdict.kind == "source":
                 outcome.unsourced += 1
             else:
@@ -724,7 +735,7 @@ def _judge(
             sort_keys=True,
             default=str,
         )
-        if key in seen or len(outcome.accepted) >= max_per_tab:
+        if key in seen or held + len(outcome.accepted) >= max_per_tab:
             run.used_tags.discard(proposal.tag)
             reason = (
                 "the same figure is proposed twice"
@@ -777,6 +788,11 @@ def _is_colour_role(name: str) -> bool:
     return name.endswith("_col") and (name == "category_col" or bool(_COLOUR_ROLE.search(name)))
 
 
+def _colour_fields(model: type[BaseModel] | None) -> list[str]:
+    """The config fields of a visualisation that colour or group its rows."""
+    return [name for name in model.model_fields if _is_colour_role(name)] if model else []
+
+
 def _simple_types(annotation: Any) -> list[Any]:
     """The members of an optional or union annotation, without ``None``."""
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
@@ -820,12 +836,23 @@ def _revise_advanced(
 ) -> tuple[str, int]:
     """Fill ``entry`` from an advanced visualisation's ``set``; ``(refusal, unsourced)``."""
     kind = str(tile.get("kind"))
-    if raw.get("color") is not None:
-        return "an advanced visualisation takes its colour through 'set' (its colour role field)", 0
     updates = raw.get("set")
     if updates is not None and not isinstance(updates, dict):
         return "'set' must be an object of config fields", 0
     model = _kind_models().get(kind)
+    if raw.get("color") is not None:
+        # A figure's 'color' means the kind's colour role field here.
+        roles = _colour_fields(model)
+        role = next((r for r in ("color_col", "category_col") if r in roles), None) or (
+            roles[0] if len(roles) == 1 else None
+        )
+        if role is None:
+            accepted = ", ".join(roles) or "none: this visualisation has no colour field"
+            return (
+                f"{kind} takes no 'color'; its colour fields are {accepted} (give them in 'set')",
+                0,
+            )
+        updates = {role: raw["color"], **(updates or {})}
     marks = _mark_fields(kind)
     binds = tile.get("binds") or {}
     kept: dict[str, Any] = {}
@@ -972,11 +999,34 @@ def _change_summary(entry: dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
+def _trace_refused_revision(run: _Run, tab: dict[str, Any], subject: str, reason: str) -> None:
+    run.decisions.append(
+        Decision(
+            step="figure",
+            subject=subject,
+            question=f"Does '{subject}' read better revised on tab '{tab['tab']}'?",
+            answer="revision refused",
+            by="rule",
+            reason=reason,
+        )
+    )
+
+
 def _revise(
-    answers: dict[str, Any], tab: dict[str, Any], run: _Run, model: str
-) -> list[dict[str, Any]]:
-    """The revisions the LLM made to existing tiles that pass the rules; the rest are traced."""
-    kept: list[dict[str, Any]] = []
+    answers: dict[str, Any],
+    tab: dict[str, Any],
+    run: _Run,
+    model: str,
+    kept: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+    """The revisions the LLM made to existing tiles that pass the rules; the rest are traced.
+
+    Returns ``(kept, refused)``: ``kept`` grows from the revisions already held (a
+    repaired answer adds to the first one); ``refused`` pairs each refused tile
+    with the reason, for the repair turn.
+    """
+    kept = [] if kept is None else kept
+    refused: list[tuple[str, str]] = []
     raws = answers.get("revise") if isinstance(answers, dict) else None
     if not isinstance(raws, list):
         # The former key, while an older prompt or model still answers with it.
@@ -988,17 +1038,12 @@ def _revise(
             entry["tag"] if entry else str((raw or {}).get("tag") if isinstance(raw, dict) else "?")
         )
         question = f"Does '{subject}' read better revised on tab '{tab['tab']}'?"
-        if entry is None or any(e["tag"] == entry["tag"] for e in kept):
-            run.decisions.append(
-                Decision(
-                    step="figure",
-                    subject=subject,
-                    question=question,
-                    answer="revision refused",
-                    by="rule",
-                    reason=reason or "the tile is revised twice",
-                )
-            )
+        if entry is None:
+            # Traced once the repair turn has had its say.
+            refused.append((subject, reason))
+            continue
+        if any(e["tag"] == entry["tag"] for e in kept):
+            _trace_refused_revision(run, tab, subject, "the tile is revised twice")
             continue
         kept.append(entry)
         run.decisions.append(
@@ -1012,7 +1057,7 @@ def _revise(
                 reason=f"{entry['reason']} ({_change_summary(entry)})"[:500],
             )
         )
-    return kept
+    return kept, refused
 
 
 def _settle_call(call: Any, outcome: _Outcome) -> None:
@@ -1302,21 +1347,51 @@ def _jev_first(
 # ---------------------------------------------------------------------------
 
 
-def _retry_messages(
-    messages: list[dict[str, Any]], answers: dict[str, Any], outcome: _Outcome
+def _repair_messages(
+    messages: list[dict[str, Any]],
+    answers: dict[str, Any],
+    outcome: _Outcome,
+    refused_revisions: list[tuple[str, str]],
 ) -> list[dict[str, Any]]:
+    """The first answer replayed, then every refused item with its reason."""
+    lines = []
+    if outcome.refused:
+        lines.append("Proposals refused:\n" + outcome.errors())
+    if refused_revisions:
+        lines.append(
+            "Revisions refused:\n"
+            + "\n".join(f"- [{tag}]: {why}" for tag, why in refused_revisions)
+        )
     return [
         *messages,
         {"role": "assistant", "content": json.dumps(answers, ensure_ascii=False)[:6000]},
         {
             "role": "user",
             "content": (
-                "Every proposal was refused:\n" + outcome.errors() + "\nAnswer again with the "
-                "same JSON shape: fix the bindings using only the columns listed for the "
-                'collection, or return {"proposals": []} when no figure fits.'
+                "\n\n".join(lines) + "\n\nThe other items of your answer are kept. Answer with "
+                "the same JSON shape and resend only the corrected items (proposals under "
+                "'proposals', revisions under 'revise'): fix the bindings using only the columns "
+                'listed for the collection, or drop what cannot be fixed. Return {"proposals": '
+                '[], "revise": []} when nothing can be corrected.'
             ),
         },
     ]
+
+
+def _merge(first: _Outcome, second: _Outcome) -> _Outcome:
+    """The first answer's kept figures plus the repaired ones; resent refusals stand in for the first."""
+    return _Outcome(
+        accepted=[*first.accepted, *second.accepted],
+        rejected=[
+            *(r for r in first.rejected if r not in first.refused),
+            *second.rejected,
+        ],
+        schema_failed=second.schema_failed,
+        unsourced=first.unsourced + second.unsourced,
+        proposed=first.proposed - len(first.refused) + second.proposed,
+        refused=second.refused,
+        keys=first.keys | second.keys,
+    )
 
 
 def _design_tab(
@@ -1335,14 +1410,27 @@ def _design_tab(
     call = agent_trace.last() if answers else None
     outcome = _judge(answers, tab, max_per_tab, run, counts)
     _settle_call(call, outcome)
-    if outcome.proposed and not outcome.accepted:
-        # Every proposal failed the rules: one more go, with the reasons.
-        answers = author._ask(
-            complete, _retry_messages(messages, answers, outcome), model, out, what
+    revised, refused_revisions = _revise(answers, tab, run, model)
+    if outcome.refused or refused_revisions:
+        # Something was refused: one repair turn with every reason, not more than one.
+        repaired = author._ask(
+            complete,
+            _repair_messages(messages, answers, outcome, refused_revisions),
+            model,
+            out,
+            what,
         )
-        call = agent_trace.last() if answers else None
-        outcome = _judge(answers, tab, max_per_tab, run, counts)
-        _settle_call(call, outcome)
+        if repaired:
+            call = agent_trace.last()
+            again = _judge(repaired, tab, max_per_tab, run, counts, prior=outcome)
+            _settle_call(call, again)
+            outcome = _merge(outcome, again)
+            revised, still = _revise(repaired, tab, run, model, revised)
+            # Refused in the first answer, not resent and not repaired: still refused.
+            held = {e["tag"] for e in revised} | {tag for tag, _ in still}
+            refused_revisions = [r for r in refused_revisions if r[0] not in held] + still
+    for tag, why in refused_revisions:
+        _trace_refused_revision(run, tab, tag, why)
 
     for p in outcome.accepted:
         run.decisions.append(
@@ -1369,7 +1457,6 @@ def _design_tab(
         )
     _judge_usefulness(tab, outcome, run, model)
     preferred = _arbitrate(tab, outcome.accepted, run, model)
-    revised = _revise(answers, tab, run, model)
 
     run.proposed += outcome.proposed
     run.kept += len(outcome.accepted)
