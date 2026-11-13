@@ -291,28 +291,59 @@ def _dtype_name(dtype: Any) -> str:
     return str(dtype).split("(", 1)[0]
 
 
-def table_format(path: str) -> tuple[str, str | None] | None:
+def table_format(path: str, declared: str | None = None) -> tuple[str, str | None] | None:
+    """The format (and separator) a file is scanned with, or None when it is not a table.
+
+    A format the file's source declares (``csv``, ``tsv``, ``parquet``) wins over the
+    extension, which only decides when nothing is declared: ``.summary``, ``.qual`` or
+    ``.count`` say nothing about what is inside.
+    """
+    if declared:
+        fmt = TABULAR.get("." + declared.lower())
+        if fmt is not None:
+            return fmt
     return TABULAR.get(PurePosixPath(path).suffix.lower())
 
 
-def read_sample(path: Path, rows: int = 1000, has_header: bool = True):  # -> pl.DataFrame | None
-    """The first ``rows`` rows of a tabular file, or None when it cannot be read as one."""
+def read_sample(
+    path: Path,
+    rows: int = 1000,
+    has_header: bool = True,
+    declared: str | None = None,
+    as_text: bool = False,
+):  # -> pl.DataFrame | None
+    """The first ``rows`` rows of a tabular file, or None when it cannot be read as one.
+
+    ``as_text`` reads every column as text (no type inference), for a header check; else
+    the types are inferred from the rows read, falling back to text when a column opens
+    with numbers and holds text later (``1``, ``2``, then ``X``).
+    """
     import polars as pl
 
-    fmt = table_format(path.name)
+    fmt = table_format(path.name, declared)
     if fmt is None:
         return None
-    try:
-        if fmt[0] == "parquet":
-            return pl.read_parquet(path, n_rows=rows)
-        frame = pl.read_csv(
+
+    def read_csv(infer: int):
+        return pl.read_csv(
             path,
             separator=fmt[1] or ",",
             n_rows=rows,
-            infer_schema_length=rows,
+            infer_schema_length=infer,
             truncate_ragged_lines=True,
             has_header=has_header,
         )
+
+    try:
+        if fmt[0] == "parquet":
+            return pl.read_parquet(path, n_rows=rows)
+        if as_text:
+            frame = read_csv(0)
+        else:
+            try:
+                frame = read_csv(rows)
+            except pl.exceptions.PolarsError:
+                frame = read_csv(0)
     except Exception as exc:
         logger.debug(f"Could not read {path} as a table: {exc}")
         return None
@@ -431,6 +462,13 @@ class Collection:
     recipe: str | None = None
     overrides: dict[str, dict[str, str]] = field(default_factory=dict)
     sample_values: list[str] = field(default_factory=list)  # read off its paths
+    # Per ``needs`` collection: the column a recipe reads the file path of each row from
+    # (the source's ``source_path`` name, else ``source_path`` when its input schema lists
+    # it), which the raw scan adds rather than the file holding it.
+    path_columns: dict[str, str] = field(default_factory=dict)
+    # Per ``needs`` collection: the format the recipe source declares for it (csv, tsv,
+    # parquet), which wins over what a file's extension says.
+    need_formats: dict[str, str] = field(default_factory=dict)
 
     def to_template(self) -> dict[str, Any]:
         return {
@@ -463,11 +501,20 @@ def _common_glob_regex(files: Sequence[str]) -> str:
     return "^(?:.*/)?[^/]+" + re.escape(suffix) + "$"
 
 
-def _table_config(files: Sequence[str]) -> dict[str, Any]:
-    fmt, separator = table_format(files[0]) or ("tsv", "\t")
+def _table_config(
+    files: Sequence[str], path_column: str | None = None, declared: str | None = None
+) -> dict[str, Any]:
+    """A scan of ``files`` as one table; with ``path_column``, each row also carries the
+    path of the file it was read from (``include_file_paths``) under that name."""
+    fmt, separator = table_format(files[0], declared) or ("tsv", "\t")
     properties: dict[str, Any] = {"format": fmt}
+    kwargs: dict[str, Any] = {}
     if separator:
-        properties["polars_kwargs"] = {"separator": separator}
+        kwargs["separator"] = separator
+    if path_column:
+        kwargs["include_file_paths"] = path_column
+    if kwargs:
+        properties["polars_kwargs"] = kwargs
     config: dict[str, Any] = {
         "type": "Table",
         "scan": _scan(files),
@@ -485,7 +532,9 @@ def _line_column(columns: Sequence[str]) -> str | None:
     return text[0] if len(text) == 1 else None
 
 
-def _lines_config(files: Sequence[str], column: str, with_path: bool) -> dict[str, Any]:
+def _lines_config(
+    files: Sequence[str], column: str, with_path: bool, path_column: str = "source_path"
+) -> dict[str, Any]:
     """Text reports read one whole line per row into ``column``, as a recipe that
     parses them expects: the bundled templates' raw report scans."""
     kwargs: dict[str, Any] = {
@@ -498,7 +547,7 @@ def _lines_config(files: Sequence[str], column: str, with_path: bool) -> dict[st
         "truncate_ragged_lines": True,
     }
     if with_path:
-        kwargs["include_file_paths"] = "source_path"
+        kwargs["include_file_paths"] = path_column
     config: dict[str, Any] = {
         "type": "Table",
         "scan": _scan(files),
@@ -638,11 +687,17 @@ def _carries_input_columns(path: Path, source: Any) -> bool:
     return all(c in columns for c in wanted)
 
 
-def _has_columns(root: Path | None, path: str, columns: list[str] | None) -> bool:
-    """Whether ``path`` reads as a table with ``columns`` (true when none are asked)."""
+def _has_columns(
+    root: Path | None, path: str, columns: list[str] | None, declared: str | None = None
+) -> bool:
+    """Whether ``path`` reads as a table with ``columns`` (true when none are asked).
+
+    Only the header is looked at, so every column is read as text: one that opens with
+    numbers and holds ``X`` later is still the table.
+    """
     if root is None or not columns:
         return True
-    frame = read_sample(root / path, rows=1)
+    frame = read_sample(root / path, rows=1, declared=declared, as_text=True)
     return frame is not None and all(c in frame.columns for c in columns)
 
 
@@ -751,6 +806,14 @@ def _recipe_columns(recipe: str) -> dict[str, str]:
     return columns
 
 
+def _path_column(source: Any) -> str | None:
+    """The column a recipe source reads the file path of each row from, when it names one:
+    its ``source_path`` attribute, else ``source_path`` when the input schema lists it."""
+    if source.source_path:
+        return source.source_path
+    return "source_path" if "source_path" in (source.input_schema or {}) else None
+
+
 def _recipe_collection(
     recipe: str,
     members: list[tuple[CatalogEntry, CatalogOutput, list[str]]],
@@ -771,11 +834,10 @@ def _recipe_collection(
     matched = [f for f in matched if f not in rejected]
     from depictio.recipes import load_recipe
 
-    need_columns = {
-        s.dc_ref: list(s.input_schema)
-        for s in load_recipe(recipe).SOURCES
-        if s.dc_ref and not s.optional and s.input_schema
-    }
+    required = [s for s in load_recipe(recipe).SOURCES if s.dc_ref and not s.optional]
+    need_columns = {s.dc_ref: list(s.input_schema) for s in required if s.input_schema}
+    path_columns = {s.dc_ref: _path_column(s) for s in required if _path_column(s)}
+    need_formats = {s.dc_ref: s.format for s in required if "format" in s.model_fields_set}
     if not matched:
         return Skipped(first.id, f"recipe {recipe}: no matched file has its input columns"), set()
     transform: dict[str, Any] = {"recipe": recipe}
@@ -802,10 +864,43 @@ def _recipe_collection(
         aliases=aliases,
         needs=needs,
         need_columns=need_columns,
+        path_columns=path_columns,
+        need_formats=need_formats,
         recipe=recipe,
         overrides=overrides,
     )
     return collection, used
+
+
+def _raw_input(
+    collection: Collection, ref: str, root: Path | None, also: Sequence[str] = ()
+) -> tuple[list[str], str | None, str | None, str | None]:
+    """The files of ``collection`` a raw scan under ``ref`` can serve it from.
+
+    Returns ``(files, line_column, path_column, declared_format)``. ``path_column`` is
+    the column the scan adds for the file path, so it is not looked for in the files;
+    the other columns the recipe reads must be there. Files that are not tables with
+    those columns are, for a recipe reading one text column, all taken as lines
+    (``line_column``). ``also``: columns the files must carry besides, those another
+    recipe sharing the scan reads.
+    """
+    needed = collection.need_columns.get(ref) or []
+    path_column = collection.path_columns.get(ref) or (
+        "source_path" if "source_path" in needed else None
+    )
+    needed = [c for c in dict.fromkeys([*needed, *also]) if c != path_column]
+    declared = collection.need_formats.get(ref)
+    raw = [
+        f
+        for f in collection.files
+        if table_format(f, declared) and _has_columns(root, f, needed, declared)
+    ]
+    # Not tables with those columns: a recipe reading one text column
+    # parses the reports themselves, one line per row.
+    line_column = None if raw else _line_column(needed)
+    if line_column:
+        raw = list(collection.files)
+    return raw, line_column, path_column, declared
 
 
 def _resolve_dependencies(
@@ -838,16 +933,19 @@ def _resolve_dependencies(
                     if provider is not None:
                         provider.tag = ref
                         provider.renamed = True
-                needed = collection.need_columns.get(ref) or []
-                raw = [
-                    f for f in collection.files if table_format(f) and _has_columns(root, f, needed)
-                ]
-                # Not tables with those columns: a recipe reading one text column
-                # parses the reports themselves, one line per row.
-                line_column = None if raw else _line_column(needed)
-                if line_column:
-                    raw = list(collection.files)
+                raw, line_column, path_column, declared = _raw_input(collection, ref, root)
                 if provider is None and raw:
+                    # One provider for every recipe reading it: the files of all of them.
+                    for other in pool:
+                        if other is collection or ref not in other.needs:
+                            continue
+                        # Files of the same shape only: they are scanned together.
+                        shape = [
+                            c for c in collection.need_columns.get(ref) or [] if c != path_column
+                        ]
+                        other_raw, other_line, _, _ = _raw_input(other, ref, root, shape)
+                        if other_line == line_column:
+                            raw = sorted({*raw, *other_raw})
                     if collection.tag == ref:
                         # The recipe reads a collection named like its own output
                         # (mosdepth's): the raw scan takes the name, the recipe moves.
@@ -857,9 +955,14 @@ def _resolve_dependencies(
                         kind="provider",
                         description=f"Raw input of {collection.tag}",
                         config=(
-                            _lines_config(raw, line_column, "source_path" in needed)
+                            _lines_config(
+                                raw,
+                                line_column,
+                                path_column is not None,
+                                path_column or "source_path",
+                            )
                             if line_column
-                            else _table_config(raw)
+                            else _table_config(raw, path_column, declared)
                         ),
                         stage=collection.stage,
                         tool=collection.tool,
@@ -889,6 +992,16 @@ def _resolve_dependencies(
             ordered.append(c)
             remaining.remove(c)
     return ordered
+
+
+def _without_orphan_providers(collections: list[Collection]) -> list[Collection]:
+    """``collections`` without the raw providers no remaining recipe reads: a recipe
+    dropped for lack of rows takes the scan built for it along."""
+    return [
+        c
+        for c in collections
+        if c.kind != "provider" or any(c.tag in other.needs for other in collections)
+    ]
 
 
 def _unique_tags(collections: list[Collection]) -> None:
@@ -2298,6 +2411,15 @@ def _collection_frame(
                 pl.scan_csv(data_root / f, **kwargs).head(1_000_000).collect()
                 for f in collection.files[:200]
             ]
+        elif collection.kind == "provider" and kwargs and kwargs.get("include_file_paths"):
+            # A table scan adding the path of each row's file, as ingestion does.
+            path_column = kwargs["include_file_paths"]
+            declared = (collection.config.get("dc_specific_properties") or {}).get("format")
+            frames = []
+            for f in collection.files[:200]:
+                frame = read_sample(data_root / f, rows=1_000_000, declared=declared)
+                if frame is not None:
+                    frames.append(frame.with_columns(pl.lit(str(data_root / f)).alias(path_column)))
         else:
             frames = [read_sample(data_root / f, rows=1_000_000) for f in collection.files[:200]]
         frames = [f for f in frames if f is not None]
@@ -2892,32 +3014,45 @@ def _multiqc_tab(
             for render in output.renders_as:
                 if render.component == "multiqc" and render.section:
                     section_stage[render.section] = multiqc.stage_of(output)
-    by_stage: dict[str, list[dict[str, Any]]] = {}
+    from depictio.models.dashboard_rules import multiqc_curation as mqc
+
+    refs = {}
     for plot in collection.plots:
-        stage = section_stage.get(multiqc_module(plot.module), "qc")
-        label = STAGE_LABELS.get(stage, "Other results")
+        ref = mqc.Plot(plot.module, plot.plot, section_stage.get(multiqc_module(plot.module), "qc"))
+        refs[ref] = plot
+    placed = mqc.curate(
+        list(refs),
+        stage_rank=_stage_rank,
+        stage_label=lambda s: STAGE_LABELS.get(s, "Other results"),
+    )
+    sections: dict[str, dict[str, Any]] = {}
+    components: list[dict[str, Any]] = []
+    for item in placed:
+        plot = refs[item.plot]
         component = _component(
             tagger,
             f"mqc-{plot.module}",
             "multiqc",
             workflow_tag=workflow,
             data_collection_tag=collection.tag,
-            section=label,
+            section=item.section,
             title=f"{plot.module_name}: {plot.plot}",
             selected_module=plot.module,
             selected_plot=plot.plot,
         )
         if _validate(component, models) is None:
-            by_stage.setdefault(stage, []).append(component)
-    if not by_stage:
+            components.append(component)
+            if item.section not in sections:
+                extra = {"collapsed": True} if item.section == mqc.MORE else {}
+                sections[item.section] = _section(item.section, item.stage, **extra)
+    if not components:
         return None
-    stages = sorted(by_stage, key=_stage_rank)
     return {
         "title": title,
         "tab_icon": "/assets/images/logos/multiqc_icon_color.svg",
         "tab_icon_color": "orange",
-        "grid_sections": [_section(STAGE_LABELS.get(s, s), s) for s in stages],
-        "components": [c for s in stages for c in by_stage[s]],
+        "grid_sections": list(sections.values()),
+        "components": components,
     }
 
 
@@ -3332,6 +3467,33 @@ def _is_thin(tab: Mapping[str, Any], info: TabInfo) -> bool:
     return _figure_count(tab) < MIN_TAB_FIGURES
 
 
+def _drop_loose_record_cards(tab: dict[str, Any]) -> set[str]:
+    """Drop a record card that follows no table when the explorer's card reads the same rows.
+
+    The catalog draws a record card of a collection on its own; the explorer then adds
+    one linked to the table, so the tab showed the same record twice. Returns the
+    sections the drop left empty.
+    """
+    linked = {
+        c.get("data_collection_tag")
+        for c in tab["components"]
+        if c.get("viz_kind") == "record_card" and (c.get("config") or {}).get("linked_component")
+    }
+    loose = [
+        c
+        for c in tab["components"]
+        if c.get("viz_kind") == "record_card"
+        and not (c.get("config") or {}).get("linked_component")
+        and c.get("data_collection_tag") in linked
+    ]
+    if not loose:
+        return set()
+    before = {c.get("section") for c in tab["components"]}
+    tab["components"] = [c for c in tab["components"] if c not in loose]
+    after = {c.get("section") for c in tab["components"]}
+    return {str(name) for name in before - after if name}
+
+
 def _undo_explorer(tab: dict[str, Any], parts: dict[str, list[dict[str, Any]]]) -> None:
     """Take a tab's record explorer apart: its table returns to the tables, its card goes."""
     names = {section["name"] for section in parts.get("explorer", [])}
@@ -3638,8 +3800,8 @@ def write_template(
         skipped.append(Skipped(collection.tag, f"no rows in this run: {failures[collection.tag]}"))
         tiles.pop(collection.tag, None)
     if failed:
-        collections = [c for c in collections if c not in failed]
-        composition.collections[:] = [c for c in composition.collections if c not in failed]
+        collections = _without_orphan_providers([c for c in collections if c not in failed])
+        composition.collections[:] = [c for c in composition.collections if c in collections]
 
     # General statistics across tools, written next to the template.
     stats = general_statistics(collections, tiles, root, frame_of)
@@ -4107,6 +4269,10 @@ def write_template(
                 _vary_linked(tab, section, opened)
         bar = tab.pop("_filter_bar", None)
         explorer = _explorer(tab, by_tag, frame_of, tagger, models, STAGE_STYLE[stage][1])
+        if explorer:
+            emptied = _drop_loose_record_cards(tab)
+            opened = [s for s in opened if s["name"] not in emptied]
+            tool_sections = [s for s in tool_sections if s["name"] not in emptied]
         layout_of[title] = {
             "bar": [bar] if bar else [],
             "open": opened,

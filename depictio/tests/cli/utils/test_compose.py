@@ -1610,3 +1610,19 @@ def test_a_filter_group_stays_in_one_section_and_a_repeated_filter_is_dropped_wh
     assert sections == {"a1": "Big filters", "b1": "Big filters", "b3": "Thin filters"}
     assert "b2" not in {c["tag"] for c in big["components"]}  # `caller` is filtered already
     assert [s["name"] for s in big["filter_sections"]] == ["Big filters", "Thin filters"]
+
+
+def test_a_loose_record_card_goes_when_the_explorer_reads_the_same_rows():
+    from depictio.cli.cli.utils.compose import _drop_loose_record_cards
+
+    card = {"viz_kind": "record_card", "data_collection_tag": "genes", "section": "PURPLE"}
+    linked = {
+        "viz_kind": "record_card",
+        "data_collection_tag": "genes",
+        "section": "Genes detail",
+        "config": {"linked_component": "genes-table"},
+    }
+    other = {**card, "data_collection_tag": "segments", "section": "Segments"}
+    tab = {"components": [card, linked, other]}
+    assert _drop_loose_record_cards(tab) == {"PURPLE"}
+    assert tab["components"] == [linked, other]
