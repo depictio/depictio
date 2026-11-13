@@ -30,9 +30,8 @@ from pydantic import ValidationError
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.ai_endpoints import agent_trace, author, decide, llm_client
-from depictio.models.dashboard_rules.skeleton import DATA_QC, MAX_TABS_PER_GROUP
+from depictio.models.dashboard_rules.skeleton import DATA_QC
 from depictio.models.dashboard_rules.tab_plan import (
-    MAX_ANALYSIS_GROUPS,
     MAX_GROUP_WORDS,
     MAX_QUESTION_WORDS,
     MAX_TITLE_WORDS,
@@ -40,11 +39,14 @@ from depictio.models.dashboard_rules.tab_plan import (
     STAGE_WORDS,
     TAB_ICONS,
     PlanCollection,
+    PlanLimits,
     TabPlan,
     TabPlanRequest,
     TabPlanResponse,
     apply_placements,
     check_plan,
+    is_large_run,
+    plan_limits,
     plan_summary,
 )
 from depictio.models.models.decisions import Decision
@@ -59,18 +61,38 @@ MAX_PROMPT_COLUMNS = 15
 
 _QUESTION_PLAN, _STAGE_LAYOUT = "question plan", "stage layout"
 
-SYSTEM_PROMPT = f"""\
+#: Collections that draw figures per tab, as the prompt asks for them.
+TARGET_COLLECTIONS_PER_TAB = "3 to 6"
+#: Tabs a large run usually has, as the prompt says.
+LARGE_RUN_USUAL_TABS = "8 to 14"
+
+
+def system_prompt(limits: PlanLimits, large: bool = False) -> str:
+    """The planner's system prompt, with the limits the run is held to."""
+    scale = (
+        f"This is a large run: it usually takes {LARGE_RUN_USUAL_TABS} tabs, and you may use them. Do not merge distinct questions to stay near a smaller number."
+        if large
+        else "Do not merge distinct questions just to have fewer tabs."
+    )
+    groups = (
+        "one analysis group"
+        if limits.max_analysis_groups == 1
+        else f"one to {limits.max_analysis_groups} analysis groups"
+    )
+    return f"""\
 You plan the tabs of a scientific dashboard for one analysis run. A biologist reads the tabs from left to right and asks one question per tab.
 
 Plan one tab per question a biologist asks of this run, from broad to narrow: is the data good, then what the samples are, then the findings, then the details of single entities. Name each tab after the subject of its question, the thing the reader inspects (a measurement, a class of entities, a comparison), in plain words and at most {MAX_TITLE_WORDS} words; never after a tool, a file or a pipeline stage ({", ".join(sorted(STAGE_WORDS))}).
 
 Decide the grouping from what each collection measures, not from the tool that wrote it. Collections that answer the same question share a tab, whatever tool or step wrote them. One tool often writes outputs that answer different questions (data quality, a catalog of entities, positions along the genome, effects on genes or proteins, agreement between methods): give each question its own tab. A tab needs at least {MIN_TAB_FIGURES} figures to be worth opening; merge a smaller one into the tab its question is closest to. Use "Other results" only as a last resort.
 
+Size: one tab per distinct question, roughly one tab per {TARGET_COLLECTIONS_PER_TAB} collections that draw figures, and never a tab of a single figure. {scale}
+
 Layout rules:
 - Every collection is placed in exactly one tab, by its tag.
 - Every tab draws at least {MIN_TAB_FIGURES} figures (count the figures listed under its collections).
 - QC collections go in the group "{DATA_QC}", and its tabs come first.
-- After that, one or two analysis groups (at most {MAX_ANALYSIS_GROUPS}) named in at most {MAX_GROUP_WORDS} words for what their tabs analyse. A group has at most {MAX_TABS_PER_GROUP} tabs. Keep the tabs of a group together.
+- After that, {groups} (at most {limits.max_analysis_groups}) named in at most {MAX_GROUP_WORDS} words for what their tabs analyse. A group has at most {limits.max_tabs_per_group} tabs, and the whole plan at most {limits.max_tabs}. Keep the tabs of a group together.
 - The question of a tab is at most {MAX_QUESTION_WORDS} words and ends with '?'.
 - The icon is one of the list you are given, nothing else.
 - "why" is one sentence: what the reader decides on this tab.
@@ -79,7 +101,11 @@ Layout rules:
 If a collection reads equally well in two of your tabs, keep it in the better one and list it in "ambiguous" with the titles of both tabs as options (the tab it is in included). Do not list a collection that clearly belongs in one tab.
 
 Reply with JSON only, in this shape:
-{{"tabs": [{{"title": "...", "question": "...?", "icon": "mdi:...", "group": "...", "collections": ["<tag>"], "why": "..."}}], "ambiguous": [{{"collection": "<tag>", "options": ["<tab title>", "<tab title>"]}}]}}"""
+{{{{"tabs": [{{{{"title": "...", "question": "...?", "icon": "mdi:...", "group": "...", "collections": ["<tag>"], "why": "..."}}}}], "ambiguous": [{{{{"collection": "<tag>", "options": ["<tab title>", "<tab title>"]}}}}]}}}}"""
+
+
+#: The prompt for a small run, the default limits.
+SYSTEM_PROMPT = system_prompt(plan_limits([]))
 
 
 @dataclass
@@ -135,7 +161,12 @@ def _user_message(request: TabPlanRequest) -> str:
 
 def _messages(request: TabPlanRequest) -> list[dict[str, Any]]:
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": system_prompt(
+                plan_limits(request.collections), is_large_run(request.collections)
+            ),
+        },
         {"role": "user", "content": _user_message(request)},
     ]
 

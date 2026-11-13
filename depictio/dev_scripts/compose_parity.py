@@ -24,13 +24,22 @@ F1 and adjusted Rand index of which collections share a tab), ``thin_tabs``,
 ``duplicate_readings``, ``kind_jaccard``, ``mechanical_titles`` and ``blind_score``, which
 combines them with the weights in ``BLIND_WEIGHTS`` (they sum to 100):
 
-* grouping F1 40: does the composer put together what a human put together
+* grouping F1 33: does the composer put together what a human put together
 * chart kind Jaccard 15
-* tab count closeness 10: ``1 - min(1, |log2(composed tabs / hand tabs)|)``
+* analysis ready 10: share of the data views the viewer's analysis mode can select from
+  (``analysis_ready``), composed over hand, capped at 1
+* coloured charts 5: share of charts that encode a category by colour or grouping
+  (``coloured_charts``), composed over hand, capped at 1
+* tab count closeness 5: ``1 - min(1, |log2(composed tabs / hand tabs)|)``
 * thin tabs 10: share of composed tabs with at least 2 charts
 * duplicate readings 10: full penalty at ``DUPLICATE_FULL_PENALTY`` of the charts
 * mechanical card titles 10: share of cards not named like their column
-* feature gaps 5: share of the hand template's features the composed one also has
+* feature gaps 2: share of the hand template's features the composed one also has
+
+Analysis ready and coloured charts are relative: a composed template that does better than the hand
+one on them scores the full points, it is not punished for it. Both read a dashboard the
+way the importer does (``normalise_component``): a ``use:`` handle of the catalog is
+expanded, and fields a hand template spells at the top level or under ``config`` meet.
 """
 
 from __future__ import annotations
@@ -75,13 +84,15 @@ FEATURES: dict[str, str] = {
 
 #: Points of the blind score, summing to 100. See the module docstring.
 BLIND_WEIGHTS: dict[str, float] = {
-    "grouping_f1": 40,
+    "grouping_f1": 33,
     "kind_jaccard": 15,
-    "tab_ratio": 10,
+    "analysis_ready": 10,
+    "coloured_charts": 5,
+    "tab_ratio": 5,
     "thin_tabs": 10,
     "duplicates": 10,
     "mechanical_titles": 10,
-    "feature_gaps": 5,
+    "feature_gaps": 2,
 }
 #: Share of duplicated charts at which the duplicate points are all lost.
 DUPLICATE_FULL_PENALTY = 0.25
@@ -799,6 +810,277 @@ def multiqc_count(doc: dict[str, Any]) -> int:
     return total
 
 
+# ---------------------------------------------------------------------------
+# Analysis readiness and colour (read the way the importer and the viewer do)
+# ---------------------------------------------------------------------------
+
+_USE_RENDERS: dict[str, tuple[str, dict[str, Any]]] | None = None
+
+
+def _use_render(use: str) -> tuple[str, dict[str, Any]] | None:
+    """(kind, inherited config) of the catalog render a ``use: <tool>/<render id>`` names."""
+    global _USE_RENDERS
+    if _USE_RENDERS is None:
+        from depictio.models.components.advanced_viz.catalog import (
+            load_catalog_entries,
+            role_config_key,
+        )
+
+        _USE_RENDERS = {
+            f"{entry.id}/{render.id}": (
+                str(render.kind),
+                {role_config_key(render.kind, role): col for role, col in render.roles.items()},
+            )
+            for entry in load_catalog_entries()
+            for output in entry.outputs
+            for render in output.renders_as
+            if render.id and render.kind
+        }
+    return _USE_RENDERS.get(use)
+
+
+def normalise_component(c: dict[str, Any]) -> dict[str, Any]:
+    """A component as the viewer's metadata holds it, whatever layout the YAML used.
+
+    An ``advanced_viz`` is expanded as the importer does: a ``use:`` handle gives the kind
+    and the role bindings (``<role>_col``), the component's own ``config`` wins, and the
+    kind is read from the tile, its config or the handle. A ``selection_enabled`` or
+    ``selection_column`` written at the top level of a viz joins its config. Every other
+    component is returned as it is.
+    """
+    if c.get("component_type") != "advanced_viz":
+        return c
+    config: dict[str, Any] = {}
+    kind = c.get("viz_kind")
+    rendered = _use_render(str(c["use"])) if c.get("use") else None
+    if rendered:
+        kind = kind or rendered[0]
+        config.update(rendered[1])
+    config.update(c.get("config") or {})
+    kind = kind or config.get("viz_kind")
+    for key in ("selection_enabled", "selection_column"):
+        if key in c and key not in config:
+            config[key] = c[key]
+    return {**c, "viz_kind": kind or "", "config": config}
+
+
+#: Kinds whose config model defaults ``selection_enabled`` to true
+#: (``SELECTION_ON_BY_DEFAULT`` in packages/depictio-react-core/src/selection.ts).
+SELECTION_ON_BY_DEFAULT = frozenset(
+    {
+        "molecule_3d",
+        "msa",
+        "sequence_track",
+        "hmm_logo",
+        "secondary_structure",
+        "domain_architecture",
+        "pae_matrix",
+        "ramachandran",
+    }
+)
+
+#: Per advanced viz kind: the config keys the selection column falls back to, in order,
+#: then a literal default (None when the kind has no defensible fallback), after
+#: ``selection_column`` (``named``). Kinds in ``_NO_NAMED`` ignore ``selection_column``.
+_SELECTION_FALLBACKS: dict[str, tuple[tuple[str, ...], str | None]] = {
+    "embedding": (("sample_id_col",), None),
+    "stacked_bar": (("sample_id_col",), None),
+    "manhattan": ((), None),
+    "genome_view": ((), None),
+    "profile": (("series_col",), None),
+    "spatial_cells": (("cell_id_col",), "cell_id"),
+    "scatter_xy": (("label_col",), None),
+    "upset_plot": ((), None),
+    "genome_chord": (("label_col",), None),
+    "molecule_3d": (("position_col",), "position"),
+    "sequence_track": (("position_col",), "position"),
+    "hmm_logo": (("position_col",), "position"),
+    "secondary_structure": (("position_col",), "position"),
+    "pae_matrix": (("position_col",), "position"),
+    "ramachandran": (("position_col",), "position"),
+    "domain_architecture": (("label_col",), "label"),
+    "allele_grid": (("allele_col",), "allele"),
+    "pedigree": (("individual_col",), "individual"),
+    "ranked_table": (("title_col",), "title"),
+    "msa": (("seq_id_col",), "seq_id"),
+    "lollipop": (("label_col", "position_col"), "position"),
+    "ranked_distribution": (("feature_id_col",), "feature_id"),
+}
+#: Kinds that read no ``selection_column``: the protein kinds pick a position, the
+#: alignment a sequence.
+_NO_NAMED = frozenset(
+    {
+        "molecule_3d",
+        "sequence_track",
+        "hmm_logo",
+        "secondary_structure",
+        "pae_matrix",
+        "ramachandran",
+        "msa",
+    }
+)
+
+
+def advanced_viz_selection_column(c: dict[str, Any]) -> str | None:
+    """Python twin of ``advancedVizSelectionColumn`` (selection.ts): the column a viz emits
+    its selection on, or None when it cannot emit one."""
+    c = normalise_component(c)
+    config = c.get("config") or {}
+    kind = str(c.get("viz_kind") or "")
+    enabled = config.get("selection_enabled")
+    if not isinstance(enabled, bool):
+        enabled = kind in SELECTION_ON_BY_DEFAULT
+    if not enabled or kind not in _SELECTION_FALLBACKS:
+        return None
+
+    def column(key: str) -> str | None:
+        value = config.get(key)
+        return value if isinstance(value, str) and value else None
+
+    named = None if kind in _NO_NAMED else column("selection_column")
+    keys, default = _SELECTION_FALLBACKS[kind]
+    return named or next((v for v in map(column, keys) if v), None) or default
+
+
+def supports_selection_grouping(c: dict[str, Any]) -> bool:
+    """Python twin of ``supportsSelectionGrouping`` (selection.ts) with a handler present."""
+    c = normalise_component(c)
+    ctype = c.get("component_type")
+    if ctype == "figure":
+        return bool(c.get("selection_enabled")) and c.get("visu_type") in ("scatter", "scatter_3d")
+    if ctype == "table":
+        return bool(c.get("row_selection_enabled"))
+    if ctype == "map":
+        return bool(c.get("selection_enabled")) and c.get("map_type") != "choropleth_map"
+    if ctype == "image":
+        return bool(c.get("image_column"))
+    if ctype == "advanced_viz":
+        return advanced_viz_selection_column(c) is not None
+    if ctype == "jbrowse":
+        return bool(c.get("selection_enabled"))
+    return False
+
+
+#: Components a reader can select from or compare in the analysis mode. MultiQC plots,
+#: cards, filters and text are not data views a selection could come from, and a record
+#: card only consumes a selection.
+ANALYSIS_TYPES = ("figure", "advanced_viz", "table", "map", "image", "jbrowse")
+
+
+def _is_analysis_view(c: dict[str, Any]) -> bool:
+    if c.get("component_type") not in ANALYSIS_TYPES:
+        return False
+    return normalise_component(c).get("viz_kind") != "record_card"
+
+
+def analysis_ready(doc: dict[str, Any]) -> dict[str, Any]:
+    """Share of the data views (figures, advanced viz, tables, maps, images, genome
+    browsers; not record cards) that the analysis mode can select from."""
+    views = [c for _, comps in _tabs(doc) for c in comps if _is_analysis_view(c)]
+    ready = sum(1 for c in views if supports_selection_grouping(c))
+    return {
+        "ready": ready,
+        "total": len(views),
+        "fraction": round(ready / len(views), 3) if views else 0.0,
+    }
+
+
+#: Advanced viz kinds that encode a category by colour or grouping whatever their config:
+#: stacked bars, matrices, set intersections, mutation grids, categorical dots, flows,
+#: chord links and chromosome-coloured positions.
+CATEGORICAL_KINDS = frozenset(
+    {
+        "stacked_bar",
+        "stacked_taxonomy",
+        "sunburst",
+        "sankey",
+        "complex_heatmap",
+        "upset_plot",
+        "oncoplot",
+        "dot_plot",
+        "confusion_matrix",
+        "da_barplot",
+        "manhattan",
+        "genome_chord",
+        "allele_grid",
+    }
+)
+#: Config keys that name the column (or switch) colouring or grouping an advanced viz.
+COLOUR_ROLE_KEYS = frozenset(
+    {
+        "color_col",
+        "colour_col",
+        "color_by",
+        "colour_by",
+        "default_color_by",
+        "default_colour_by",
+        "colour_by_col",
+        "color_by_columns",
+        "color_intersections_by",
+        "colour_by_rank",
+        "extra_color_cols",
+        "category_col",
+        "group_col",
+        "series_col",
+        "set_category_column",
+        "allele_group_col",
+    }
+)
+_FIGURE_COLOUR_KWARGS = ("color", "facet_col", "facet_row", "pattern_shape")
+_CODE_COLOUR = re.compile(
+    r"(?<![\w.])(?:color|facet_col|facet_row|pattern_shape)\s*=\s*(?!None\b|['\"]#|['\"]rgb)"
+    r"|color_discrete_map|depictio_category_colors"
+)
+
+
+def _truthy(value: Any) -> bool:
+    return bool(value) and str(value).lower() not in ("none", "false")
+
+
+def is_coloured_chart(c: dict[str, Any]) -> bool:
+    """Whether a figure or advanced viz encodes a category by colour or grouping.
+
+    A figure does when its plotly-express kwargs set ``color`` or a facet, or its code
+    passes ``color=`` (not a literal colour), a facet, a colour map or the dashboard's
+    category colours. An advanced viz does when its kind is in ``CATEGORICAL_KINDS`` or
+    its config sets one of ``COLOUR_ROLE_KEYS``.
+    """
+    c = normalise_component(c)
+    if c.get("component_type") == "figure":
+        kwargs = c.get("dict_kwargs") or {}
+        if any(_truthy(kwargs.get(k)) for k in _FIGURE_COLOUR_KWARGS):
+            return True
+        return bool(_CODE_COLOUR.search(str(c.get("code_content") or "")))
+    kind = str(c.get("viz_kind") or "")
+    if kind in CATEGORICAL_KINDS:
+        return True
+    config = c.get("config") or {}
+    return any(_truthy(config.get(k)) for k in COLOUR_ROLE_KEYS)
+
+
+def coloured_charts(doc: dict[str, Any]) -> dict[str, Any]:
+    """Share of charts (figures and advanced viz, not record cards) that encode a
+    category by colour or grouping."""
+    charts = [
+        c
+        for _, comps in _tabs(doc)
+        for c in comps
+        if c.get("component_type") in ("figure", "advanced_viz")
+        and normalise_component(c).get("viz_kind") != "record_card"
+    ]
+    hits = sum(1 for c in charts if is_coloured_chart(c))
+    return {
+        "coloured": hits,
+        "total": len(charts),
+        "fraction": round(hits / len(charts), 3) if charts else 0.0,
+    }
+
+
+def relative_share(composed: float, hand: float) -> float:
+    """``composed`` over ``hand``, capped at 1; 1 when the hand template has none to match."""
+    return min(1.0, composed / hand) if hand > 0 else 1.0
+
+
 def blind_score(
     hand_template: dict[str, Any],
     hand_doc: dict[str, Any],
@@ -834,9 +1116,15 @@ def blind_score(
         feature_share = 1.0
     else:
         feature_share = 1 - len(missing_features) / hand_feature_count
+    ready = {"hand": analysis_ready(hand_doc), "composed": analysis_ready(comp_doc)}
+    colour = {"hand": coloured_charts(hand_doc), "composed": coloured_charts(comp_doc)}
     parts = {
         "grouping_f1": group["f1"],
         "kind_jaccard": kinds,
+        "analysis_ready": relative_share(ready["composed"]["fraction"], ready["hand"]["fraction"]),
+        "coloured_charts": relative_share(
+            colour["composed"]["fraction"], colour["hand"]["fraction"]
+        ),
         "tab_ratio": closeness,
         "thin_tabs": 1 - len(thin) / child,
         "duplicates": 1 - min(1.0, dup_frac / DUPLICATE_FULL_PENALTY),
@@ -861,6 +1149,8 @@ def blind_score(
         "duplicates": dups,
         "hand_duplicates": duplicate_readings(hand_doc)["count"],
         "kind_jaccard": kinds,
+        "analysis_ready": ready,
+        "coloured_charts": colour,
         "mechanical_titles": mech,
         "hand_mechanical_titles": mechanical_titles(hand_doc)["fraction"],
         "multiqc": [multiqc_count(hand_doc), multiqc_count(comp_doc)],
@@ -915,11 +1205,16 @@ def blind_report_lines(ok: list[dict[str, Any]]) -> list[str]:
         "share a tab in the hand template share one in the composed template "
         "(matched collections only). Tabs ratio is composed over hand, main tab included. "
         "Thin is the composed tabs with fewer than 2 charts, dupes the redundant charts "
-        "within a tab, mechanical the cards titled after their column.",
+        "within a tab, mechanical the cards titled after their column. Analysis ready is the "
+        "share of data views (figures, advanced viz, tables, maps, images, genome browsers) "
+        "the viewer's analysis mode can select from, coloured the share of charts that "
+        "encode a category by colour or grouping; both are shown hand / composed and "
+        "scored as composed over hand, capped at 1.",
         "",
         "| Pipeline | Matched DCs | Pair F1 | ARI | Tabs ratio | Thin | Dupes | Kind Jaccard "
-        "| Mechanical titles | MultiQC hand / composed | Score |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
+        "| Mechanical titles | Analysis ready hand / composed | Coloured hand / composed "
+        "| MultiQC hand / composed | Score |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |",
     ]
     for r in sorted(scored, key=lambda r: r["pipeline"]):
         b = r["blind"]
@@ -928,7 +1223,12 @@ def blind_report_lines(ok: list[dict[str, Any]]) -> list[str]:
             f"| {r['pipeline']} {r['version']} | {m['matched']} / {m['n_hand']} / {m['n_composed']} "
             f"| {g['f1']:.2f} | {g['ari']:.2f} | {b['tab_ratio']:.2f} | {len(b['thin_tabs'])} "
             f"| {b['duplicates']['count']} | {b['kind_jaccard']:.2f} "
-            f"| {_pct(b['mechanical_titles']['fraction'])} | {b['multiqc'][0]} / {b['multiqc'][1]} "
+            f"| {_pct(b['mechanical_titles']['fraction'])} "
+            f"| {_pct(b['analysis_ready']['hand']['fraction'])} / "
+            f"{_pct(b['analysis_ready']['composed']['fraction'])} "
+            f"| {_pct(b['coloured_charts']['hand']['fraction'])} / "
+            f"{_pct(b['coloured_charts']['composed']['fraction'])} "
+            f"| {b['multiqc'][0]} / {b['multiqc'][1]} "
             f"| {b['score']:.1f} |"
         )
     lines += ["", "Matched DCs reads matched / hand / composed collections.", ""]
@@ -960,6 +1260,13 @@ def blind_report_lines(ok: list[dict[str, Any]]) -> list[str]:
         lines.append(
             f"- Mechanical card titles: {mt['mechanical']} of {mt['cards']} "
             f"(hand {_pct(b['hand_mechanical_titles'])}): {', '.join(mt['examples']) or '-'}"
+        )
+        ar, cc = b["analysis_ready"], b["coloured_charts"]
+        lines.append(
+            f"- Analysis ready: hand {ar['hand']['ready']} of {ar['hand']['total']}, composed "
+            f"{ar['composed']['ready']} of {ar['composed']['total']}. Coloured charts: hand "
+            f"{cc['hand']['coloured']} of {cc['hand']['total']}, composed "
+            f"{cc['composed']['coloured']} of {cc['composed']['total']}."
         )
         lines.append("- Hand tab to composed tabs (matched collections):")
         for flow in b["tab_flows"]:

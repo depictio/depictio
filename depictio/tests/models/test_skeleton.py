@@ -823,3 +823,17 @@ def test_a_few_points_coloured_by_a_sample_group_are_not_thin() -> None:
     for thin in (plain, per_row, constant, unknown):
         assert is_thin_scatter(thin, grouped)
     assert is_thin_scatter(pca, CollectionInfo("t", n_rows=8))
+
+
+def test_a_large_plan_keeps_its_groups_in_the_composer() -> None:
+    """Three groups of six (the large-run limits of ``check_plan``) are not re-grouped."""
+    infos = [TabInfo("Quality", kind="multiqc")]
+    infos += [
+        TabInfo(f"Tab {g}{i}", planned_group=f"Group {g}") for g in "ABC" for i in range(1, 7)
+    ]
+    ordered = assign_groups(infos)
+    assert [t.group for t in ordered] == [
+        DATA_QC,
+        *[f"Group {g}" for g in "ABC" for _ in range(6)],
+    ]
+    assert [t.order for t in ordered[1:7]] == [1, 2, 3, 4, 5, 6]

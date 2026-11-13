@@ -20,7 +20,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from depictio.models.components.advanced_viz.catalog import STAGE_LABELS
-from depictio.models.dashboard_rules.skeleton import DATA_QC, MAX_TABS_PER_GROUP
+from depictio.models.dashboard_rules.skeleton import (
+    DATA_QC,
+    LARGE_MAX_TABS_PER_GROUP,
+    MAX_TABS_PER_GROUP,
+)
 
 #: Tab icons a plan may use: the ones the nf-core templates already put on tabs,
 #: so the viewer's bundled icon subset draws every one of them.
@@ -66,6 +70,13 @@ MAX_QUESTION_WORDS = 12
 MAX_GROUP_WORDS = 2
 #: Analysis groups after Data & QC (RULES 2: one or two).
 MAX_ANALYSIS_GROUPS = 2
+#: A large run (many collections with figures) may take a third group, six tabs a group
+#: and up to twenty tabs: its questions are too many to merge without hiding one.
+LARGE_MAX_ANALYSIS_GROUPS = 3
+LARGE_MAX_TABS = 20
+#: A run is large above either threshold: collections that draw a figure, or figures.
+LARGE_RUN_COLLECTIONS = 20
+LARGE_RUN_FIGURES = 60
 MIN_TABS = 2
 #: Figures a tab draws at least: a one-figure tab is merged into its neighbour.
 MIN_TAB_FIGURES = 2
@@ -177,6 +188,36 @@ def _words(text: str) -> int:
     return len(text.split())
 
 
+def is_large_run(collections: list[PlanCollection]) -> bool:
+    """Whether the run has so many collections with figures that its limits grow."""
+    with_figures = sum(1 for c in collections if c.figures)
+    figures = sum(len(c.figures) for c in collections)
+    return with_figures > LARGE_RUN_COLLECTIONS or figures > LARGE_RUN_FIGURES
+
+
+class PlanLimits(BaseModel):
+    """What a plan may hold, by the size of the run."""
+
+    max_tabs: int
+    max_analysis_groups: int
+    max_tabs_per_group: int
+
+
+def plan_limits(collections: list[PlanCollection]) -> PlanLimits:
+    """The tab, group and tabs-per-group limits for ``collections``."""
+    if is_large_run(collections):
+        return PlanLimits(
+            max_tabs=LARGE_MAX_TABS,
+            max_analysis_groups=LARGE_MAX_ANALYSIS_GROUPS,
+            max_tabs_per_group=LARGE_MAX_TABS_PER_GROUP,
+        )
+    return PlanLimits(
+        max_tabs=MAX_TABS,
+        max_analysis_groups=MAX_ANALYSIS_GROUPS,
+        max_tabs_per_group=MAX_TABS_PER_GROUP,
+    )
+
+
 def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
     """What breaks the rules in ``plan``, one sentence each; empty when it may be used.
 
@@ -184,14 +225,16 @@ def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
     (when the run has enough for two such tabs); a
     title names a question, not a stage, and is unique; questions are short and
     end with a question mark; icons come from :data:`TAB_ICONS`; ``Data & QC``
-    tabs come first, then one or two analysis groups of at most five tabs.
+    tabs come first, then one or two analysis groups of at most five tabs (up to
+    three groups of six, twenty tabs in all, for a large run: :func:`plan_limits`).
     """
+    limits = plan_limits(request.collections)
     errors: list[str] = []
     known = {c.tag: c for c in request.collections}
     total_figures = sum(len(c.figures) for c in request.collections)
     tabs = plan.tabs
-    if not MIN_TABS <= len(tabs) <= MAX_TABS:
-        errors.append(f"plan {MIN_TABS} to {MAX_TABS} tabs, not {len(tabs)}")
+    if not MIN_TABS <= len(tabs) <= limits.max_tabs:
+        errors.append(f"plan {MIN_TABS} to {limits.max_tabs} tabs, not {len(tabs)}")
 
     seen: dict[str, str] = {}
     titles: set[str] = set()
@@ -251,7 +294,7 @@ def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
     if missing:
         errors.append("not placed: " + ", ".join(sorted(missing)) + ". Place every collection once")
 
-    errors.extend(_group_errors(tabs))
+    errors.extend(_group_errors(tabs, limits))
 
     by_title = {t.title.strip(): t for t in tabs}
     for amb in plan.ambiguous:
@@ -270,7 +313,7 @@ def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
     return errors
 
 
-def _group_errors(tabs: list[PlannedTab]) -> list[str]:
+def _group_errors(tabs: list[PlannedTab], limits: PlanLimits) -> list[str]:
     errors: list[str] = []
     groups: list[str] = []
     counts: dict[str, int] = {}
@@ -295,15 +338,16 @@ def _group_errors(tabs: list[PlannedTab]) -> list[str]:
             groups.append(group)
         counts[group] = counts.get(group, 0) + 1
     analysis = [g for g in groups if g != DATA_QC]
-    if len(analysis) > MAX_ANALYSIS_GROUPS:
+    if len(analysis) > limits.max_analysis_groups:
         errors.append(
-            f"{len(analysis)} analysis groups ({', '.join(analysis)}): at most {MAX_ANALYSIS_GROUPS} after '{DATA_QC}'"
+            f"{len(analysis)} analysis groups ({', '.join(analysis)}): "
+            f"at most {limits.max_analysis_groups} after '{DATA_QC}'"
         )
     if not analysis and tabs:
         errors.append(f"every tab is in '{DATA_QC}': put the analysis tabs in a group of their own")
     for group, n in counts.items():
-        if n > MAX_TABS_PER_GROUP:
-            errors.append(f"group '{group}' has {n} tabs, at most {MAX_TABS_PER_GROUP}")
+        if n > limits.max_tabs_per_group:
+            errors.append(f"group '{group}' has {n} tabs, at most {limits.max_tabs_per_group}")
     return errors
 
 

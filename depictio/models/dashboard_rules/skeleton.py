@@ -33,6 +33,9 @@ DATA_QC = "Data & QC"
 MAX_SECTION_DESCRIPTION = 90
 MAX_SUBTITLE_WORDS = 12
 MAX_TABS_PER_GROUP = 5
+#: The same cap for a large run (see ``tab_plan.is_large_run``): a plan may then hold
+#: three analysis groups of up to six tabs.
+LARGE_MAX_TABS_PER_GROUP = 6
 MAX_STEPS = 6
 MAX_INTRO_CHARS = 900  # a tab intro: 4 to 6 short sentences, two paragraphs of at most 3
 MIN_FIGURE_POINTS = 10  # RULES 14: fewer points than this make a useless scatter
@@ -343,6 +346,10 @@ def assign_groups(tabs: Sequence[TabInfo]) -> list[TabInfo]:
     ``Data & QC`` first (MultiQC, then the quality-control stage), then the analysis
     stages in the order they are given, at most five tabs to a group; included
     tables of unknown tools come last.
+
+    A tab plan's groups are kept as they are, whatever their number or size:
+    ``tab_plan.check_plan`` already holds them to the limits of the run (larger
+    for a large run), so re-grouping here would only undo a plan it accepted.
     """
     stage_tabs = [t for t in tabs if t.kind == "stage"]
     multiqc = [t for t in tabs if t.kind == "multiqc"]

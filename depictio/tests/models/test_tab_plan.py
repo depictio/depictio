@@ -13,6 +13,8 @@ from depictio.models.dashboard_rules.tab_plan import (
     TabPlanRequest,
     apply_placements,
     check_plan,
+    is_large_run,
+    plan_limits,
     plan_summary,
 )
 
@@ -243,3 +245,73 @@ def test_other_stage_words_are_refused(title):
     plan = valid()
     plan.tabs[1].title = title
     assert "names a pipeline stage" in errors_of(plan)
+
+
+# ---------------------------------------------------------------------------
+# Limits by the size of the run
+# ---------------------------------------------------------------------------
+
+
+def big_request(n: int = 30) -> TabPlanRequest:
+    return TabPlanRequest(collections=[collection(f"c{i}") for i in range(n)])
+
+
+def big_plan(request: TabPlanRequest, per_group: list[int]) -> TabPlan:
+    """A plan over every collection of ``request``: Data & QC, then groups of the given sizes."""
+    tags = [c.tag for c in request.collections]
+    tabs = [tab("Sequencing QC", [tags[0]], group="Data & QC", icon="mdi:quality-high")]
+    rest = tags[1:]
+    n_tabs = sum(per_group)
+    chunk = [rest[i::n_tabs] for i in range(n_tabs)]
+    k = 0
+    for g, size in enumerate(per_group):
+        for _ in range(size):
+            tabs.append(tab(f"Question {chr(65 + k)}", chunk[k], group=f"Group {chr(65 + g)}"))
+            k += 1
+    return TabPlan(tabs=tabs)
+
+
+def test_a_small_run_keeps_the_small_limits():
+    limits = plan_limits(REQUEST.collections)
+    assert (limits.max_tabs, limits.max_analysis_groups, limits.max_tabs_per_group) == (12, 2, 5)
+
+
+def test_a_run_is_large_above_20_collections_or_60_figures():
+    assert not is_large_run([collection(f"c{i}") for i in range(20)])
+    assert is_large_run([collection(f"c{i}") for i in range(21)])
+    assert not is_large_run([collection(f"c{i}", figures=0) for i in range(40)])
+    assert not is_large_run([collection(f"c{i}", figures=6) for i in range(10)])
+    assert is_large_run([collection(f"c{i}", figures=7) for i in range(10)])
+
+
+def test_a_large_run_allows_three_groups_of_six():
+    request = big_request()
+    assert plan_limits(request.collections).max_tabs_per_group == 6
+    plan = big_plan(request, [6, 6, 4])
+    assert check_plan(plan, request) == []
+
+
+def test_a_large_run_still_refuses_four_groups_and_seven_tabs_a_group():
+    request = big_request()
+    four = " | ".join(check_plan(big_plan(request, [3, 3, 3, 3]), request))
+    assert "4 analysis groups" in four and "at most 3" in four
+    seven = " | ".join(check_plan(big_plan(request, [7, 3]), request))
+    assert "has 7 tabs, at most 6" in seven
+
+
+def test_a_large_run_is_capped_at_twenty_tabs():
+    request = big_request(80)
+    plan = big_plan(request, [6, 6, 6])
+    qc = [plan.tabs[0].model_copy(update={"title": f"Quality {i}"}) for i in range(2)]
+    plan = TabPlan(tabs=[*qc, *plan.tabs])
+    # 2 + 19 = 21 tabs; the QC copies duplicate collections, so only the count matters
+    errors = " | ".join(check_plan(plan, request))
+    assert "plan 2 to 20 tabs, not 21" in errors
+
+
+def test_a_small_run_refuses_a_third_group_and_a_sixth_tab():
+    request = TabPlanRequest(collections=[collection(f"c{i}") for i in range(20)])
+    three = " | ".join(check_plan(big_plan(request, [2, 2, 2]), request))
+    assert "3 analysis groups" in three and "at most 2" in three
+    six = " | ".join(check_plan(big_plan(request, [6, 2]), request))
+    assert "has 6 tabs, at most 5" in six

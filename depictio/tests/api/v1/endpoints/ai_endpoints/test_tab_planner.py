@@ -263,3 +263,35 @@ def test_no_duel_without_a_stage_layout(jev):
     request = REQUEST.model_copy(update={"stage_layout": []})
     out = run(FakeLLM(plan()), request)
     assert out.decided_by == "llm" and jev["asked"] == []
+
+
+def big_request():
+    return TabPlanRequest(collections=[collection(f"c{i}") for i in range(30)])
+
+
+def system_of(request):
+    return tab_planner._messages(request)[0]["content"]
+
+
+def test_the_prompt_states_the_small_limits_and_the_tab_scale():
+    system = system_of(REQUEST)
+    assert "one to 2 analysis groups (at most 2)" in system
+    assert "at most 5 tabs, and the whole plan at most 12" in system
+    assert "3 to 6 collections that draw figures" in system
+    assert "never a tab of a single figure" in system
+    assert "large run" not in system
+    assert "Do not merge distinct questions" in system
+
+
+def test_the_prompt_widens_the_limits_for_a_large_run():
+    system = system_of(big_request())
+    assert "one to 3 analysis groups (at most 3)" in system
+    assert "at most 6 tabs, and the whole plan at most 20" in system
+    assert "usually takes 8 to 14 tabs" in system
+    assert "\u2014" not in system and "\u2013" not in system
+
+
+def test_the_prompt_names_no_pipeline_or_template_title():
+    system = system_of(big_request()).lower()
+    for word in ("sarek", "rnaseq", "oncoanalyser", "nf-core", "chipseq", "ampliseq"):
+        assert word not in system
