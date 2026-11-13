@@ -13,12 +13,32 @@ pipelines: a gap seen on many pipelines is a rule or a catalog entry to write.
 
 Writes ``report.md`` (the tables) and ``report.json`` (every profile) under ``--out``,
 and each composed template under ``--out/<pipeline>-<version>-<run>/``.
+
+Blind score
+-----------
+Each compared pair also gets a "blind score" from 0 to 100: how close a template composed
+without the hand template's structure lands to the hand-made one. The pure functions are
+``match_collections`` (hand to composed data collections: same tag, then same recipe, then
+same source files, then similar columns), ``grouping_agreement`` (pair precision, recall,
+F1 and adjusted Rand index of which collections share a tab), ``thin_tabs``,
+``duplicate_readings``, ``kind_jaccard``, ``mechanical_titles`` and ``blind_score``, which
+combines them with the weights in ``BLIND_WEIGHTS`` (they sum to 100):
+
+* grouping F1 40: does the composer put together what a human put together
+* chart kind Jaccard 15
+* tab count closeness 10: ``1 - min(1, |log2(composed tabs / hand tabs)|)``
+* thin tabs 10: share of composed tabs with at least 2 charts
+* duplicate readings 10: full penalty at ``DUPLICATE_FULL_PENALTY`` of the charts
+* mechanical card titles 10: share of cards not named like their column
+* feature gaps 5: share of the hand template's features the composed one also has
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 import time
 import traceback
@@ -52,6 +72,23 @@ FEATURES: dict[str, str] = {
     "question_tabs": "tabs named by question rather than pipeline stage",
     "pipeline_recipes": "pipeline-specific recipes (sample sheet parsing, tracks, joins)",
 }
+
+#: Points of the blind score, summing to 100. See the module docstring.
+BLIND_WEIGHTS: dict[str, float] = {
+    "grouping_f1": 40,
+    "kind_jaccard": 15,
+    "tab_ratio": 10,
+    "thin_tabs": 10,
+    "duplicates": 10,
+    "mechanical_titles": 10,
+    "feature_gaps": 5,
+}
+#: Share of duplicated charts at which the duplicate points are all lost.
+DUPLICATE_FULL_PENALTY = 0.25
+#: Column Jaccard from which two collections count as the same one.
+COLUMN_JACCARD_MIN = 0.6
+#: A tab with fewer charts than this is thin.
+THIN_TAB_CHARTS = 2
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +316,18 @@ def compare_run(args: tuple[str, str, str, str, str, str]) -> dict[str, Any]:
         :40
     ]
     result["gaps"] = gaps(result["hand"], result["composed"])
+    add_blind_score(
+        result,
+        _load_yaml(Path(template_dir) / "template.yaml"),
+        hand_doc,
+        _load_yaml(out / "template.yaml"),
+        doc,
+    )
     return result
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text()) or {}
 
 
 def compare_written(
@@ -299,6 +347,13 @@ def compare_written(
     )
     result["composed"]["lint"] = lint_counts(doc)
     result["gaps"] = gaps(result["hand"], result["composed"])
+    add_blind_score(
+        result,
+        _load_yaml(template_dir / "template.yaml"),
+        hand_doc,
+        _load_yaml(written / "template.yaml"),
+        doc,
+    )
     return result
 
 
@@ -328,12 +383,578 @@ def gaps(hand: dict[str, Any], composed: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Blind score
+# ---------------------------------------------------------------------------
+
+
+def _dcs(template: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        dc
+        for wf in template.get("workflows") or []
+        for dc in wf.get("data_collections") or []
+        if isinstance(dc, dict) and dc.get("data_collection_tag")
+    ]
+
+
+def _recipe_of(dc: dict[str, Any]) -> str | None:
+    recipe = ((dc.get("config") or {}).get("transform") or {}).get("recipe")
+    return str(recipe) if recipe else None
+
+
+def _unescape(text: str) -> str:
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def _dc_source(dc: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """The regex a collection scans with, and the literal relative paths it names.
+
+    A hand template writes one regex; the composer writes an alternation of the exact
+    files (``^(?:a|b)$``) or a single file name. Paths outside ``{DATA_ROOT}`` (files the
+    composer generated itself) name nothing in the run and are left out.
+    """
+    scan = (dc.get("config") or {}).get("scan") or {}
+    params = scan.get("scan_parameters") or {}
+    paths: list[str] = []
+    pattern = (params.get("regex_config") or {}).get("pattern")
+    if pattern:
+        alt = re.fullmatch(r"\^\(\?:(.*)\)\$", str(pattern))
+        if alt:
+            paths = [_unescape(p) for p in alt.group(1).split("|")]
+        return str(pattern), paths
+    filename = params.get("filename")
+    if filename:
+        text = str(filename)
+        if text.startswith("{DATA_ROOT}/"):
+            paths = [text[len("{DATA_ROOT}/") :]]
+    return None, paths
+
+
+def _files_match(hand: dict[str, Any], comp: dict[str, Any]) -> bool:
+    """True when the two collections read the same files."""
+    h_regex, h_paths = _dc_source(hand)
+    c_regex, c_paths = _dc_source(comp)
+    if h_regex and c_regex and h_regex == c_regex:
+        return True
+    if h_paths and c_paths:
+        return bool(set(h_paths) & set(c_paths))
+    if h_regex and c_paths:
+        try:
+            hits = sum(1 for p in c_paths if re.search(h_regex, p))
+        except re.error:
+            return False
+        return hits * 2 >= len(c_paths)
+    if h_paths and c_regex and not c_paths:
+        try:
+            return any(re.search(c_regex, p) for p in h_paths)
+        except re.error:
+            return False
+    return False
+
+
+_COL_KEYS = ("x", "y", "color", "names", "values", "z", "size", "path", "lat", "lon")
+
+
+def _component_columns(c: dict[str, Any]) -> set[str]:
+    cols: set[str] = set()
+    if c.get("column_name"):
+        cols.add(str(c["column_name"]))
+    cols |= {str(x) for x in c.get("columns") or [] if isinstance(x, str)}
+    kwargs = c.get("dict_kwargs") or {}
+    cols |= {str(kwargs[k]) for k in _COL_KEYS if isinstance(kwargs.get(k), str)}
+    cols |= {str(v) for k, v in (c.get("config") or {}).items() if k.endswith("_col") and v}
+    return cols
+
+
+def _referenced_columns(doc: dict[str, Any]) -> dict[str, set[str]]:
+    """Columns the dashboard components read, per data collection tag."""
+    out: dict[str, set[str]] = {}
+    for _, comps in _tabs(doc):
+        for c in comps:
+            tag = c.get("data_collection_tag")
+            if tag:
+                out.setdefault(str(tag), set()).update(_component_columns(c))
+    return out
+
+
+def _declared_columns(dc: dict[str, Any]) -> set[str]:
+    props = (dc.get("config") or {}).get("dc_specific_properties") or {}
+    return {str(k) for k in props.get("columns_description") or {}}
+
+
+def _jaccard(a: set[Any], b: set[Any]) -> float:
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def match_collections(
+    hand_template: dict[str, Any],
+    comp_template: dict[str, Any],
+    hand_doc: dict[str, Any] | None = None,
+    comp_doc: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Pair hand and composed data collections, each used once.
+
+    Tiers, in order: identical tag; identical transform recipe; the same source files
+    (see ``_files_match``); column sets with Jaccard >= ``COLUMN_JACCARD_MIN``. Columns
+    are the declared ``columns_description`` when both sides have one, else the columns
+    the two dashboards read from the collection (at least three on each side).
+    """
+    hand, comp = _dcs(hand_template), _dcs(comp_template)
+    h_ref = _referenced_columns(hand_doc or {})
+    c_ref = _referenced_columns(comp_doc or {})
+    pairs: list[dict[str, Any]] = []
+    left_h = {str(d["data_collection_tag"]): d for d in hand}
+    left_c = {str(d["data_collection_tag"]): d for d in comp}
+
+    def take(how: str, found: list[tuple[float, str, str]]) -> None:
+        # strongest first; the stable sort keeps template order on ties
+        for score, h, c in sorted(found, key=lambda t: -t[0]):
+            if h in left_h and c in left_c:
+                pairs.append({"hand": h, "composed": c, "how": how, "score": round(score, 2)})
+                del left_h[h], left_c[c]
+
+    take("tag", [(1.0, h, c) for h in left_h for c in left_c if h == c])
+    take(
+        "recipe",
+        [
+            (1.0, h, c)
+            for h, hd in left_h.items()
+            for c, cd in left_c.items()
+            if _recipe_of(hd) and _recipe_of(hd) == _recipe_of(cd)
+        ],
+    )
+    take(
+        "files",
+        [
+            (1.0, h, c)
+            for h, hd in left_h.items()
+            for c, cd in left_c.items()
+            if _files_match(hd, cd)
+        ],
+    )
+    cols: list[tuple[float, str, str]] = []
+    for h, hd in left_h.items():
+        for c, cd in left_c.items():
+            hc, cc = _declared_columns(hd), _declared_columns(cd)
+            if not (hc and cc):
+                hc, cc = h_ref.get(h, set()), c_ref.get(c, set())
+            if len(hc) >= 3 and len(cc) >= 3:
+                j = _jaccard(hc, cc)
+                if j >= COLUMN_JACCARD_MIN:
+                    cols.append((j, h, c))
+    take("columns", cols)
+    return {
+        "pairs": pairs,
+        "unmatched_hand": sorted(left_h),
+        "unmatched_composed": sorted(left_c),
+        "n_hand": len(hand),
+        "n_composed": len(comp),
+    }
+
+
+def _tabs(doc: dict[str, Any]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """(title, components) for the main tab then each child tab."""
+    main, tabs = _members(doc)
+    out = [(str(main.get("main_tab_name") or main.get("title") or "Overview"), main)]
+    out += [(str(t.get("title") or f"Tab {i + 1}"), t) for i, t in enumerate(tabs)]
+    return [
+        (title, [c for c in t.get("components") or [] if isinstance(c, dict)]) for title, t in out
+    ]
+
+
+def collection_tabs(doc: dict[str, Any]) -> dict[str, int]:
+    """Data collection tag to the index of the tab holding most of its components.
+
+    Filters are left out (a filter bar sits where its tab is, not where its data is read)
+    and so are highlights, which point at components of other tabs. A tie goes to a child
+    tab over the main tab, then to the earlier tab.
+    """
+    counts: dict[str, Counter[int]] = {}
+    for i, (_, comps) in enumerate(_tabs(doc)):
+        for c in comps:
+            tag = c.get("data_collection_tag")
+            if tag and c.get("component_type") not in ("interactive", "highlight"):
+                counts.setdefault(str(tag), Counter())[i] += 1
+    return {tag: min(n, key=lambda i: (-n[i], i == 0, i)) for tag, n in counts.items()}
+
+
+def adjusted_rand_index(a: list[Any], b: list[Any]) -> float:
+    """Adjusted Rand index of two labelings of the same items (1.0 = same partition)."""
+    n = len(a)
+    if n < 2:
+        return 0.0
+
+    def comb2(x: int) -> float:
+        return x * (x - 1) / 2
+
+    table = Counter(zip(a, b, strict=True))
+    sum_cells = sum(comb2(v) for v in table.values())
+    sum_a = sum(comb2(v) for v in Counter(a).values())
+    sum_b = sum(comb2(v) for v in Counter(b).values())
+    expected = sum_a * sum_b / comb2(n)
+    top = (sum_a + sum_b) / 2
+    if top == expected:
+        return 1.0 if sum_cells == expected else 0.0
+    return (sum_cells - expected) / (top - expected)
+
+
+def grouping_agreement(
+    hand_tabs: dict[str, int], comp_tabs: dict[str, int], pairs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Do matched collections share tabs in the composed dashboard as in the hand one.
+
+    Looks at the matched collections present in both dashboards. Precision is the share
+    of composed same-tab pairs that are also same-tab in the hand template, recall the
+    reverse; the adjusted Rand index compares the two tab assignments as partitions.
+    """
+    both = [p for p in pairs if p["hand"] in hand_tabs and p["composed"] in comp_tabs]
+    h_labels = [hand_tabs[p["hand"]] for p in both]
+    c_labels = [comp_tabs[p["composed"]] for p in both]
+    same_h = same_c = same_both = 0
+    for i in range(len(both)):
+        for j in range(i + 1, len(both)):
+            h_same = h_labels[i] == h_labels[j]
+            c_same = c_labels[i] == c_labels[j]
+            same_h += h_same
+            same_c += c_same
+            same_both += h_same and c_same
+    precision = same_both / same_c if same_c else (1.0 if not same_h else 0.0)
+    recall = same_both / same_h if same_h else (1.0 if not same_c else 0.0)
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {
+        "collections": len(both),
+        "precision": round(precision, 3),
+        "recall": round(recall, 3),
+        "f1": round(f1, 3),
+        "ari": round(adjusted_rand_index(h_labels, c_labels), 3) if len(both) > 1 else 0.0,
+    }
+
+
+def tab_flows(
+    hand_doc: dict[str, Any],
+    comp_doc: dict[str, Any],
+    hand_tabs: dict[str, int],
+    comp_tabs: dict[str, int],
+    pairs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """For each hand tab, the composed tabs its matched collections landed in."""
+    h_titles = [t for t, _ in _tabs(hand_doc)]
+    c_titles = [t for t, _ in _tabs(comp_doc)]
+    flows: dict[int, Counter[str]] = {}
+    for p in pairs:
+        if p["hand"] in hand_tabs and p["composed"] in comp_tabs:
+            flows.setdefault(hand_tabs[p["hand"]], Counter())[
+                c_titles[comp_tabs[p["composed"]]]
+            ] += 1
+    return [
+        {
+            "hand_tab": h_titles[i],
+            "collections": sum(land.values()),
+            "composed_tabs": dict(land.most_common()),
+        }
+        for i, land in sorted(flows.items())
+    ]
+
+
+def thin_tabs(doc: dict[str, Any]) -> list[str]:
+    """Titles of child tabs with fewer than ``THIN_TAB_CHARTS`` charts (cards, tables and
+    text do not count; MultiQC, genome and map views do, as in the profile)."""
+    return [
+        title
+        for title, comps in _tabs(doc)[1:]
+        if sum(1 for c in comps if c.get("component_type") in CHART_TYPES) < THIN_TAB_CHARTS
+    ]
+
+
+def _norm_title(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _chart_title(c: dict[str, Any]) -> str:
+    return str(c.get("title") or (c.get("dict_kwargs") or {}).get("title") or "")
+
+
+def _chart_signature(c: dict[str, Any]) -> tuple[Any, ...] | None:
+    """Kind, collection and the columns a chart reads, or None when it names none."""
+    cols = sorted(_component_columns(c))
+    if not cols:
+        return None
+    return (_kind(c), c.get("data_collection_tag"), tuple(cols))
+
+
+def duplicate_readings(doc: dict[str, Any]) -> dict[str, Any]:
+    """Charts of one tab that show the same reading twice.
+
+    Two charts duplicate each other when they share kind, collection and the columns they
+    read (x, y, color, ``*_col``), or when their titles match once normalised. ``count`` is
+    the number of redundant charts (a group of three counts two).
+    """
+    examples: list[dict[str, Any]] = []
+    count = 0
+    for title, comps in _tabs(doc):
+        charts = [c for c in comps if c.get("component_type") in ("figure", "advanced_viz")]
+        parent = list(range(len(charts)))
+
+        def find(i: int, parent: list[int] = parent) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        seen_sig: dict[Any, int] = {}
+        seen_title: dict[str, int] = {}
+        for i, c in enumerate(charts):
+            sig, norm = _chart_signature(c), _norm_title(_chart_title(c))
+            for key, seen in ((sig, seen_sig), (norm or None, seen_title)):
+                if key is None:
+                    continue
+                if key in seen:
+                    parent[find(i)] = find(seen[key])
+                else:
+                    seen[key] = i
+        groups: dict[int, list[int]] = {}
+        for i in range(len(charts)):
+            groups.setdefault(find(i), []).append(i)
+        for members in groups.values():
+            if len(members) > 1:
+                count += len(members) - 1
+                examples.append(
+                    {
+                        "tab": title,
+                        "kind": _kind(charts[members[0]]),
+                        "titles": [_chart_title(charts[i]) or "(untitled)" for i in members],
+                    }
+                )
+    return {"count": count, "examples": examples}
+
+
+def kind_jaccard(hand_doc: dict[str, Any], comp_doc: dict[str, Any]) -> float:
+    def kinds(doc: dict[str, Any]) -> set[str]:
+        return {
+            _kind(c)
+            for _, comps in _tabs(doc)
+            for c in comps
+            if c.get("component_type") in ("figure", "advanced_viz") and ":" in _kind(c)
+        }
+
+    return round(_jaccard(kinds(hand_doc), kinds(comp_doc)), 3)
+
+
+_AGG_WORDS = {
+    "count", "mean", "average", "avg", "sum", "total", "median", "min", "max", "minimum",
+    "maximum", "unique", "distinct", "number", "of", "nunique", "std", "top",
+}  # fmt: skip
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).lower())
+
+
+def is_mechanical_title(title: str, column: str) -> bool:
+    """A card title that is the column name, humanised, with or without an aggregation
+    word: ``Mean depth`` for ``mean_depth``, ``Depth sum`` for ``depth``."""
+    t_words, c_words = _words(title), _words(column)
+    if not t_words or not c_words:
+        return False
+    if t_words == c_words:
+        return True
+    t_core = [w for w in t_words if w not in _AGG_WORDS]
+    c_core = [w for w in c_words if w not in _AGG_WORDS]
+    return bool(t_core) and t_core == c_core
+
+
+def mechanical_titles(doc: dict[str, Any]) -> dict[str, Any]:
+    """Share of titled cards whose title just restates their column."""
+    cards = [
+        c
+        for _, comps in _tabs(doc)
+        for c in comps
+        if c.get("component_type") == "card" and c.get("title") and c.get("column_name")
+    ]
+    hits = [
+        str(c["title"])
+        for c in cards
+        if is_mechanical_title(str(c["title"]), str(c["column_name"]))
+    ]
+    return {
+        "cards": len(cards),
+        "mechanical": len(hits),
+        "fraction": round(len(hits) / len(cards), 3) if cards else 0.0,
+        "examples": hits[:6],
+    }
+
+
+def multiqc_count(doc: dict[str, Any]) -> int:
+    return sum(1 for _, comps in _tabs(doc) for c in comps if c.get("component_type") == "multiqc")
+
+
+def blind_score(
+    hand_template: dict[str, Any],
+    hand_doc: dict[str, Any],
+    comp_template: dict[str, Any],
+    comp_doc: dict[str, Any],
+    missing_features: list[str] | None = None,
+    hand_feature_count: int | None = None,
+) -> dict[str, Any]:
+    """How close a blind composed template is to the hand-made one, 0 to 100.
+
+    ``missing_features`` are the ``gaps`` features the hand template has and the composed
+    one lacks; ``hand_feature_count`` is how many features the hand template has.
+    """
+    match = match_collections(hand_template, comp_template, hand_doc, comp_doc)
+    h_tabs, c_tabs = collection_tabs(hand_doc), collection_tabs(comp_doc)
+    group = grouping_agreement(h_tabs, c_tabs, match["pairs"])
+    n_hand, n_comp = len(_tabs(hand_doc)), len(_tabs(comp_doc))
+    ratio = n_comp / n_hand if n_hand else 0.0
+    closeness = 1 - min(1.0, abs(math.log2(ratio))) if ratio > 0 else 0.0
+    thin = thin_tabs(comp_doc)
+    dups = duplicate_readings(comp_doc)
+    mech = mechanical_titles(comp_doc)
+    kinds = kind_jaccard(hand_doc, comp_doc)
+    charts = sum(
+        1
+        for _, comps in _tabs(comp_doc)
+        for c in comps
+        if c.get("component_type") in ("figure", "advanced_viz")
+    )
+    child = max(1, n_comp - 1)
+    dup_frac = dups["count"] / charts if charts else 0.0
+    if missing_features is None or not hand_feature_count:
+        feature_share = 1.0
+    else:
+        feature_share = 1 - len(missing_features) / hand_feature_count
+    parts = {
+        "grouping_f1": group["f1"],
+        "kind_jaccard": kinds,
+        "tab_ratio": closeness,
+        "thin_tabs": 1 - len(thin) / child,
+        "duplicates": 1 - min(1.0, dup_frac / DUPLICATE_FULL_PENALTY),
+        "mechanical_titles": 1 - mech["fraction"],
+        "feature_gaps": feature_share,
+    }
+    score = sum(BLIND_WEIGHTS[k] * max(0.0, min(1.0, v)) for k, v in parts.items())
+    return {
+        "score": round(score, 1),
+        "parts": {k: round(v, 3) for k, v in parts.items()},
+        "matching": match
+        | {
+            "matched": len(match["pairs"]),
+            "by_tier": dict(Counter(p["how"] for p in match["pairs"])),
+        },
+        "grouping": group,
+        "tab_flows": tab_flows(hand_doc, comp_doc, h_tabs, c_tabs, match["pairs"]),
+        "tabs": [n_hand - 1, n_comp - 1],
+        "tab_ratio": round(ratio, 2),
+        "thin_tabs": thin,
+        "hand_thin_tabs": thin_tabs(hand_doc),
+        "duplicates": dups,
+        "hand_duplicates": duplicate_readings(hand_doc)["count"],
+        "kind_jaccard": kinds,
+        "mechanical_titles": mech,
+        "hand_mechanical_titles": mechanical_titles(hand_doc)["fraction"],
+        "multiqc": [multiqc_count(hand_doc), multiqc_count(comp_doc)],
+    }
+
+
+def _feature_count(profile: dict[str, Any]) -> int:
+    return sum(1 for f in FEATURES if _has(profile, f))
+
+
+def add_blind_score(
+    result: dict[str, Any],
+    hand_template: dict[str, Any],
+    hand_doc: dict[str, Any],
+    comp_template: dict[str, Any],
+    comp_doc: dict[str, Any],
+) -> None:
+    result["blind"] = blind_score(
+        hand_template,
+        hand_doc,
+        comp_template,
+        comp_doc,
+        result["gaps"]["features"],
+        _feature_count(result["hand"]),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 
 
 def _short_kind(k: str) -> str:
     return k.split(":", 1)[1] if ":" in k else k
+
+
+def _pct(x: float) -> str:
+    return f"{round(100 * x)}%"
+
+
+def blind_report_lines(ok: list[dict[str, Any]]) -> list[str]:
+    """The "Blind score" section: one table, then the detail per pipeline."""
+    scored = [r for r in ok if "blind" in r]
+    if not scored:
+        return []
+    weights = ", ".join(f"{k.replace('_', ' ')} {int(v)}" for k, v in BLIND_WEIGHTS.items())
+    lines = [
+        "## Blind score",
+        "",
+        "How close the composed dashboard is to the hand-made one for the same pipeline, "
+        f"0 to 100. Points: {weights}. Pair F1 and ARI measure whether collections that "
+        "share a tab in the hand template share one in the composed template "
+        "(matched collections only). Tabs ratio is composed over hand, main tab included. "
+        "Thin is the composed tabs with fewer than 2 charts, dupes the redundant charts "
+        "within a tab, mechanical the cards titled after their column.",
+        "",
+        "| Pipeline | Matched DCs | Pair F1 | ARI | Tabs ratio | Thin | Dupes | Kind Jaccard "
+        "| Mechanical titles | MultiQC hand / composed | Score |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
+    ]
+    for r in sorted(scored, key=lambda r: r["pipeline"]):
+        b = r["blind"]
+        m, g = b["matching"], b["grouping"]
+        lines.append(
+            f"| {r['pipeline']} {r['version']} | {m['matched']} / {m['n_hand']} / {m['n_composed']} "
+            f"| {g['f1']:.2f} | {g['ari']:.2f} | {b['tab_ratio']:.2f} | {len(b['thin_tabs'])} "
+            f"| {b['duplicates']['count']} | {b['kind_jaccard']:.2f} "
+            f"| {_pct(b['mechanical_titles']['fraction'])} | {b['multiqc'][0]} / {b['multiqc'][1]} "
+            f"| {b['score']:.1f} |"
+        )
+    lines += ["", "Matched DCs reads matched / hand / composed collections.", ""]
+    for r in sorted(scored, key=lambda r: r["pipeline"]):
+        b = r["blind"]
+        m = b["matching"]
+        lines += [
+            f"### {r['pipeline']} {r['version']}",
+            "",
+            f"- Matching by tier: {m['by_tier'] or 'none'}. Grouping over {b['grouping']['collections']} "
+            f"matched collections present in both dashboards: precision {b['grouping']['precision']:.2f}, "
+            f"recall {b['grouping']['recall']:.2f}.",
+            f"- Hand collections with no composed match ({len(m['unmatched_hand'])}): "
+            f"{', '.join(m['unmatched_hand']) or '-'}",
+            f"- Composed collections with no hand match ({len(m['unmatched_composed'])}): "
+            f"{', '.join(m['unmatched_composed']) or '-'}",
+            f"- Thin composed tabs: {', '.join(b['thin_tabs']) or '-'} "
+            f"(hand: {', '.join(b['hand_thin_tabs']) or '-'})",
+            f"- Duplicate readings in composed ({b['duplicates']['count']}, hand "
+            f"{b['hand_duplicates']}):",
+        ]
+        for ex in b["duplicates"]["examples"][:8]:
+            lines.append(
+                f"  - {ex['tab']} ({_short_kind(ex['kind'])}): " + " | ".join(ex["titles"])
+            )
+        if not b["duplicates"]["examples"]:
+            lines.append("  - none")
+        mt = b["mechanical_titles"]
+        lines.append(
+            f"- Mechanical card titles: {mt['mechanical']} of {mt['cards']} "
+            f"(hand {_pct(b['hand_mechanical_titles'])}): {', '.join(mt['examples']) or '-'}"
+        )
+        lines.append("- Hand tab to composed tabs (matched collections):")
+        for flow in b["tab_flows"]:
+            land = ", ".join(f"{t} x{n}" for t, n in flow["composed_tabs"].items())
+            lines.append(f"  - {flow['hand_tab']} ({flow['collections']}): {land}")
+        lines.append("")
+    return lines
 
 
 def write_report(
@@ -350,6 +971,7 @@ def write_report(
         "",
         f"{len(ok)} runs composed, {len(failed)} failed. {how}",
         "",
+        *blind_report_lines(ok),
         "## Gaps across pipelines (hand has it, composed does not)",
         "",
         "| Gap | Pipelines | Which |",
