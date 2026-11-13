@@ -108,11 +108,12 @@ def test_tabs_follow_the_pipeline_stages(conformance):
         # Data & QC first: the MultiQC report, then the quality-control stage.
         "MultiQC",
         "Quality control",
-        # Alignment & coverage, Taxonomy & diversity and Other results (TEAL and CHORD,
-        # stage "other") each draw one chart: a tab needs two, so they are one tab.
-        # No Quantification either: the merged gene counts have no figure in the
-        # catalog, and a tab of one count over a table answers nothing.
+        "Alignment & coverage",
+        # No Quantification: the merged gene counts have no figure in the catalog,
+        # and a tab of one count over a table answers nothing.
         "Taxonomy & diversity",
+        # TEAL and CHORD (stage "other") come last.
+        "Other results",
     ]
     assert any(
         s.what == "Quantification" and "without a figure" in s.why
@@ -1033,8 +1034,7 @@ def test_a_composed_template_writes_its_slots_and_decisions(conformance):
     assert all(d.by == "rule" for d in decisions.decisions if d.step != "slot")
     tabs, *merged = decisions.by_step("tabs")
     assert tabs.answer.split(", ")[0] == "MultiQC"
-    assert [d.subject for d in merged] == ["Alignment & coverage", "Other results"]
-    assert all(d.by == "rule" and "at least 2" in d.reason for d in merged)
+    assert merged == []  # the stage layout keeps its thin tabs
 
 
 def test_a_small_run_composes_a_clean_skeleton(tmp_path):
@@ -1402,6 +1402,37 @@ def test_a_catalog_render_with_marks_becomes_a_drawn_tile_that_carries_its_sourc
 
 # ---------------------------------------------------------------------------
 # A tab with fewer than two charts joins its neighbour
+def _stage_plan(request: dict) -> dict:
+    """A tab plan that keeps the stage layout's tabs, as a planner answering by stage would."""
+    from depictio.models.dashboard_rules.tab_plan import TabPlanRequest
+
+    brief = TabPlanRequest.model_validate(request)
+    return {
+        "plan": {
+            "tabs": [
+                {
+                    "title": tab.title,
+                    "question": tab.question or f"What does {tab.title.lower()} show?",
+                    "icon": "mdi:chart-bar",
+                    "group": "Data & QC" if tab.title == "Quality control" else "Results",
+                    "collections": tab.collections,
+                }
+                for tab in brief.stage_layout
+            ]
+        },
+        "decided_by": "llm",
+    }
+
+
+@pytest.fixture(scope="module")
+def planned(tmp_path_factory) -> ComposedTemplate:
+    result = compose_template(
+        CONFORMANCE, out_dir=tmp_path_factory.mktemp("planned"), planner=_stage_plan
+    )
+    assert isinstance(result, ComposedTemplate)
+    return result
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -1413,14 +1444,26 @@ def _charts(tab: dict) -> int:
     )
 
 
-def test_no_stage_tab_is_left_with_fewer_than_two_charts(conformance):
-    _, dashboard = _load(conformance)
+def test_no_planned_tab_is_left_with_fewer_than_two_charts(planned):
+    _, dashboard = _load(planned)
     stage = [t for t in dashboard["tabs"] if t["title"] != "MultiQC"]
     assert stage and all(_charts(t) >= 2 for t in stage)
+    from depictio.models.models.decisions import DecisionLog
+
+    log = DecisionLog.from_yaml((planned.template_dir / "decisions.yaml").read_text())
+    merged = log.by_step("tabs")[1:]
+    assert [d.subject for d in merged] == ["Alignment & coverage", "Other results"]
+    assert all(d.by == "rule" and "at least 2" in d.reason for d in merged)
 
 
-def test_a_merged_tab_keeps_one_group_one_hue_and_one_explorer(conformance):
+def test_the_stage_layout_keeps_its_thin_tabs(conformance):
     _, dashboard = _load(conformance)
+    titles = [t["title"] for t in dashboard["tabs"]]
+    assert "Alignment & coverage" in titles and "Other results" in titles
+
+
+def test_a_merged_tab_keeps_one_group_one_hue_and_one_explorer(planned):
+    _, dashboard = _load(planned)
     merged = next(t for t in dashboard["tabs"] if t["title"] == "Taxonomy & diversity")
     assert merged["tab_group"] == "Results"
     hues = [t["tab_icon_color"] for t in dashboard["tabs"]]
@@ -1433,14 +1476,14 @@ def test_a_merged_tab_keeps_one_group_one_hue_and_one_explorer(conformance):
     assert _violations(dashboard) == []
 
 
-def test_a_merged_tab_keeps_every_chart_of_the_tabs_it_absorbed(conformance, tmp_path, monkeypatch):
+def test_a_merged_tab_keeps_every_chart_of_the_tabs_it_absorbed(planned, tmp_path, monkeypatch):
     from depictio.cli.cli.utils import compose
 
     monkeypatch.setattr(compose, "_merge_thin_tabs", lambda *a, **k: [])
-    plain = compose_template(CONFORMANCE, out_dir=tmp_path)
+    plain = compose_template(CONFORMANCE, out_dir=tmp_path, planner=_stage_plan)
     assert isinstance(plain, ComposedTemplate)
     _, before = _load(plain)
-    _, after = _load(conformance)
+    _, after = _load(planned)
     absorbed = [
         t for t in before["tabs"] if t["title"] in ("Alignment & coverage", "Other results")
     ]

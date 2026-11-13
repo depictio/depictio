@@ -3417,7 +3417,12 @@ def _merge_thin_tabs(
     layout_of: dict[str, dict[str, list[dict[str, Any]]]],
     headline_tags: dict[str, set[str]],
 ) -> list[TabMerge]:
-    """Merge each stage tab that draws fewer than two charts into its neighbour, in place.
+    """Merge each planned tab that draws fewer than two charts into its neighbour, in place.
+
+    Only tabs of a tab plan merge: the plan named them by question, and a question
+    answered by one chart belongs with its neighbour's. The stage layout (no plan) keeps
+    a thin stage tab, since merging two unrelated stages would leave a title that no
+    longer says what the tab holds.
 
     The neighbour is the previous tab of the same group (``assign_groups`` decides the
     groups, with or without a tab plan), else the next one. A tab with no stage
@@ -3432,9 +3437,13 @@ def _merge_thin_tabs(
         by_title = {t["title"]: t for t in tabs}
         pick: tuple[TabInfo, TabInfo] | None = None
         for i, info in enumerate(ordered):
-            if not _is_thin(by_title[info.title], info):
+            if not info.planned_group or not _is_thin(by_title[info.title], info):
                 continue
-            same = [o for o in ordered if o.kind == "stage" and o.group == info.group]
+            same = [
+                o
+                for o in ordered
+                if o.kind == "stage" and o.planned_group and o.group == info.group
+            ]
             before = [o for o in same if ordered.index(o) < i]
             after = [o for o in same if ordered.index(o) > i]
             target = before[-1] if before else (after[0] if after else None)
