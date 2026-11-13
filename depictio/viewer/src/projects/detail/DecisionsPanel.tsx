@@ -28,6 +28,8 @@ const STEP_LABELS: Record<DecisionStep, string> = {
   unknown_file: 'Unknown files',
   tabs: 'Dashboard tabs',
   figure: 'Figures',
+  colour: 'Chart colours',
+  analysis: 'Analysis mode',
   slot: 'Dashboard slots',
   gate: 'Checks on filled slots',
   lint: 'Authoring rules',

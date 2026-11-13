@@ -14,6 +14,8 @@ export const DECISION_STEPS = [
   'unknown_file',
   'tabs',
   'figure',
+  'colour',
+  'analysis',
   'slot',
   'gate',
   'lint',

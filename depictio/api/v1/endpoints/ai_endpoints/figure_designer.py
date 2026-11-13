@@ -58,8 +58,8 @@ from depictio.api.v1.endpoints.ai_endpoints.dashboard_validate import schema_err
 from depictio.models.components.advanced_viz.catalog import role_config_key
 from depictio.models.components.advanced_viz.configs import _VizConfigUnion
 from depictio.models.components.advanced_viz.schemas import kind_descriptors
+from depictio.models.dashboard_rules import colouring, figure_text
 from depictio.models.dashboard_rules import figure_design as rules
-from depictio.models.dashboard_rules import figure_text
 from depictio.models.models.decisions import Decision
 from depictio.models.models.run_trace import StepRecord
 
@@ -488,6 +488,13 @@ def _messages(
         "verdict; a PCA coloured by the experimental group is the standard check of whether "
         "replicates cluster. Otherwise prefer sorted bars with a sourced reference, or "
         "propose nothing.\n"
+        "- A chart that compares samples or entities (an embedding, a scatter of samples, "
+        "rarefaction curves) is coloured or grouped, never drawn in one flat colour: bind the "
+        "kind's colour field to the run's group column (the collection's 'groups in' column, "
+        f"{colouring.COLOUR_MIN} to {colouring.GROUP_MAX} values), else to a categorical role of "
+        "the collection (caller, tool, class, type, category: "
+        f"{colouring.COLOUR_MIN} to {colouring.ROLE_MAX} values). A proposal that draws one "
+        "flat colour while such a column exists is refused.\n"
         "- A figure that needs many rows (a heatmap, a distribution) needs enough of them.\n"
         "- Plain English titles, descriptions and 'interest' (one sentence: what the reader "
         "learns), no em or en dashes. A title or description carries no number from the data "
@@ -631,6 +638,41 @@ def _label(title: str, kind: str, collection: str) -> str:
     return f"{title} ({kind}, {collection})"
 
 
+def _flat_colour_problem(
+    kind: str, config: dict[str, Any], collection: dict[str, Any]
+) -> str | None:
+    """Why a proposal that compares samples in one flat colour is refused, or ``None``.
+
+    Refused only when its collection holds a column that would split it (the run's group
+    column, else a categorical role): then the corrected resend names it.
+    """
+    role = colouring.COLOUR_ROLES.get(kind)
+    if role is None or config.get(role):
+        return None
+    columns = {
+        str(name): rules.ColumnProfile(
+            _dtype(col.get("dtype")),
+            col.get("n_unique"),
+            int(col.get("n_null") or 0),
+            examples=tuple(str(e) for e in col.get("examples") or ()),
+        )
+        for name, col in (collection.get("columns") or {}).items()
+    }
+    profile = rules.CollectionProfile(
+        str(collection.get("tag")), collection.get("n_rows"), columns=columns
+    )
+    group = collection.get("group_column")
+    found = colouring.candidates(profile, [group] if group else [], exclude=_bound_columns(config))
+    if not found:
+        return None
+    options = ", ".join(f"{name} ({columns[name].n_unique} values)" for name, _ in found[:3])
+    return (
+        f"a {kind} compares samples and draws one flat colour, but '{collection.get('tag')}' has "
+        f"{options}: set config.{role} to one (the run's group column first, else a "
+        "categorical role)"
+    )
+
+
 def _check(raw: Any, tab: dict[str, Any], run: _Run, counts: dict[str, int]) -> _Verdict:
     """One raw proposal through the rules: accepted with its component, or refused with why."""
     if not isinstance(raw, dict):
@@ -724,6 +766,8 @@ def _check(raw: Any, tab: dict[str, Any], run: _Run, counts: dict[str, int]) -> 
             problem = str(exc)[:300]
     if problem is not None:
         return _Verdict(title, reason=" ".join(problem.split())[:400], dropped=dropped)
+    if flat := _flat_colour_problem(kind, config, collection):
+        return _Verdict(title, reason=flat, dropped=dropped)
     form = str(raw.get("form") or "")
     if form not in rules.FORM_SECTIONS:
         form = getattr(rules, "_VIZ_FORMS", {}).get(kind, "detail")

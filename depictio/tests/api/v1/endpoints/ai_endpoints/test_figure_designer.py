@@ -979,3 +979,98 @@ def test_the_contract_stays_backward_compatible_without_cards():
     assert request.tabs[0].cards == []
     out = run(FakeLLM(proposals()))
     assert out.tabs[0]["card_titles"] == {}
+
+
+# ---------------------------------------------------------------------------
+# A chart that compares samples is coloured, never one flat colour
+# ---------------------------------------------------------------------------
+
+SAMPLES = {
+    "tag": "pca",
+    "workflow_tag": "nf-core/rnaseq",
+    "tool": "Salmon",
+    "description": "Sample coordinates, one row per sample",
+    "n_rows": 12,
+    "sample_column": "sample_id",
+    "group_column": "condition",
+    "columns": {
+        "sample_id": {"dtype": "String", "n_unique": 12, "n_null": 0},
+        "condition": {"dtype": "String", "n_unique": 3, "n_null": 0},
+        "dim_1": {"dtype": "Float64", "n_unique": 12, "n_null": 0, "min": -3.0, "max": 3.0},
+        "dim_2": {"dtype": "Float64", "n_unique": 12, "n_null": 0, "min": -2.0, "max": 2.0},
+    },
+}
+PCA_CONFIG = {
+    "viz_kind": "embedding",
+    "sample_id_col": "sample_id",
+    "dim_1_col": "dim_1",
+    "dim_2_col": "dim_2",
+}
+FLAT_PCA = {
+    "viz_kind": "embedding",
+    "title": "Do the replicates cluster?",
+    "data_collection_tag": "pca",
+    "config": PCA_CONFIG,
+    "form": "similarity",
+    "interest": "Shows whether samples of one condition sit together.",
+    "annotations": [],
+}
+
+
+def _embedding_request(collection):
+    tab = {**REQUEST["tabs"][0], "collections": [collection], "catalog": []}
+    return {**REQUEST, "tabs": [tab]}
+
+
+def test_the_prompt_tells_the_designer_to_colour_charts_that_compare_samples():
+    fake = FakeLLM(proposals())
+    run(fake, _embedding_request(SAMPLES))
+    system = fake.calls[0][0]["content"]
+    assert "never drawn in one flat colour" in system and "group column" in system
+
+
+def test_a_flat_embedding_is_sent_back_naming_the_group_column_and_kept_once_coloured():
+    coloured = with_(FLAT_PCA, config={**PCA_CONFIG, "color_col": "condition"})
+    fake = FakeLLM(proposals(FLAT_PCA), proposals(coloured))
+    out = run(fake, _embedding_request(SAMPLES))
+    assert len(fake.calls) == 2
+    repair = fake.calls[1][-1]["content"]
+    assert "flat colour" in repair and "condition (3 values)" in repair
+    assert "config.color_col" in repair
+    (tab,) = out.tabs
+    (proposal,) = tab["proposals"]
+    assert proposal["component"]["config"]["color_col"] == "condition"
+    assert tab["rejected"] == []
+
+
+def test_a_flat_embedding_that_stays_flat_is_refused():
+    out = run(FakeLLM(proposals(FLAT_PCA)), _embedding_request(SAMPLES))
+    (tab,) = out.tabs
+    assert tab["proposals"] == []
+    (rejected,) = tab["rejected"]
+    assert "flat colour" in rejected["reason"]
+
+
+def test_a_categorical_role_is_offered_when_the_collection_has_no_group_column():
+    roles = {
+        **SAMPLES,
+        "group_column": None,
+        "columns": {
+            **{k: v for k, v in SAMPLES["columns"].items() if k != "condition"},
+            "caller": {"dtype": "String", "n_unique": 4, "n_null": 0},
+        },
+    }
+    out = run(FakeLLM(proposals(FLAT_PCA)), _embedding_request(roles))
+    (rejected,) = out.tabs[0]["rejected"]
+    assert "caller (4 values)" in rejected["reason"]
+
+
+def test_a_flat_embedding_is_kept_when_no_column_could_split_it():
+    bare = {
+        **SAMPLES,
+        "group_column": None,
+        "columns": {k: v for k, v in SAMPLES["columns"].items() if k != "condition"},
+    }
+    out = run(FakeLLM(proposals(FLAT_PCA)), _embedding_request(bare))
+    (tab,) = out.tabs
+    assert len(tab["proposals"]) == 1 and tab["rejected"] == []

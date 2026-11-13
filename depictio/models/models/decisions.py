@@ -31,6 +31,8 @@ DecisionStep = Literal[
     "unknown_file",  # a tabular file the catalog does not know: include it or not, where
     "tabs",  # how the collections split into tabs
     "figure",  # a figure kept, folded or set aside for its tab's question
+    "colour",  # a chart that compared samples in one flat colour, split by a category
+    "analysis",  # which components of a tab can start a selection group (analysis mode)
     "slot",  # what fills one slot of the dashboard
     "gate",  # a filled slot checked (renders, values resolve), kept or reverted
     "lint",  # an authoring-rule fix or a rule still broken

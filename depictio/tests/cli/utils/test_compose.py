@@ -1037,6 +1037,28 @@ def test_a_composed_template_writes_its_slots_and_decisions(conformance):
     assert merged == []  # the stage layout keeps its thin tabs
 
 
+def test_every_document_records_what_analysis_mode_can_start_on(conformance):
+    from depictio.models.dashboard_rules.analysis_ready import supports_selection_grouping
+
+    project, dashboard = _load(conformance)
+    documents = [dashboard["main_dashboard"], *dashboard["tabs"]]
+    decided = {d.subject: d for d in conformance.decisions.by_step("analysis")}
+    assert set(decided) == {d["title"] for d in documents}
+    assert all(d.by == "rule" and d.reason for d in decided.values())
+    enabled = {
+        c["tag"] for d in documents for c in d["components"] if supports_selection_grouping(c)
+    }
+    assert enabled, "a composed run leaves some component ready for a selection group"
+    for document in documents:
+        answer = decided[document["title"]].answer
+        for component in document["components"]:
+            if supports_selection_grouping(component) and component["component_type"] == "table":
+                # The column the pick is on is one the table can show.
+                shown = component.get("columns") or [component["row_selection_column"]]
+                assert component["row_selection_column"] in shown
+        assert answer == "nothing enabled" or answer.split(" enabled")[0].isdigit()
+
+
 def test_a_small_run_composes_a_clean_skeleton(tmp_path):
     from depictio.models.components.lite import TextLiteComponent
 

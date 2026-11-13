@@ -61,6 +61,14 @@ from depictio.models.components.advanced_viz.catalog import (
     Render,
     load_catalog_entries,
 )
+from depictio.models.dashboard_rules.analysis_ready import (
+    ENTITY_WORDS,
+    Enabled,
+    make_analysis_ready,
+    ready_count,
+)
+from depictio.models.dashboard_rules.analysis_ready import describe as describe_analysis
+from depictio.models.dashboard_rules.colouring import GROUP_WORDS, Coloured, colour_flat_charts
 from depictio.models.dashboard_rules.figure_design import (
     CATALOG_MARKS_KEY,
     DESIGNED_KEY,
@@ -97,6 +105,7 @@ from depictio.models.dashboard_rules.slots import Slot, SlotSet
 from depictio.models.dashboard_rules.tab_plan import MIN_TAB_FIGURES
 from depictio.models.models.decisions import DecisionLog
 from depictio.models.models.run_trace import RunTrace, StepRecord
+from depictio.models.models.transforms import RawScan
 
 DASHBOARD_FILE = "dashboards/composed.yaml"
 SLOTS_FILE = "slots.yaml"
@@ -311,28 +320,47 @@ def read_sample(
     has_header: bool = True,
     declared: str | None = None,
     as_text: bool = False,
+    scan: RawScan | None = None,
 ):  # -> pl.DataFrame | None
     """The first ``rows`` rows of a tabular file, or None when it cannot be read as one.
 
     ``as_text`` reads every column as text (no type inference), for a header check; else
     the types are inferred from the rows read, falling back to text when a column opens
     with numbers and holds text later (``1``, ``2``, then ``X``).
+
+    ``scan``: how a recipe source declares its files are read (separator, header, comment
+    lines, column names); the extension then decides nothing. A file whose width is not
+    that of the declared ``new_columns`` is not that source's: None.
     """
     import polars as pl
 
-    fmt = table_format(path.name, declared)
+    extra: dict[str, Any] = {}
+    if scan is not None:
+        fmt: tuple[str, str | None] | None = (scan.format, scan.sep)
+        has_header = scan.has_header
+        extra = {"comment_prefix": scan.comment_prefix, "skip_rows": scan.skip_rows}
+        if not scan.quoting:
+            extra["quote_char"] = None
+    else:
+        fmt = table_format(path.name, declared)
     if fmt is None:
         return None
 
     def read_csv(infer: int):
-        return pl.read_csv(
+        frame = pl.read_csv(
             path,
             separator=fmt[1] or ",",
             n_rows=rows,
             infer_schema_length=infer,
             truncate_ragged_lines=True,
             has_header=has_header,
+            **extra,
         )
+        if scan is not None and scan.new_columns:
+            if frame.width != len(scan.new_columns):
+                raise ValueError(f"{frame.width} columns, the scan names {len(scan.new_columns)}")
+            frame = frame.rename(dict(zip(frame.columns, scan.new_columns, strict=True)))
+        return frame
 
     try:
         if fmt[0] == "parquet":
@@ -347,8 +375,9 @@ def read_sample(
     except Exception as exc:
         logger.debug(f"Could not read {path} as a table: {exc}")
         return None
-    # A `.txt` that is not tab-separated reads as one wide column: not a table.
-    return frame if frame.width >= 2 else None
+    # A `.txt` that is not tab-separated reads as one wide column: not a table. A
+    # declared scan is the author's word that it is one.
+    return frame if scan is not None or frame.width >= 2 else None
 
 
 def column_types(frame) -> dict[str, str]:
@@ -469,6 +498,9 @@ class Collection:
     # Per ``needs`` collection: the format the recipe source declares for it (csv, tsv,
     # parquet), which wins over what a file's extension says.
     need_formats: dict[str, str] = field(default_factory=dict)
+    # Per ``needs`` collection: how the recipe source declares its raw files are scanned
+    # (``raw_scan``), for files that are not a headed csv/tsv (headerless BED, GTF, ...).
+    need_scans: dict[str, RawScan] = field(default_factory=dict)
 
     def to_template(self) -> dict[str, Any]:
         return {
@@ -502,19 +534,29 @@ def _common_glob_regex(files: Sequence[str]) -> str:
 
 
 def _table_config(
-    files: Sequence[str], path_column: str | None = None, declared: str | None = None
+    files: Sequence[str],
+    path_column: str | None = None,
+    declared: str | None = None,
+    scan: RawScan | None = None,
 ) -> dict[str, Any]:
     """A scan of ``files`` as one table; with ``path_column``, each row also carries the
-    path of the file it was read from (``include_file_paths``) under that name."""
-    fmt, separator = table_format(files[0], declared) or ("tsv", "\t")
-    properties: dict[str, Any] = {"format": fmt}
-    kwargs: dict[str, Any] = {}
-    if separator:
-        kwargs["separator"] = separator
-    if path_column:
-        kwargs["include_file_paths"] = path_column
-    if kwargs:
-        properties["polars_kwargs"] = kwargs
+    path of the file it was read from (``include_file_paths``) under that name.
+
+    ``scan``: the scan the recipe source declares (``raw_scan``), which gives the format
+    and every Polars option; the files' extension says nothing then."""
+    properties: dict[str, Any]
+    if scan is not None:
+        properties = {"format": scan.format, "polars_kwargs": scan.polars_kwargs(path_column)}
+    else:
+        fmt, separator = table_format(files[0], declared) or ("tsv", "\t")
+        properties = {"format": fmt}
+        kwargs: dict[str, Any] = {}
+        if separator:
+            kwargs["separator"] = separator
+        if path_column:
+            kwargs["include_file_paths"] = path_column
+        if kwargs:
+            properties["polars_kwargs"] = kwargs
     config: dict[str, Any] = {
         "type": "Table",
         "scan": _scan(files),
@@ -688,16 +730,26 @@ def _carries_input_columns(path: Path, source: Any) -> bool:
 
 
 def _has_columns(
-    root: Path | None, path: str, columns: list[str] | None, declared: str | None = None
+    root: Path | None,
+    path: str,
+    columns: list[str] | None,
+    declared: str | None = None,
+    scan: RawScan | None = None,
 ) -> bool:
     """Whether ``path`` reads as a table with ``columns`` (true when none are asked).
 
     Only the header is looked at, so every column is read as text: one that opens with
-    numbers and holds ``X`` later is still the table.
+    numbers and holds ``X`` later is still the table. With a declared ``scan`` the
+    columns are the ones it names: a headerless file has no header to look at, so what
+    is checked is that its first row has as many fields as the scan names columns.
     """
-    if root is None or not columns:
+    if not columns:
         return True
-    frame = read_sample(root / path, rows=1, declared=declared, as_text=True)
+    if scan is not None and scan.new_columns and not all(c in scan.new_columns for c in columns):
+        return False  # a column the scan does not name is not in the file whatever it holds
+    if root is None:
+        return True
+    frame = read_sample(root / path, rows=1, declared=declared, as_text=True, scan=scan)
     return frame is not None and all(c in frame.columns for c in columns)
 
 
@@ -838,6 +890,7 @@ def _recipe_collection(
     need_columns = {s.dc_ref: list(s.input_schema) for s in required if s.input_schema}
     path_columns = {s.dc_ref: _path_column(s) for s in required if _path_column(s)}
     need_formats = {s.dc_ref: s.format for s in required if "format" in s.model_fields_set}
+    need_scans = {s.dc_ref: s.raw_scan for s in required if s.raw_scan}
     if not matched:
         return Skipped(first.id, f"recipe {recipe}: no matched file has its input columns"), set()
     transform: dict[str, Any] = {"recipe": recipe}
@@ -866,6 +919,7 @@ def _recipe_collection(
         need_columns=need_columns,
         path_columns=path_columns,
         need_formats=need_formats,
+        need_scans=need_scans,
         recipe=recipe,
         overrides=overrides,
     )
@@ -890,14 +944,17 @@ def _raw_input(
     )
     needed = [c for c in dict.fromkeys([*needed, *also]) if c != path_column]
     declared = collection.need_formats.get(ref)
+    scan = collection.need_scans.get(ref)
     raw = [
         f
         for f in collection.files
-        if table_format(f, declared) and _has_columns(root, f, needed, declared)
+        if (scan is not None or table_format(f, declared))
+        and _has_columns(root, f, needed, declared, scan)
     ]
     # Not tables with those columns: a recipe reading one text column
-    # parses the reports themselves, one line per row.
-    line_column = None if raw else _line_column(needed)
+    # parses the reports themselves, one line per row. A declared scan names its
+    # columns, so a file that does not fit it is not that source's.
+    line_column = None if raw or scan is not None else _line_column(needed)
     if line_column:
         raw = list(collection.files)
     return raw, line_column, path_column, declared
@@ -962,7 +1019,9 @@ def _resolve_dependencies(
                                 path_column or "source_path",
                             )
                             if line_column
-                            else _table_config(raw, path_column, declared)
+                            else _table_config(
+                                raw, path_column, declared, collection.need_scans.get(ref)
+                            )
                         ),
                         stage=collection.stage,
                         tool=collection.tool,
@@ -2404,9 +2463,16 @@ def _collection_frame(
                 extra_sources=extra or None,
             )
         kwargs = (collection.config.get("dc_specific_properties") or {}).get("polars_kwargs")
-        if collection.kind == "provider" and kwargs and kwargs.get("new_columns"):
-            # Text reports, one whole line per row: read with the scan options
-            # ingestion uses, or a recipe that parses them sees no rows here.
+        if (
+            collection.kind == "provider"
+            and kwargs
+            and (
+                kwargs.get("new_columns") or kwargs.get("comment_prefix") or kwargs.get("skip_rows")
+            )
+        ):
+            # Text reports (one whole line per row) and declared raw scans (headerless,
+            # under comment lines): read with the scan options ingestion uses, or a
+            # recipe that parses them sees no rows here.
             frames = [
                 pl.scan_csv(data_root / f, **kwargs).head(1_000_000).collect()
                 for f in collection.files[:200]
@@ -2827,10 +2893,7 @@ def _chart_count(tab: Mapping[str, Any], section: Mapping[str, Any]) -> int:
 #: A record card needs a row worth reading as a page: an id and enough fields.
 EXPLORER_MIN_COLUMNS = 6
 EXPLORER_MAX_FIELDS = 40
-_ENTITY_WORDS = frozenset(
-    "id name key gene transcript isoform variant contig scaffold bin peptide fusion protein "
-    "feature sample cluster family allele guide orf peak region locus asv otu taxon".split()
-)
+_ENTITY_WORDS = ENTITY_WORDS
 
 
 def _entity_column(frame: Any) -> str | None:
@@ -3704,7 +3767,7 @@ class _StageDraft:
     subject: str | None = None
 
 
-_GROUP_WORDS = ("group", "condition", "treatment", "population", "cohort", "status", "type")
+_GROUP_WORDS = GROUP_WORDS
 
 
 def _profile(collection: Collection, frame_of, sample_column: str = "sample", detail: bool = False):
@@ -4187,6 +4250,34 @@ def write_template(
         )
         designer_trace["server"] = server_step if isinstance(server_step, Mapping) else None
 
+    profile_cache: dict[
+        str, Any
+    ] = {}  # collection tag -> its profile, for tiles outside a tab's members
+
+    def profile_for(tag: str, known: Mapping[str, Any] | None = None):
+        if known and tag in known:
+            return known[tag]
+        if tag not in profile_cache and tag in by_tag:
+            profile_cache[tag] = _profile(by_tag[tag], frame_of)
+        return profile_cache.get(tag)
+
+    def veto(component: dict[str, Any], draws: bool = True) -> str | None:
+        """Why a changed copy of a tile cannot stand: it fails its model or does not draw."""
+        clean = {k: v for k, v in component.items() if not str(k).startswith("_")}
+        if problem := _validate(clean, models):
+            return problem
+        frame = frame_of_tag(str(clean.get("data_collection_tag")))
+        if (
+            draws
+            and frame is not None
+            and clean.get("component_type") in ("figure", "advanced_viz")
+        ):
+            return compose_trace.data_problem(clean, frame)
+        return None
+
+    group_columns = [hub.group_column] if hub is not None and hub.group_column else []
+    coloured_log: list[tuple[str, Coloured]] = []  # (tab title, a chart the colour rule split)
+
     for draft in drafts:
         stage, title, tab, members = draft.stage, draft.title, draft.tab, draft.members
         tools, tool_infos, sections = draft.tools, draft.tool_infos, draft.sections
@@ -4228,6 +4319,23 @@ def write_template(
                 designer_trace.setdefault("adjusted", []).append(
                     (title, str(component.get("tag")), fix)
                 )
+        # A chart that compares samples or entities is split by a category, never one flat
+        # colour (before the design, which draws the marks over the final kwargs).
+        tab_profiles = {
+            str(c.get("data_collection_tag")): profile_for(
+                str(c.get("data_collection_tag")), profiles
+            )
+            for c in tab["components"]
+        }
+        coloured_log += [
+            (title, found)
+            for found in colour_flat_charts(
+                tab["components"],
+                {t: p for t, p in tab_profiles.items() if p is not None},
+                group_columns,
+                check=veto,
+            )
+        ]
         # The figures answer the tab's question (RULES 21): pick, annotate, describe.
         design = design_tab(
             tab["components"],
@@ -4493,6 +4601,23 @@ def write_template(
                 heights[component["tag"]] = table_height(len(found[1]), paginated=False)
     for document in (main, *tabs):
         layout_dashboard(document, heights)
+
+    # Analysis mode: a selection saved as a group colours the other figures. Switched on
+    # wherever a column names the sample or the entity a mark stands for.
+    analysis_log: list[tuple[str, list[Enabled], int]] = []
+    for document in (main, *tabs):
+        held = document.get("components") or []
+        already = ready_count(held)
+        found = make_analysis_ready(
+            held,
+            {
+                t: p
+                for c in held
+                if (t := str(c.get("data_collection_tag"))) and (p := profile_for(t)) is not None
+            },
+            check=lambda trial: veto(trial, draws=False),
+        )
+        analysis_log.append((str(document.get("title")), found, already))
     _check_dashboard(main, tabs)
 
     for document in (main, *tabs):  # a tile no design placed carries no private mark either
@@ -4540,7 +4665,17 @@ def write_template(
         f"#   depictio ingest {root} --template {out}\n" + _dump(template)
     )
     slot_set = SlotSet(slots=slots)
-    decisions = _decisions(composition, ordered, slot_set, designs, models_by_tag, plan, merges)
+    decisions = _decisions(
+        composition,
+        ordered,
+        slot_set,
+        designs,
+        models_by_tag,
+        plan,
+        merges,
+        coloured=coloured_log,
+        analysis=analysis_log,
+    )
     trace = compose_trace.build_trace(
         run={
             k: v
@@ -4619,6 +4754,8 @@ def _decisions(
     models: Mapping[str, str] | None = None,
     plan: compose_tabs.PlanOutcome | None = None,
     merges: Sequence[TabMerge] = (),
+    coloured: Sequence[tuple[str, Coloured]] = (),
+    analysis: Sequence[tuple[str, Sequence[Enabled], int]] = (),
 ) -> DecisionLog:
     """Every choice the composer took, each by a rule or a default, in the order taken."""
     log = DecisionLog()
@@ -4684,6 +4821,25 @@ def _decisions(
         if fd.by != "rule" and models and fd.subject in models:
             agent["model"] = models[fd.subject]
         log.add("figure", fd.subject, fd.question, fd.answer, reason=fd.reason, **agent)
+    for tab_title, found in coloured:
+        log.add(
+            "colour",
+            found.tag,
+            f"What splits the colours of '{found.title}' in '{tab_title}'?",
+            f"coloured by {found.column}",
+            by="rule",
+            reason=found.reason(),
+        )
+    for tab_title, enabled, already in analysis:
+        answer, reason = describe_analysis(enabled, already)
+        log.add(
+            "analysis",
+            tab_title,
+            f"Which components of '{tab_title}' can start a selection group (analysis mode)?",
+            answer,
+            by="rule",
+            reason=reason,
+        )
     for slot in slots.slots:
         log.add(
             "slot",
