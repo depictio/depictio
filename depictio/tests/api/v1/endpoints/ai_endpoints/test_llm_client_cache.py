@@ -54,3 +54,11 @@ def test_an_empty_or_truncated_answer_is_not_cached(litellm, first):
     llm_client.completion_with_usage(MESSAGES, model="m")
     second = llm_client.completion_with_usage(MESSAGES, model="m")
     assert len(calls) == 2 and not second.cached and second.content == '{"a": 1}'
+
+
+def test_parse_json_reads_the_object_when_prose_follows_or_precedes_it():
+    from depictio.api.v1.endpoints.ai_endpoints.llm_client import parse_json
+
+    assert parse_json('{"a": 1}\n\nWait: all tabs meet the minimum.') == {"a": 1}
+    assert parse_json('Here is the plan:\n```json\n{"a": [1, 2]}\n```') == {"a": [1, 2]}
+    assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}

@@ -495,11 +495,13 @@ def _messages(
         "run. Digits are accepted only in a name (chrX, TP53, GRCh38, SBS96, N50, log2) or an "
         "explicit cut such as 'Top 20'; anything else is refused and sent back.\n"
         "- Cards (the small number tiles listed under 'Cards on the tab') carry a mechanical "
-        "title built from the column name. Retitle a card only when that reads badly: give "
+        "title built from the column name and its aggregation ('Sample id count', 'Median "
+        "ts tv'). Retitle every card whose title names a column rather than what it tells a "
+        "biologist ('Samples', 'Transition to transversion ratio'): give "
         f'\'card_titles\' as {{"<card tag or its number>": "<title>"}} with at most '
         f"{figure_text.CARD_TITLE_MAX} characters, plain words a reader of the run knows, no "
-        "digits, no dashes, and no two cards with the same title. Leave 'card_titles' out "
-        "when the titles read well.\n"
+        "digits, no dashes, and no two cards with the same title. Keep a title that already "
+        "says what the number is.\n"
         f"Propose at most {max_per_tab} figures, fewer when fewer earn their place, none when "
         "the catalog tiles already answer the question. Always reply with JSON only, never "
         'prose; when no figure earns its place say why in "why". The shape: '

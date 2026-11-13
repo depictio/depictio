@@ -343,4 +343,14 @@ def parse_json(content: str) -> Any:
             text = text[first_nl + 1 :]
         if text.endswith("```"):
             text = text[:-3]
-    return json.loads(text.strip())
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        # A model now and then writes a sentence before or after the object
+        # ("Wait: ... all tabs meet the minimum."): read the first whole JSON value.
+        start = min((i for i in (text.find("{"), text.find("[")) if i != -1), default=-1)
+        if start == -1:
+            raise
+        value, _ = json.JSONDecoder().raw_decode(text[start:])
+        return value
