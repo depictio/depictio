@@ -784,7 +784,19 @@ def mechanical_titles(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def multiqc_count(doc: dict[str, Any]) -> int:
-    return sum(1 for _, comps in _tabs(doc) for c in comps if c.get("component_type") == "multiqc")
+    """MultiQC plots shown open: a plot in a collapsed section is one click away, not read."""
+    main, tabs = _members(doc)
+    total = 0
+    for tab in [main, *tabs]:
+        folded = {s.get("name") for s in tab.get("grid_sections") or [] if s.get("collapsed")}
+        total += sum(
+            1
+            for c in tab.get("components") or []
+            if isinstance(c, dict)
+            and c.get("component_type") == "multiqc"
+            and c.get("section") not in folded
+        )
+    return total
 
 
 def blind_score(

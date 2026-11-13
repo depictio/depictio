@@ -3537,12 +3537,24 @@ def _absorb(
         for c in tab.get("components") or []
         if c.get("component_type") == "interactive" and c.get("group")
     }
+    from depictio.models.components.constants import MAX_INTERACTIVE_GROUP_SIZE
+
+    group_size = Counter(
+        c["group"]
+        for c in tab.get("components") or []
+        if c.get("component_type") == "interactive" and c.get("group")
+    )
     for c in other.get("components") or []:
         interactive = c.get("component_type") == "interactive"
         if interactive and (c.get("interactive_component_type"), c.get("column_name")) in filtered:
             continue  # the same column narrows every collection of the tab already
-        if interactive and c.get("group") in group_section:
-            c["section"] = group_section[c["group"]]
+        if interactive and c.get("group"):
+            if group_size[c["group"]] >= MAX_INTERACTIVE_GROUP_SIZE:
+                c.pop("group")  # the group is full: the filter stays loose, like in _group_filters
+            else:
+                group_size[c["group"]] += 1
+                if c["group"] in group_section:
+                    c["section"] = group_section[c["group"]]
         tab.setdefault("components", []).append(c)
     for part in _SECTION_PARTS:
         names = {s["name"] for p in parts.values() for s in p}
