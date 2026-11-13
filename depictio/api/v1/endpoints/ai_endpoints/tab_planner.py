@@ -5,7 +5,7 @@ dashboard names each tab by the question it answers instead (RULES.md 2 and 4).
 This step asks, once per run:
 
 1. the LLM, given every collection (tool, description, columns, figures) and
-   the stage layout as a baseline, for the tabs: title, question, icon, group,
+   nothing of any layout (no stage tabs, no template: the plan is drawn blind), for the tabs: title, question, icon, group,
    the collections each holds, and the collections that read equally well in
    two tabs;
 2. the rules (:func:`check_plan`), with one repair turn that sends the errors
@@ -36,6 +36,7 @@ from depictio.models.dashboard_rules.tab_plan import (
     MAX_GROUP_WORDS,
     MAX_QUESTION_WORDS,
     MAX_TITLE_WORDS,
+    MIN_TAB_FIGURES,
     STAGE_WORDS,
     TAB_ICONS,
     PlanCollection,
@@ -61,15 +62,15 @@ _QUESTION_PLAN, _STAGE_LAYOUT = "question plan", "stage layout"
 SYSTEM_PROMPT = f"""\
 You plan the tabs of a scientific dashboard for one analysis run. A biologist reads the tabs from left to right and asks one question per tab.
 
-Plan one tab per question a biologist asks of this run, from broad to narrow: is the data good, then what the sample is, then the findings, then the details. Name each tab after its question's subject in at most {MAX_TITLE_WORDS} words. Good titles from hand-made dashboards: Sequencing QC, Tumor profile, Copy number, Structural variants, Drivers, Small variants, Protein changes, Immune context, Coverage, Variant yield, Call quality, Caller concordance, Consequences, Library QC, Sample space, Variable genes, Gene explorer. Never name a tab after a pipeline stage: {", ".join(sorted(STAGE_WORDS))}.
+Plan one tab per question a biologist asks of this run, from broad to narrow: is the data good, then what the samples are, then the findings, then the details of single entities. Name each tab after the subject of its question, the thing the reader inspects (a measurement, a class of entities, a comparison), in plain words and at most {MAX_TITLE_WORDS} words; never after a tool, a file or a pipeline stage ({", ".join(sorted(STAGE_WORDS))}).
 
-Group the collections that answer the same question in one tab, even when different stages wrote them. Split a stage whose collections answer different questions: for example the copy-number, driver and small-variant outputs of one caller suite go to different tabs. Use "Other results" only as a last resort.
+Decide the grouping from what each collection measures, not from the tool that wrote it. Collections that answer the same question share a tab, whatever tool or step wrote them. One tool often writes outputs that answer different questions (data quality, a catalog of entities, positions along the genome, effects on genes or proteins, agreement between methods): give each question its own tab. A tab needs at least {MIN_TAB_FIGURES} figures to be worth opening; merge a smaller one into the tab its question is closest to. Use "Other results" only as a last resort.
 
 Layout rules:
 - Every collection is placed in exactly one tab, by its tag.
-- Every tab holds at least one collection that has figures.
+- Every tab draws at least {MIN_TAB_FIGURES} figures (count the figures listed under its collections).
 - QC collections go in the group "{DATA_QC}", and its tabs come first.
-- After that, one or two analysis groups (at most {MAX_ANALYSIS_GROUPS}) named in at most {MAX_GROUP_WORDS} words, for example "Genome", "Variants" or "Expression". A group has at most {MAX_TABS_PER_GROUP} tabs. Keep the tabs of a group together.
+- After that, one or two analysis groups (at most {MAX_ANALYSIS_GROUPS}) named in at most {MAX_GROUP_WORDS} words for what their tabs analyse. A group has at most {MAX_TABS_PER_GROUP} tabs. Keep the tabs of a group together.
 - The question of a tab is at most {MAX_QUESTION_WORDS} words and ends with '?'.
 - The icon is one of the list you are given, nothing else.
 - "why" is one sentence: what the reader decides on this tab.
@@ -97,7 +98,7 @@ def _collection_lines(c: PlanCollection) -> str:
     if len(c.columns) > MAX_PROMPT_COLUMNS:
         columns += f", ... ({len(c.columns)} in all)"
     figures = "; ".join(c.figures) or "none"
-    head = f"- {c.tag} (tool {c.tool or 'unknown'}, stage {c.stage}"
+    head = f"- {c.tag} (tool {c.tool or 'unknown'}"
     if c.n_rows is not None:
         head += f", {c.n_rows} rows"
     head += ")"
@@ -126,9 +127,6 @@ def _user_message(request: TabPlanRequest) -> str:
         "",
         f"Collections ({len(request.collections)}):",
         *(_collection_lines(c) for c in request.collections),
-        "",
-        "Stage layout, the baseline your plan must beat (one tab per pipeline stage):",
-        plan_summary(request.stage_layout) or "(none)",
         "",
         "Icons you may use: " + ", ".join(TAB_ICONS),
     ]

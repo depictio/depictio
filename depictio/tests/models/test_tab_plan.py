@@ -17,7 +17,7 @@ from depictio.models.dashboard_rules.tab_plan import (
 )
 
 
-def collection(tag: str, figures: int = 1) -> PlanCollection:
+def collection(tag: str, figures: int = 2) -> PlanCollection:
     return PlanCollection(
         tag=tag, tool="tool", stage="other", figures=[f"fig {i} (bar)" for i in range(figures)]
     )
@@ -90,6 +90,20 @@ def test_an_unknown_icon_is_refused():
     assert "icon 'mdi:not-an-icon' is not in the list" in errors_of(plan)
 
 
+def test_a_one_figure_tab_is_refused():
+    request = TabPlanRequest(
+        collections=[collection("fastqc"), collection("purple"), collection("linx", figures=1)]
+    )
+    plan = TabPlan(
+        tabs=[
+            tab("Sequencing QC", ["fastqc"], group="Data & QC"),
+            tab("Copy number", ["purple"]),
+            tab("Structural variants", ["linx"]),
+        ]
+    )
+    assert any("draws 1 figure(s), at least 2" in e for e in check_plan(plan, request))
+
+
 def test_a_tab_without_figures_is_refused():
     request = TabPlanRequest(
         collections=[collection("fastqc"), collection("purple"), collection("linx", figures=0)]
@@ -101,7 +115,7 @@ def test_a_tab_without_figures_is_refused():
             tab("Structural variants", ["linx"]),
         ]
     )
-    assert any("draws no figure" in e for e in check_plan(plan, request))
+    assert any("draws 0 figure(s)" in e for e in check_plan(plan, request))
 
 
 def test_a_question_must_end_with_a_mark_and_stay_short():

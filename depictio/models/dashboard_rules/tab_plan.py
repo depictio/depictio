@@ -67,6 +67,8 @@ MAX_GROUP_WORDS = 2
 #: Analysis groups after Data & QC (RULES 2: one or two).
 MAX_ANALYSIS_GROUPS = 2
 MIN_TABS = 2
+#: Figures a tab draws at least: a one-figure tab is merged into its neighbour.
+MIN_TAB_FIGURES = 2
 MAX_TABS = 12
 
 #: Titles that name a pipeline stage rather than a question, as the parity
@@ -178,13 +180,15 @@ def _words(text: str) -> int:
 def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
     """What breaks the rules in ``plan``, one sentence each; empty when it may be used.
 
-    Every collection is placed exactly once; a tab draws at least one figure; a
+    Every collection is placed exactly once; a tab draws at least two figures
+    (when the run has enough for two such tabs); a
     title names a question, not a stage, and is unique; questions are short and
     end with a question mark; icons come from :data:`TAB_ICONS`; ``Data & QC``
     tabs come first, then one or two analysis groups of at most five tabs.
     """
     errors: list[str] = []
     known = {c.tag: c for c in request.collections}
+    total_figures = sum(len(c.figures) for c in request.collections)
     tabs = plan.tabs
     if not MIN_TABS <= len(tabs) <= MAX_TABS:
         errors.append(f"plan {MIN_TABS} to {MAX_TABS} tabs, not {len(tabs)}")
@@ -202,7 +206,7 @@ def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
         if title.lower() in STAGE_WORDS:
             errors.append(
                 f"{name} names a pipeline stage: name the question it answers "
-                "(e.g. 'Copy number', 'Drivers', 'Sample space')"
+                "(the measurement, class of entities or comparison the reader inspects)"
             )
         if _words(title) > MAX_TITLE_WORDS or len(title) > MAX_TITLE_CHARS:
             errors.append(
@@ -233,8 +237,15 @@ def check_plan(plan: TabPlan, request: TabPlanRequest) -> list[str]:
                 continue
             seen[tag] = title
             figures += len(known[tag].figures)
-        if tab.collections and figures == 0:
-            errors.append(f"{name} draws no figure: merge its collections into a tab that does")
+        if (
+            tab.collections
+            and figures < MIN_TAB_FIGURES
+            and total_figures >= MIN_TAB_FIGURES * MIN_TABS
+        ):
+            errors.append(
+                f"{name} draws {figures} figure(s), at least {MIN_TAB_FIGURES}: merge it into the tab "
+                "whose question is closest"
+            )
 
     missing = [tag for tag in known if tag not in seen]
     if missing:

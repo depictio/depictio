@@ -25,7 +25,7 @@ def collection(tag: str, stage: str = "other") -> PlanCollection:
         description=f"{tag} output",
         columns=["sample", "value"],
         n_rows=10,
-        figures=["Per sample (bar)"],
+        figures=["Per sample (bar)", "Distribution (histogram)"],
     )
 
 
@@ -126,9 +126,21 @@ def test_a_valid_plan_is_kept_and_decided_by_the_llm():
     ]
     assert len(fake.calls) == 1
     system, user = (m["content"] for m in fake.calls[0])
-    assert "Never name a tab after a pipeline stage" in system
+    assert "never after a tool, a file or a pipeline stage" in system
     assert "\u2014" not in system and "\u2013" not in system
-    assert "purple" in user and "Stage layout" in user and "mdi:quality-high" in user
+    assert "purple" in user and "mdi:quality-high" in user
+
+
+def test_the_planner_is_blind_to_any_layout():
+    """Neither the stage layout nor example titles reach the model: the plan is drawn
+    from the collections alone."""
+    fake = FakeLLM(plan())
+    run(fake)
+    system, user = (m["content"] for m in fake.calls[0])
+    assert "Stage layout" not in user and "Variants:" not in user
+    assert "stage other" not in user
+    for title in ("Tumor profile", "Copy number", "Drivers", "Sample space", "Sequencing QC"):
+        assert title not in system
 
 
 def test_the_trace_step_is_a_tab_plan_record():
