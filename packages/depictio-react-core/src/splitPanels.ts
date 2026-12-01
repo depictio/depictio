@@ -430,3 +430,12 @@ export function shouldSplitIntoPanels(
   if (groupingModeForComponent(vizKind, config) !== 'split') return false;
   return panels.length > 1 && panels.length <= MAX_PANELS;
 }
+
+/** The panels a split shows: every one but those that drew nothing, unless
+ *  none drew anything, when they all stay so the tile still says why it is
+ *  empty. An empty "Other" or a group with no rows here says nothing. */
+export function visiblePanelIndices(count: number, empty: ReadonlySet<number>): number[] {
+  const all = Array.from({ length: count }, (_, i) => i);
+  const drawn = all.filter((i) => !empty.has(i));
+  return drawn.length > 0 ? drawn : all;
+}

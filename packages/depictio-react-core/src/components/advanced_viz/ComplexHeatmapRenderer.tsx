@@ -599,6 +599,7 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
       loading={loading}
       error={error}
       emptyMessage={undefined}
+      empty={dims != null && (dims.rows === 0 || dims.cols === 0)}
       dataRows={dataRows ?? undefined}
       dataColumns={previewCols}
     >

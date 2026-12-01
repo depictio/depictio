@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { GroupRenderState } from './selectionGroups';
 import {
+  visiblePanelIndices,
   GROUPING_MODE_BY_KIND,
   MAX_PANELS,
   crossPanels,
@@ -288,5 +289,18 @@ describe('the All panel of the what\'s new split', () => {
     expect(withOverallPanel(panelsFromGroups(GROUPS.slice(0, 1))).map((p) => p.name)).toEqual(['North']);
     const render: GroupRenderState = { groups: GROUPS, colorByGroup: true, display: 'facet', keepColor: true };
     expect(panelsForGrouping(render).map((p) => p.name)).toEqual(['North', 'South']);
+  });
+});
+
+describe('visiblePanelIndices', () => {
+  it('hides the panels that drew nothing', () => {
+    expect(visiblePanelIndices(2, new Set([1]))).toEqual([0]);
+    expect(visiblePanelIndices(3, new Set([0, 2]))).toEqual([1]);
+  });
+  it('keeps every panel when none drew anything, so the tile says why', () => {
+    expect(visiblePanelIndices(2, new Set([0, 1]))).toEqual([0, 1]);
+  });
+  it('shows them all when none is empty', () => {
+    expect(visiblePanelIndices(2, new Set())).toEqual([0, 1]);
   });
 });
