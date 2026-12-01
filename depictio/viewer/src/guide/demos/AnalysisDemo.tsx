@@ -124,6 +124,10 @@ const LiveAnalysis: React.FC<{ source: AnalysisDemoSource }> = ({ source }) => {
   );
   const shown: GroupingDisplay =
     displays.split && (display === 'facet' || !displays.overlay) ? 'facet' : 'color';
+  // Split cuts the tile into one panel per group: a third of the demo's width
+  // and its overlay height leave each panel no room for its plot, so the figure
+  // then takes the whole row, taller, and the card moves under it.
+  const splitShown = shown === 'facet' && groups.length > 0;
 
   // The groups as the canvas sends them: colouring for the figure, a
   // comparison for the card.
@@ -349,7 +353,7 @@ const LiveAnalysis: React.FC<{ source: AnalysisDemoSource }> = ({ source }) => {
 
         <Grid gutter="xs">
           {figure && (
-            <Grid.Col span={{ base: 12, sm: card ? 8 : 12 }}>
+            <Grid.Col span={{ base: 12, sm: card && !splitShown ? 8 : 12 }}>
               <Group justify="flex-end" mb={6}>
                 <Tooltip label={displayHint} withArrow openDelay={300}>
                   <SegmentedControl
@@ -366,7 +370,10 @@ const LiveAnalysis: React.FC<{ source: AnalysisDemoSource }> = ({ source }) => {
                   />
                 </Tooltip>
               </Group>
-              <Box className="depictio-guide-demo-tile is-analysis" h={{ base: 300, sm: 340 }}>
+              <Box
+                className="depictio-guide-demo-tile is-analysis"
+                h={splitShown ? { base: 560, sm: 460 } : { base: 300, sm: 340 }}
+              >
                 <div className="depictio-guide-demo-cell" data-testid="guide-analysis-figure">
                   <ComponentRenderer
                     metadata={figure.metadata}
@@ -380,7 +387,7 @@ const LiveAnalysis: React.FC<{ source: AnalysisDemoSource }> = ({ source }) => {
             </Grid.Col>
           )}
           {card && (
-            <Grid.Col span={{ base: 12, sm: figure ? 4 : 6 }}>
+            <Grid.Col span={{ base: 12, sm: figure && !splitShown ? 4 : 6 }}>
               <Box className="depictio-guide-demo-tile is-analysis" mih={140}>
                 <div className="depictio-guide-demo-cell" data-testid="guide-analysis-card">
                   <ComponentRenderer
