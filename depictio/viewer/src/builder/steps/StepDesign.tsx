@@ -2,18 +2,17 @@
  * Step 2: mounts ComponentBuilder for the chosen type, plus the Save action.
  * Used by both CreateComponentPage (final step) and EditComponentPage (only step).
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Button, Center, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { notifications } from '@mantine/notifications';
-import { fetchSpecs, upsertComponent } from 'depictio-react-core';
+import { fetchSpecs } from 'depictio-react-core';
 import { useGlassPages } from '../../chrome/variants/glass/pages';
 import { useBuilderStore } from '../store/useBuilderStore';
 import type { ColumnSpec } from '../store/useBuilderStore';
 import ComponentBuilder from '../ComponentBuilder';
-import { buildMetadata } from '../buildMetadata';
 import { getComponentTypeMeta } from '../componentTypes';
 import { SwitchField } from '../shared/BuilderSections';
+import { useSaveComponent } from './useSaveComponent';
 
 const StepDesign: React.FC = () => {
   const state = useBuilderStore();
@@ -55,54 +54,9 @@ const StepDesign: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.dcId]);
 
-  const ready = useMemo(() => {
-    if (!state.componentType) return false;
-    if (!state.dashboardId || !state.componentId) return false;
-    if (state.mode === 'create') {
-      // Text and highlight components are stand-alone — no workflow/DC
-      // binding required (a highlight's figure has its own, on its tab).
-      const unbound = state.componentType === 'text' || state.componentType === 'highlight';
-      if (!unbound && (!state.wfId || !state.dcId)) return false;
-    }
-    return true;
-  }, [state]);
-
+  const { ready, save } = useSaveComponent();
   const handleSave = async () => {
-    if (!ready) return;
-    state.setSaving(true);
-    state.setSaveError(null);
-    try {
-      const metadata = buildMetadata(state);
-      await upsertComponent(state.dashboardId!, metadata, {
-        // A genome browser needs the full grid width to read as one;
-        // `defaultLayoutForType` has no jbrowse case and would give it a
-        // half-width box.
-        appendLayout:
-          state.mode === 'create' &&
-          (state.componentType === 'jbrowse' ? { panel: 'right', w: 8, h: 6 } : true),
-      });
-      notifications.show({
-        color: 'teal',
-        title: state.mode === 'create' ? 'Component created' : 'Component updated',
-        message: '',
-        autoClose: 1500,
-      });
-      setSavedRedirect(true);
-      window.setTimeout(() => {
-        window.location.assign(`/dashboard-edit/${state.dashboardId}`);
-      }, 600);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      state.setSaveError(msg);
-      notifications.show({
-        color: 'red',
-        title: 'Save failed',
-        message: msg,
-        autoClose: 5000,
-      });
-    } finally {
-      state.setSaving(false);
-    }
+    if (await save()) setSavedRedirect(true);
   };
 
   if (!state.componentType) {

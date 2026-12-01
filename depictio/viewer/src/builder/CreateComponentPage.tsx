@@ -26,7 +26,7 @@ import {
   Title,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { BrandScope, fetchDashboard } from 'depictio-react-core';
 import type { BrandTheme } from 'depictio-react-core';
 import { useBuilderStore } from './store/useBuilderStore';
@@ -34,6 +34,7 @@ import type { SourceMode } from './store/useBuilderStore';
 import StepType from './steps/StepType';
 import StepData from './steps/StepData';
 import StepDesign from './steps/StepDesign';
+import { useSaveComponent } from './steps/useSaveComponent';
 import ChoiceScreen from './ChoiceScreen';
 import CatalogTab from './catalog/CatalogTab';
 import BrandMark from '../chrome/BrandMark';
@@ -329,10 +330,18 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
     else setStep(step + 1);
   };
   const backDisabled = step === 0 || (step >= 2 && !isText);
-  const nextDisabled =
-    (step === 0 && !canAdvanceFromZero) ||
-    (step === 1 && !canAdvanceFromOne) ||
-    step >= 2;
+  // Design is the last step: there the footer's primary action creates the
+  // component (the same save as the button under the form) instead of offering
+  // a "Next" that leads nowhere.
+  const isLastStep = step >= 2;
+  const { ready: saveReady, save } = useSaveComponent();
+  const saving = useBuilderStore((s) => s.saving);
+  const previewReady = useBuilderStore((s) => s.previewReady);
+  const nextDisabled = isLastStep
+    ? !saveReady || saving || !previewReady
+    : (step === 0 && !canAdvanceFromZero) || (step === 1 && !canAdvanceFromOne);
+  const primaryAction = isLastStep ? () => void save() : goNext;
+  const primaryLabel = isLastStep ? 'Create component' : 'Next Step';
 
   // The catalog browser is hidden rather than unmounted (see below), so both
   // shells hold it in a box whose display follows the surface.
@@ -401,11 +410,19 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
                   <Button
                     variant="filled"
                     size="md"
-                    rightSection={<ArrowRight size={18} strokeWidth={1.9} aria-hidden />}
+                    rightSection={
+                      isLastStep ? (
+                        <Check size={18} strokeWidth={1.9} aria-hidden />
+                      ) : (
+                        <ArrowRight size={18} strokeWidth={1.9} aria-hidden />
+                      )
+                    }
+                    loading={isLastStep && saving}
                     disabled={nextDisabled}
-                    onClick={goNext}
+                    onClick={primaryAction}
+                    data-testid="builder-footer-primary"
                   >
-                    Next Step
+                    {primaryLabel}
                   </Button>
                 </div>
               </div>
@@ -529,13 +546,17 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
               </Button>
               <Button
                 variant="filled"
-                color="gray"
+                color={isLastStep ? 'green' : 'gray'}
                 size="lg"
-                rightSection={<Icon icon="mdi:arrow-right" width={20} />}
+                rightSection={
+                  <Icon icon={isLastStep ? 'mdi:check' : 'mdi:arrow-right'} width={20} />
+                }
+                loading={isLastStep && saving}
                 disabled={nextDisabled}
-                onClick={goNext}
+                onClick={primaryAction}
+                data-testid="builder-footer-primary"
               >
-                Next Step
+                {primaryLabel}
               </Button>
             </Group>
           </Container>
