@@ -244,7 +244,7 @@ def _fake_resolve_template(**kwargs):
     """A minimal stand-in for the resolver: no template files, no data root."""
     return (
         {"name": "stub-project", "workflows": []},
-        SimpleNamespace(template_id="stub/template/1"),
+        SimpleNamespace(template_id="stub/template/1", variables=[], get_variable_defaults=dict),
         SimpleNamespace(template_id="stub/template/1", template_version="1", data_root="x"),
         [],
         {},
@@ -526,7 +526,9 @@ def test_a_dry_run_counts_a_recursive_bind_in_the_folder_it_names(
         }
         return (
             config,
-            SimpleNamespace(template_id="stub/template/1"),
+            SimpleNamespace(
+                template_id="stub/template/1", variables=[], get_variable_defaults=dict
+            ),
             SimpleNamespace(
                 template_id="stub/template/1",
                 template_version="1",
