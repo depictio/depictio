@@ -1670,6 +1670,7 @@ export {
   baseDependants,
   collectionFolderStatus,
   collectionMatchSummary,
+  templateFileClaims,
   baseCollectionDraft,
   folderStatusOf,
   scopeRemovals,

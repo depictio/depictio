@@ -33,6 +33,7 @@ import {
   collectionFolderStatus,
   folderStatusOf,
   scopeRemovals,
+  templateFileClaims,
   useBrandAccents,
 } from 'depictio-react-core';
 import type {
@@ -529,6 +530,9 @@ interface TemplateBasePanelProps {
   filePane?: React.ReactNode;
   /** The data folder: each template collection says whether it has files there. */
   root?: BuilderRootSpec | null;
+  /** The template's files for the file tree: file → the collection reading it
+   *  (a recipe by its inputs), and the files of the collection opened here. */
+  onTreeFiles?: (claims: Map<string, string>, openFiles: string[]) => void;
 }
 
 export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
@@ -541,6 +545,7 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
   onPickFile,
   filePane = null,
   root = null,
+  onTreeFiles,
 }) => {
   const accent = useBrandAccents();
   const base = state.base;
@@ -580,6 +585,23 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
       ),
     [plan],
   );
+  // The tree marks the template's files as it marks the reader's own
+  // collections', and highlights those of the collection opened here.
+  const treeRoot = root?.data_root ?? null;
+  const treeClaims = useMemo(
+    () =>
+      plan?.status === 'ready' && treeRoot
+        ? templateFileClaims(plan.report.data_collections, treeRoot)
+        : new Map<string, string>(),
+    [plan, treeRoot],
+  );
+  useEffect(() => {
+    if (!onTreeFiles) return;
+    const openFiles = open ? [...treeClaims].filter(([, tag]) => tag === open).map(([f]) => f) : [];
+    onTreeFiles(treeClaims, openFiles);
+  }, [onTreeFiles, treeClaims, open]);
+  useEffect(() => () => onTreeFiles?.(new Map(), []), [onTreeFiles]);
+
   // "Only the found", by the rule the New project dialog applies.
   const foundRemovals = useMemo(
     () => (base && folderStatus.size ? scopeRemovals(base.template, folderStatus) : []),

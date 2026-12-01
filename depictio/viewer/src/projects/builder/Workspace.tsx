@@ -192,14 +192,28 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     { remote, refresh: matchRefresh, capabilities },
   );
   const matchResult = matchResultOf(match);
-  const matched = useMemo(() => new Set(matchResult?.files ?? []), [matchResult]);
+  // A template's collections, from its plan: their files carry their tag in
+  // the tree, and the files of the one opened in the template panel are
+  // highlighted, as an edited collection's are.
+  const [templateTree, setTemplateTree] = useState<{ claims: Map<string, string>; open: string[] }>(
+    () => ({ claims: new Map(), open: [] }),
+  );
+  const onTemplateTreeFiles = useCallback(
+    (claims: Map<string, string>, open: string[]) => setTemplateTree({ claims, open }),
+    [],
+  );
+  const matched = useMemo(
+    () => new Set(form ? matchResult?.files ?? [] : templateTree.open),
+    [form, matchResult, templateTree.open],
+  );
   const claimed = useMemo(() => {
     const m = new Map<string, string>();
     for (const [tag, files] of Object.entries(state.claimed)) {
       for (const f of files) if (!m.has(f)) m.set(f, tag);
     }
+    for (const [f, tag] of templateTree.claims) if (!m.has(f)) m.set(f, tag);
     return m;
-  }, [state.claimed]);
+  }, [state.claimed, templateTree.claims]);
 
   const clearForm = useCallback(() => {
     setForm(null);
@@ -491,6 +505,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           onPickFile={() => selectStage('pick')}
           filePane={stage === 'pick' ? filePane : null}
           root={root}
+          onTreeFiles={onTemplateTreeFiles}
         />
       ) : activeWorkflow && (
         <WorkflowEditor

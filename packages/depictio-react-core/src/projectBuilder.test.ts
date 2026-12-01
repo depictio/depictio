@@ -18,6 +18,7 @@ import {
   collectionFolderStatus,
   collectionMatchSummary,
   baseCollectionDraft,
+  templateFileClaims,
   folderStatusOf,
   scopeRemovals,
   blockingIssues,
@@ -1620,5 +1621,48 @@ describe('v2 builder calls', () => {
     expect(body(3)).toEqual({ name: 'coverage_manifest', tsv: 'uri\nbw/S1.bw\n' });
     await builderWriteManifest('coverage_manifest', 'x', true);
     expect(body(4).overwrite).toBe(true);
+  });
+});
+
+describe('templateFileClaims', () => {
+  const root = '/data/megatest';
+  it('maps each file under the root to the collection that reads it, recipes by their inputs', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'multiqc_data', samples: ['/data/megatest/multiqc/multiqc_data/multiqc.parquet'] },
+        {
+          data_collection_tag: 'embedding_pcoa',
+          samples: [],
+          recipe: {
+            sources: [
+              { kind: 'file', samples: ['/data/megatest/qiime2/diversity/bray_curtis.tsv'] },
+              { kind: 'collection', samples: [] },
+            ],
+          },
+        },
+      ],
+      root + '/',
+    );
+    expect([...claims]).toEqual([
+      ['multiqc/multiqc_data/multiqc.parquet', 'multiqc_data'],
+      ['qiime2/diversity/bray_curtis.tsv', 'embedding_pcoa'],
+    ]);
+  });
+  it('keeps the first collection to name a file and drops files outside the tree', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'a', samples: ['/data/megatest/x.tsv', '/elsewhere/y.tsv'] },
+        { data_collection_tag: 'b', samples: ['/data/megatest/x.tsv'] },
+      ],
+      root,
+    );
+    expect([...claims]).toEqual([['x.tsv', 'a']]);
+  });
+  it('works for s3 roots', () => {
+    const claims = templateFileClaims(
+      [{ data_collection_tag: 'm', samples: ['s3://b/run/multiqc/m.parquet'] }],
+      's3://b/run',
+    );
+    expect(claims.get('multiqc/m.parquet')).toBe('m');
   });
 });

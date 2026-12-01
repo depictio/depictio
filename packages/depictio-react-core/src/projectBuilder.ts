@@ -2673,3 +2673,39 @@ export function takeBuilderHandoff(
     return null;
   }
 }
+
+/** The slice of a plan row the file tree reads: the files a collection, or
+ *  each file input of its recipe, matched. */
+export interface PlanRowFiles {
+  data_collection_tag: string;
+  samples?: string[];
+  recipe?: { sources: ReadonlyArray<{ kind: string; samples?: string[] }> } | null;
+}
+
+/** File (relative to the tree's root) → tag of the template collection that
+ *  reads it, from the plan's rows, so the builder's file tree marks a
+ *  template's files as it marks the reader's own collections'. A recipe
+ *  claims the files its inputs read. A file under no part of `treeRoot` is
+ *  left out (the tree cannot show it); the first collection to name a file
+ *  keeps it. The plan lists a collection's first files only, so a collection
+ *  of many files is marked by its first ones. */
+export function templateFileClaims(
+  rows: ReadonlyArray<PlanRowFiles>,
+  treeRoot: string,
+): Map<string, string> {
+  const prefix = treeRoot.replace(/\/+$/, '') + '/';
+  const claims = new Map<string, string>();
+  const claim = (file: string, tag: string) => {
+    if (!file.startsWith(prefix)) return;
+    const rel = file.slice(prefix.length);
+    if (rel && !claims.has(rel)) claims.set(rel, tag);
+  };
+  for (const row of rows) {
+    for (const f of row.samples ?? []) claim(f, row.data_collection_tag);
+    for (const source of row.recipe?.sources ?? []) {
+      if (source.kind !== 'file') continue;
+      for (const f of source.samples ?? []) claim(f, row.data_collection_tag);
+    }
+  }
+  return claims;
+}
