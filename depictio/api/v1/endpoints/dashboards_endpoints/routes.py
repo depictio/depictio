@@ -1320,10 +1320,17 @@ async def save_dashboard(
         #
         # capture_quietly swallows everything: a missing version is a lost
         # undo step, a failed save is lost work.
+        #
+        # A new child tab is part of its family's creation when it comes right
+        # after it: a copy saves its main tab, then each tab, one /save each,
+        # and must be one version, not one per tab (`fold_creation`).
+        created_tab = not existing_dashboard and bool(save_payload.get("parent_dashboard_id"))
         versioning.capture_quietly(
             dashboard_id,
             kind="explicit" if force_screenshot or not existing_dashboard else "auto",
             seal=force_screenshot,
+            creation=not existing_dashboard and not created_tab,
+            fold_creation=created_tab,
             author=current_user,
         )
 

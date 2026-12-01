@@ -1094,3 +1094,61 @@ def test_components_without_a_collection_are_skipped(store) -> None:
     )
 
     assert [s.dc_id for s in stamps] == [str(dc_id)]
+
+
+# ── A family created tab by tab ─────────────────────────────────────────────
+# A copy (Duplicate, or a reader's copy of a published dashboard) saves its
+# main tab, then each child tab, through /save: every one of them is a new
+# dashboard. Recorded one explicit version each, a nine-tab copy showed nine
+# "Saved" versions in two seconds, eight of them a copy that never existed.
+
+
+def test_tabs_created_with_their_family_fold_into_its_creation(store) -> None:
+    main = _make_dashboard(store)
+    _capture(main, kind="explicit", creation=True, author=ALICE, now=BASE)
+    for i in range(8):
+        tab = _make_dashboard(
+            store, title=f"Tab {i}", is_main_tab=False, parent=main, tab_order=i + 1
+        )
+        _capture(
+            tab, kind="explicit", fold_creation=True, author=ALICE, now=BASE + timedelta(seconds=1)
+        )
+
+    docs = list(store["versions"].find({}))
+    assert len(docs) == 1, "a copy is one version, holding all its tabs"
+    assert docs[0]["kind"] == "explicit"
+    assert docs[0]["tab_count"] == 9
+
+
+def test_a_tab_added_later_is_its_own_version(store) -> None:
+    from depictio.api.v1.configs.config import settings
+
+    window = settings.dashboard_versions.coalesce_window_seconds
+    main = _make_dashboard(store)
+    _capture(main, kind="explicit", creation=True, author=ALICE, now=BASE)
+    tab = _make_dashboard(store, title="Later", is_main_tab=False, parent=main, tab_order=1)
+    _capture(
+        tab,
+        kind="explicit",
+        fold_creation=True,
+        author=ALICE,
+        now=BASE + timedelta(seconds=window + 1),
+    )
+    assert store["versions"].count_documents({}) == 2
+
+
+def test_a_tab_never_folds_into_a_save_click_or_someone_else(store) -> None:
+    main = _make_dashboard(store)
+    # A Save click is explicit too, but not a creation: it keeps its state.
+    _capture(main, kind="explicit", author=ALICE, now=BASE)
+    tab = _make_dashboard(store, title="T", is_main_tab=False, parent=main, tab_order=1)
+    _capture(
+        tab, kind="explicit", fold_creation=True, author=ALICE, now=BASE + timedelta(seconds=1)
+    )
+    assert store["versions"].count_documents({}) == 2
+
+    other = _make_dashboard(store, title="Other")
+    _capture(other, kind="explicit", creation=True, author=ALICE, now=BASE)
+    tab2 = _make_dashboard(store, title="T2", is_main_tab=False, parent=other, tab_order=1)
+    _capture(tab2, kind="explicit", fold_creation=True, author=BOB, now=BASE + timedelta(seconds=1))
+    assert store["versions"].count_documents({"family_id": str(other)}) == 2
