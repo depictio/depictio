@@ -413,7 +413,7 @@ const CollectionRow: React.FC<{
   const [open, setOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const tag = dc.data_collection_tag;
-  const meta = collectionKindMeta(dc);
+  const meta = collectionKindMeta(dc, dataRoot);
   const details = hasDetails(dc);
   const toggle = () => setOpen((o) => !o);
   const files = foundFiles(dc, byTag);
@@ -433,7 +433,7 @@ const CollectionRow: React.FC<{
         </Table.Td>
         <Table.Td>
           <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-            <CollectionKindIcon dc={dc} size="sm" />
+            <CollectionKindIcon dc={dc} size="sm" runFolder={dataRoot} />
             <Text size="sm" fw={600} truncate title={tag}>
               {tag}
             </Text>

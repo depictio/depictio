@@ -2,12 +2,16 @@
  * What kind of data collection a plan row is, as one icon with a tooltip:
  * read from the plan's `kind` (a scan of files, or a table a recipe builds)
  * and the scan `mode`, with MultiQC recognised by name so it gets its logo.
+ *
+ * Where the file is decides "Linked file", not how it is read: under an S3 run
+ * folder a single file is read by its URL (`mode: url`) like a link to
+ * anywhere, but a samplesheet in `input/` is still one file of the run.
  */
 import React from 'react';
 import { ThemeIcon, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { Z_LAYERS } from 'depictio-react-core';
+import { relativeToRunFolder, Z_LAYERS } from 'depictio-react-core';
 import type { FromRunDCPreview } from 'depictio-react-core';
 
 import { DcTypeIcon } from '../dcTypeIcon';
@@ -25,7 +29,11 @@ interface KindMeta {
 /** `data-kind` kept as it was when the labels were reworded. */
 const LEGACY_KIND: Record<string, string> = { 'Computed table': 'Table', 'Linked file': 'Remote file' };
 
-export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'>): KindMeta {
+export function collectionKindMeta(
+  dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'> & { location?: string },
+  /** The run folder: a "url" under it is one file of the run, not a link. */
+  runFolder?: string | null,
+): KindMeta {
   if (dc.kind === 'recipe') {
     return {
       icon: 'mdi:table-cog',
@@ -45,7 +53,11 @@ export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 
       unit: 'file',
     };
   }
-  switch ((dc.mode ?? '').toLowerCase()) {
+  let mode = (dc.mode ?? '').toLowerCase();
+  if (mode === 'url' && runFolder && dc.location && relativeToRunFolder(runFolder, dc.location) !== null) {
+    mode = 'single';
+  }
+  switch (mode) {
     case 'recursive':
     case 's3_prefix':
       return {
@@ -91,11 +103,13 @@ export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 
 }
 
 export const CollectionKindIcon: React.FC<{
-  dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'>;
+  dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'> & { location?: string };
   /** `sm` in a one-line row. */
   size?: 'sm' | 'lg';
-}> = ({ dc, size = 'lg' }) => {
-  const meta = collectionKindMeta(dc);
+  /** The run folder, so a file read by URL from inside it is not a "Linked file". */
+  runFolder?: string | null;
+}> = ({ dc, size = 'lg', runFolder = null }) => {
+  const meta = collectionKindMeta(dc, runFolder);
   const glyph = size === 'lg' ? 18 : 14;
   return (
     <Tooltip
