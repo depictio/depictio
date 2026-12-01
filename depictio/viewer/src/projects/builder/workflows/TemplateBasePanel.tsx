@@ -46,7 +46,10 @@ import type {
   BuilderIssue,
   BuilderState,
   BuilderWorkflowState,
+  BuilderWorkflowStructure,
   CollectionFolderStatus,
+  FromRunDCPreview,
+  RunStorageIn,
   WorkflowEditKey,
 } from 'depictio-react-core';
 
@@ -54,6 +57,7 @@ import { FactBadge, StatusBadge } from '../../badges';
 import { DcTypeIcon } from '../../dcTypeIcon';
 import { useRunPlan } from '../../fromRun/runPlan';
 import { useBuilderFolder } from '../FolderRunsContext';
+import { CollectionMatches } from './CollectionMatches';
 import { RunsBadge } from './RunsBadge';
 import { DcCard } from '../collections/DcCard';
 import { SectionHead } from '../Requirement';
@@ -110,13 +114,22 @@ const CollectionRow: React.FC<{
   collection: BuilderBaseCollection;
   /** Null while the folder is being read, or for a collection it says nothing of. */
   folder: CollectionFolderStatus | null;
+  /** What the plan found for it (its files, or its recipe's inputs), if it names it. */
+  preview: FromRunDCPreview | null;
+  /** The plan is being read. */
+  planLoading: boolean;
+  /** The folder the plan was read from, and its private bucket's details. */
+  dataRoot: string | null;
+  storage: RunStorageIn | null;
+  root: BuilderRootSpec | null;
+  workflow: { structure: BuilderWorkflowStructure; runs_regex?: string | null };
   removedWhy: string | undefined;
   issues: BuilderIssue[];
   open: boolean;
   onToggle: () => void;
   dispatch: React.Dispatch<BuilderAction>;
   rowRef?: (el: HTMLDivElement | null) => void;
-}> = ({ base, collection: c, folder, removedWhy, issues, open, onToggle, dispatch, rowRef }) => {
+}> = ({ base, collection: c, folder, preview, planLoading, dataRoot, storage, root, workflow, removedWhy, issues, open, onToggle, dispatch, rowRef }) => {
   const accent = useBrandAccents();
   const removed = removedWhy !== undefined;
   // Removed by the reader (restorable here) or by what it is built from.
@@ -242,6 +255,17 @@ const CollectionRow: React.FC<{
                 </Text>
               </Tooltip>
             )}
+            <CollectionMatches
+              collection={c}
+              preview={preview}
+              loading={planLoading}
+              dataRoot={dataRoot}
+              storage={storage}
+              editedLocation={base.scans[c.tag] ? scan.value : null}
+              sourcesEdited={sourcesEdited}
+              root={root}
+              workflow={workflow}
+            />
             {c.description && !open && (
               <Text size="xs" c="dimmed" lineClamp={1}>
                 {c.description}
@@ -549,6 +573,13 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
         : new Map<string, CollectionFolderStatus>(),
     [plan],
   );
+  const previews = useMemo(
+    () =>
+      new Map(
+        plan?.status === 'ready' ? plan.report.data_collections.map((dc) => [dc.data_collection_tag, dc]) : [],
+      ),
+    [plan],
+  );
   // "Only the found", by the rule the New project dialog applies.
   const foundRemovals = useMemo(
     () => (base && folderStatus.size ? scopeRemovals(base.template, folderStatus) : []),
@@ -587,6 +618,12 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
       base={base}
       collection={c}
       folder={folderStatusOf(folderStatus, c.tag)}
+      preview={previews.get(c.tag) ?? null}
+      planLoading={plan?.status === 'loading'}
+      dataRoot={plan?.status === 'ready' ? plan.report.data_root : null}
+      storage={root?.storage ?? null}
+      root={root}
+      workflow={workflow}
       removedWhy={removed.get(c.tag)}
       issues={issues.filter((i) => i.tag === c.tag)}
       open={open === c.tag}

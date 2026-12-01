@@ -6796,6 +6796,9 @@ export interface BuilderBaseCollection {
   location: string | null;
   /** The `{name}` wildcards a scan's regex must keep. */
   wildcards: string[];
+  /** What each wildcard matches, to match an edited pattern the way the scan
+   *  reads it. Older backends omit it. */
+  wildcard_defs?: Array<{ name: string; regex: string }>;
   /** The template variables its location reads. */
   variables: string[];
   /** What may be edited of its location: a path, a regex, or nothing (a

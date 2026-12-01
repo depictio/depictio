@@ -230,6 +230,61 @@ def test_ampliseq_is_described_whole():
     assert labelled["editable"] and labelled["glob_pattern"]
 
 
+def test_a_scan_is_described_with_its_wildcard_regexes():
+    """The builder re-matches an edited scan, so it needs each wildcard's regex."""
+    scans = [
+        (template_id, c)
+        for template_id in IDS
+        for w in overlay.describe_template(template_id)["workflows"]
+        for c in w["collections"]
+        if c["kind"] == "scan"
+    ]
+    assert scans, "no shipped template holds a folder scan"
+    for _template_id, collection in scans:
+        defs = collection["wildcard_defs"]
+        assert [d["name"] for d in defs] == collection["wildcards"]
+        assert all(d["regex"] for d in defs)
+    # A collection that is not a scan has none.
+    described = overlay.describe_template(AMPLISEQ)
+    recipe = next(
+        c for w in described["workflows"] for c in w["collections"] if c["kind"] == "recipe"
+    )
+    assert recipe["wildcard_defs"] == []
+
+
+def test_a_described_scan_is_matched_by_the_builder_like_the_scan_reads_it(tmp_path):
+    """The builder lists the files of a template collection the reader repointed by
+    sending its description to ``/match``: that must find what the scan finds."""
+    from depictio.cli.cli.utils.data_root import as_data_root
+    from depictio.project_builder import match
+
+    described = overlay.describe_template(AMPLISEQ)
+    workflow = described["workflows"][0]
+    by_tag = {c["tag"]: c for c in workflow["collections"]}
+    tree = by_tag["phylogenetic_tree_canonical"]
+    report = by_tag["multiqc_data"]
+    (tmp_path / "qiime2/phylogenetic_tree").mkdir(parents=True)
+    (tmp_path / "qiime2/phylogenetic_tree/tree.nwk").write_text("(a,b);")
+    (tmp_path / "multiqc/multiqc_data").mkdir(parents=True)
+    (tmp_path / "multiqc/multiqc_data/multiqc.parquet").write_bytes(b"")
+    root = as_data_root(str(tmp_path))
+
+    def asked(collection: dict, **rule) -> DcDraft:
+        return DcDraft.model_validate(
+            {"tag": collection["tag"], "type": "multiqc", "props": {"kind": "multiqc"}, **rule}
+        )
+
+    single = asked(tree, mode="single", path=tree["location"])
+    assert match.match_collection(root, "flat", None, single)["files"] == [tree["location"]]
+    scan = asked(
+        report,
+        mode="recursive",
+        regex=report["location"],
+        wildcards=report["wildcard_defs"],
+    )
+    assert match.match_collection(root, "flat", None, scan)["files"] == [report["location"]]
+
+
 def test_a_removal_takes_its_dependants_with_it_and_says_why():
     _raw, _path, removed, _ = overlay.compose(
         AMPLISEQ, TemplateEdits(remove=["taxonomy_composition"]), remote=False
