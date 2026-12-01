@@ -208,7 +208,7 @@ const ParameterField: React.FC<Props> = ({ param }) => {
           placeholder={`Select ${param.label.toLowerCase()}...`}
           searchable
           comboboxProps={{ withinPortal: false }}
-          style={{ width: '100%', flex: 1 }}
+          style={{ width: '100%', flex: 1, minWidth: 0 }}
         />
       );
       input = isNumericColList ? (
@@ -341,11 +341,14 @@ const ParameterField: React.FC<Props> = ({ param }) => {
 
   // Boolean rows put the description on the input itself, so the row label
   // above is just the param name. Other types use the standard 30/70 split.
+  // `minWidth: 0` keeps the input in its column: a flex item is otherwise as
+  // wide as its content, so a long value or a row of chips pushed the field
+  // past the panel.
   if (param.type === 'boolean') {
     return (
       <Group gap="md" align="center" wrap="nowrap" style={{ width: '100%' }}>
         <div style={{ width: '30%', flexShrink: 0 }}>{wrappedLabel}</div>
-        <div style={{ flex: 1 }}>{input}</div>
+        <div style={{ flex: 1, minWidth: 0 }}>{input}</div>
       </Group>
     );
   }
@@ -353,7 +356,7 @@ const ParameterField: React.FC<Props> = ({ param }) => {
   return (
     <Group gap="md" align="center" wrap="nowrap" style={{ width: '100%' }}>
       <div style={{ width: '30%', flexShrink: 0 }}>{wrappedLabel}</div>
-      <div style={{ flex: 1 }}>{input}</div>
+      <div style={{ flex: 1, minWidth: 0 }}>{input}</div>
     </Group>
   );
 };
