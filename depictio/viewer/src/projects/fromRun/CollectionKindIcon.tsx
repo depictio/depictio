@@ -22,13 +22,17 @@ interface KindMeta {
   unit: 'file' | 'input';
 }
 
+/** `data-kind` kept as it was when the labels were reworded. */
+const LEGACY_KIND: Record<string, string> = { 'Computed table': 'Table', 'Linked file': 'Remote file' };
+
 export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'>): KindMeta {
   if (dc.kind === 'recipe') {
     return {
       icon: 'mdi:table-cog',
       color: 'teal',
-      label: 'Table',
-      description: 'A table Depictio builds from files of the run.',
+      label: 'Computed table',
+      description:
+        "Depictio computes this table with a recipe, from files of the run or from other collections' tables. It has no file of its own to match.",
       unit: 'input',
     };
   }
@@ -48,7 +52,7 @@ export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 
         icon: 'mdi:file-tree-outline',
         color: 'blue',
         label: 'File index',
-        description: 'Every matching file found in the run folder.',
+        description: 'Every file of the run folder that matches a pattern, gathered into one collection.',
         unit: 'file',
       };
     case 'single':
@@ -56,15 +60,15 @@ export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 
         icon: 'mdi:file-outline',
         color: 'blue',
         label: 'Single file',
-        description: 'One file of the run.',
+        description: 'One file of the run folder, read as it is.',
         unit: 'file',
       };
     case 'url':
       return {
         icon: 'mdi:link-variant',
         color: 'grape',
-        label: 'Remote file',
-        description: 'One file read from its own address at ingestion.',
+        label: 'Linked file',
+        description: 'One file Depictio downloads from a web or S3 link (https:// or s3://) at ingestion. It is not in the run folder.',
         unit: 'file',
       };
     case 'manifest':
@@ -72,7 +76,7 @@ export function collectionKindMeta(dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 
         icon: 'mdi:format-list-bulleted',
         color: 'grape',
         label: 'Manifest',
-        description: 'Files listed in a manifest, read at ingestion.',
+        description: 'Several files listed in a manifest file. Depictio fetches each one from its link at ingestion.',
         unit: 'file',
       };
     default:
@@ -107,7 +111,7 @@ export const CollectionKindIcon: React.FC<{
         size={size === 'lg' ? 'lg' : 'md'}
         radius="md"
         aria-label={meta.label}
-        data-kind={meta.label}
+        data-kind={LEGACY_KIND[meta.label] ?? meta.label}
       >
         {meta.icon ? (
           <Icon icon={meta.icon} width={glyph} />
