@@ -21,6 +21,8 @@ from depictio.cli.cli.utils.template_preview import (
     RecipeSourcePreview,
     _preview_recipe_dc,
     _preview_scan_dc,
+    preview_data_collections,
+    report_rows,
 )
 from depictio.models.models.transforms import RecipeSource
 from depictio.tests.cli.s3_stubs import S3_ROOT, s3_data_root, write_tree
@@ -345,3 +347,39 @@ def test_a_recipe_is_loaded_with_the_version_of_its_workflow(monkeypatch, run_fo
 
     assert set(asked) == {(RECIPE, "3.10.0")}
     assert (row.status, row.matched) == ("ok", 6)
+
+
+def test_a_row_carries_its_collections_declared_type(tmp_path):
+    """A plan shows a tree as a tree whichever way its file is found (a single
+    file locally, a URL under an S3 run): the row says what the template
+    declared it to be."""
+    (tmp_path / "tree.nwk").write_text("(a,b);")
+    config = {
+        "workflows": [
+            {
+                "name": "pipe",
+                "data_collections": [
+                    {
+                        "data_collection_tag": "tree",
+                        "config": {
+                            "type": "Phylogeny",
+                            "scan": {"mode": "single", "scan_parameters": {"filename": "tree.nwk"}},
+                        },
+                    },
+                    {
+                        "data_collection_tag": "untyped",
+                        "config": {
+                            "scan": {"mode": "single", "scan_parameters": {"filename": "tree.nwk"}},
+                        },
+                    },
+                ],
+            }
+        ]
+    }
+
+    rows, _runs = preview_data_collections(config, LocalDataRoot(str(tmp_path)))
+    by_tag = {row.tag: row for row in rows}
+
+    assert by_tag["tree"].dc_type == "phylogeny"
+    assert by_tag["untyped"].dc_type is None
+    assert report_rows(rows)[0].dc_type == "phylogeny"

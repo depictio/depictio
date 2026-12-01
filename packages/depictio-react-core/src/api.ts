@@ -6034,6 +6034,9 @@ export interface FromRunDCPreview {
   /** For a recipe: the recipe applied and what each of its inputs found.
    *  Older backends omit it. */
   recipe?: FromRunRecipePreview | null;
+  /** The type the template declares (`table`, `multiqc`, `phylogeny`,
+   *  `image`...), lower-cased. Older backends omit it. */
+  dc_type?: string | null;
 }
 
 /** One input a recipe reads: files found by a pattern or a path, another

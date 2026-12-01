@@ -14,7 +14,7 @@ import { Icon } from '@iconify/react';
 import { relativeToRunFolder, Z_LAYERS } from 'depictio-react-core';
 import type { FromRunDCPreview } from 'depictio-react-core';
 
-import { DcTypeIcon } from '../dcTypeIcon';
+import { DC_TYPE_ICON, DcTypeIcon } from '../dcTypeIcon';
 
 interface KindMeta {
   /** Null for MultiQC, which renders its logo. */
@@ -103,7 +103,10 @@ export function collectionKindMeta(
 }
 
 export const CollectionKindIcon: React.FC<{
-  dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'> & { location?: string };
+  dc: Pick<FromRunDCPreview, 'kind' | 'mode' | 'data_collection_tag'> & {
+    location?: string;
+    dc_type?: string | null;
+  };
   /** `sm` in a one-line row. */
   size?: 'sm' | 'lg';
   /** The run folder, so a file read by URL from inside it is not a "Linked file". */
@@ -111,9 +114,15 @@ export const CollectionKindIcon: React.FC<{
 }> = ({ dc, size = 'lg', runFolder = null }) => {
   const meta = collectionKindMeta(dc, runFolder);
   const glyph = size === 'lg' ? 18 : 14;
+  // A collection of its own kind (a tree, images, tracks) shows that kind:
+  // how its file is found is the tooltip's second half. A table keeps the
+  // icon of how it is read, which is what tells tables apart.
+  const typed = dc.dc_type && dc.dc_type !== 'table' ? DC_TYPE_ICON[dc.dc_type] : undefined;
+  const icon = typed?.icon ?? meta.icon;
+  const color = typed?.color ?? meta.color;
   return (
     <Tooltip
-      label={`${meta.label}: ${meta.description}`}
+      label={typed ? `${typed.label}, ${meta.label.toLowerCase()}: ${meta.description}` : `${meta.label}: ${meta.description}`}
       withArrow
       multiline
       maw={260}
@@ -121,14 +130,14 @@ export const CollectionKindIcon: React.FC<{
     >
       <ThemeIcon
         variant="light"
-        color={meta.color}
+        color={color}
         size={size === 'lg' ? 'lg' : 'md'}
         radius="md"
         aria-label={meta.label}
         data-kind={LEGACY_KIND[meta.label] ?? meta.label}
       >
-        {meta.icon ? (
-          <Icon icon={meta.icon} width={glyph} />
+        {icon ? (
+          <Icon icon={icon} width={glyph} />
         ) : (
           <DcTypeIcon type="multiqc" size={glyph} withTooltip={false} />
         )}
