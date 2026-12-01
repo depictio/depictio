@@ -3345,6 +3345,36 @@ def _finalize_manifest_refresh_run(run_id: str) -> None:
         current_step=None,
         error=(failed[0].get("detail") if failed else None),
     )
+    if doc.get("command") == "from_run" and status != "failed":
+        _colour_dashboards_after_run(doc)
+
+
+def _colour_dashboards_after_run(run: dict) -> None:
+    """Give the `auto` category colours of a from_run project's dashboards their values.
+
+    `POST /projects/from_run` imports the dashboards before any table exists,
+    so a column marked `auto` (the habitat of ampliseq) had nothing to read and
+    was stored uncoloured. The data is there now. Best effort, never raised: the
+    run is already closed, and a dashboard without colours still renders.
+    """
+    try:
+        from depictio.api.v1.db import users_collection
+        from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
+            colour_template_dashboards,
+        )
+        from depictio.models.models.users import UserBase
+
+        user_doc = users_collection.find_one({"_id": ObjectId(str(run.get("user_id")))}) or {}
+        user = UserBase(
+            id=ObjectId(str(run["user_id"])),
+            email=user_doc.get("email") or run.get("email") or "",
+            is_admin=bool(user_doc.get("is_admin", False)),
+        )
+        coloured = colour_template_dashboards(run["project_id"], user)
+        if coloured:
+            logger.info(f"from_run {run.get('run_id')}: coloured {coloured} dashboard(s)")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"from_run {run.get('run_id')}: colouring the dashboards failed: {exc}")
 
 
 @celery_app.task(
