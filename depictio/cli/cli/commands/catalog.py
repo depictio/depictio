@@ -82,7 +82,7 @@ def recipe_source_url(
     The path is the file's place in the package, which is its place in the
     repository: a PyPI install and a clone give the same link.
     """
-    import depictio
+    import depictio.recipes
     from depictio.recipes import resolve_recipe_path
     from depictio.version import get_version
 
@@ -92,9 +92,12 @@ def recipe_source_url(
         return None
     if not path.is_file():
         return None
-    root = Path(depictio.__file__).resolve().parent.parent
+    # The package folder, found from a module inside it: in a clone run from
+    # its root, ``depictio`` itself can resolve to the repository root (it
+    # holds an ``__init__.py``), which would double the folder in the link.
+    package = Path(depictio.recipes.__file__).resolve().parent.parent
     try:
-        relative = path.relative_to(root).as_posix()
+        relative = f"depictio/{path.relative_to(package).as_posix()}"
     except ValueError:
         return None
     release = version or get_version()
