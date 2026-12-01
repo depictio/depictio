@@ -385,7 +385,7 @@ class ParameterInspector:
             "type": ParameterType.SELECT,
             "label": "Trendline",
             "options": ["ols", "lowess", "rolling", "expanding", "ewm"],
-            "description": "Overlay a fitted trend. 'ols' = linear regression, 'lowess' = locally weighted, others are moving-window aggregates.",
+            "description": "Overlay a fitted trend. 'ols' = linear regression, 'lowess' = locally weighted, others are moving-window aggregates (rolling: window 5, ewm: span 5, unless set in Trendline options). Rows with a non-finite X or Y are left out of the fit.",
         },
         "marginal_x": {
             "type": ParameterType.SELECT,
@@ -432,32 +432,19 @@ class ParameterInspector:
             "description": "What to draw for each trace: lines, markers, text, or any combination.",
             "default": "lines",
         },
+        # `symbol` and `line_dash` are Plotly Express *column* arguments (one
+        # shape / dash per category); the shape and dash names themselves are
+        # `symbol_sequence` / `line_dash_sequence`. A select of shape names here
+        # sent e.g. symbol="circle", which px reads as a column name.
         "symbol": {
-            "type": ParameterType.SELECT,
-            "label": "Marker symbol",
-            "options": [
-                "circle",
-                "square",
-                "diamond",
-                "cross",
-                "x",
-                "triangle-up",
-                "triangle-down",
-                "triangle-left",
-                "triangle-right",
-                "pentagon",
-                "hexagon",
-                "star",
-            ],
-            "description": "Fixed marker shape applied to all points. Pick a column instead to vary by category.",
-            # "default": "circle",
+            "type": ParameterType.COLUMN,
+            "label": "Marker symbol by",
+            "description": "Column whose values map to marker shape (one shape per category).",
         },
         "line_dash": {
-            "type": ParameterType.SELECT,
-            "label": "Line dash",
-            "options": ["solid", "dot", "dash", "longdash", "dashdot", "longdashdot"],
-            "description": "Fixed dash pattern applied to all lines. Pick a column instead to vary by category.",
-            "default": "solid",
+            "type": ParameterType.COLUMN,
+            "label": "Line dash by",
+            "description": "Column whose values map to the line dash pattern (one pattern per category).",
         },
         "dimensions": {
             # Populated with the dataset's numeric column names by the React

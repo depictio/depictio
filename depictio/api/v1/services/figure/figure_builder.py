@@ -520,6 +520,7 @@ JSON_PARSEABLE_PX_PARAMS: frozenset[str] = frozenset(
         "labels",
         "hover_data",
         "custom_data",
+        "trendline_options",
         "line_dash_map",
         "symbol_map",
         "pattern_shape_map",
@@ -558,6 +559,46 @@ def clean_px_kwargs(dict_kwargs: dict) -> dict:
         elif v != "" and v != [] or (k in KEEP_EMPTY_STRING_PX_PARAMS and v == ""):
             cleaned[k] = v
     return cleaned
+
+
+# Defaults for the trendline kinds whose px function has no default of its own:
+# `rolling` needs a window and `ewm` one of com/span/halflife/alpha, otherwise
+# px raises and the figure is an error card.
+_TRENDLINE_OPTION_DEFAULTS: dict[str, dict[str, Any]] = {
+    "rolling": {"window": 5, "min_periods": 1},
+    "ewm": {"span": 5},
+}
+_EWM_DECAY_OPTIONS = frozenset({"com", "span", "halflife", "alpha"})
+
+
+def _prepare_trendline(plot_df: Any, kwargs: dict[str, Any]) -> Any:
+    """Make a trendline request one px can fit; returns the frame to plot.
+
+    px treats only nulls as missing. An ``inf`` (a ``-log10(0)`` p-value) or a
+    ``NaN`` reaches the fit: LOWESS then returns fewer points than px expects
+    (``missing-data-handling failure in trendline code``) and OLS fits garbage.
+    Those rows cannot be drawn anyway, so they leave the frame. ``kwargs`` gets
+    the default options of the windowed kinds when the author set none.
+    """
+    import polars as pl
+
+    kind = kwargs.get("trendline")
+    if not kind:
+        return plot_df
+    options = kwargs.get("trendline_options")
+    options = dict(options) if isinstance(options, dict) else {}
+    defaults = _TRENDLINE_OPTION_DEFAULTS.get(kind)
+    if defaults and not (set(options) & (_EWM_DECAY_OPTIONS if kind == "ewm" else {"window"})):
+        options = {**defaults, **options}
+    if options:
+        kwargs["trendline_options"] = options
+
+    for axis in ("x", "y"):
+        col = kwargs.get(axis)
+        if isinstance(col, str) and col in plot_df.columns:
+            if plot_df[col].dtype in (pl.Float32, pl.Float64):
+                plot_df = plot_df.filter(pl.col(col).is_finite().fill_null(True))
+    return plot_df
 
 
 def create_figure_from_data(
@@ -715,6 +756,8 @@ def create_figure_from_data(
                     f"create_figure_from_data: dropped {dropped} row(s) with "
                     f"NaN in size column '{size_col}'"
                 )
+
+        plot_df = _prepare_trendline(plot_df, cleaned_kwargs)
 
         # Downsample very large mark-per-row plots and prefer WebGL so the
         # serialised figure stays small and the browser stays responsive.
