@@ -8,6 +8,7 @@ that grounds every `renders_as` role against the recipe's real output columns.
 from __future__ import annotations
 
 import contextlib
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -69,6 +70,38 @@ def catalog_list() -> None:
     )
 
 
+GITHUB_BLOB = "https://github.com/depictio/depictio/blob"
+
+
+def recipe_source_url(
+    recipe: str, search_dir: Path | None = None, version: str | None = None
+) -> str | None:
+    """The recipe's source on GitHub, at the installed release's tag (``main``
+    for a development build), or None when the recipe does not resolve.
+
+    The path is the file's place in the package, which is its place in the
+    repository: a PyPI install and a clone give the same link.
+    """
+    import depictio
+    from depictio.recipes import resolve_recipe_path
+    from depictio.version import get_version
+
+    try:
+        path = resolve_recipe_path(recipe, search_dir=search_dir).resolve()
+    except Exception:  # noqa: BLE001 - a recipe that does not resolve has no link
+        return None
+    if not path.is_file():
+        return None
+    root = Path(depictio.__file__).resolve().parent.parent
+    try:
+        relative = path.relative_to(root).as_posix()
+    except ValueError:
+        return None
+    release = version or get_version()
+    ref = f"v{release}" if re.fullmatch(r"\d+\.\d+\.\d+", release) else "main"
+    return f"{GITHUB_BLOB}/{ref}/{relative}"
+
+
 @app.command("info")
 def catalog_info(
     tool_id: Annotated[str, typer.Argument(help="Tool id, e.g. qiime2 or pangolin")],
@@ -84,11 +117,11 @@ def catalog_info(
     console.print(f"[bold magenta]{entry.name}[/bold magenta]  ([cyan]{entry.id}[/cyan])")
     console.print(f"  {entry.description}")
     if entry.homepage:
-        console.print(f"  [dim]homepage:[/dim]  {entry.homepage}")
+        console.print(f"  [dim]homepage:[/dim]  {entry.homepage}", soft_wrap=True)
     if entry.biotools_url:
-        console.print(f"  [dim]bio.tools:[/dim] {entry.biotools_url}")
+        console.print(f"  [dim]bio.tools:[/dim] {entry.biotools_url}", soft_wrap=True)
     if entry.nf_core_url:
-        console.print(f"  [dim]nf-core:[/dim]   {entry.nf_core_url}")
+        console.print(f"  [dim]nf-core:[/dim]   {entry.nf_core_url}", soft_wrap=True)
     for t in entry.edam_topics:
         console.print(f"  [dim]EDAM:[/dim]      {t}")
     for out in entry.outputs:
@@ -99,7 +132,13 @@ def catalog_info(
             console.print(f"     [dim]keyword:[/dim] {out.mode}")
         console.print(f"     [dim]find:[/dim]    {out.find.model_dump(exclude_none=True)}")
         if out.recipe:
-            console.print(f"     [dim]recipe:[/dim]  {out.recipe}")
+            url = recipe_source_url(out.recipe, search_dir=out._source_dir)
+            if url:
+                console.print(f"     [dim]recipe:[/dim]  [link={url}]{out.recipe}[/link]")
+                # The URL in full too: not every terminal makes linked text clickable.
+                console.print(f"     [dim]source:[/dim]  {url}", soft_wrap=True)
+            else:
+                console.print(f"     [dim]recipe:[/dim]  {out.recipe}")
         if out.columns:
             console.print(
                 f"     [dim]columns:[/dim] {', '.join(f'{c}:{t}' for c, t in out.columns.items())}"

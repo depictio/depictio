@@ -162,3 +162,29 @@ def test_the_gallery_help_says_both_modes_need_the_bundle():
 
     help_text = " ".join(result.output.split())
     assert "Served or exported, the page needs the prebuilt bundle" in help_text
+
+
+# ── recipe links ────────────────────────────────────────────────────────────
+
+
+def test_a_recipe_links_to_its_source_at_the_installed_release():
+    url = catalog.recipe_source_url("pangolin/pangolin_lineages.py", version="1.24.3")
+    assert url == (
+        "https://github.com/depictio/depictio/blob/v1.24.3/"
+        "depictio/catalog/pangolin/pangolin_lineages.py"
+    )
+
+
+def test_a_development_build_links_to_main():
+    url = catalog.recipe_source_url("pangolin/pangolin_lineages.py", version="1.24.4.dev0")
+    assert url is not None and "/blob/main/" in url
+
+
+def test_an_unknown_recipe_has_no_link():
+    assert catalog.recipe_source_url("nope/missing.py", version="1.24.3") is None
+
+
+def test_catalog_info_prints_the_recipe_link():
+    result = CliRunner().invoke(app, ["info", "pangolin"])
+    assert result.exit_code == 0, result.output
+    assert "depictio/catalog/pangolin/pangolin_lineages.py" in result.output
