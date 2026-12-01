@@ -378,7 +378,11 @@ A KPI strip is four different readings, not four numbers in one style:
       or {}
   )
   fig = px.box(
-      df.to_pandas(), x=grp, y="shannon", color=grp, color_discrete_map=colors,
+      df.to_pandas(),
+      x=grp,
+      y="shannon",
+      color=grp,
+      color_discrete_map=colors,
       category_orders=depictio_group_kwargs.get("category_orders") or {},
       facet_col=depictio_group_kwargs.get("facet_col"),
       facet_col_wrap=depictio_group_kwargs.get("facet_col_wrap", 0),
