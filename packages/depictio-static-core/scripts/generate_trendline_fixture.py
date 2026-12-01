@@ -17,6 +17,7 @@ pandas bump that changes a fit shows up there first).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from datetime import datetime, timedelta
@@ -279,7 +280,36 @@ def _column(series: pl.Series) -> list[Any]:
     return series.to_list()
 
 
+@contextlib.contextmanager
+def _stable_argsort():
+    """Make ``np.argsort`` stable while the fits run.
+
+    statsmodels' lowess argsorts x again although px already sorted it. With
+    tied x (the ``noisy`` frame has integer x, on purpose) numpy's default
+    sort is not stable, and which permutation of the ties it returns depends
+    on the CPU's sort kernel (AVX-512 on some CI runners, NEON on Apple
+    silicon): the same code and versions drew a different lowess there, so
+    this fixture failed on some machines only. The browser refit keeps px's
+    stable order; the reference is pinned to it.
+    """
+    original = np.argsort
+
+    def stable(a, axis=-1, kind=None, order=None, **kwargs):
+        return original(a, axis=axis, kind="stable", order=order, **kwargs)
+
+    np.argsort = stable
+    try:
+        yield
+    finally:
+        np.argsort = original
+
+
 def build() -> dict[str, Any]:
+    with _stable_argsort():
+        return _build()
+
+
+def _build() -> dict[str, Any]:
     from depictio.api.v1.services.figure.figure_builder import create_figure_from_data
     from depictio.serverless.binding import build_binding_with_reason
 

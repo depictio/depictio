@@ -223,8 +223,10 @@ function lowessFit(options: Record<string, unknown>, x: number[], y: number[]): 
   if (!(frac >= 0 && frac <= 1)) {
     throw new Error('trendline: lowess `frac` must be in the range [0,1]');
   }
-  // `x` is already sorted ascending (statsmodels argsorts it again; on sorted
-  // input that is the identity), and `missing="drop"` already happened.
+  // `x` is already sorted ascending, stably, and `missing="drop"` already
+  // happened. statsmodels argsorts it again with numpy's unstable default,
+  // which may permute tied x on some CPUs; the fixture pins the stable order
+  // (`_stable_argsort` in scripts/generate_trendline_fixture.py).
   return lowess(x, y, frac, 3, 0.0);
 }
 
