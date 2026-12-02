@@ -3,6 +3,72 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.4
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.4</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: catalog recipe links from the package folder; regenerate figureParams [8aefb0c13]
+
+#### Chores 🧹
+
+* ci: keep numpy and pandas at their pins when reinstalling polars-lts-cpu [37c193034]
+* chore: regenerate the tool-studio figure module snapshot [b44a96af8]
+* chore: regenerate the tool-studio module snapshots, format the RULES.md example [3378438b2]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.3 → 1.24.4 [895320a48]
+* fix(tests): pin px's polars sort of tied x in the trendline fixture too [a2cf3cb78]
+* fix(tests): pin the trendline fixture to a stable sort of tied x [be40e80e1]
+* fix(cli): the dry run lists only the variables a template declares [7080c0fc3]
+* fix(projects): the collection plan shows a tree as a tree [1e513cf79]
+* feat(catalog): catalog info links each recipe to its source on GitHub [4b955fbad]
+* fix(figure-builder): a parameter field stays in its column [ecf705eb1]
+* fix(project-builder): a file of an S3 run is not a linked file [d4cfd06af]
+* fix(project-builder): the file tree tints a collection's files and goes to them [cfc01226b]
+* fix(project-builder): mark a template's files in the file tree [635434bbf]
+* fix(split): a panel that draws nothing is not shown [ca89d55d3]
+* fix(project-builder): say what each collection kind is in plain words [8b2ea011c]
+* fix(project-builder): list each template collection's files when adjusting a template [2d31135a1]
+* fix(figures): marker symbol picks a column, trendlines survive infinite values [ddc63883d]
+* fix(builder): name the data collection step plainly and put Create component in the footer [babf2204c]
+* fix(dashboards): auto category colours are filled once a from_run ingestion ends [3b855757c]
+* fix(versioning): a copy saved tab by tab is one version [6c18dd699]
+* fix(guide): the Analysis demo gives a split figure the whole row [28f4561f4]
+* fix(ampliseq): the PCoA colour and the UpSet sets use the dashboard's GROUP_COL [1b9c18221]
+* fix(viewer): Split draws once per group every figure the server cannot cut ([#1476](https://github.com/depictio/depictio/pull/1476)) [e1a9e860c]
+* feat(ampliseq): template 1.8.0, code figures facet by group, tiles laid out for Split ([#1476](https://github.com/depictio/depictio/pull/1476)) [f8ad91e37]
+* fix(viewer): one rule for x and Reset on lasso and label groups; Compare arms Analysis ([#1476](https://github.com/depictio/depictio/pull/1476)) [1c8f006ba]
+* fix(viewer): MultiQC plots, General Stats and maps follow Analysis groups ([#1476](https://github.com/depictio/depictio/pull/1476)) [31bd8c425]
+* fix(heatmap): split panels share row order and colour range, an empty panel says so ([#1476](https://github.com/depictio/depictio/pull/1476)) [9a5cf1ce8]
+* fix(viewer): Split adds an "Other" panel, so one Analysis group splits too; phylo policy per view ([#1476](https://github.com/depictio/depictio/pull/1476)) [526c6b443]
+* fix(api): group filters can exclude, so a split draws the samples in no group as "Other" ([#1476](https://github.com/depictio/depictio/pull/1476)) [039d76ae1]
+* fix(helm): cap Redis memory, evicting the cache before anything else [3516922a1]
+* Update CHANGELOG.md for v1.24.3 [c2ad876b3]
+* fix(cli): the dry run of a sequencing-runs template counts what ingestion reads [ed6d4a180]
+* fix(cli): dry run sets apart an optional scan matching no file too ([#1478](https://github.com/depictio/depictio/pull/1478)) [97f052aa3]
+* fix(cli): GROUP_COL prefers the template default and real groups; dry run counts optional absences apart ([#1478](https://github.com/depictio/depictio/pull/1478)) [6e7a33d4b]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.3
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
