@@ -15,6 +15,7 @@ nothing here imports them until the command runs.
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -85,6 +86,14 @@ def register_project_builder_command(app: typer.Typer) -> None:
         ] = "127.0.0.1",
         port: Annotated[int, typer.Option("--port", help="Port to serve on")] = 8129,
         no_open: Annotated[bool, typer.Option("--no-open", help="Do not open a browser")] = False,
+        base_url: Annotated[
+            str | None,
+            typer.Option(
+                "--base-url",
+                help="URL path the builder is served under, behind a proxy (default on "
+                "JupyterHub: $JUPYTERHUB_SERVICE_PREFIX/proxy/<port>)",
+            ),
+        ] = None,
     ) -> None:
         """Define a project's data collections from a folder no template fits, in the browser."""
         missing = _missing_server_modules()
@@ -104,9 +113,18 @@ def register_project_builder_command(app: typer.Typer) -> None:
         viewer_dist = _viewer_dist()
         from depictio.project_builder.standalone import serve
 
+        if base_url is None:
+            prefix = os.environ.get("JUPYTERHUB_SERVICE_PREFIX")
+            base_url = f"{prefix.rstrip('/')}/proxy/{port}" if prefix else ""
+        base_url = base_url.rstrip("/")
         shown_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         typer.echo(f"  Depictio Project Builder on {root}")
-        typer.echo(f"  Open http://{shown_host}:{port}/projects/build  (Ctrl-C to stop)")
+        if base_url:
+            typer.echo(
+                f"  Open {base_url}/projects/build in the browser of this JupyterHub (Ctrl-C to stop)"
+            )
+        else:
+            typer.echo(f"  Open http://{shown_host}:{port}/projects/build  (Ctrl-C to stop)")
         try:
             serve(
                 root,
@@ -114,7 +132,8 @@ def register_project_builder_command(app: typer.Typer) -> None:
                 host=host,
                 port=port,
                 out_dir=out.expanduser().resolve() if out else None,
-                open_browser=not no_open,
+                open_browser=not no_open and not base_url,
+                base_url=base_url,
             )
         except KeyboardInterrupt:
             typer.echo("\n  Stopped.")
