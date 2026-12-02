@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import importlib.util
 import json
 import os
@@ -106,13 +107,16 @@ HOME_MARKER = ".depictio-local-home"
 # Held by `up` while it starts the server, and by `wipe` and `export` while they stop
 # it, so a second command on the home fails fast. Named before those two took it.
 UP_LOCK = ".up.lock"
-# Set, MongoDB, Redis and SeaweedFS are read from this prefix instead of <home>/env,
-# and never downloaded: the all-in-one image bakes /opt/depictio-services (installed
+# Set, MongoDB, Redis and SeaweedFS are read from this prefix instead of the shared
+# env in the cache (shared_env_dir), and never downloaded: the all-in-one image bakes /opt/depictio-services (installed
 # by docker-images/allinone/install_services.py), and a shared install (an HPC
 # module, a site-wide prefix) can use it too. Unset, `up` fetches them as before.
 SERVICES_PREFIX_ENV = "DEPICTIO_SERVICES_PREFIX"
 # What ensure_binaries and install_services.py record in a prefix they install.
 SPECS_MARKER = ".depictio-specs.json"
+# Where depictio caches what it downloads (the shared services env): set, it wins over
+# $XDG_CACHE_HOME/depictio and ~/.cache/depictio.
+CACHE_DIR_ENV = "DEPICTIO_CACHE_DIR"
 
 
 class LocalStackError(RuntimeError):
@@ -138,6 +142,30 @@ def services_prefix() -> Path | None:
     """The preinstalled services prefix (DEPICTIO_SERVICES_PREFIX), or None."""
     value = os.environ.get(SERVICES_PREFIX_ENV, "").strip()
     return Path(value).expanduser().resolve() if value else None
+
+
+def cache_root() -> Path:
+    """depictio's cache folder: $DEPICTIO_CACHE_DIR, else $XDG_CACHE_HOME/depictio
+    (an absolute one only, as the XDG spec asks), else ~/.cache/depictio."""
+    value = os.environ.get(CACHE_DIR_ENV, "").strip()
+    if value:
+        return Path(value).expanduser().resolve()
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg) / "depictio"
+    return Path("~/.cache/depictio").expanduser()
+
+
+def services_spec() -> dict:
+    """What a services env holds, as its marker records it."""
+    return {"specs": CONDA_SPECS, "platform": conda_platform()}
+
+
+def shared_env_dir() -> Path:
+    """The services env every local home shares: one per specs and platform, so a
+    spec bump installs next to the old one and never under a running server."""
+    key = hashlib.sha256(json.dumps(services_spec(), sort_keys=True).encode()).hexdigest()
+    return cache_root() / "env" / key[:12]
 
 
 def conda_platform() -> str:
@@ -179,7 +207,7 @@ class Paths:
 
     @property
     def env(self) -> Path:
-        return services_prefix() or self.home / "env"
+        return services_prefix() or shared_env_dir()
 
     @property
     def logs(self) -> Path:
@@ -350,21 +378,63 @@ def ensure_binaries(paths: Paths, log=print) -> None:
     # The platform is part of the marker: a $HOME shared between linux-64 and
     # linux-aarch64 hosts, or a Python switched between Rosetta and native on a
     # Mac, must not reuse binaries built for the other architecture.
-    wanted = {"specs": CONDA_SPECS, "platform": conda_platform()}
-    marker = paths.env / SPECS_MARKER
-    if not marker.exists():
-        logger.debug("No native binaries recorded in %s: installing %s", marker, wanted)
-    else:
-        found = json.loads(marker.read_text())
-        if found == wanted:
-            logger.debug("Native binaries in %s are current: %s", paths.env, wanted)
-            return
-        logger.debug(
-            "Native binaries in %s are %s, wanted %s: reinstalling", paths.env, found, wanted
+    wanted = services_spec()
+    env = paths.env
+    legacy = paths.home / "env"
+    if (legacy / SPECS_MARKER).is_file():
+        log(
+            f"{legacy} is no longer used (every local home shares {env}): "
+            "delete it, or run `depictio local prune --legacy-env`, to reclaim its space"
         )
-    if paths.env.exists():
-        logger.debug("Deleting %s", paths.env)
-        shutil.rmtree(paths.env)
+    if _env_current(env, wanted):
+        logger.debug("Native binaries in %s are current: %s", env, wanted)
+        return
+    env.parent.mkdir(parents=True, exist_ok=True)
+    with _env_lock(env, log):
+        # Another `up` may have installed it while this one waited for the lock.
+        if _env_current(env, wanted):
+            logger.debug("Native binaries in %s were installed meanwhile", env)
+            return
+        _install_env(env, wanted, log, solve, install, VirtualPackage)
+
+
+def _env_current(env: Path, wanted: dict) -> bool:
+    """Whether ``env`` holds a finished install of ``wanted``: its marker is written
+    last, so a half-done or interrupted install has none."""
+    try:
+        return json.loads((env / SPECS_MARKER).read_text()) == wanted
+    except (OSError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def _env_lock(env: Path, log=print) -> Iterator[None]:
+    """Held while the shared env is installed: a second `up` waits for the first
+    rather than install over it."""
+    try:
+        import fcntl  # POSIX only, as is the process handling below
+    except ImportError as exc:
+        raise LocalStackError(
+            "depictio local needs POSIX file locks, which this platform does not have: "
+            "use WSL2, or the Docker compose stack"
+        ) from exc
+    with open(env.with_name(env.name + ".lock"), "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(f"Waiting for another depictio local to finish installing the services in {env}")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def _install_env(env: Path, wanted: dict, log, solve, install, VirtualPackage) -> None:
+    """Install ``wanted`` into ``env``, under _env_lock. In place, not in a temporary
+    folder renamed after: conda writes the prefix into the files it installs (text
+    and binaries), so a renamed install points at a folder that is gone. The marker,
+    written last, is what makes it an install; without it the folder is a leftover."""
+    if env.exists():
+        logger.debug("Deleting %s (no finished install recorded)", env)
+        shutil.rmtree(env)
 
     async def _install() -> None:
         records = await solve(
@@ -377,23 +447,23 @@ def ensure_binaries(paths: Paths, log=print) -> None:
             len(records),
             ", ".join(f"{r.name.normalized} {r.version}" for r in records),
         )
-        await install(records=records, target_prefix=str(paths.env), show_progress=False)
+        await install(records=records, target_prefix=str(env), show_progress=False)
 
     log(
         f"Installing {', '.join(CONDA_SPECS)} for {wanted['platform']} from conda-forge "
-        f"into {paths.env} (first run only)"
+        f"into {env} (first run only, shared by every local home)"
     )
     start = time.monotonic()
     try:
         asyncio.run(_install())
     except Exception as exc:
         logger.debug("Solving or installing the native binaries failed", exc_info=True)
-        # Without the marker, the next run starts the download over.
+        shutil.rmtree(env, ignore_errors=True)
         raise LocalStackError(
             f"Could not download MongoDB, Redis and SeaweedFS from conda-forge: {exc}. "
             "Check your network or proxy."
         ) from exc
-    marker.write_text(json.dumps(wanted))
+    write_file_atomic(env / SPECS_MARKER, json.dumps(wanted))
     log(f"Native services installed in {time.monotonic() - start:.0f}s")
 
 
@@ -2040,7 +2110,7 @@ def install_chromium() -> None:
 
 
 def reset(paths: Paths) -> None:
-    """Delete all local data but keep the downloaded binaries. Only for a home
+    """Delete all local data (the downloaded binaries are shared, outside the home). Only for a home
     is_local_home accepts."""
     for sub in DATA_DIRS:
         logger.debug("Deleting %s", paths.home / sub)
@@ -2048,7 +2118,7 @@ def reset(paths: Paths) -> None:
     for f in (paths.state, paths.secrets, paths.ports):
         logger.debug("Deleting %s", f)
         f.unlink(missing_ok=True)
-    logger.debug("Kept the native binaries in %s and %s", paths.env, paths.marker)
+    logger.debug("Kept %s; the native binaries are shared, in %s", paths.marker, paths.env)
 
 
 # The commands that take the lock below.

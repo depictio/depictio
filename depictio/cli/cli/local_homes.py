@@ -17,6 +17,7 @@ from pathlib import Path
 
 from depictio.cli.cli.local_stack import (
     DEFAULT_LOCAL_HOME,
+    SPECS_MARKER,
     LocalStackError,
     Paths,
     State,
@@ -128,6 +129,33 @@ def remove_home(root: Path, info: HomeInfo) -> None:
     if not is_local_home(home) or _running(home) is not False:
         raise LocalStackError(f"{home} is running or no longer a local home: not deleted")
     shutil.rmtree(home)
+
+
+def _legacy_env(home: Path) -> Path | None:
+    """``<home>/env``, the services env a home had before every home shared one."""
+    env = home / "env"
+    return env if (env / SPECS_MARKER).is_file() and not env.is_symlink() else None
+
+
+def legacy_env_candidates(root: Path) -> list[tuple[Path, int]]:
+    """The legacy ``<home>/env`` folders of the stopped homes under ``root``, with
+    their size. A running home (started by an older depictio) may run from its own."""
+    found = []
+    for home in discover_homes(root):
+        env = _legacy_env(home)
+        if env is not None and _running(home) is False:
+            found.append((env, _size(env)))
+    return found
+
+
+def remove_legacy_env(root: Path, env: Path) -> None:
+    """Delete one legacy env, re-checking its home is a stopped home under ``root``."""
+    home = env.parent
+    if home.resolve().parent != root.resolve() or home.is_symlink():
+        raise LocalStackError(f"{env} is not in a home directly under {root}: not deleted")
+    if _legacy_env(home) != env or not is_local_home(home) or _running(home) is not False:
+        raise LocalStackError(f"{env}: its home is running or it is no services env: not deleted")
+    shutil.rmtree(env)
 
 
 def human_size(size: float) -> str:

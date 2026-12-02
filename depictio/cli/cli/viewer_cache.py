@@ -30,16 +30,8 @@ logger = logging.getLogger(__name__)
 BUILD_HASH_FILE = ".depictio-build-hash"
 
 
-def cache_root() -> Path:
-    """Depictio's cache folder: $DEPICTIO_CACHE_DIR, else $XDG_CACHE_HOME/depictio,
-    else ~/.cache/depictio."""
-    explicit = os.environ.get("DEPICTIO_CACHE_DIR")
-    if explicit:
-        return Path(explicit).expanduser()
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    if xdg:
-        return Path(xdg).expanduser() / "depictio"
-    return Path.home() / ".cache" / "depictio"
+# One cache folder for the native env and the viewer builds.
+cache_root = local_stack.cache_root
 
 
 def viewer_cache_dir() -> Path:

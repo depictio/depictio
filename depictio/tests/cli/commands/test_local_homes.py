@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from depictio.cli.cli import local_homes
 from depictio.cli.cli.commands import local as local_cmd
-from depictio.cli.cli.local_stack import HOME_MARKER
+from depictio.cli.cli.local_stack import HOME_MARKER, SPECS_MARKER
 
 DAY = 86400
 
@@ -95,3 +95,36 @@ def test_prune_rejects_bad_age(tmp_path):
     args = ["prune", "--older-than", "2w", "--root", str(tmp_path)]
     result = CliRunner().invoke(local_cmd.app, args)
     assert result.exit_code == 1
+
+
+def _legacy_env(home):
+    env = home / "env"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "mongod").write_text("x" * 1000)
+    (env / SPECS_MARKER).write_text("{}")
+    return env
+
+
+def test_prune_legacy_env_removes_only_stopped_homes_envs(tmp_path):
+    stopped = _home(tmp_path, "local-stopped", age_days=1)
+    running = _home(tmp_path, "local-running", pids={"api": os.getpid()})
+    plain = _home(tmp_path, "local-plain")
+    (plain / "env").mkdir()  # no marker: not a services env, left alone
+    envs = [_legacy_env(stopped), _legacy_env(running)]
+    args = ["prune", "--legacy-env", "--root", str(tmp_path)]
+
+    result = CliRunner().invoke(local_cmd.app, args)
+    assert result.exit_code == 0, result.output
+    assert "Would delete" in result.output and all(e.exists() for e in envs)
+
+    result = CliRunner().invoke(local_cmd.app, [*args, "--yes"])
+    assert result.exit_code == 0, result.output
+    assert not envs[0].exists() and envs[1].exists() and (plain / "env").exists()
+    assert stopped.exists() and (stopped / "logs").exists()
+
+
+def test_remove_legacy_env_refuses_outside_root(tmp_path):
+    env = _legacy_env(_home(tmp_path / "elsewhere", "local-x"))
+    with pytest.raises(local_homes.LocalStackError):
+        local_homes.remove_legacy_env(tmp_path / "root", env)
+    assert env.exists()

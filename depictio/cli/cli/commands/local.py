@@ -716,11 +716,22 @@ def prune(
     ] = "14d",
     root: _RootOption = None,
     yes: Annotated[bool, typer.Option("--yes", help="Delete (default: dry run)")] = False,
+    legacy_env: Annotated[
+        bool,
+        typer.Option(
+            "--legacy-env",
+            help="Instead, delete the per-home env/ folders of stopped homes: "
+            "every home now shares one services env",
+        ),
+    ] = False,
 ):
     """Delete stopped local homes unused for longer than --older-than.
 
     A dry run unless --yes. A running home, or one whose state cannot be read, is kept.
     """
+    if legacy_env:
+        _prune_legacy_envs(_homes_root(root), yes)
+        return
     try:
         age = local_homes.parse_age(older_than)
     except ValueError as exc:
@@ -775,6 +786,25 @@ def clone_cmd(
         [("Start it", f"DEPICTIO_LOCAL_HOME={shlex.quote(str(result.target))} depictio local up")],
         value_style="cyan",
     )
+
+
+def _prune_legacy_envs(base: Path, yes: bool) -> None:
+    candidates = local_homes.legacy_env_candidates(base)
+    if not candidates:
+        _info(f"No stopped home under {base} has its own env/")
+        return
+    for env, size in candidates:
+        _info(f"{'Deleting' if yes else 'Would delete'} {env} ({local_homes.human_size(size)})")
+        if yes:
+            try:
+                local_homes.remove_legacy_env(base, env)
+            except (LocalStackError, OSError) as exc:
+                _warn(str(exc))
+    total = local_homes.human_size(sum(size for _env, size in candidates))
+    if yes:
+        rich_print_checked_statement(f"Removed {len(candidates)} legacy envs ({total})", "success")
+    else:
+        _info(f"{len(candidates)} legacy envs, {total}. Run again with --yes to delete them")
 
 
 @app.command("export")
