@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.text import Text
 
 from depictio.cli.cli import local_homes
+from depictio.cli.cli.local_clone import clone_home
 from depictio.cli.cli.local_compose import export_compose
 from depictio.cli.cli.local_stack import (
     EXAMPLES,
@@ -741,6 +742,36 @@ def prune(
         rich_print_checked_statement(f"Pruned {len(candidates)} homes ({total})", "success")
     else:
         _info(f"{len(candidates)} homes, {total}. Run again with --yes to delete them")
+
+
+@app.command("clone")
+def clone_cmd(
+    source: Annotated[Path, typer.Argument(help="The local home to copy; it must be stopped")],
+    target: Annotated[Path, typer.Argument(help="A new or empty folder for the copy")],
+):
+    """Fork an ingested local home without ingesting again.
+
+    Copies the database, object store, keys, secrets and CLI configuration,
+    copy-on-write where the filesystem can (APFS, btrfs, XFS), else as a plain copy.
+    Logs, caches, the downloaded binaries and the recorded ports are left out: the
+    first `up` of the copy picks its own ports and rewrites its CLI configuration.
+
+    The copy shares the source's admin password, S3 password, token signing keys and
+    tokens: a token works on both, and revoking it on one leaves it valid on the other.
+    """
+    try:
+        result = clone_home(source, target, log=_info)
+    except (LocalStackError, OSError) as exc:
+        _fail(str(exc))
+    how = "copy-on-write" if result.copy_on_write else "full copy"
+    rich_print_checked_statement(
+        f"Cloned {escape(str(result.source))} to {escape(str(result.target))} ({how})",
+        "success",
+    )
+    _print_rows(
+        [("Start it", f"DEPICTIO_LOCAL_HOME={shlex.quote(str(result.target))} depictio local up")],
+        value_style="cyan",
+    )
 
 
 @app.command("export")
