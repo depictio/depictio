@@ -581,8 +581,10 @@ def test_a_preview_job_uploads_its_files_under_a_capability_token(monkeypatch, b
         store.preview_key(token, "report.html"),
         store.preview_key(token, "report_files/site_libs/quarto.js"),
     }
-    assert "u1" not in store.preview_key(token, "report.html")
-    assert "job1" not in store.preview_key(token, "report.html")
+    # The token is random and may itself spell "u1": look at the key around it.
+    around_token = store.preview_key(token, "report.html").replace(token, "<token>")
+    assert "u1" not in around_token
+    assert "job1" not in around_token
 
 
 # ---------------------------------------------------------------------------

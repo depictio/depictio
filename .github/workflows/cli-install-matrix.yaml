@@ -7,7 +7,14 @@ name: CLI install on learners' systems
 # dry run counts the data collections before it asks for one.
 #
 # It tests what PyPI serves, not this checkout: run it by hand for a version, or let
-# it run after each PyPI release and every Monday.
+# it run after each PyPI release and every Monday. Like the Setup page, it installs an
+# exact version (the input, else the latest on PyPI) and checks that version is the
+# one installed: without a pin, pip quietly falls back to an old release when a
+# dependency refuses the Python in use.
+#
+# Python 3.14 is expected to be refused: beanie (every release since 2.0.1) declares
+# Requires-Python <3.14, and the Setup page asks for 3.11 to 3.13. The job checks pip
+# says so. When it fails because the install worked, update the Setup page.
 
 on:
   workflow_dispatch:
@@ -59,17 +66,42 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Install the CLI (Setup page, pip tab)
+      - name: Version to install
+        id: version
         env:
           VERSION: ${{ inputs.version }}
+        run: echo "version=${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the CLI (Setup page, pip tab)
+        if: matrix.python != '3.14'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           python -m venv depictio-env
           source depictio-env/bin/activate
           pip install --quiet --upgrade pip
-          pip install "depictio[multiqc]${VERSION:+==$VERSION}"
-          depictio --version
+          pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
+
+      - name: Python 3.14 is refused with a clear message
+        if: matrix.python == '3.14'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m venv depictio-env
+          source depictio-env/bin/activate
+          pip install --quiet --upgrade pip
+          if pip install "depictio[multiqc]==$VERSION" > install.log 2>&1; then
+            cat install.log
+            echo "::error::depictio $VERSION installs on Python 3.14: update the Setup page (Python 3.11 to 3.13) and this job"
+            exit 1
+          fi
+          cat install.log
+          grep -qF "require a different python version" install.log
 
       - name: Dry run of the viralrecon run
+        if: matrix.python != '3.14'
         run: |
           source depictio-env/bin/activate
           curl -fsSL -o viralrecon.zip "$VIRALRECON_ZIP"
@@ -90,15 +122,22 @@ jobs:
     steps:
       - uses: astral-sh/setup-uv@v7
 
-      - name: Install the CLI (Setup page, uv tab)
+      - name: Version to install
+        id: version
         env:
           VERSION: ${{ inputs.version }}
+        run: echo "version=${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the CLI (Setup page, uv tab)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           python3 --version
           uv venv --python 3.12 depictio-env
           source depictio-env/bin/activate
-          uv pip install "depictio[multiqc]${VERSION:+==$VERSION}"
-          depictio --version
+          uv pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
 
       - name: Dry run of the viralrecon run
         run: |
@@ -134,11 +173,13 @@ jobs:
           set -euo pipefail
           cd ~
           python3 --version
+          VERSION="${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}"
           python3 -m venv depictio-env
           source depictio-env/bin/activate
           pip install --quiet --upgrade pip
-          pip install "depictio[multiqc]${VERSION:+==$VERSION}"
-          depictio --version
+          pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
           curl -fsSL -o viralrecon.zip "$VIRALRECON_ZIP"
           unzip -q viralrecon.zip
           depictio ingest viralrecon/ --dry-run > dry-run.log 2>&1 || true
