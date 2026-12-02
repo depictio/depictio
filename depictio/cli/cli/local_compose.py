@@ -59,7 +59,7 @@ def release_version() -> str | None:
 
 
 def installed_version(paths: Paths, package: str) -> str:
-    """Version of a conda-forge package in ``<home>/env``, read from its conda-meta record."""
+    """Version of a conda-forge package in the services env (``paths.env``), read from its conda-meta record."""
     for record in (paths.env / "conda-meta").glob(f"{package}-*.json"):
         meta = json.loads(record.read_text())
         if meta.get("name") == package:

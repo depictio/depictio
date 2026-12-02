@@ -330,8 +330,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -2977,8 +2975,6 @@ jobs:
       - name: Set up pnpm (static export template)
         if: matrix.auth_mode == 'single-user'
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - name: Set up Node.js 22 (static export template)
         if: matrix.auth_mode == 'single-user'
         uses: actions/setup-node@v7

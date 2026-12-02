@@ -13,6 +13,8 @@ import typer
 from rich.markup import escape
 from rich.text import Text
 
+from depictio.cli.cli import local_homes
+from depictio.cli.cli.local_clone import clone_home
 from depictio.cli.cli.local_compose import export_compose
 from depictio.cli.cli.local_stack import (
     EXAMPLES,
@@ -24,10 +26,12 @@ from depictio.cli.cli.local_stack import (
     StateUnreadable,
     api_healthy,
     api_responds,
-    build_viewer,
+    check_code_checkout,
     check_platform_supported,
     check_server_installed,
     claim_home,
+    code_root,
+    code_version_note,
     examples_status,
     is_local_home,
     load_secrets,
@@ -51,6 +55,7 @@ from depictio.cli.cli.local_stack import (
 from depictio.cli.cli.utils.renamed import note_if_called_as
 from depictio.cli.cli.utils.rich_utils import console, rich_print_checked_statement
 from depictio.cli.cli.utils.server_target import local_is_default_server
+from depictio.cli.cli.viewer_cache import ensure_viewer
 
 app = typer.Typer(
     help="Run a complete Depictio server on this machine, without Docker.",
@@ -246,7 +251,11 @@ def _prepare_home(paths: Paths) -> None:
 
 
 def _warn_ignored_flags(
-    state: State, port: int | None, screenshots: bool | None, data_roots: list[str]
+    state: State,
+    port: int | None,
+    screenshots: bool | None,
+    data_roots: list[str],
+    reload: bool = False,
 ) -> None:
     """Name the flags that differ from what the running server was started with:
     they apply at startup only. --examples is covered by _wait_for_examples."""
@@ -255,6 +264,8 @@ def _warn_ignored_flags(
         ignored.append("--port")
     if screenshots is not None and screenshots != state.screenshots:
         ignored.append("--screenshots" if screenshots else "--no-screenshots")
+    if reload and not state.reload:
+        ignored.append("--reload")
     for flag in ignored:
         _warn(f"{flag} is ignored: the server is already running (depictio local down first)")
     # Unknown for a server started before they were recorded.
@@ -279,15 +290,24 @@ def _restore_cli_config(paths: Paths, state: State) -> None:
     _info(f"Wrote {paths.cli_config} again")
 
 
-def _prepare_viewer(paths: Paths, running: bool) -> None:
+def _prepare_viewer(paths: Paths, running: bool, code: Path | None = None) -> None:
     """Build the viewer bundle when a source checkout's is missing or older than its
-    sources; a wheel carries it built.
+    sources; a wheel carries it built. ``code``: the checkout `up --code` runs, whose
+    bundle the API serves (its depictio/viewer/dist, next to the depictio/api it
+    imports), reused from the viewer cache when another checkout built the same sources.
 
     The API loads the bundle when it starts, so for a server already ``running`` this
     only says how to pick up a newer one. A failed build does not stop the start.
     """
-    workspace = viewer_workspace()
+    workspace = viewer_workspace(code)
     if workspace is None:
+        if code is not None:
+            if not viewer_built(code):
+                _warn(
+                    f"{code} has no viewer sources (depictio/viewer/src, pnpm-workspace.yaml) "
+                    "nor a built bundle, so dashboards will not render"
+                )
+            return
         if not viewer_built():
             _warn(
                 "This installation has no viewer bundle, so dashboards will not render: "
@@ -306,11 +326,11 @@ def _prepare_viewer(paths: Paths, running: bool) -> None:
     log_path = paths.logs / "viewer-build.log"
     try:
         with _spinner(f"Building the viewer bundle ({reason})", announce=True):
-            build_viewer(workspace, log_path)
+            how = ensure_viewer(workspace, log_path)
     except LocalStackError as exc:
         left = (
             "with the previous bundle"
-            if viewer_built()
+            if viewer_built(code)
             else "without a viewer, so dashboards will not render"
         )
         _warn(
@@ -318,11 +338,20 @@ def _prepare_viewer(paths: Paths, running: bool) -> None:
             "then depictio local up, builds it"
         )
         return
-    _info(f"Built the viewer bundle (output in {log_path})")
+    if how == "cache":
+        _info("Reused the viewer bundle another checkout built from the same sources")
+    else:
+        _info(f"Built the viewer bundle (output in {log_path})")
 
 
 def _start_or_reuse(
-    paths: Paths, port: int | None, seed: str, screenshots: bool | None, data_roots: list[str]
+    paths: Paths,
+    port: int | None,
+    seed: str,
+    screenshots: bool | None,
+    data_roots: list[str],
+    code: Path | None = None,
+    reload: bool = False,
 ) -> State:
     """The server already running, else a new one; exits 1 on failure, and 130 on
     Ctrl-C (128 + the signal for SIGTERM and SIGHUP).
@@ -347,16 +376,22 @@ def _start_or_reuse(
                     f"{paths.logs / 'api.log'}). Restart it: depictio local down, then "
                     "depictio local up"
                 )
+            if code is not None and state.code_path != str(code):
+                _fail(
+                    f"The server of {paths.home} already runs "
+                    f"{state.code_path or 'another installation'}, not {code}: run "
+                    "depictio local down first, or use another DEPICTIO_LOCAL_HOME"
+                )
             _info(f"Depictio is already running at {state.url}")
-            _warn_ignored_flags(state, port, screenshots, data_roots)
-            _prepare_viewer(paths, running=True)
+            _warn_ignored_flags(state, port, screenshots, data_roots, reload)
+            _prepare_viewer(paths, running=True, code=code)
             _restore_cli_config(paths, state)
             return state
         stopped = [name for name, alive in running.items() if not alive]
         if any(running.values()):
             verb = "is" if len(stopped) == 1 else "are"
             _info(f"{_join(stopped)} {verb} not running: restarting the server")
-        _prepare_viewer(paths, running=False)
+        _prepare_viewer(paths, running=False, code=code)
         starting = True
         # No spinner with --screenshots: the Chromium installer draws its own progress.
         spinner = contextlib.nullcontext() if screenshots else _spinner("Starting the local server")
@@ -369,6 +404,8 @@ def _start_or_reuse(
                 log=_info,
                 warn=_warn,
                 data_roots=data_roots,
+                code=code,
+                reload=reload,
             )
     except LocalStackError as exc:
         _fail(str(exc))
@@ -455,7 +492,12 @@ def _print_summary(paths: Paths, state: State, examples: list[str]) -> None:
     next_steps = [
         ("Add data", f"depictio ingest <results dir>{server}"),
         ("Use the CLI", f"depictio <command>{server}"),
-        ("Stop", "depictio local down"),
+        (
+            "Stop",
+            "depictio local down"
+            if local_home_env_is_blank()
+            else f"DEPICTIO_LOCAL_HOME={shlex.quote(str(paths.home))} depictio local down",
+        ),
     ]
     width = max(len(label) for label, _ in where + next_steps)
     console.print()
@@ -521,6 +563,24 @@ def up(
             "always allowed.",
         ),
     ] = None,
+    code: Annotated[
+        Path | None,
+        typer.Option(
+            "--code",
+            metavar="CHECKOUT",
+            help="Run the depictio code of this clone or worktree (first on the API's and "
+            "worker's PYTHONPATH, with its own viewer bundle), on the dependencies of the "
+            "running installation",
+        ),
+    ] = None,
+    reload: Annotated[
+        bool,
+        typer.Option(
+            "--reload",
+            help="Restart the API and the worker when a .py file of the code changes "
+            "(native file events, needs watchfiles). Off by default.",
+        ),
+    ] = False,
     # Moved to `depictio ingest --server local`: parsed only to say so.
     template: Annotated[str | None, typer.Option("--template", hidden=True)] = None,
     data_root: Annotated[str | None, typer.Option("--data-root", hidden=True)] = None,
@@ -548,17 +608,44 @@ def up(
         data_roots = local_data_roots(paths, data_root_allow or [])
     except LocalStackError as exc:
         raise typer.BadParameter(str(exc), param_hint="--data-root-allow") from exc
+    code = _check_code(code, reload)
     _prepare_home(paths)
     try:
         lock = lock_for_startup(paths)
     except LocalStackError as exc:
         _fail(str(exc))
     with lock:
-        state = _start_or_reuse(paths, port, seed, screenshots, data_roots)
+        state = _start_or_reuse(paths, port, seed, screenshots, data_roots, code, reload)
     present = _wait_for_examples(paths, state, seed.split(",") if examples else [])
     _print_summary(paths, state, present)
     if open_browser:
         _open_dashboards(state)
+
+
+def _check_code(code: Path | None, reload: bool) -> Path | None:
+    """--code resolved and checked (a usage error otherwise), and --reload refused
+    without watchfiles or without a source checkout to watch."""
+    if code is not None:
+        try:
+            code = check_code_checkout(code)
+        except LocalStackError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--code") from exc
+        if note := code_version_note(code):
+            _warn(note)
+    if reload:
+        from depictio.cli.cli.local_reload import INSTALL_HINT, watchfiles_available
+
+        if not watchfiles_available():
+            _fail(INSTALL_HINT)
+        # Without --code, the running package is watched: only a checkout has a
+        # pyproject.toml next to it (a wheel's sits in site-packages).
+        running = code_root()
+        if code is None and not (running and (Path(running) / "pyproject.toml").is_file()):
+            _fail(
+                "--reload watches a source checkout, and depictio runs from an installed "
+                "package: pass the checkout with --code <clone or worktree>"
+            )
+    return code
 
 
 @app.command("open")
@@ -622,9 +709,10 @@ def status():
         f"API at {escape(state.url)} {'is reachable' if healthy else 'is not reachable'}",
         "success" if healthy else "error",
     )
-    _print_rows(
-        [("Dashboards", f"{state.url}/dashboards"), ("Logs", str(Path(state.home) / "logs"))]
-    )
+    rows = [("Dashboards", f"{state.url}/dashboards"), ("Logs", str(Path(state.home) / "logs"))]
+    if state.code_path:
+        rows.append(("Code", state.code_path + (" (reload on change)" if state.reload else "")))
+    _print_rows(rows)
     if not (healthy and all(processes.values())):
         raise typer.Exit(code=1)
 
@@ -655,6 +743,158 @@ def wipe(
     except LocalStackError as exc:
         _fail(str(exc))
     rich_print_checked_statement("Local data deleted", "success")
+
+
+_RootOption = Annotated[
+    Path | None,
+    typer.Option("--root", help="Folder holding the homes (default: ~/.depictio)"),
+]
+
+
+def _homes_root(root: Path | None) -> Path:
+    return root.expanduser().resolve() if root else local_homes.default_homes_root()
+
+
+def _when(timestamp: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
+
+
+def _tilde(path: str) -> str:
+    home = str(Path.home())
+    return "~" + path[len(home) :] if path == home or path.startswith(home + os.sep) else path
+
+
+def _running_label(running: bool | None) -> str:
+    return {True: "yes", False: "no", None: "unknown"}[running]
+
+
+@app.command("list")
+def list_cmd(
+    root: _RootOption = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
+):
+    """List the local homes (~/.depictio/local*): port, running, size, last used."""
+    from rich.table import Table
+
+    homes = local_homes.list_homes(_homes_root(root))
+    if as_json:
+        typer.echo(local_homes.as_json(homes))
+        return
+    if not homes:
+        _info(f"No local homes under {_homes_root(root)}")
+        return
+    table = Table("Home", "API port", "Running", "Size", "Last used", "Code", "Reload")
+    for h in homes:
+        table.add_row(
+            escape(h.path),
+            str(h.api_port or "-"),
+            _running_label(h.running),
+            local_homes.human_size(h.size_bytes),
+            _when(h.last_used),
+            escape(_tilde(h.code_path)) if h.code_path else "-",
+            "yes" if h.reload else "no",
+        )
+    console.print(table)
+    total = sum(h.size_bytes for h in homes)
+    _info(f"{len(homes)} homes, {local_homes.human_size(total)}")
+
+
+@app.command()
+def prune(
+    older_than: Annotated[
+        str, typer.Option("--older-than", help="Unused for longer than this: 14d, 12h")
+    ] = "14d",
+    root: _RootOption = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Delete (default: dry run)")] = False,
+    legacy_env: Annotated[
+        bool,
+        typer.Option(
+            "--legacy-env",
+            help="Instead, delete the per-home env/ folders of stopped homes: "
+            "every home now shares one services env",
+        ),
+    ] = False,
+):
+    """Delete stopped local homes unused for longer than --older-than.
+
+    A dry run unless --yes. A running home, or one whose state cannot be read, is kept.
+    """
+    if legacy_env:
+        _prune_legacy_envs(_homes_root(root), yes)
+        return
+    try:
+        age = local_homes.parse_age(older_than)
+    except ValueError as exc:
+        _fail(str(exc))
+    base = _homes_root(root)
+    candidates = local_homes.prune_candidates(base, age)
+    if not candidates:
+        _info(f"No stopped home under {base} unused for more than {older_than}")
+        return
+    for h in candidates:
+        _info(
+            f"{'Deleting' if yes else 'Would delete'} {h.path} "
+            f"({local_homes.human_size(h.size_bytes)}, last used {_when(h.last_used)})"
+        )
+        if yes:
+            try:
+                local_homes.remove_home(base, h)
+            except (LocalStackError, OSError) as exc:
+                _warn(str(exc))
+    total = local_homes.human_size(sum(h.size_bytes for h in candidates))
+    if yes:
+        rich_print_checked_statement(f"Pruned {len(candidates)} homes ({total})", "success")
+    else:
+        _info(f"{len(candidates)} homes, {total}. Run again with --yes to delete them")
+
+
+@app.command("clone")
+def clone_cmd(
+    source: Annotated[Path, typer.Argument(help="The local home to copy; it must be stopped")],
+    target: Annotated[Path, typer.Argument(help="A new or empty folder for the copy")],
+):
+    """Fork an ingested local home without ingesting again.
+
+    Copies the database, object store, keys, secrets and CLI configuration,
+    copy-on-write where the filesystem can (APFS, btrfs, XFS), else as a plain copy.
+    Logs, caches, the downloaded binaries and the recorded ports are left out: the
+    first `up` of the copy picks its own ports and rewrites its CLI configuration.
+
+    The copy shares the source's admin password, S3 password, token signing keys and
+    tokens: a token works on both, and revoking it on one leaves it valid on the other.
+    """
+    try:
+        result = clone_home(source, target, log=_info)
+    except (LocalStackError, OSError) as exc:
+        _fail(str(exc))
+    how = "copy-on-write" if result.copy_on_write else "full copy"
+    rich_print_checked_statement(
+        f"Cloned {escape(str(result.source))} to {escape(str(result.target))} ({how})",
+        "success",
+    )
+    _print_rows(
+        [("Start it", f"DEPICTIO_LOCAL_HOME={shlex.quote(str(result.target))} depictio local up")],
+        value_style="cyan",
+    )
+
+
+def _prune_legacy_envs(base: Path, yes: bool) -> None:
+    candidates = local_homes.legacy_env_candidates(base)
+    if not candidates:
+        _info(f"No stopped home under {base} has its own env/")
+        return
+    for env, size in candidates:
+        _info(f"{'Deleting' if yes else 'Would delete'} {env} ({local_homes.human_size(size)})")
+        if yes:
+            try:
+                local_homes.remove_legacy_env(base, env)
+            except (LocalStackError, OSError) as exc:
+                _warn(str(exc))
+    total = local_homes.human_size(sum(size for _env, size in candidates))
+    if yes:
+        rich_print_checked_statement(f"Removed {len(candidates)} legacy envs ({total})", "success")
+    else:
+        _info(f"{len(candidates)} legacy envs, {total}. Run again with --yes to delete them")
 
 
 @app.command("export")
@@ -689,3 +929,14 @@ def export_cmd(
 
 # The 1.12.0b1 name, still accepted.
 app.command("export-compose", hidden=True)(export_cmd)
+
+
+# `depictio local cache list|prune` (#1502), in its own module.
+from depictio.cli.cli.commands.local_cache import app as _cache_app  # noqa: E402
+
+app.add_typer(_cache_app, name="cache")
+
+# `depictio local dev [WORKTREE]` (#1502): a worktree's own home, cloned and started.
+from depictio.cli.cli.commands.local_dev import dev as _dev  # noqa: E402
+
+app.command("dev")(_dev)

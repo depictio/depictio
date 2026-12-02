@@ -2,6 +2,7 @@
   "name": "depictio-workspace",
   "private": true,
   "description": "pnpm workspace root; the apps live in packages/* and depictio/viewer. See pnpm-workspace.yaml for why the override exists.",
+  "packageManager": "pnpm@10.34.9",
   "pnpm": {
     "overrides": {
       "@gmod/bgzf-filehandle": "6.3.3",

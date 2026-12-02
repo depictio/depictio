@@ -97,7 +97,8 @@ server = [
 ]
 # `depictio project-builder <dir>`: the builder's small local server, without the stack.
 builder = ["fastapi==0.141.1", "uvicorn==0.52.1"]
-local = ["depictio[server]", "py-rattler==0.26.0"]
+# watchfiles: `local up --reload` (native file events; imported only for it).
+local = ["depictio[server]", "py-rattler==0.26.0", "watchfiles>=1.0"]
 # The Jupyter kernel Quarto executes an exported notebook through, for the
 # worker that renders HTML reports. An extra and not a dependency: only the
 # worker image installs it, and only for an opt-in feature.

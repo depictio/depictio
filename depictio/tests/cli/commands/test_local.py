@@ -315,6 +315,8 @@ def test_state_reads_an_older_file_and_writes_the_same_keys(paths):
         "screenshots",
         "data_roots",
         "start_times",
+        "code_path",
+        "reload",
     }
 
 
@@ -532,8 +534,10 @@ def test_preinstalled_services_are_used_and_nothing_is_downloaded(paths, tmp_pat
     assert logged == []
 
 
-def test_without_a_services_prefix_the_binaries_live_in_the_home(paths):
-    assert paths.env == paths.home / "env"
+def test_without_a_services_prefix_every_home_shares_the_cached_binaries(paths, tmp_path):
+    assert paths.env == local_stack.shared_env_dir()
+    assert paths.env.parent == local_stack.cache_root() / "env"
+    assert Paths(tmp_path / "other-home").env == paths.env
 
 
 def test_an_exact_pin_within_conda_specs_is_accepted(paths, tmp_path, monkeypatch):

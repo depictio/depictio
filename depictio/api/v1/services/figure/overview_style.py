@@ -10,7 +10,8 @@ a. *Colour against the reference, else one hue.* Where colour only names the
    spent on something to read: with one reference line on the value axis
    (``reference_lines``), each bar or point takes the figure's hue above the
    line and a tint of it at or below, under a two-entry legend. With no line,
-   repeated bars take one colour and lose their legend. A faceted figure is
+   repeated bars take one colour and lose their legend; boxes and violins
+   keep their Color by (#1503). A faceted figure is
    left alone: its colour is the key that ties a category across panels.
 b. *Sorted bars.* A categorical bar axis with no order of its own is ordered by
    total, the biggest first (on top for horizontal bars).
@@ -444,7 +445,9 @@ def _single_hue(
     mode: str,
     category_colors: dict[str, dict[str, str]] | None = None,
 ) -> None:
-    bar_like = [t for t in traces if _kind(t) in _BAR_LIKE]
+    # Bars only. A box or violin coloured by its own x is the author's Color by
+    # (px draws no colour otherwise): one hue erased it and its legend (#1503).
+    bar_like = [t for t in traces if _kind(t) == "bar"]
     if len(bar_like) < 2 or not all(_colour_repeats_axis(t) for t in bar_like):
         return
     # Facet panels: the colour is the key that ties a category across panels,

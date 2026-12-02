@@ -32,6 +32,13 @@ def _no_services_prefix(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_cache_dir(tmp_path, monkeypatch):
+    """A cache of the test's own: `depictio local` keeps the services env shared by
+    every home there, and tests must not write into the developer's ~/.cache."""
+    monkeypatch.setenv("DEPICTIO_CACHE_DIR", str(tmp_path / "depictio-cache"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_state_dir(tmp_path, monkeypatch):
     """A scan cache and lock directory of the test's own: `ingest` takes the
     project lock, and the developer's ~/.depictio/state must not hold it."""
