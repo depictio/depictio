@@ -845,3 +845,9 @@ def export_cmd(
 
 # The 1.12.0b1 name, still accepted.
 app.command("export-compose", hidden=True)(export_cmd)
+
+
+# `depictio local cache list|prune` (#1502), in its own module.
+from depictio.cli.cli.commands.local_cache import app as _cache_app  # noqa: E402
+
+app.add_typer(_cache_app, name="cache")
