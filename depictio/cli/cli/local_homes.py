@@ -46,6 +46,8 @@ class HomeInfo:
     last_used: float
     # The code the home last ran (State.code_path); "" when not recorded.
     code_path: str = ""
+    # Whether it runs with `up --reload` (State.reload); False when not recorded.
+    reload: bool = False
 
 
 def parse_age(value: str) -> float:
@@ -74,12 +76,17 @@ def _api_port(home: Path) -> int | None:
     return port if isinstance(port, int) else None
 
 
-def _code_path(home: Path) -> str:
+def _state_value(home: Path, key: str, kind: type, default):
+    """``key`` of the home's state.json, ``default`` when missing or of another kind."""
     try:
-        value = json.loads((home / "state.json").read_text()).get("code_path")
+        value = json.loads((home / "state.json").read_text()).get(key)
     except (OSError, ValueError, AttributeError):
-        return ""
-    return value if isinstance(value, str) else ""
+        return default
+    return value if isinstance(value, kind) else default
+
+
+def _code_path(home: Path) -> str:
+    return _state_value(home, "code_path", str, "")
 
 
 def _running(home: Path) -> bool | None:
@@ -118,6 +125,7 @@ def describe_home(home: Path) -> HomeInfo:
         size_bytes=_size(home),
         last_used=_last_used(home),
         code_path=_code_path(home),
+        reload=_state_value(home, "reload", bool, False),
     )
 
 

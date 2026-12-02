@@ -493,6 +493,9 @@ class State:
     # Which code this home runs: the checkout (or worktree) root when run from
     # source, site-packages for a wheel. Empty in older files.
     code_path: str = ""
+    # Whether a watcher restarts the API and the worker when a .py file under
+    # code_path changes (`up --reload`). False in older files.
+    reload: bool = False
 
     @property
     def api_port(self) -> int:
@@ -529,6 +532,8 @@ class State:
                 raise ValueError("examples is not text")
             if not isinstance(state.code_path, str):
                 raise ValueError("code_path is not text")
+            if not isinstance(state.reload, bool):
+                raise ValueError("reload is not true or false")
             if state.data_roots is not None and not (
                 isinstance(state.data_roots, list)
                 and all(isinstance(root, str) for root in state.data_roots)
@@ -842,9 +847,12 @@ def server_env(
     seed: str,
     screenshots: bool,
     data_roots: Sequence[str] = (),
+    code: str | Path | None = None,
 ) -> dict:
     """The environment of the API and the worker. ``data_roots`` are the folders the
-    web UI may read run folders from (see local_data_roots)."""
+    web UI may read run folders from (see local_data_roots). ``code``: a checkout
+    whose ``depictio`` package the services import instead of the installed one
+    (``up --code``), first on their PYTHONPATH."""
     host = "127.0.0.1"
     # Every other inherited DEPICTIO_* setting targets another instance.
     env = {
@@ -914,7 +922,60 @@ def server_env(
         env["DEPICTIO_DISABLE_EXAMPLE_DASHBOARDS"] = "true"
     else:
         env["DEPICTIO_SEED_PROJECTS"] = seed
+    if code:
+        with_code_first(env, code)
     return bypass_proxy_for_loopback(env)
+
+
+def with_code_first(env: dict[str, str], code: str | Path) -> dict[str, str]:
+    """``env`` with ``code`` first on its PYTHONPATH, so ``import depictio`` (and the
+    API's viewer bundle, found next to depictio/api/main.py) comes from that checkout.
+    The dependencies stay those of the running environment."""
+    rest = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != str(code)]
+    env["PYTHONPATH"] = os.pathsep.join([str(code), *rest])
+    return env
+
+
+def check_code_checkout(code: Path) -> Path:
+    """``code`` resolved, once it is a depictio checkout (``up --code``): a folder
+    holding the ``depictio`` package with its API. Raises LocalStackError otherwise."""
+    resolved = code.expanduser().resolve()
+    package = resolved / "depictio"
+    if not resolved.is_dir():
+        raise LocalStackError(f"{code} is not a folder")
+    if not (package / "__init__.py").is_file() or not (package / "api").is_dir():
+        raise LocalStackError(
+            f"{code} is not a depictio checkout: it has no depictio/__init__.py and "
+            "depictio/api. Pass the root of a clone or worktree"
+        )
+    return resolved
+
+
+def code_version_note(code: Path) -> str | None:
+    """Why ``code`` may not run on the installed dependencies, None when nothing says so.
+
+    Compares ``[project].version`` of the checkout's pyproject.toml with the installed
+    depictio's: a cheap hint, since the dependencies come from this environment and a
+    checkout of another release may pin other ones.
+    """
+    import importlib.metadata
+    import tomllib
+
+    try:
+        project = tomllib.loads((code / "pyproject.toml").read_text(encoding="utf-8"))
+        wanted = project["project"]["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        installed = importlib.metadata.version("depictio")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if wanted == installed:
+        return None
+    return (
+        f"{code} is depictio {wanted}, but the dependencies come from the installed "
+        f"depictio {installed}: if it needs other ones, install them in this environment"
+    )
 
 
 def bypass_proxy_for_loopback(env: dict[str, str]) -> dict[str, str]:
@@ -1169,6 +1230,55 @@ _PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
 # What the API and the worker run, which also tells them apart from other processes.
 API_APP = "depictio.api.main:app"
 WORKER_APP = "depictio.api.celery_worker:celery_app"
+# `up --reload`: the watcher process, recorded in state.pids under RELOAD. Not in
+# PROCESS_ORDER: only a home started with --reload runs it.
+RELOAD = "reload"
+RELOAD_MODULE = "depictio.cli.cli.local_reload"
+# What the watcher restarts; mongo, redis and s3 keep running.
+APP_PROCESSES = ("api", "worker")
+
+
+def api_command(ports: dict[str, int]) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        API_APP,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(ports["api"]),
+        "--workers",
+        "1",
+    ]
+
+
+def worker_command() -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "celery",
+        "-A",
+        WORKER_APP,
+        "worker",
+        "--loglevel=info",
+        # The default queue plus the notebook export's own two (browser
+        # passes, rendered reports; see celery_app.task_routes): a worker
+        # started without --queues consumes the default queue alone.
+        f"--queues={','.join(LOCAL_WORKER_QUEUES)}",
+        *worker_pool_args(),
+    ]
+
+
+def reload_command(paths: Paths) -> list[str]:
+    return [sys.executable, "-m", RELOAD_MODULE, str(paths.home)]
+
+
+def expected_processes(state: State | None) -> list[str]:
+    """The processes a home started with ``state`` runs: the watcher too with --reload."""
+    return [*PROCESS_ORDER, RELOAD] if state is not None and state.reload else PROCESS_ORDER
+
+
 # The native services by the name of their binary under <home>/env/bin.
 NATIVE_BINARIES = {"mongod": "mongo", "redis-server": "redis", "weed": "s3"}
 
@@ -1274,40 +1384,40 @@ def _start_services(
         paths.logs / "s3.log",
     )
 
-    start(
-        "api",
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            API_APP,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(ports["api"]),
-            "--workers",
-            "1",
-        ],
-        env,
+    start("api", api_command(ports), env)
+    start("worker", worker_command(), env)
+
+
+def restart_app_processes(paths: Paths, log=print) -> State | None:
+    """Stop the API and the worker of the server running from ``paths``, then start
+    them again with the environment `up` gave them; returns the updated state, None
+    when no server is recorded (stopped meanwhile). Used by the `--reload` watcher."""
+    state = State.load(paths)
+    if state is None:
+        return None
+    live = live_pids(state)
+    for name in reversed(APP_PROCESSES):
+        if name in live:
+            log(f"Stopping {name} (pid {live[name]})")
+            terminate_group(live[name])
+    env = server_env(
+        paths,
+        state.ports,
+        load_secrets(paths, create=False),
+        state.examples or "none",
+        bool(state.screenshots),
+        state.data_roots or (),
+        code=state.code_path or None,
     )
-    start(
-        "worker",
-        [
-            sys.executable,
-            "-m",
-            "celery",
-            "-A",
-            WORKER_APP,
-            "worker",
-            "--loglevel=info",
-            # The default queue plus the notebook export's own two (browser
-            # passes, rendered reports; see celery_app.task_routes): a worker
-            # started without --queues consumes the default queue alone.
-            f"--queues={','.join(LOCAL_WORKER_QUEUES)}",
-            *worker_pool_args(),
-        ],
-        env,
-    )
+    commands = {"api": api_command(state.ports), "worker": worker_command()}
+    with _signals_held():
+        for name in APP_PROCESSES:
+            proc = spawn(paths, name, commands[name], env=env)
+            state.pids[name] = proc.pid
+            state.start_times[name] = process_start_time(proc.pid)
+            state.save(paths)
+            log(f"Started {name} (pid {proc.pid})")
+    return state
 
 
 #: The queues the local worker consumes: Celery's default queue and the
@@ -1733,7 +1843,8 @@ def stop_all(paths: Paths, log=print) -> list[str]:
     except StateUnreadable:
         log(f"{paths.state} is unreadable: looking for the server's processes instead")
         live = find_server_processes(paths)
-    stopped = [name for name in reversed(PROCESS_ORDER) if name in live]
+    # The watcher first, so it restarts nothing that is being stopped.
+    stopped = [name for name in (RELOAD, *reversed(PROCESS_ORDER)) if name in live]
     if not stopped:
         logger.debug("No recorded process is running")
     for name in stopped:
@@ -1755,6 +1866,8 @@ def _service_name(cmdline: list[str]) -> str | None:
         return "api"
     if WORKER_APP in cmdline:
         return "worker"
+    if RELOAD_MODULE in cmdline:
+        return RELOAD
     return None
 
 
@@ -1792,8 +1905,9 @@ def find_server_processes(paths: Paths) -> dict[str, int]:
 def running_status(paths: Paths, state: State | None = None) -> dict[str, bool]:
     """Whether each process `up` started still runs. ``state``: state.json as the
     caller already loaded it, read here otherwise."""
-    live = live_pids(state if state is not None else State.load(paths))
-    return {name: name in live for name in PROCESS_ORDER}
+    state = state if state is not None else State.load(paths)
+    live = live_pids(state)
+    return {name: name in live for name in expected_processes(state)}
 
 
 def api_responds(port: int, patience: float = 10) -> bool:
@@ -1840,8 +1954,10 @@ def code_root() -> str:
     return str(root.resolve().parent) if root is not None else ""
 
 
-def viewer_built() -> bool:
-    root = package_root()
+def viewer_built(code: Path | None = None) -> bool:
+    """Whether the viewer bundle the API serves exists: that of ``code`` (a checkout,
+    `up --code`), else that of the running package."""
+    root = code / "depictio" if code is not None else package_root()
     index = root / "viewer" / "dist" / "index.html" if root is not None else None
     built = index is not None and index.is_file()
     logger.debug("Viewer bundle %s: %s", index, "found" if built else "missing")
@@ -1873,13 +1989,14 @@ _NOT_VIEWER_SOURCES = {"node_modules", "dist", "generated", "__pycache__"}
 VIEWER_BUILD_TIMEOUT = 20 * 60
 
 
-def viewer_workspace() -> Path | None:
+def viewer_workspace(code: Path | None = None) -> Path | None:
     """The pnpm workspace depictio runs from, or None when it is installed from a wheel.
 
     A wheel carries the viewer bundle built. A source checkout (an editable install)
-    has to build it: depictio/viewer/dist is not committed.
+    has to build it: depictio/viewer/dist is not committed. ``code``: the checkout
+    `up --code` runs, instead of the running package.
     """
-    root = package_root()
+    root = code / "depictio" if code is not None else package_root()
     if root is None or not (root / "viewer" / "src").is_dir():
         return None
     workspace = root.parent
@@ -2313,20 +2430,24 @@ def start_stack(
     log=print,
     warn=None,
     data_roots: list[str] | None = None,
+    code: Path | None = None,
+    reload: bool = False,
 ) -> State:
     """Start every service and wait until the API answers; returns what was recorded.
 
     Leftovers of an earlier run are stopped first. On any error, Ctrl-C, SIGTERM
     and SIGHUP included, what this call started is stopped again before the error
     propagates, with those signals ignored meanwhile. Each PID is saved as soon as
-    its process starts. ``data_roots`` defaults to the home folder alone.
+    its process starts. ``data_roots`` defaults to the home folder alone. ``code``: a
+    checkout the API and the worker import depictio from (``up --code``); ``reload``
+    starts the watcher that restarts them when its Python files change.
     """
     warn = warn or log
     if data_roots is None:
         data_roots = local_data_roots(paths)
     with _signals_interrupt():
         try:
-            return _start_stack(paths, port, seed, screenshots, log, warn, data_roots)
+            return _start_stack(paths, port, seed, screenshots, log, warn, data_roots, code, reload)
         except BaseException as exc:
             logger.debug("Startup failed (%s): stopping what this run started", type(exc).__name__)
             with _signals_ignored():
@@ -2342,6 +2463,8 @@ def _start_stack(
     log,
     warn,
     data_roots: list[str],
+    code: Path | None = None,
+    reload: bool = False,
 ) -> State:
     stop_all(paths, log=log)
     ensure_binaries(paths, log=log)
@@ -2358,7 +2481,7 @@ def _start_stack(
         log("Installing Chromium for dashboard thumbnails")
         install_chromium()
     secret_values = load_secrets(paths)
-    env = server_env(paths, ports, secret_values, seed, screenshots, data_roots)
+    env = server_env(paths, ports, secret_values, seed, screenshots, data_roots, code=code)
     state = State(
         ports=ports,
         home=str(paths.home),
@@ -2366,7 +2489,8 @@ def _start_stack(
         first_run=not any((paths.home / "mongo").glob("*")),
         screenshots=screenshots,
         data_roots=list(data_roots),
-        code_path=code_root(),
+        code_path=str(code) if code is not None else code_root(),
+        reload=reload,
     )
     logger.debug(
         "Examples to seed: %s; first run (empty database): %s; thumbnails: %s",
@@ -2397,4 +2521,10 @@ def _start_stack(
         paths, ports, procs["api"], rebuild_from=secret_values if rebuild else None, warn=warn
     )
     check_alive(paths, procs)
+    if reload:
+        # Once the API answers: a restart while wait_for_api watches the first
+        # process would read as a crash.
+        with _signals_held():
+            record(RELOAD, spawn(paths, RELOAD, reload_command(paths), env=inherited_env()))
+        log(f"Restarting the API and the worker when a .py file under {state.code_path} changes")
     return state

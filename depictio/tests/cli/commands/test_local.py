@@ -316,6 +316,7 @@ def test_state_reads_an_older_file_and_writes_the_same_keys(paths):
         "data_roots",
         "start_times",
         "code_path",
+        "reload",
     }
 
 
