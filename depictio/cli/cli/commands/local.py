@@ -676,6 +676,11 @@ def _when(timestamp: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
 
 
+def _tilde(path: str) -> str:
+    home = str(Path.home())
+    return "~" + path[len(home) :] if path == home or path.startswith(home + os.sep) else path
+
+
 def _running_label(running: bool | None) -> str:
     return {True: "yes", False: "no", None: "unknown"}[running]
 
@@ -695,7 +700,7 @@ def list_cmd(
     if not homes:
         _info(f"No local homes under {_homes_root(root)}")
         return
-    table = Table("Home", "API port", "Running", "Size", "Last used")
+    table = Table("Home", "API port", "Running", "Size", "Last used", "Code")
     for h in homes:
         table.add_row(
             escape(h.path),
@@ -703,6 +708,7 @@ def list_cmd(
             _running_label(h.running),
             local_homes.human_size(h.size_bytes),
             _when(h.last_used),
+            escape(_tilde(h.code_path)) if h.code_path else "-",
         )
     console.print(table)
     total = sum(h.size_bytes for h in homes)

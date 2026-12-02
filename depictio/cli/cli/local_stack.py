@@ -490,6 +490,9 @@ class State:
     pids: dict[str, int] = field(default_factory=dict)
     # Start time of each process, so a PID reused after a reboot is not taken for ours.
     start_times: dict[str, float | None] = field(default_factory=dict)
+    # Which code this home runs: the checkout (or worktree) root when run from
+    # source, site-packages for a wheel. Empty in older files.
+    code_path: str = ""
 
     @property
     def api_port(self) -> int:
@@ -524,6 +527,8 @@ class State:
                 raise ValueError("start_times is not a map")
             if not isinstance(state.examples, str):
                 raise ValueError("examples is not text")
+            if not isinstance(state.code_path, str):
+                raise ValueError("code_path is not text")
             if state.data_roots is not None and not (
                 isinstance(state.data_roots, list)
                 and all(isinstance(root, str) for root in state.data_roots)
@@ -1828,6 +1833,13 @@ def package_root() -> Path | None:
     return Path(next(iter(spec.submodule_search_locations)))
 
 
+def code_root() -> str:
+    """The folder holding the running ``depictio`` package: the checkout or worktree
+    root from source, site-packages for a wheel; "" when it cannot be found."""
+    root = package_root()
+    return str(root.resolve().parent) if root is not None else ""
+
+
 def viewer_built() -> bool:
     root = package_root()
     index = root / "viewer" / "dist" / "index.html" if root is not None else None
@@ -2354,6 +2366,7 @@ def _start_stack(
         first_run=not any((paths.home / "mongo").glob("*")),
         screenshots=screenshots,
         data_roots=list(data_roots),
+        code_path=code_root(),
     )
     logger.debug(
         "Examples to seed: %s; first run (empty database): %s; thumbnails: %s",

@@ -3,13 +3,21 @@
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from depictio.cli.cli import local_homes
 from depictio.cli.cli.commands import local as local_cmd
-from depictio.cli.cli.local_stack import HOME_MARKER, SPECS_MARKER
+from depictio.cli.cli.local_stack import (
+    HOME_MARKER,
+    SPECS_MARKER,
+    Paths,
+    State,
+    StateUnreadable,
+    code_root,
+)
 
 DAY = 86400
 
@@ -128,3 +136,39 @@ def test_remove_legacy_env_refuses_outside_root(tmp_path):
     with pytest.raises(local_homes.LocalStackError):
         local_homes.remove_legacy_env(tmp_path / "root", env)
     assert env.exists()
+
+
+def _state(home, **extra):
+    (home / "state.json").write_text(json.dumps({"ports": {"api": 8058}, "pids": {}, **extra}))
+
+
+def test_home_records_its_code(tmp_path):
+    home = _home(tmp_path, "local-a")
+    _state(home, code_path="/src/worktree-x")
+    assert local_homes.describe_home(home).code_path == "/src/worktree-x"
+    result = CliRunner().invoke(local_cmd.app, ["list", "--root", str(tmp_path), "--json"])
+    assert json.loads(result.output)[0]["code_path"] == "/src/worktree-x"
+    result = CliRunner().invoke(local_cmd.app, ["list", "--root", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Code" in result.output
+
+
+def test_old_state_without_code_path_loads(tmp_path):
+    home = _home(tmp_path, "local-old")
+    _state(home)
+    state = State.load(Paths(home))
+    assert state is not None and state.code_path == ""
+    assert local_homes.describe_home(home).code_path == ""
+
+
+def test_code_path_must_be_text(tmp_path):
+    home = _home(tmp_path, "local-bad")
+    _state(home, code_path=5)
+    with pytest.raises(StateUnreadable):
+        State.load(Paths(home))
+    assert local_homes.describe_home(home).code_path == ""
+
+
+def test_code_root_is_the_package_parent():
+    root = code_root()
+    assert root and (Path(root) / "depictio").is_dir()
