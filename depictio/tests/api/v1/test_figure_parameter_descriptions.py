@@ -6,6 +6,7 @@ parameter falls back to the Plotly Express docstring, parsed by
 """
 
 from depictio.api.v1.services.figure.definitions import get_visualization_registry
+from depictio.api.v1.services.figure.models import ParameterType
 from depictio.api.v1.services.figure.parameter_discovery import (
     ParameterInspector,
     parse_docstring_descriptions,
@@ -66,3 +67,14 @@ def test_every_registered_parameter_has_a_description():
         if not p.description.strip()
     ]
     assert missing == []
+
+
+def test_symbol_and_line_dash_are_column_pickers():
+    """px `symbol` / `line_dash` name a column: a shape name would be read as one."""
+    for visu in ("scatter", "line"):
+        params = {p.name: p for p in ParameterInspector().discover_parameters(visu)}
+        for name in ("symbol", "line_dash"):
+            if name in params:
+                assert params[name].type == ParameterType.COLUMN, (visu, name)
+                assert not params[name].options, (visu, name)
+        assert "symbol" in params or visu == "line"

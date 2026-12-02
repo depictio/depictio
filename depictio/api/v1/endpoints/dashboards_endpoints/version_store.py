@@ -145,6 +145,28 @@ def fold_into_version(version_id: str, updates: dict[str, Any]) -> bool:
     return result.matched_count > 0
 
 
+def fold_into_creation(version_id: str, updates: dict[str, Any]) -> bool:
+    """Merge a tab created with its family into the family's creation version.
+
+    The same re-check as ``fold_into_version``, for the one explicit version
+    that takes a fold: an unpinned, unnamed creation whose window is still open.
+    """
+    query: dict[str, Any] = {
+        "version_id": version_id,
+        "kind": "explicit",
+        "creation": True,
+        "pinned": {"$ne": True},
+        "label": {"$in": [None, ""]},
+    }
+    if isinstance(updates.get("updated_at"), datetime):
+        query["coalesce_until"] = {"$gte": updates["updated_at"]}
+    result = dashboard_versions_collection.update_one(
+        query,
+        {"$set": updates, "$inc": {"save_count": 1}},
+    )
+    return result.matched_count > 0
+
+
 def close_window(version_id: str, now: datetime) -> bool:
     """End an autosave's coalescing window without changing anything else.
 

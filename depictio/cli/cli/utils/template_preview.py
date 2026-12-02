@@ -173,6 +173,10 @@ class DataCollectionPreview:
     samples: list[str] = field(default_factory=list)
     found_in: str | None = None
     recipe: RecipePreview | None = None
+    # The collection's type as the template declares it (``config.type``,
+    # lower-cased: table, multiqc, phylogeny, image...), so a plan can show a
+    # tree as a tree whichever way its file is found.
+    dc_type: str | None = None
 
 
 def _common_folder(relatives: list[str]) -> str | None:
@@ -424,6 +428,7 @@ class FromRunDCPreview(BaseModel):
     samples: list[str] = Field(default_factory=list)
     found_in: str | None = None
     recipe: FromRunRecipePreview | None = None
+    dc_type: str | None = None
 
 
 def report_recipe(recipe) -> FromRunRecipePreview | None:
@@ -466,6 +471,7 @@ def report_rows(preview_rows) -> list[FromRunDCPreview]:
             samples=list(row.samples),
             found_in=row.found_in,
             recipe=report_recipe(row.recipe),
+            dc_type=row.dc_type,
         )
         for row in preview_rows
     }
@@ -737,6 +743,7 @@ def preview_data_collections(
     rows: list[DataCollectionPreview] = []
     detected_runs: list[str] = []
     recipe_slots: list[tuple[int, str, dict, bool, DataRoot, str | None, list[str]]] = []
+    dc_types: dict[str, str] = {}
     for workflow in config.get("workflows") or []:
         workflow_root = _workflow_root(workflow, root)
         # Ingestion loads a recipe with its workflow's version: so does the preview.
@@ -755,6 +762,8 @@ def preview_data_collections(
             tag = dc.get("data_collection_tag") or ""
             dc_config = dc.get("config") or {}
             optional = bool(dc.get("optional"))
+            if isinstance(dc_config.get("type"), str):
+                dc_types[tag] = dc_config["type"].lower()
             # A materialized recipe DC has a scan block over its seed, so it is
             # previewed as what it now is: a file scan.
             if dc_config.get("source") == "transformed" and not dc_config.get("scan"):
@@ -807,6 +816,7 @@ def preview_data_collections(
         if now_settled == settled:
             break
         settled = now_settled
+    rows = [replace(row, dc_type=dc_types.get(row.tag)) for row in rows]
     return rows, detected_runs
 
 

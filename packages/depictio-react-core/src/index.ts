@@ -1670,6 +1670,9 @@ export {
   baseCollections,
   baseDependants,
   collectionFolderStatus,
+  collectionMatchSummary,
+  templateFileClaims,
+  baseCollectionDraft,
   folderStatusOf,
   scopeRemovals,
   baseEditCounts,
@@ -1690,6 +1693,7 @@ export {
 export type {
   WorkflowEditKey,
   CollectionFolderStatus,
+  CollectionPlanRow,
   BuilderAction,
   BuilderBioimageFormat,
   BuilderBioimageProps,

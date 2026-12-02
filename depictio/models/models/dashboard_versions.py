@@ -292,6 +292,11 @@ class DashboardVersion(BaseModel):
     #: Set on ``kind="restore"``: the version whose content was restored.
     parent_version_id: Optional[str] = None
 
+    #: The version recorded when the family's main tab was created. Tabs created
+    #: with it inside its window (a copy saves its tabs one by one) fold into it,
+    #: so a copy is one version holding all its tabs, not one per tab.
+    creation: bool = False
+
     #: Schema version of this record itself, so a future shape change can be
     #: migrated rather than guessed at. See ``RECORD_SCHEMA_VERSION``.
     record_schema_version: int = RECORD_SCHEMA_VERSION

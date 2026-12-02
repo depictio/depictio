@@ -6,10 +6,11 @@
  *
  * A `*.zarr` folder is a store: one leaf, never opened, picked like a file.
  *
- * Two highlights: the files the collection being edited matches (live, a
- * tinted row, its folders opened and counted) and the files saved
- * collections claimed (their tag as a badge). Rows never truncate: long
- * names scroll sideways.
+ * Two highlights: the files the collection being edited or opened matches
+ * (live, a tinted row with a bar, its folders opened and counted, the tree
+ * scrolled to the first) and the files any collection reads, the template's
+ * included (a lighter tint, the collection named on hover). Rows never
+ * truncate: long names scroll sideways.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -74,6 +75,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onError,
 }) => {
   const accent = useBrandAccents();
+  const container = useRef<HTMLDivElement | null>(null);
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const controllers = useRef<Map<string, AbortController>>(new Map());
@@ -165,6 +167,27 @@ export const FileTree: React.FC<FileTreeProps> = ({
     if (wanted.size > MAX_FOLDERS_OPENED) return;
     reveal([...wanted]);
   }, [matched, reveal]);
+
+  // Then the tree goes to them: the first one is scrolled into view once its
+  // folder is read (folders load one request at a time, so it is looked for
+  // a few times). Once per set of files, so browsing afterwards is free.
+  const matchedKey = [...matched].sort().join('\n');
+  useEffect(() => {
+    if (!matchedKey) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      const row = container.current?.querySelector<HTMLElement>('[data-matched="true"]');
+      if (row) {
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      tries += 1;
+      if (tries < 20) timer = setTimeout(go, 150);
+    };
+    timer = setTimeout(go, 50);
+    return () => clearTimeout(timer);
+  }, [matchedKey]);
 
   /** Matched files under a folder, at any depth. */
   const matchedUnder = (folder: string): number => {
@@ -262,7 +285,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   };
 
   return (
-    <Box p="xs" style={{ width: '100%', minWidth: 'max-content' }} data-testid="builder-file-tree">
+    <Box ref={container} p="xs" style={{ width: '100%', minWidth: 'max-content' }} data-testid="builder-file-tree">
       {renderFolder('', 0)}
     </Box>
   );
@@ -324,7 +347,11 @@ const FileRow: React.FC<{
   if (tag) icon = 'mdi:database-check';
   let background: string | undefined;
   if (matched) background = `var(--mantine-color-${accent}-light)`;
+  else if (tag) background = `color-mix(in srgb, var(--mantine-color-${accent}-light) 45%, transparent)`;
   else if (active) background = 'var(--mantine-color-default-hover)';
+  let bar = 'transparent';
+  if (matched) bar = `var(--mantine-color-${accent}-5)`;
+  else if (tag) bar = `var(--mantine-color-${accent}-2)`;
   return (
     <Group
       gap={6}
@@ -336,7 +363,7 @@ const FileRow: React.FC<{
         paddingBottom: 2,
         borderRadius: 4,
         // The border is always reserved so the text never shifts.
-        borderLeft: `2px solid ${matched ? `var(--mantine-color-${accent}-5)` : 'transparent'}`,
+        borderLeft: `2px solid ${bar}`,
         background,
       }}
       data-testid="builder-tree-item"
@@ -355,6 +382,7 @@ const FileRow: React.FC<{
           data-testid="builder-tree-pick"
         />
       </Tooltip>
+      <Tooltip label={`Read by “${tag}”`} withArrow openDelay={300} disabled={!tag}>
       <UnstyledButton onClick={() => onActivate(entry.path, kind)} style={NOWRAP} data-testid="builder-tree-file">
         <Group gap={4} wrap="nowrap">
           <Icon
@@ -365,7 +393,7 @@ const FileRow: React.FC<{
           <Text
             size="sm"
             fw={active || matched ? 600 : undefined}
-            c={matched ? `${accent}.7` : undefined}
+            c={matched ? `${accent}.7` : tag ? `${accent}.6` : undefined}
             style={NOWRAP}
           >
             {entry.name}
@@ -382,13 +410,7 @@ const FileRow: React.FC<{
           )}
         </Group>
       </UnstyledButton>
-      {tag && (
-        <Tooltip label={`In data collection “${tag}”`} withArrow>
-          <Badge size="xs" variant="light" color={accent} radius="sm" tt="none" style={{ flexShrink: 0 }}>
-            {tag}
-          </Badge>
-        </Tooltip>
-      )}
+      </Tooltip>
     </Group>
   );
 };

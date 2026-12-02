@@ -1320,10 +1320,17 @@ async def save_dashboard(
         #
         # capture_quietly swallows everything: a missing version is a lost
         # undo step, a failed save is lost work.
+        #
+        # A new child tab is part of its family's creation when it comes right
+        # after it: a copy saves its main tab, then each tab, one /save each,
+        # and must be one version, not one per tab (`fold_creation`).
+        created_tab = not existing_dashboard and bool(save_payload.get("parent_dashboard_id"))
         versioning.capture_quietly(
             dashboard_id,
             kind="explicit" if force_screenshot or not existing_dashboard else "auto",
             seal=force_screenshot,
+            creation=not existing_dashboard and not created_tab,
+            fold_creation=created_tab,
             author=current_user,
         )
 
@@ -8760,6 +8767,69 @@ def _gained_category_colors(
     # The stored map wins value by value: a resolve only ever adds.
     merged = _layered_category_colors(probe.get("category_colors"), current)
     return merged if merged != current else None
+
+
+def colour_template_dashboards(project_id: Any, current_user: Any) -> int:
+    """Colour the `auto` columns of a project's template dashboards from the data it holds now.
+
+    `POST /projects/from_run` imports the template's dashboards before a worker
+    has ingested a table, so an `auto` column finds nothing to read and the
+    dashboard is stored with no colours for it (`depictio ingest` imports them
+    after the data, and has no such gap). Run when that ingestion closes, this
+    resolves the template's spec again, as an attached run does for a kept
+    dashboard (`_gained_category_colors`): the colours already stored, edited in
+    the viewer or not, hold, and only the values without one take a palette slot.
+
+    The spec is read from the template file the dashboard was imported from
+    (`template_origin` + `source_key`, `{VAR}`s from the project's resolved
+    variables), the one place the `auto` markers survive. Main tabs only, like
+    `_keep_existing_dashboard`. Returns how many dashboards gained colours.
+    """
+    import yaml
+
+    from depictio.cli.cli.utils.templates import (
+        _main_dashboard_of,
+        locate_template,
+        substitute_template_variables,
+    )
+
+    project_oid = ObjectId(str(project_id))
+    project = projects_collection.find_one({"_id": project_oid}, {"template_origin": 1}) or {}
+    variables = (project.get("template_origin") or {}).get("variables") or {}
+    coloured = 0
+    for existing in dashboards_collection.find(
+        {
+            "project_id": project_oid,
+            "is_main_tab": {"$ne": False},
+            "template_origin.template_id": {"$exists": True},
+            "source_key": {"$exists": True},
+        }
+    ):
+        try:
+            # `<template family>:<path in the template>`; a tab's key adds `#<title>`.
+            relative = str(existing["source_key"]).partition(":")[2]
+            if not relative or "#" in relative:
+                continue
+            template_dir = locate_template(existing["template_origin"]["template_id"]).parent
+            path = (template_dir / relative).resolve()
+            if not path.is_relative_to(template_dir.resolve()) or not path.is_file():
+                continue
+            parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if variables:
+                parsed = substitute_template_variables(parsed, variables)
+            spec = (_main_dashboard_of(parsed) or {}).get("category_colors")
+            gained = _gained_category_colors(spec, existing, project_oid)
+            if gained is None:
+                continue
+            _keep_existing_dashboard(
+                existing, project_oid, None, None, current_user=current_user, colour_spec=spec
+            )
+            coloured += 1
+        except Exception as exc:  # noqa: BLE001 - one dashboard must not stop the others
+            logger.warning(
+                f"category_colors: colouring dashboard {existing.get('_id')} failed: {exc}"
+            )
+    return coloured
 
 
 def _keep_existing_dashboard(

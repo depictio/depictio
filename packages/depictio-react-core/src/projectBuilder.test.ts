@@ -16,6 +16,9 @@ import {
   BUILDER_HANDOFF_KEY,
   baseEditCounts,
   collectionFolderStatus,
+  collectionMatchSummary,
+  baseCollectionDraft,
+  templateFileClaims,
   folderStatusOf,
   scopeRemovals,
   blockingIssues,
@@ -531,6 +534,50 @@ describe('scopeRemovals: what "Only the found" takes out', () => {
     expect(folderStatusOf(status, 'cond')).toBe('absent');
     expect(folderStatusOf(new Map(), 'cond')).toBeNull();
     expect(scopeRemovals(template, new Map())).toEqual([]);
+  });
+
+  it('says what a collection reads instead of an empty file list', () => {
+    const recipe = { kind: 'recipe' as const, needs: ['a'] };
+    const scan = { kind: 'scan' as const, needs: [] };
+    const plan = (kind: 'scan' | 'recipe', matched: number, status: string, sources: Array<{ kind: 'file' | 'collection' | 'url'; matched: number }> = []) => ({
+      kind,
+      matched,
+      status,
+      recipe: kind === 'recipe' ? { sources } : null,
+    });
+    expect(collectionMatchSummary(scan, plan('scan', 3, 'ok'))).toBe('3 files');
+    expect(collectionMatchSummary(scan, plan('scan', 1, 'ok'))).toBe('1 file');
+    expect(collectionMatchSummary(scan, plan('scan', 0, 'empty'))).toBe('No file found yet');
+    expect(collectionMatchSummary(scan, plan('scan', 0, 'pruned'))).toBe('Left out: not in this run');
+    expect(collectionMatchSummary(scan, null)).toBeNull();
+    // A table built from another collection's table has no file of its own.
+    expect(collectionMatchSummary(recipe, plan('recipe', 1, 'ok', [{ kind: 'collection', matched: 0 }]))).toBe(
+      'Built from other collections, no file of its own',
+    );
+    expect(collectionMatchSummary(recipe, plan('recipe', 2, 'ok', [{ kind: 'file', matched: 2 }, { kind: 'collection', matched: 0 }]))).toBe(
+      'Built from 2 files',
+    );
+    expect(collectionMatchSummary(recipe, null)).toBe('Built from other collections, no file of its own');
+  });
+
+  it('turns an edited file or scan into a draft to match, unless a variable remains', () => {
+    const file = { ...col('samplesheet'), kind: 'file' as const, edit: 'path' as const };
+    const scan = {
+      ...col('counts'),
+      kind: 'scan' as const,
+      edit: 'regex' as const,
+      wildcards: ['sample'],
+      wildcard_defs: [{ name: 'sample', regex: '[A-Za-z0-9]+' }],
+    };
+    expect(baseCollectionDraft(file, 'input/sheet.tsv')).toMatchObject({ mode: 'single', path: 'input/sheet.tsv' });
+    expect(baseCollectionDraft(scan, '.*/{sample}\\.tsv')).toMatchObject({
+      mode: 'recursive',
+      regex: '.*/{sample}\\.tsv',
+      wildcards: [{ name: 'sample', regex: '[A-Za-z0-9]+' }],
+    });
+    expect(baseCollectionDraft(file, '{SAMPLESHEET_FILE}')).toBeNull();
+    expect(baseCollectionDraft(file, '  ')).toBeNull();
+    expect(baseCollectionDraft({ ...col('r'), kind: 'recipe' as const }, 'x')).toBeNull();
   });
 
   it('reads the status from a plan', () => {
@@ -1574,5 +1621,48 @@ describe('v2 builder calls', () => {
     expect(body(3)).toEqual({ name: 'coverage_manifest', tsv: 'uri\nbw/S1.bw\n' });
     await builderWriteManifest('coverage_manifest', 'x', true);
     expect(body(4).overwrite).toBe(true);
+  });
+});
+
+describe('templateFileClaims', () => {
+  const root = '/data/megatest';
+  it('maps each file under the root to the collection that reads it, recipes by their inputs', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'multiqc_data', samples: ['/data/megatest/multiqc/multiqc_data/multiqc.parquet'] },
+        {
+          data_collection_tag: 'embedding_pcoa',
+          samples: [],
+          recipe: {
+            sources: [
+              { kind: 'file', samples: ['/data/megatest/qiime2/diversity/bray_curtis.tsv'] },
+              { kind: 'collection', samples: [] },
+            ],
+          },
+        },
+      ],
+      root + '/',
+    );
+    expect([...claims]).toEqual([
+      ['multiqc/multiqc_data/multiqc.parquet', 'multiqc_data'],
+      ['qiime2/diversity/bray_curtis.tsv', 'embedding_pcoa'],
+    ]);
+  });
+  it('keeps the first collection to name a file and drops files outside the tree', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'a', samples: ['/data/megatest/x.tsv', '/elsewhere/y.tsv'] },
+        { data_collection_tag: 'b', samples: ['/data/megatest/x.tsv'] },
+      ],
+      root,
+    );
+    expect([...claims]).toEqual([['x.tsv', 'a']]);
+  });
+  it('works for s3 roots', () => {
+    const claims = templateFileClaims(
+      [{ data_collection_tag: 'm', samples: ['s3://b/run/multiqc/m.parquet'] }],
+      's3://b/run',
+    );
+    expect(claims.get('multiqc/m.parquet')).toBe('m');
   });
 });

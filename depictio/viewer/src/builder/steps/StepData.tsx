@@ -1,5 +1,6 @@
 /**
- * Step 1: pick a workflow + data collection. Mirrors
+ * Step 1: pick a data collection (and a workflow when the project has more than
+ * one real workflow). Mirrors
  * depictio/dash/layouts/stepper_parts/part_one.py.
  *
  * Layout:
@@ -456,7 +457,9 @@ const StepData: React.FC = () => {
           Select Data Source
         </Title>
         <Text size="sm" c="gray" ta="center">
-          Choose the workflow and data collection for your component
+          {twoStep
+            ? 'Choose the workflow and data collection for your component'
+            : 'Choose the data collection for your component'}
         </Text>
       </Stack>
 
@@ -511,15 +514,18 @@ const StepData: React.FC = () => {
       <Divider />
 
       {workflowsError && (
-        <Alert color="red" title="Failed to load workflows">
+        <Alert
+          color="red"
+          title={twoStep ? 'Failed to load workflows' : 'Failed to load data collections'}
+        >
           <Text size="xs">{workflowsError}</Text>
         </Alert>
       )}
       {!loadingWorkflows && !workflowsError && workflows.length === 0 && (
-        <Alert color="yellow" title="No workflows available">
+        <Alert color="yellow" title="No data collections available">
           <Text size="sm">
-            This dashboard's project has no workflows yet, or you don't have
-            access to them.
+            This dashboard's project has no data collections yet, or you don't
+            have access to them.
           </Text>
         </Alert>
       )}

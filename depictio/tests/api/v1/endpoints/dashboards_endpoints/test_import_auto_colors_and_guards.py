@@ -378,6 +378,132 @@ class TestAutoColorsAtImport:
         assert tab["category_colors"]["habitat"] == _main(db)["category_colors"]["habitat"]
 
 
+class TestColoursOnceTheDataArrives:
+    """`POST /projects/from_run` imports the dashboards before a worker has ingested
+    anything, so an `auto` column finds no table and the dashboard is stored with no
+    colours. The run's close colours it, from the template's own spec."""
+
+    TEMPLATE_ID = "nf-core/ampliseq/9.9.9"
+
+    @pytest.fixture(autouse=True)
+    def _no_ledger(self):
+        # The version ledger is its own collection, outside this mongomock.
+        with patch.object(dash_routes, "_capture_version_quietly"):
+            yield
+
+    @pytest.fixture
+    def template(self, tmp_path):
+        """A template directory whose dashboard declares `{GROUP_COL}: auto`."""
+        (tmp_path / "dashboards").mkdir()
+        (tmp_path / "template.yaml").write_text("template: {}\n")
+        (tmp_path / "dashboards" / "base.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "main_dashboard": {
+                        "title": "Run",
+                        "category_colors": {"{GROUP_COL}": "auto", "Kingdom": {"B": "#1098ad"}},
+                        "components": [_interactive("habitat-filter", "habitat")],
+                    },
+                    "tabs": [],
+                }
+            )
+        )
+        with patch(
+            "depictio.cli.cli.utils.templates.locate_template",
+            return_value=tmp_path / "template.yaml",
+        ):
+            yield tmp_path
+
+    def _imported_before_its_data(self, db, user, project_id):
+        """The dashboard as from_run leaves it: imported, no table to read yet."""
+        key = "nf-core/ampliseq:dashboards/base.yaml"
+        with (
+            patch.object(dash_routes, "_dc_column_names", return_value=None),
+            patch.object(dash_routes, "_distinct_column_values", return_value=None),
+        ):
+            _import(
+                {
+                    "main_dashboard": {
+                        "title": "Run",
+                        "category_colors": {"habitat": "auto", "Kingdom": {"B": "#1098ad"}},
+                        "components": [_interactive("habitat-filter", "habitat")],
+                    },
+                    "tabs": [],
+                },
+                user,
+                project_id,
+                source_key=key,
+            )
+        db["dashboards"].update_one(
+            {"is_main_tab": True},
+            {
+                "$set": {
+                    "template_origin": {"template_id": self.TEMPLATE_ID, "template_version": "1"}
+                }
+            },
+        )
+        db["projects"].update_one(
+            {"_id": project_id},
+            {
+                "$set": {
+                    "template_origin": {
+                        "template_id": self.TEMPLATE_ID,
+                        "variables": {"GROUP_COL": "habitat"},
+                    }
+                }
+            },
+        )
+        # The dashboard keeps only what is resolved: no `auto`, and no habitat yet.
+        assert _main(db)["category_colors"] == {"Kingdom": {"B": "#1098ad"}}
+
+    def test_the_columns_it_could_not_read_are_coloured(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert _main(db)["category_colors"] == {
+            "Kingdom": {"B": "#1098ad"},
+            "habitat": {"lake": P[0], "soil": P[1]},
+        }
+
+    def test_a_colour_already_there_stays(self, db, user, project_id, column_data, template):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one(
+            {"is_main_tab": True},
+            {"$set": {"category_colors": {"habitat": {"soil": "#000000"}}}},
+        )
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        habitat = _main(db)["category_colors"]["habitat"]
+        assert habitat["soil"] == "#000000"
+        assert habitat["lake"] != "#000000"
+
+    def test_a_dashboard_not_from_a_template_is_left_alone(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one({"is_main_tab": True}, {"$unset": {"template_origin": ""}})
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert "habitat" not in _main(db)["category_colors"]
+
+    def test_a_source_key_cannot_leave_the_template_directory(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one(
+            {"is_main_tab": True}, {"$set": {"source_key": "nf-core/ampliseq:../../etc/x.yaml"}}
+        )
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert "habitat" not in _main(db)["category_colors"]
+
+
 # --------------------------------------------------------------------------- #
 # Text tiles' live values
 # --------------------------------------------------------------------------- #

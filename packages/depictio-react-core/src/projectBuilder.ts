@@ -613,6 +613,75 @@ export function collectionFolderStatus(
   return status;
 }
 
+/** The slice of a plan row (`FromRunDCPreview`) the match summary reads. */
+export interface CollectionPlanRow {
+  kind: 'scan' | 'recipe';
+  matched: number;
+  status: string;
+  recipe?: { sources: ReadonlyArray<{ kind: 'file' | 'collection' | 'url'; matched: number }> } | null;
+}
+
+/** One line on what a template collection reads, from its plan row: the
+ *  files it matched, or why there are none to list. Null when there is
+ *  nothing to say (no plan row for a plain scan). A table built from other
+ *  collections says so rather than showing an empty file list. */
+export function collectionMatchSummary(
+  collection: Pick<BuilderBaseCollection, 'kind' | 'needs'>,
+  row: CollectionPlanRow | null | undefined,
+): string | null {
+  const noun = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  if (!row) {
+    return collection.kind === 'recipe' || collection.kind === 'derived'
+      ? 'Built from other collections, no file of its own'
+      : null;
+  }
+  if (row.status === 'pruned') return 'Left out: not in this run';
+  if (row.kind === 'recipe') {
+    const sources = row.recipe?.sources ?? [];
+    const fromFiles = sources.filter((s) => s.kind === 'file');
+    if (sources.length > 0 && fromFiles.length === 0 && sources.every((s) => s.kind === 'collection')) {
+      return 'Built from other collections, no file of its own';
+    }
+    const files = fromFiles.reduce((sum, s) => sum + s.matched, 0);
+    if (files > 0) return `Built from ${noun(files)}`;
+    if (sources.some((s) => s.kind === 'url')) return 'Reads an address at ingestion';
+    return row.status === 'ok' ? 'Built from other collections, no file of its own' : 'No file found yet';
+  }
+  if (row.matched > 0) return noun(row.matched);
+  return row.status === 'ok' ? 'Files are listed at ingestion' : 'No file found yet';
+}
+
+const TEMPLATE_VARIABLE = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+/** The collection as `/match` reads it, for a file or scan the reader
+ *  repointed: its edited location, the template's wildcards. Null when it
+ *  cannot be matched here: not read from files, or the location still names a
+ *  template variable the server resolves only when it creates the project. */
+export function baseCollectionDraft(
+  collection: BuilderBaseCollection,
+  location: string,
+): BuilderDcDraft | null {
+  const text = location.trim();
+  if (!text || (collection.kind !== 'file' && collection.kind !== 'scan')) return null;
+  const wildcards = collection.wildcard_defs ?? [];
+  const known = new Set(collection.wildcards);
+  const unresolved = [...text.matchAll(TEMPLATE_VARIABLE)].some((m) => !known.has(m[1]));
+  if (unresolved) return null;
+  // Matching lists files only: a MultiQC draft reads no schema and no store.
+  const draft: BuilderDcDraft = {
+    tag: collection.tag,
+    type: 'multiqc',
+    mode: collection.kind === 'file' ? 'single' : 'recursive',
+    props: { kind: 'multiqc' },
+  };
+  if (collection.kind === 'file') draft.path = text;
+  else {
+    draft.regex = text;
+    if (wildcards.length) draft.wildcards = wildcards.map((w) => ({ name: w.name, regex: w.regex }));
+  }
+  return draft;
+}
+
 /** "Only the found": the template collections to take out so the project
  *  keeps those the folder has files for. The one rule the New project dialog
  *  (its Create and its hand-off) and the builder's selector both apply, so
@@ -2603,4 +2672,40 @@ export function takeBuilderHandoff(
   } catch {
     return null;
   }
+}
+
+/** The slice of a plan row the file tree reads: the files a collection, or
+ *  each file input of its recipe, matched. */
+export interface PlanRowFiles {
+  data_collection_tag: string;
+  samples?: string[];
+  recipe?: { sources: ReadonlyArray<{ kind: string; samples?: string[] }> } | null;
+}
+
+/** File (relative to the tree's root) → tag of the template collection that
+ *  reads it, from the plan's rows, so the builder's file tree marks a
+ *  template's files as it marks the reader's own collections'. A recipe
+ *  claims the files its inputs read. A file under no part of `treeRoot` is
+ *  left out (the tree cannot show it); the first collection to name a file
+ *  keeps it. The plan lists a collection's first files only, so a collection
+ *  of many files is marked by its first ones. */
+export function templateFileClaims(
+  rows: ReadonlyArray<PlanRowFiles>,
+  treeRoot: string,
+): Map<string, string> {
+  const prefix = treeRoot.replace(/\/+$/, '') + '/';
+  const claims = new Map<string, string>();
+  const claim = (file: string, tag: string) => {
+    if (!file.startsWith(prefix)) return;
+    const rel = file.slice(prefix.length);
+    if (rel && !claims.has(rel)) claims.set(rel, tag);
+  };
+  for (const row of rows) {
+    for (const f of row.samples ?? []) claim(f, row.data_collection_tag);
+    for (const source of row.recipe?.sources ?? []) {
+      if (source.kind !== 'file') continue;
+      for (const f of source.samples ?? []) claim(f, row.data_collection_tag);
+    }
+  }
+  return claims;
 }

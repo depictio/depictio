@@ -6047,6 +6047,9 @@ export interface FromRunDCPreview {
   /** For a recipe: the recipe applied and what each of its inputs found.
    *  Older backends omit it. */
   recipe?: FromRunRecipePreview | null;
+  /** The type the template declares (`table`, `multiqc`, `phylogeny`,
+   *  `image`...), lower-cased. Older backends omit it. */
+  dc_type?: string | null;
 }
 
 /** One input a recipe reads: files found by a pattern or a path, another
@@ -6809,6 +6812,9 @@ export interface BuilderBaseCollection {
   location: string | null;
   /** The `{name}` wildcards a scan's regex must keep. */
   wildcards: string[];
+  /** What each wildcard matches, to match an edited pattern the way the scan
+   *  reads it. Older backends omit it. */
+  wildcard_defs?: Array<{ name: string; regex: string }>;
   /** The template variables its location reads. */
   variables: string[];
   /** What may be edited of its location: a path, a regex, or nothing (a

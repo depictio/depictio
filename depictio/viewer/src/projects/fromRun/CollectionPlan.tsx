@@ -413,7 +413,7 @@ const CollectionRow: React.FC<{
   const [open, setOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const tag = dc.data_collection_tag;
-  const meta = collectionKindMeta(dc);
+  const meta = collectionKindMeta(dc, dataRoot);
   const details = hasDetails(dc);
   const toggle = () => setOpen((o) => !o);
   const files = foundFiles(dc, byTag);
@@ -433,7 +433,7 @@ const CollectionRow: React.FC<{
         </Table.Td>
         <Table.Td>
           <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-            <CollectionKindIcon dc={dc} size="sm" />
+            <CollectionKindIcon dc={dc} size="sm" runFolder={dataRoot} />
             <Text size="sm" fw={600} truncate title={tag}>
               {tag}
             </Text>
@@ -582,6 +582,22 @@ const CollectionSection: React.FC<{
 /** What the read folder is called: a pipeline's run folder, or just the
  *  folder of a project defined in the Project Builder. */
 const FolderWordContext = createContext('run folder');
+
+/** What one collection looked for and found (its rule and first files, or for
+ *  a table its recipe and what each input found), outside a whole plan: the
+ *  Project Builder shows it under each collection of a template. */
+export const CollectionMatchDetails: React.FC<{
+  dc: FromRunDCPreview;
+  dataRoot: string;
+  storage?: RunStorageIn | null;
+  folderWord?: string;
+}> = ({ dc, dataRoot, storage = null, folderWord = 'folder' }) => (
+  <FolderWordContext.Provider value={folderWord}>
+    <RunFileScope dataRoot={dataRoot} storage={storage}>
+      <CollectionDetails dc={dc} dataRoot={dataRoot} />
+    </RunFileScope>
+  </FolderWordContext.Provider>
+);
 
 export const CollectionPlan: React.FC<{
   rows: FromRunDCPreview[];
