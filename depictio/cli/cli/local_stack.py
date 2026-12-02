@@ -98,6 +98,10 @@ DATA_DIRS = (
 )
 # Written by `up` into the folder it makes a local home: `wipe` deletes nothing,
 # and `up` changes the mode of nothing, in a folder without it.
+# Where `up` keeps its data unless DEPICTIO_LOCAL_HOME says otherwise; other homes
+# are usually its siblings (`~/.depictio/local-<name>`), which `local list` finds.
+DEFAULT_LOCAL_HOME = "~/.depictio/local"
+
 HOME_MARKER = ".depictio-local-home"
 # Held by `up` while it starts the server, and by `wipe` and `export` while they stop
 # it, so a second command on the home fails fast. Named before those two took it.
@@ -164,7 +168,7 @@ def local_home() -> Path:
     be resolved a second time against itself. An empty DEPICTIO_LOCAL_HOME counts
     as unset here; the `depictio local` commands refuse it first."""
     value = os.environ.get("DEPICTIO_LOCAL_HOME", "").strip()
-    home = Path(value or "~/.depictio/local").expanduser().resolve()
+    home = Path(value or DEFAULT_LOCAL_HOME).expanduser().resolve()
     logger.debug("Local home: %s (%s)", home, "DEPICTIO_LOCAL_HOME" if value else "default")
     return home
 

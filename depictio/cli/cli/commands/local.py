@@ -13,6 +13,7 @@ import typer
 from rich.markup import escape
 from rich.text import Text
 
+from depictio.cli.cli import local_homes
 from depictio.cli.cli.local_compose import export_compose
 from depictio.cli.cli.local_stack import (
     EXAMPLES,
@@ -655,6 +656,91 @@ def wipe(
     except LocalStackError as exc:
         _fail(str(exc))
     rich_print_checked_statement("Local data deleted", "success")
+
+
+_RootOption = Annotated[
+    Path | None,
+    typer.Option("--root", help="Folder holding the homes (default: ~/.depictio)"),
+]
+
+
+def _homes_root(root: Path | None) -> Path:
+    return root.expanduser().resolve() if root else local_homes.default_homes_root()
+
+
+def _when(timestamp: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
+
+
+def _running_label(running: bool | None) -> str:
+    return {True: "yes", False: "no", None: "unknown"}[running]
+
+
+@app.command("list")
+def list_cmd(
+    root: _RootOption = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
+):
+    """List the local homes (~/.depictio/local*): port, running, size, last used."""
+    from rich.table import Table
+
+    homes = local_homes.list_homes(_homes_root(root))
+    if as_json:
+        typer.echo(local_homes.as_json(homes))
+        return
+    if not homes:
+        _info(f"No local homes under {_homes_root(root)}")
+        return
+    table = Table("Home", "API port", "Running", "Size", "Last used")
+    for h in homes:
+        table.add_row(
+            escape(h.path),
+            str(h.api_port or "-"),
+            _running_label(h.running),
+            local_homes.human_size(h.size_bytes),
+            _when(h.last_used),
+        )
+    console.print(table)
+    total = sum(h.size_bytes for h in homes)
+    _info(f"{len(homes)} homes, {local_homes.human_size(total)}")
+
+
+@app.command()
+def prune(
+    older_than: Annotated[
+        str, typer.Option("--older-than", help="Unused for longer than this: 14d, 12h")
+    ] = "14d",
+    root: _RootOption = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Delete (default: dry run)")] = False,
+):
+    """Delete stopped local homes unused for longer than --older-than.
+
+    A dry run unless --yes. A running home, or one whose state cannot be read, is kept.
+    """
+    try:
+        age = local_homes.parse_age(older_than)
+    except ValueError as exc:
+        _fail(str(exc))
+    base = _homes_root(root)
+    candidates = local_homes.prune_candidates(base, age)
+    if not candidates:
+        _info(f"No stopped home under {base} unused for more than {older_than}")
+        return
+    for h in candidates:
+        _info(
+            f"{'Deleting' if yes else 'Would delete'} {h.path} "
+            f"({local_homes.human_size(h.size_bytes)}, last used {_when(h.last_used)})"
+        )
+        if yes:
+            try:
+                local_homes.remove_home(base, h)
+            except (LocalStackError, OSError) as exc:
+                _warn(str(exc))
+    total = local_homes.human_size(sum(h.size_bytes for h in candidates))
+    if yes:
+        rich_print_checked_statement(f"Pruned {len(candidates)} homes ({total})", "success")
+    else:
+        _info(f"{len(candidates)} homes, {total}. Run again with --yes to delete them")
 
 
 @app.command("export")
