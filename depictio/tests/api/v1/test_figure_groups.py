@@ -684,3 +684,57 @@ class TestSplitTook:
         tidy_facet_layout(fig)
         # Tidying strips the "column=" prefix, so the check runs before it.
         assert all("=" not in (a.text or "") for a in fig.layout.annotations)
+
+
+class TestGroupLegendTitle:
+    """A figure colored by group never titles its legend with the synthetic
+    group column (#1430); a real color column keeps its title."""
+
+    def _frame(self):
+        import pandas as pd
+
+        return pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 4.0],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "habitat": ["sea", "sea", "lake", "lake"],
+                GROUP_COLUMN: ["A", "A", "B", "B"],
+            }
+        )
+
+    def test_grouped_figures_lose_the_machinery_title(self):
+        import plotly.express as px
+
+        from depictio.api.v1.services.figure.groups import tidy_facet_layout
+
+        groups = sanitize_group_defs([_group("A"), _group("B", values=("s3",))])
+        kwargs = apply_group_coloring_kwargs({"x": "x"}, groups)
+        figs = [
+            px.histogram(self._frame(), **kwargs),
+            px.box(self._frame(), y="y", color=kwargs["color"]),
+            px.scatter(self._frame(), y="y", **kwargs),
+            px.histogram(self._frame(), **apply_facet_kwargs(kwargs, GROUP_COLUMN)),
+        ]
+        for fig in figs:
+            tidy_facet_layout(fig)
+            assert fig.layout.legend.title.text != GROUP_COLUMN
+
+    def test_aggregated_builder_title_is_dropped_too(self):
+        import plotly.graph_objects as go
+
+        from depictio.api.v1.services.figure.groups import tidy_facet_layout
+
+        # The aggregated histogram/box builders set the title explicitly.
+        fig = go.Figure(go.Bar(x=[1], y=[1], name="A"))
+        fig.update_layout(legend_title_text=GROUP_COLUMN)
+        tidy_facet_layout(fig)
+        assert fig.layout.legend.title.text != GROUP_COLUMN
+
+    def test_a_real_color_column_keeps_its_title(self):
+        import plotly.express as px
+
+        from depictio.api.v1.services.figure.groups import tidy_facet_layout
+
+        fig = px.histogram(self._frame(), x="x", color="habitat")
+        tidy_facet_layout(fig)
+        assert fig.layout.legend.title.text == "habitat"
