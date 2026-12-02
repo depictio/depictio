@@ -14,6 +14,7 @@ columns at compute time (``set_columns`` config field can override).
 import polars as pl
 
 from depictio.models.models.transforms import RecipeSource
+from depictio.recipes.lib.group_column import group_column_of
 
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
@@ -37,7 +38,7 @@ _METADATA_ID_COL = "ID"
 _PRESENCE_THRESHOLD = 0.001  # 0.1% relative abundance — filter noise/sequencing artefacts
 
 
-def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
+def transform(sources: dict[str, pl.DataFrame], params: dict | None = None) -> pl.DataFrame:
     """Pivot to taxon × habitat binary presence matrix."""
     df = sources["rel_abundance"].rename(
         {
@@ -55,11 +56,11 @@ def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
         and "sample" in metadata.columns
     ):
         metadata = metadata.rename({"sample": _METADATA_ID_COL})
-    # GROUP_COL = first annotation column (first non-ID column), matching the CLI's
-    # _auto_detect_metadata_columns convention; keep its real name as set labels.
+    # The dashboard's GROUP_COL, handed over as `params.group_col`; else the rule
+    # the CLI resolves it with. Its real name is kept as the set labels.
     group_col = (
-        next((c for c in metadata.columns if c != _METADATA_ID_COL), None)
-        if metadata is not None
+        group_column_of(metadata, _METADATA_ID_COL, (params or {}).get("group_col"))
+        if metadata is not None and _METADATA_ID_COL in metadata.columns
         else None
     )
     if metadata is None or group_col is None:

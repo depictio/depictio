@@ -1,7 +1,7 @@
 import React from 'react';
 
 import type { InteractiveFilter } from '../../api';
-import { panelFilters } from '../../splitPanels';
+import { panelFilters, visiblePanelIndices } from '../../splitPanels';
 import type { PanelSpec } from '../../splitPanels';
 import {
   AdvancedVizExtrasContext,
@@ -86,6 +86,10 @@ const SplitPanels: React.FC<SplitPanelsProps> = ({
   // browser cannot see, so the honest test is what actually came back.
   const signatures = React.useRef<Array<string | null>>([]);
   const settled = React.useRef(false);
+  // Panels that drew nothing: an "Other" no sample is left in, a group whose
+  // rows this collection does not hold. They stay mounted, hidden, so a filter
+  // change that gives them data brings them back.
+  const [emptyPanels, setEmptyPanels] = React.useState<ReadonlySet<number>>(() => new Set());
 
   // One publisher per cell, built once. These become the context value each
   // panel's `AdvancedVizFrame` depends on in its publish effect, so a fresh
@@ -101,6 +105,16 @@ const SplitPanels: React.FC<SplitPanelsProps> = ({
         { length: panelCount },
         (_, index) => (payload: AdvancedVizExtrasPayload | null) => {
           if (index === 0) outerPublish?.(payload);
+          if (payload) {
+            const empty = Boolean(payload.empty);
+            setEmptyPanels((prev) => {
+              if (prev.has(index) === empty) return prev;
+              const next = new Set(prev);
+              if (empty) next.add(index);
+              else next.delete(index);
+              return next;
+            });
+          }
           if (settled.current) return;
           signatures.current[index] = rowsSignature(payload?.data?.rows);
           const reported = signatures.current;
@@ -129,17 +143,18 @@ const SplitPanels: React.FC<SplitPanelsProps> = ({
 
   if (panels.length === 0) return null;
 
+  const visible = new Set(visiblePanelIndices(panels.length, emptyPanels));
+  const shown = visible.size;
+
   // A flat list of cells, wrapped. Two dimensions arrive already crossed, so
   // the wrap is what gives the grid back its shape without this component
   // needing to know how many dimensions produced the cells.
   // Balanced: four panels are two by two, not three and one, so no panel is
   // squeezed narrower than it has to be.
   const columns =
-    panels.length <= PANEL_COL_WRAP
-      ? panels.length
-      : Math.min(PANEL_COL_WRAP, Math.ceil(Math.sqrt(panels.length)));
+    shown <= PANEL_COL_WRAP ? shown : Math.min(PANEL_COL_WRAP, Math.ceil(Math.sqrt(shown)));
 
-  const panelRows = Math.ceil(panels.length / columns);
+  const panelRows = Math.ceil(shown / columns);
 
   return (
     <SplitRowsContext.Provider value={panelRows}>
@@ -157,7 +172,12 @@ const SplitPanels: React.FC<SplitPanelsProps> = ({
         {panels.map((panel, i) => (
           <div
             key={panel.name}
-            style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}
+            style={{
+              display: visible.has(i) ? 'flex' : 'none',
+              flexDirection: 'column',
+              minWidth: 0,
+              minHeight: 0,
+            }}
           >
             <div
               style={{

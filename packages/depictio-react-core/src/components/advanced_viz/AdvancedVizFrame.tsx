@@ -117,6 +117,9 @@ interface AdvancedVizFrameProps {
   error?: string | null;
   /** Empty-state message when data fetched but row_count === 0. */
   emptyMessage?: string;
+  /** Nothing to draw, for a renderer that draws its own empty state rather
+   *  than passing `emptyMessage` (the complex heatmap's server figure). */
+  empty?: boolean;
   /**
    * Optional column-oriented row data. Published via the same context so a
    * "Show data" ActionIcon appears in the chrome row with a 50-row preview
@@ -267,6 +270,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   loading,
   error,
   emptyMessage,
+  empty,
   dataRows,
   dataColumns,
   highlightColumn,
@@ -417,6 +421,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     if (docked) payload.docked = true;
     if (zoomSync) payload.zoomSync = true;
     if (hasOpenLocus) payload.openLocus = stableOpenLocus;
+    if (!loading && !error && (empty || emptyMessage)) payload.empty = true;
     if (dataRows) {
       payload.data = { rows: dataRows, columns: dataColumns, tierAnnotation };
       if (highlightColumn) payload.highlightColumn = highlightColumn;
@@ -438,6 +443,10 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     zoomSync,
     hasOpenLocus,
     stableOpenLocus,
+    loading,
+    error,
+    empty,
+    emptyMessage,
     dataRows,
     dataColumns,
     highlightColumn,
