@@ -188,6 +188,9 @@ def list_viewer_cache() -> list[CacheEntry]:
     for entry in cache.iterdir():
         if entry.name.startswith(".") or not entry.is_dir():
             continue
+        # Before the walk: reading the folder bumps its atime (relatime), which
+        # would make every entry look just used.
+        info = entry.stat()
         size = 0
         for folder, _dirs, files in os.walk(entry):
             for f in files:
@@ -195,5 +198,9 @@ def list_viewer_cache() -> list[CacheEntry]:
                     size += os.stat(os.path.join(folder, f)).st_size
                 except OSError:
                     pass
-        entries.append(CacheEntry(entry, entry.name, size, entry.stat().st_atime))
+        try:
+            os.utime(entry, (info.st_atime, info.st_mtime))
+        except OSError:
+            pass
+        entries.append(CacheEntry(entry, entry.name, size, info.st_atime))
     return sorted(entries, key=lambda e: e.last_used)
