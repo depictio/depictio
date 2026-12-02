@@ -7,6 +7,8 @@ on:
       - '.devcontainer/**'
       # The try codespace has its own image, built by build-try-image.yaml.
       - '!.devcontainer/try/**'
+      # The workshop-cli codespace uses a public Python image and builds nothing here.
+      - '!.devcontainer/workshop-cli/**'
       - 'docker-compose.dev.yaml'
   workflow_dispatch:
 
