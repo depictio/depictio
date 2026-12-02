@@ -17,6 +17,7 @@ pandas bump that changes a fit shows up there first).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from datetime import datetime, timedelta
@@ -279,7 +280,44 @@ def _column(series: pl.Series) -> list[Any]:
     return series.to_list()
 
 
+@contextlib.contextmanager
+def _stable_sorts():
+    """Make the sorts px and statsmodels run stable while the fits run.
+
+    The ``noisy`` frame has integer x on purpose (many ties), and two sorts
+    decide the order of tied rows: px sorts each trace by x with polars
+    (``maintain_order=False`` by default) and statsmodels' lowess argsorts x
+    again with numpy's default sort. Neither is stable, and which permutation
+    of the ties they return depends on the machine (CPU sort kernel, thread
+    count): the same code and versions drew a different lowess and ewm on
+    some CI runners and on Apple silicon, so this fixture failed there only.
+    The browser refit keeps the stable order; the reference is pinned to it.
+    """
+    argsort = np.argsort
+    sort = pl.DataFrame.sort
+
+    def stable_argsort(a, axis=-1, kind=None, order=None, **kwargs):
+        return argsort(a, axis=axis, kind="stable", order=order, **kwargs)
+
+    def stable_sort(self, *args, **kwargs):
+        kwargs["maintain_order"] = True
+        return sort(self, *args, **kwargs)
+
+    np.argsort = stable_argsort
+    pl.DataFrame.sort = stable_sort
+    try:
+        yield
+    finally:
+        np.argsort = argsort
+        pl.DataFrame.sort = sort
+
+
 def build() -> dict[str, Any]:
+    with _stable_sorts():
+        return _build()
+
+
+def _build() -> dict[str, Any]:
     from depictio.api.v1.services.figure.figure_builder import create_figure_from_data
     from depictio.serverless.binding import build_binding_with_reason
 
