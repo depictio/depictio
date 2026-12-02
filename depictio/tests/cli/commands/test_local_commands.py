@@ -646,7 +646,7 @@ def test_the_help_lists_open_and_export_but_not_the_old_name():
     group = get_command(local_cmd.app)
     listed = [name for name in group.list_commands(None) if not group.commands[name].hidden]
 
-    expected = ["up", "open", "down", "status", "wipe", "list", "prune", "clone", "export"]
+    expected = ["up", "open", "down", "status", "wipe", "list", "prune", "clone", "export", "dev"]
     assert listed == [*expected, "cache"]
     assert group.commands["export-compose"].hidden
 

@@ -930,3 +930,8 @@ app.command("export-compose", hidden=True)(export_cmd)
 from depictio.cli.cli.commands.local_cache import app as _cache_app  # noqa: E402
 
 app.add_typer(_cache_app, name="cache")
+
+# `depictio local dev [WORKTREE]` (#1502): a worktree's own home, cloned and started.
+from depictio.cli.cli.commands.local_dev import dev as _dev  # noqa: E402
+
+app.command("dev")(_dev)
