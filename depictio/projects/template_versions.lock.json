@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "3.0.5",
-      "content_hash": "8704ff93a094cbfdba2859c6c003fac6d07005345a2298a496ca2c49acb5782e",
+      "version": "3.1.0",
+      "content_hash": "05d0f39d37dd4284c4c35dbf41cd54734b67f518136b4da6e820fab0195e8b89",
       "catalog": {
         "adapterremoval": "1.1.0",
         "agat": "1.1.1",
@@ -104,7 +104,7 @@
         "proteinfold": "1.1.1",
         "purple": "1.1.0",
         "qcatch": "1.1.1",
-        "qiime2": "2.1.1",
+        "qiime2": "2.2.0",
         "qsee": "1.1.0",
         "qualimap": "1.1.0",
         "quast": "1.1.1",
@@ -171,38 +171,38 @@
       }
     },
     "nf-core/ampliseq/2.14.0": {
-      "version": "1.4.0",
-      "content_hash": "d3ddd7bb74104e0aff49015e7b3128bd88c6717138a38038dd8aa1c8aed40ae4",
+      "version": "1.5.0",
+      "content_hash": "5e8a4b6e1cfc2ea662ddc7e60d01e5ce90c60241b59d0b567bd1ac7bb7e4ff1f",
       "catalog": {
-        "qiime2": "2.1.1"
+        "qiime2": "2.2.0"
       }
     },
     "nf-core/ampliseq/2.16.0": {
-      "version": "1.5.0",
-      "content_hash": "49387d956b60d4cc0813d2e439a7a7e932eb493feb8143be9336bbb973e01162",
+      "version": "1.6.0",
+      "content_hash": "1895aa2e9ca73a3ac7013ce5aa3cc7dd7237cbf585965700cc7c55a63770b408",
       "catalog": {
         "multiqc": "1.1.0",
-        "qiime2": "2.1.1",
+        "qiime2": "2.2.0",
         "sidle": "1.1.0",
         "vsearch": "1.1.0"
       }
     },
     "nf-core/ampliseq/2.18.0": {
-      "version": "1.7.0",
-      "content_hash": "a15917504bb1d753941ffcfbf944f0a10993176f795dd0ec634713f797239ddd",
+      "version": "1.9.0",
+      "content_hash": "61152867d670b497e42012dfee3d37ca14f53a508726fea5cf64c7ad0fb0e65e",
       "catalog": {
         "multiqc": "1.1.0",
-        "qiime2": "2.1.1",
+        "qiime2": "2.2.0",
         "sidle": "1.1.0",
         "vsearch": "1.1.0"
       }
     },
     "nf-core/ampliseq/3.1.0": {
-      "version": "3.3.0",
-      "content_hash": "fb2c3158e06a5fb14ece5eec0510d89fe2740ad8b57a8c26f5fad2c3eb50a8b8",
+      "version": "3.4.0",
+      "content_hash": "a851e7b67bbaf15221fb84b9f2dc0334d978e27dfb4bc9f94187c77970064a49",
       "catalog": {
         "multiqc": "1.1.0",
-        "qiime2": "2.1.1",
+        "qiime2": "2.2.0",
         "sidle": "1.1.0",
         "vsearch": "1.1.0"
       }

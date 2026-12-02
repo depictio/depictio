@@ -1503,32 +1503,14 @@ def _read_head_lines(location: str, root: DataRoot | None, max_lines: int) -> li
 
 
 def _pick_group_column(cols: list[str], rows: list[list[str]], default: str | None) -> str | None:
-    """The metadata column ``GROUP_COL`` should name, or None when there is none.
+    """The metadata column ``GROUP_COL`` should name (see ``pick_group_column``).
 
-    A template's declared default wins when the metadata has that column. Else
-    the first annotation column that actually groups samples: at least two
-    distinct values, and fewer than there are samples (a column unique per
-    sample, like a free-text name, is a "group" of one sample each, which
-    nothing can be compared on). Columns equal to the ID column count as unique.
-    Without rows to judge from, or when no column qualifies, the first
-    annotation column, as before.
+    The recipes that name a group column fall back to the same rule, so they
+    carry the column the dashboard asks for.
     """
-    annotation_cols = [c for c in cols[1:] if c]
-    if not annotation_cols:
-        return None
-    if default and default in annotation_cols:
-        return default
-    if rows:
-        ids = [row[0] if row else "" for row in rows]
-        for col in annotation_cols:
-            i = cols.index(col)
-            values = [row[i].strip() if i < len(row) else "" for row in rows]
-            values = [v for v in values if v]
-            distinct = set(values)
-            if values == ids or not 2 <= len(distinct) < len(values):
-                continue
-            return col
-    return annotation_cols[0]
+    from depictio.recipes.lib.group_column import pick_group_column
+
+    return pick_group_column(cols, rows, default)
 
 
 def _auto_detect_metadata_columns(

@@ -30,6 +30,7 @@ from depictio.cli.cli.utils.data_root import (
 from depictio.cli.cli.utils.scan_utils import construct_full_regex, describe_unmatched_run_scan
 from depictio.cli.cli.utils.templates import (
     OPTIONAL_SOURCE_MISSING_REASON,
+    UNBOUND_VAR_SENTINEL,
     _local_fallback_allowed,
     resolve_template,
 )
@@ -48,15 +49,54 @@ vocabulary is defined once here.
 # The variables worth showing before a run: the ones resolution *derived* rather
 # than the ones the user typed. The SKIP_*/IS_* flags matter most, because they
 # are what the conditionals gate on, so they decide which DCs exist at all.
-_PREVIEW_VARIABLE_NAMES = (
-    "SAMPLESHEET_FILE",
-    "METADATA_FILE",
-    "METADATA_ID_COL",
-    "GROUP_COL",
-    "GROUP_COL_DISPLAY",
-    "ANNOTATION_COLS",
-)
+# Flags a run's params.json sets (``from_params``): shown even when a template
+# sets them without declaring them, since they decide which collections exist.
 _PREVIEW_FLAG_PREFIXES = ("SKIP_", "IS_")
+# The value resolution gives GROUP_COL when no column can group: no column has
+# that name, so for the reader the variable is not set.
+_NO_GROUP = "__no_group__"
+
+
+def preview_variables(
+    resolved: dict[str, str], metadata: Any, given: dict[str, str] | None = None
+) -> tuple[dict[str, str], list[str], list[str]]:
+    """The variables a run preview shows: ``(values, unset, defaulted)``.
+
+    Only what the template declares (in its order), plus the ``SKIP_``/``IS_``
+    flags the run set: resolution also fills generic fallbacks (``GROUP_COL``,
+    ``METADATA_ID_COL``...) for every template, and listing them for one that
+    never reads them (viralrecon) suggests the run was read with a grouping
+    setting. ``DATA_ROOT`` has a line of its own. A declared variable without
+    a value is ``unset``; a value the reader did not give, taken from the
+    template's declared default or a generic fallback, is ``defaulted``.
+    """
+    given = given or {}
+    declared = [v.name for v in metadata.variables if v.name != "DATA_ROOT"]
+    flags = sorted(
+        name
+        for name in resolved
+        if name.startswith(_PREVIEW_FLAG_PREFIXES) and name not in declared
+    )
+    defaults = metadata.get_variable_defaults()
+    group_unset = resolved.get("GROUP_COL") in (None, _NO_GROUP)
+    values: dict[str, str] = {}
+    unset: list[str] = []
+    defaulted: list[str] = []
+    for name in [*declared, *flags]:
+        value = resolved.get(name)
+        if value is None or value == _NO_GROUP or value == UNBOUND_VAR_SENTINEL.format(name=name):
+            unset.append(name)
+            continue
+        values[name] = str(value)
+        if name in given:
+            continue
+        fallback = (
+            name == "METADATA_ID_COL" and value == "sample" and "METADATA_FILE" not in resolved
+        ) or (name == "GROUP_COL_DISPLAY" and value == "Group" and group_unset)
+        if fallback or defaults.get(name) == value:
+            defaulted.append(name)
+    return values, unset, defaulted
+
 
 # How many of the files a collection or a recipe source matched a row names.
 # The counts always cover every match; only the names are capped.
@@ -176,6 +216,10 @@ class RunPreview:
     # A sequencing-runs workflow whose root holds no run folder: what the scan
     # will say at ingest (``describe_unmatched_run_scan``), said here first.
     unmatched_run_layout: str | None = None
+    # Declared variables the run left without a value, and those whose value
+    # is a default rather than the run's or the reader's (see preview_variables).
+    unset_variables: list[str] = field(default_factory=list)
+    default_variables: list[str] = field(default_factory=list)
 
 
 def _scan_match_regex(mode: str, parameters: dict) -> str:
@@ -833,15 +877,14 @@ def preview_data_root(
         for tag in pruned
     )
 
+    shown, unset, defaulted = preview_variables(resolved, template_metadata, variables)
     return RunPreview(
         template_id=template_metadata.template_id,
         data_root=root.location,
         project_name=config.get("name") or "",
-        resolved_variables={
-            name: value
-            for name, value in resolved.items()
-            if name in _PREVIEW_VARIABLE_NAMES or name.startswith(_PREVIEW_FLAG_PREFIXES)
-        },
+        resolved_variables=shown,
+        unset_variables=unset,
+        default_variables=defaulted,
         detected_runs=detected_runs,
         data_collections=rows,
         pruned_optional_dcs=pruned,

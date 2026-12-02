@@ -669,14 +669,24 @@ def _render_run_preview(preview) -> None:
     # The derived variables, not the ones the user typed: the SKIP_*/IS_* flags
     # are what the template conditionals gate on, so they decide which data
     # collections exist at all.
-    if preview.resolved_variables:
+    # Only the variables this template declares: the generic fallbacks every
+    # template gets (GROUP_COL...) are listed only where the template reads them.
+    if preview.resolved_variables or preview.unset_variables:
+        defaulted = set(preview.default_variables)
+        rows = [
+            {
+                "Variable": name,
+                "Value": f"{value} [dim](default)[/dim]" if name in defaulted else str(value),
+            }
+            for name, value in preview.resolved_variables.items()
+        ]
+        rows += [
+            {"Variable": name, "Value": "[dim]not set[/dim]"} for name in preview.unset_variables
+        ]
         render_records_table(
-            [
-                {"Variable": name, "Value": str(value)}
-                for name, value in sorted(preview.resolved_variables.items())
-            ],
+            rows,
             columns=["Variable", "Value"],
-            title="Resolved template variables",
+            title="Template variables",
             column_styles={"Variable": "yellow", "Value": "cyan"},
         )
 

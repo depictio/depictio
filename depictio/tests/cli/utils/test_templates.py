@@ -1002,6 +1002,62 @@ class TestPreviewDataRoot:
         # The root itself is a field of its own, not a "resolved variable".
         assert "DATA_ROOT" not in preview.resolved_variables
 
+    def test_only_the_templates_own_variables_are_listed(self):
+        """viralrecon declares DATA_ROOT, IS_NANOPORE and TRACKS_URI and reads no
+        grouping column: the generic fallbacks every template gets (GROUP_COL,
+        GROUP_COL_DISPLAY, METADATA_ID_COL) are not listed, its own variables
+        are, set or not."""
+        from types import SimpleNamespace
+
+        from depictio.cli.cli.utils.template_preview import preview_variables
+        from depictio.models.models.templates import TemplateVariable
+
+        metadata = SimpleNamespace(
+            variables=[
+                TemplateVariable(name="DATA_ROOT", description="d"),
+                TemplateVariable(name="IS_NANOPORE", description="n", required=False),
+                TemplateVariable(name="TRACKS_URI", description="t", required=False),
+            ],
+            get_variable_defaults=lambda: {},
+        )
+        resolved = {
+            "DATA_ROOT": "/run",
+            "METADATA_ID_COL": "sample",
+            "GROUP_COL": "__no_group__",
+            "GROUP_COL_DISPLAY": "Group",
+            "SKIP_VARIANTS": "true",
+        }
+
+        values, unset, defaulted = preview_variables(resolved, metadata)
+
+        assert values == {"SKIP_VARIANTS": "true"}
+        assert unset == ["IS_NANOPORE", "TRACKS_URI"]
+        assert defaulted == []
+
+    def test_a_declared_variable_keeps_its_value_and_says_when_it_is_a_default(self):
+        from types import SimpleNamespace
+
+        from depictio.cli.cli.utils.template_preview import preview_variables
+        from depictio.models.models.templates import TemplateVariable
+
+        metadata = SimpleNamespace(
+            variables=[
+                TemplateVariable(name="GROUP_COL", description="g", required=False),
+                TemplateVariable(name="GENOME", description="g", required=False, default="hg38"),
+                TemplateVariable(name="METADATA_ID_COL", description="m", required=False),
+            ],
+            get_variable_defaults=lambda: {"GENOME": "hg38"},
+        )
+        resolved = {"GROUP_COL": "habitat", "GENOME": "hg38", "METADATA_ID_COL": "sample"}
+
+        values, unset, defaulted = preview_variables(resolved, metadata)
+
+        assert values == {"GROUP_COL": "habitat", "GENOME": "hg38", "METADATA_ID_COL": "sample"}
+        assert unset == []
+        assert defaulted == ["GENOME", "METADATA_ID_COL"]
+        # What the reader passed is theirs, not a default.
+        assert preview_variables(resolved, metadata, {"GENOME": "hg38"})[2] == ["METADATA_ID_COL"]
+
     def test_a_scan_dc_that_matches(self, monkeypatch):
         row = self._row(self._preview(monkeypatch), "multiqc_data")
         assert (row.kind, row.mode, row.status, row.matched) == ("scan", "s3_prefix", "ok", 1)

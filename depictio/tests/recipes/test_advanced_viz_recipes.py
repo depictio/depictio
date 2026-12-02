@@ -280,3 +280,78 @@ def test_ampliseq_upset_carries_taxon_attributes(tmp_path: Path) -> None:
     assert firmicutes["Phylum"].to_list() == ["Firmicutes"]
     assert firmicutes["Athens"].to_list() == [1]
     assert firmicutes["Naples"].to_list() == [0]
+
+
+# ---------------------------------------------------------------------------
+# ampliseq: the grouping column is the dashboard's GROUP_COL
+# ---------------------------------------------------------------------------
+# The PCoA colours by `{GROUP_COL}` and the UpSet names its sets after it, so the
+# recipes must carry the column the CLI resolved, not the first metadata column:
+# on the ampliseq megatest that is `name`, unique per sample, while GROUP_COL is
+# `habitat`, and the PCoA came out one flat colour.
+
+_GROUP_METADATA = pl.DataFrame(
+    {
+        "ID": ["S1", "S2", "S3", "S4"],
+        "name": ["a", "b", "c", "d"],
+        "habitat": ["River", "River", "Soil", "Soil"],
+        "season": ["dry", "wet", "dry", "wet"],
+    }
+)
+
+
+def _pcoa_inputs() -> dict[str, pl.DataFrame]:
+    rng = np.random.default_rng(seed=0)
+    matrix = rng.uniform(0, 1, size=(3, 4))
+    heatmap = pl.DataFrame(
+        {
+            "Phylum": ["Firmicutes", "Bacteroidetes", "Proteobacteria"],
+            "Kingdom": ["Bacteria"] * 3,
+            **{s: matrix[:, i].tolist() for i, s in enumerate(["S1", "S2", "S3", "S4"])},
+        }
+    )
+    return {"taxonomy_heatmap": heatmap, "metadata": _GROUP_METADATA}
+
+
+def _upset_inputs() -> dict[str, pl.DataFrame]:
+    rel = pl.DataFrame(
+        {
+            "sample": ["S1", "S2", "S3", "S4"],
+            "taxonomy": ["Bacteria;Firmicutes"] * 4,
+            "rel_abundance": [0.5, 0.4, 0.3, 0.2],
+            "Kingdom": ["Bacteria"] * 4,
+            "Phylum": ["Firmicutes"] * 4,
+        }
+    )
+    return {"rel_abundance": rel, "metadata": _GROUP_METADATA}
+
+
+def test_ampliseq_pcoa_skips_a_column_unique_per_sample(tmp_path: Path) -> None:
+    result = execute_recipe("qiime2/embedding_pcoa.py", tmp_path, extra_sources=_pcoa_inputs())
+    assert "habitat" in result.columns
+    assert "name" not in result.columns
+
+
+def test_ampliseq_pcoa_carries_the_resolved_group_col(tmp_path: Path) -> None:
+    result = execute_recipe(
+        "qiime2/embedding_pcoa.py",
+        tmp_path,
+        extra_sources=_pcoa_inputs(),
+        params={"group_col": "season"},
+    )
+    assert "season" in result.columns
+    assert "habitat" not in result.columns
+
+
+def test_ampliseq_upset_sets_follow_the_group_col(tmp_path: Path) -> None:
+    guessed = execute_recipe(
+        "nf-core/ampliseq/upset_canonical.py", tmp_path, extra_sources=_upset_inputs()
+    )
+    assert {"River", "Soil"}.issubset(guessed.columns)
+    named = execute_recipe(
+        "nf-core/ampliseq/upset_canonical.py",
+        tmp_path,
+        extra_sources=_upset_inputs(),
+        params={"group_col": "season"},
+    )
+    assert {"dry", "wet"}.issubset(named.columns)

@@ -16,7 +16,7 @@
 template:
   template_id: "nf-core/ampliseq/2.18.0"
   description: "nf-core/ampliseq microbial community analysis template for 16S/ITS amplicon sequencing"
-  version: "1.7.0"
+  version: "1.9.0"
   variables:
     - name: "DATA_ROOT"
       description: "Root directory containing ampliseq pipeline output (multiqc/, qiime2/)"
@@ -595,6 +595,8 @@ workflows:
           source: "transformed"
           transform:
             recipe: "qiime2/embedding_pcoa.py"
+            params:
+              group_col: "{GROUP_COL}"
           dc_specific_properties:
             format: "TSV"
             columns_description:
@@ -695,6 +697,8 @@ workflows:
           source: "transformed"
           transform:
             recipe: "nf-core/ampliseq/upset_canonical.py"
+            params:
+              group_col: "{GROUP_COL}"
           dc_specific_properties:
             format: "TSV"
             columns_description:
