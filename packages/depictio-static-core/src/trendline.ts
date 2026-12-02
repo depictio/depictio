@@ -9,8 +9,9 @@
  *
  * 1. px skips the fit (the trace keeps no x/y) unless at least 2 rows have
  *    both x and y non-null. Here: `null` → the caller hides the trace.
- * 2. px sorts the trace's rows by x, nulls last (a polars sort, stable in
- *    practice, and every parity fixture asserts it), converts a temporal x to
+ * 2. px sorts the trace's rows by x, nulls last (a polars sort that is not
+ *    guaranteed stable: tied x may come out in another order on another
+ *    machine, so the fixture pins the stable one), converts a temporal x to
  *    unix epoch seconds, and keeps `non_missing = x and y both non-null`.
  * 3. The output x is the raw x of the non-missing rows in that order, and the
  *    output y comes from the kind's function, one value per output x:
@@ -226,7 +227,7 @@ function lowessFit(options: Record<string, unknown>, x: number[], y: number[]): 
   // `x` is already sorted ascending, stably, and `missing="drop"` already
   // happened. statsmodels argsorts it again with numpy's unstable default,
   // which may permute tied x on some CPUs; the fixture pins the stable order
-  // (`_stable_argsort` in scripts/generate_trendline_fixture.py).
+  // (`_stable_sorts` in scripts/generate_trendline_fixture.py).
   return lowess(x, y, frac, 3, 0.0);
 }
 
