@@ -99,7 +99,9 @@ def test_up_prints_where_things_are_and_what_to_do_next(stack):
     assert "Examples iris, penguins" in out
     assert "Add data depictio ingest <results dir> --server local" in out
     assert "Use the CLI depictio <command> --server local" in out
-    assert "Stop depictio local down" in out
+    # The fixture's home comes from DEPICTIO_LOCAL_HOME, so the hint names it: a bare
+    # `depictio local down` would stop the default home instead.
+    assert f"Stop DEPICTIO_LOCAL_HOME={stack.paths.home} depictio local down" in out
     assert state.start_times == dict.fromkeys(PROCESS_ORDER, 123.0)
     assert state.screenshots is False
     # Started on an empty database, whose examples are now loaded.

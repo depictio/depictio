@@ -492,7 +492,12 @@ def _print_summary(paths: Paths, state: State, examples: list[str]) -> None:
     next_steps = [
         ("Add data", f"depictio ingest <results dir>{server}"),
         ("Use the CLI", f"depictio <command>{server}"),
-        ("Stop", "depictio local down"),
+        (
+            "Stop",
+            "depictio local down"
+            if local_home_env_is_blank()
+            else f"DEPICTIO_LOCAL_HOME={shlex.quote(str(paths.home))} depictio local down",
+        ),
     ]
     width = max(len(label) for label, _ in where + next_steps)
     console.print()
