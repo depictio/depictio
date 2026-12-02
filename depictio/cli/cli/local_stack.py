@@ -1840,11 +1840,36 @@ def viewer_outdated(workspace: Path) -> str | None:
     """Why the viewer bundle of ``workspace`` needs building, None when it is up to date:
     it was never built, or a source changed since (an edit, a deletion, a pull, a
     branch switch)."""
-    index = workspace / "depictio" / "viewer" / "dist" / "index.html"
+    dist = workspace / "depictio" / "viewer" / "dist"
+    index = dist / "index.html"
     try:
         built_at = index.stat().st_mtime
     except OSError:
         return "not built yet"
+    # A bundle hardlinked from the viewer cache keeps the mtimes of the checkout that
+    # built it: its build hash marker (see viewer_cache) dates it instead.
+    marker = dist / ".depictio-build-hash"
+    try:
+        built_at = max(built_at, marker.stat().st_mtime)
+    except OSError:
+        pass
+    reason = _source_newer_than(workspace, built_at)
+    if reason is None:
+        logger.debug("Viewer bundle %s is up to date", index)
+        return None
+    # Newer mtimes, but maybe not other content (a checkout, a touch, a cached bundle):
+    # the sources hash says, and costs a read of the sources only in this case.
+    from depictio.cli.cli.viewer_cache import read_build_hash, viewer_sources_hash
+
+    recorded = read_build_hash(dist)
+    if recorded is not None and recorded == viewer_sources_hash(workspace):
+        logger.debug("Viewer bundle %s was built from these sources", index)
+        return None
+    return reason
+
+
+def _source_newer_than(workspace: Path, built_at: float) -> str | None:
+    """Why a viewer source is newer than ``built_at``, None when none is."""
     # Run by every `up`, over about a thousand paths: plain strings and os.stat rather
     # than Path objects.
     for source in _viewer_sources(workspace):
@@ -1853,12 +1878,11 @@ def viewer_outdated(workspace: Path) -> str | None:
         except OSError:
             continue
         if info.st_mtime > built_at:
-            logger.debug("Viewer bundle %s is older than %s", index, source)
+            logger.debug("Viewer bundle of %s is older than %s", workspace, source)
             name = os.path.relpath(source, workspace)
             if stat.S_ISDIR(info.st_mode):
                 return f"a file in {name} was added or deleted since the last build"
             return f"{name} changed since the last build"
-    logger.debug("Viewer bundle %s is up to date", index)
     return None
 
 

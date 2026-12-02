@@ -26,7 +26,6 @@ from depictio.cli.cli.local_stack import (
     StateUnreadable,
     api_healthy,
     api_responds,
-    build_viewer,
     check_platform_supported,
     check_server_installed,
     claim_home,
@@ -53,6 +52,7 @@ from depictio.cli.cli.local_stack import (
 from depictio.cli.cli.utils.renamed import note_if_called_as
 from depictio.cli.cli.utils.rich_utils import console, rich_print_checked_statement
 from depictio.cli.cli.utils.server_target import local_is_default_server
+from depictio.cli.cli.viewer_cache import ensure_viewer
 
 app = typer.Typer(
     help="Run a complete Depictio server on this machine, without Docker.",
@@ -308,7 +308,7 @@ def _prepare_viewer(paths: Paths, running: bool) -> None:
     log_path = paths.logs / "viewer-build.log"
     try:
         with _spinner(f"Building the viewer bundle ({reason})", announce=True):
-            build_viewer(workspace, log_path)
+            how = ensure_viewer(workspace, log_path)
     except LocalStackError as exc:
         left = (
             "with the previous bundle"
@@ -320,7 +320,10 @@ def _prepare_viewer(paths: Paths, running: bool) -> None:
             "then depictio local up, builds it"
         )
         return
-    _info(f"Built the viewer bundle (output in {log_path})")
+    if how == "cache":
+        _info("Reused the viewer bundle another checkout built from the same sources")
+    else:
+        _info(f"Built the viewer bundle (output in {log_path})")
 
 
 def _start_or_reuse(

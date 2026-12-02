@@ -38,12 +38,12 @@ def _viewer_dist() -> Path:
     """The viewer bundle to serve, built first on a source checkout when it is
     missing or older than its sources (as ``depictio local up`` does)."""
     from depictio.cli.cli.local_stack import (
-        build_viewer,
         package_root,
         viewer_built,
         viewer_outdated,
         viewer_workspace,
     )
+    from depictio.cli.cli.viewer_cache import ensure_viewer
 
     workspace = viewer_workspace()
     if workspace is not None:
@@ -52,7 +52,7 @@ def _viewer_dist() -> Path:
             log_path = Path.home() / ".depictio" / "builder" / "viewer-build.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             typer.echo(f"  Building the viewer bundle ({reason}); output in {log_path}")
-            build_viewer(workspace, log_path)
+            ensure_viewer(workspace, log_path)
     root = package_root()
     if root is None or not viewer_built():
         typer.echo(

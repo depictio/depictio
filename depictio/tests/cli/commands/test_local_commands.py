@@ -68,7 +68,7 @@ def stack(tmp_path, monkeypatch):
         "viewer_built",
         "viewer_workspace",
         "viewer_outdated",
-        "build_viewer",
+        "ensure_viewer",
         "running_status",
         "stop_all",
         "webbrowser",
@@ -913,7 +913,7 @@ def checkout(stack, tmp_path):
 
 def test_up_builds_an_outdated_viewer_before_starting(checkout):
     order = []
-    checkout.build_viewer.side_effect = lambda *a: order.append("build")
+    checkout.ensure_viewer.side_effect = lambda *a: order.append("build")
     checkout.start_services.side_effect = lambda *a, **k: (
         order.append("start") or {name: _Proc(100_000 + i) for i, name in enumerate(PROCESS_ORDER)}
     )
@@ -921,7 +921,7 @@ def test_up_builds_an_outdated_viewer_before_starting(checkout):
     result, out = _invoke("up", "--no-open")
 
     assert result.exit_code == 0, out
-    checkout.build_viewer.assert_called_once_with(
+    checkout.ensure_viewer.assert_called_once_with(
         checkout.viewer_workspace.return_value, checkout.paths.logs / "viewer-build.log"
     )
     # The API reads the bundle when it starts: built first.
@@ -936,7 +936,7 @@ def test_up_leaves_an_up_to_date_viewer_alone(checkout):
     result, out = _invoke("up", "--no-open")
 
     assert result.exit_code == 0, out
-    checkout.build_viewer.assert_not_called()
+    checkout.ensure_viewer.assert_not_called()
     assert "viewer" not in out.lower()
 
 
@@ -945,7 +945,7 @@ def test_up_leaves_an_up_to_date_viewer_alone(checkout):
     [(True, "with the previous bundle"), (False, "without a viewer, so dashboards will not")],
 )
 def test_a_failed_viewer_build_does_not_stop_the_start(checkout, built, left):
-    checkout.build_viewer.side_effect = LocalStackError("pnpm run build failed (exit 2, see x)")
+    checkout.ensure_viewer.side_effect = LocalStackError("pnpm run build failed (exit 2, see x)")
     checkout.viewer_built.return_value = built
 
     result, out = _invoke("up", "--no-open")
@@ -957,13 +957,13 @@ def test_a_failed_viewer_build_does_not_stop_the_start(checkout, built, left):
 
 def test_up_does_not_rebuild_the_viewer_under_a_running_server(checkout):
     _invoke("up", "--no-open")
-    checkout.build_viewer.reset_mock()
+    checkout.ensure_viewer.reset_mock()
     checkout.running_status.return_value = dict.fromkeys(PROCESS_ORDER, True)
 
     result, out = _invoke("up", "--no-open")
 
     assert result.exit_code == 0, out
-    checkout.build_viewer.assert_not_called()
+    checkout.ensure_viewer.assert_not_called()
     assert (
         "The viewer bundle is out of date (depictio/viewer/src/main.tsx changed since the last "
         "build): depictio local down, then depictio local up, rebuilds it"
@@ -976,5 +976,5 @@ def test_a_wheel_without_the_viewer_bundle_says_so(stack):
     result, out = _invoke("up", "--no-open")
 
     assert result.exit_code == 0, out
-    stack.build_viewer.assert_not_called()
+    stack.ensure_viewer.assert_not_called()
     assert "This installation has no viewer bundle, so dashboards will not render" in out
