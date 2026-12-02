@@ -74,8 +74,6 @@ jobs:
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       # Node 20, as in docker-images/Dockerfile.viewer; it also runs Playwright below.
       - name: Set up Node.js
