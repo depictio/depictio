@@ -92,7 +92,8 @@ def test_one_hue_follows_the_layout_colorway():
     assert {t["marker"]["color"] for t in out["data"]} == {"#123456"}
 
 
-def test_one_hue_also_reaches_boxes_and_horizontal_bars():
+def test_box_coloured_by_its_x_keeps_its_colours_and_legend():
+    """#1503: px.box(x="habitat", color="habitat") is the author's Color by."""
     box = {
         "data": [
             {"type": "box", "name": c, "x": [c] * 3, "y": [1, 2, 3], "marker": {"color": col}}
@@ -101,8 +102,11 @@ def test_one_hue_also_reaches_boxes_and_horizontal_bars():
         "layout": {},
     }
     out = apply_overview(box, theme="light")
-    assert {t["marker"]["color"] for t in out["data"]} == {PALETTE[0]}
-    assert {t["line"]["color"] for t in out["data"]} == {PALETTE[0]}
+    assert [t["marker"]["color"] for t in out["data"]] == ["#111111", "#222222"]
+    assert all(t.get("showlegend") is not False for t in out["data"])
+
+
+def test_one_hue_also_reaches_horizontal_bars():
     horizontal = apply_overview(_bar_by_x(horizontal=True), theme="light")
     assert {t["marker"]["color"] for t in horizontal["data"]} == {PALETTE[0]}
 
