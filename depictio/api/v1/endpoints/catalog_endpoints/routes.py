@@ -59,6 +59,12 @@ def _render_to_dict(render, output) -> dict[str, Any]:
     """
     # `version` is catalog bookkeeping, not a field of the component it builds.
     spec = render.model_dump(exclude_none=True, exclude_defaults=True, exclude={"version"})
+    # Position in the output's full render list: the preview bundle addresses a
+    # render as ``<output_id>-<index>`` over all of them, while a table matched on
+    # its columns is offered only some — the tab's own position would be wrong.
+    spec["render_index"] = next(
+        (i for i, r in enumerate(output.renders_as or []) if r is render), 0
+    )
     if render.component == "advanced_viz":
         config = advanced_viz_persist_config(output, render)
         if config is not None:

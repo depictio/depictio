@@ -349,6 +349,21 @@ class TestColumnsLane:
         assert {r["component"] for r in offered} == {"card", "table"}
         assert all("qc_overallStatus" not in str(r) for r in offered)
 
+    def test_offered_renders_keep_their_position_in_the_output(self, entries):
+        """The preview addresses a render by its index over ALL the output's
+        renders; a filtered list must carry that index, or a tab named after one
+        render previews another."""
+        raw = ["clade", "coverage", "totalMissing", "qc.overallStatus"]
+        matched = [m for m in self._match(entries, raw) if m["output_id"] == "nextclade_report"]
+        output = next(o for e in entries for o in e.outputs if o.id == "nextclade_report")
+        for spec in matched[0]["renders_as"]:
+            full = output.renders_as[spec["render_index"]]
+            assert full.component == spec["component"]
+            assert full.title == spec.get("title")
+        assert [s["render_index"] for s in matched[0]["renders_as"]] != list(
+            range(len(matched[0]["renders_as"]))
+        )
+
     def test_no_columns_known_does_not(self, entries):
         assert "nextclade_report" not in _ids(self._match(entries, None))
 

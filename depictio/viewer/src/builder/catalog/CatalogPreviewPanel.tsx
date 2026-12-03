@@ -272,7 +272,9 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   }, [viewportEl]);
 
   const current = renders[selectedIdx] ?? renders[0];
-  const renderId = `${match.output_id}-${selectedIdx}`;
+  // The bundle numbers renders over the output's full list; a columns match
+  // offers only some, so use the position the server sent, not the tab's.
+  const renderId = `${match.output_id}-${current?.render_index ?? selectedIdx}`;
   const tileBox = defaultLayoutForType(current?.component ?? '', 'right', 0);
   const box = { ...tileBox, ...(PREVIEW_BOX[current?.component ?? ''] ?? {}) };
   const tileHeight = box.h * GRID_ROW_HEIGHT + (box.h - 1) * GRID_MARGIN_Y;

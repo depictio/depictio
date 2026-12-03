@@ -11211,6 +11211,8 @@ export interface FigureAnnotations {
 
 export interface CatalogRender {
   component: string;
+  /** Position in the output's full render list (the preview bundle's render id). */
+  render_index?: number;
   /** Tool-unique render handle, when declared in the catalog. Combined with the
    *  tool id it forms the `use: <tool>/<id>` snippet (advanced_viz renders). */
   id?: string;
