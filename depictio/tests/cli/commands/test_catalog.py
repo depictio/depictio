@@ -88,7 +88,7 @@ def test_preview_of_an_unknown_output_still_fails_without_the_bundle(no_bundle):
     result = runner.invoke(app, ["preview", "no_such_output"])
 
     assert result.exit_code == 1
-    assert "No output 'no_such_output'" in result.output
+    assert "No tool or output 'no_such_output'" in result.output
     no_bundle.assert_not_called()
 
 
@@ -413,3 +413,94 @@ def test_catalog_info_labels_a_numeric_histogram_as_one():
     result = CliRunner().invoke(app, ["info", "ampcombi", "--output", "ampcombi_clusters"])
     assert result.exit_code == 0, result.output
     assert "histogram" in result.output and "x=members" in result.output
+
+
+# --- one name for a tool or an output ---------------------------------------
+
+
+def test_info_takes_an_output_id_and_shows_only_that_output():
+    result = runner.invoke(app, ["info", "qiime2_alpha_diversity"])
+    assert result.exit_code == 0, result.output
+    assert "QIIME 2 (qiime2)" in result.output  # the tool header
+    assert "depictio catalog preview qiime2_alpha_diversity" in result.output
+    assert "depictio catalog preview qiime2_ancombc" not in result.output
+
+
+def test_info_takes_a_tool_id_and_shows_every_output():
+    result = runner.invoke(app, ["info", "qiime2", "--brief"])
+    assert result.exit_code == 0, result.output
+    assert "qiime2_alpha_diversity" in result.output and "qiime2_ancombc" in result.output
+
+
+def test_info_resolves_the_short_form_of_an_output():
+    for ref in ("qiime2/alpha_diversity", "alpha_diversity"):
+        result = runner.invoke(app, ["info", ref])
+        assert result.exit_code == 0, (ref, result.output)
+        assert "depictio catalog preview qiime2_alpha_diversity" in result.output
+
+
+def test_a_short_form_shared_by_several_tools_is_ambiguous():
+    result = runner.invoke(app, ["info", "report"])
+    assert result.exit_code == 1
+    assert "ambiguous" in result.output
+    assert "output pangolin_report" in result.output and "output nextclade_report" in result.output
+
+
+def test_an_unknown_name_lists_close_tools_and_outputs():
+    result = runner.invoke(app, ["info", "pangolin_rep"])
+    assert result.exit_code == 1
+    assert "No tool or output 'pangolin_rep'" in result.output
+    assert "output pangolin_report" in result.output and "tool pangolin" in result.output
+
+
+def test_info_output_option_must_agree_with_an_output_argument():
+    result = runner.invoke(app, ["info", "qiime2_alpha_diversity", "--output", "ancombc"])
+    assert result.exit_code == 1
+
+
+def test_the_argument_is_called_tool_or_output():
+    for command in ("info", "preview"):
+        result = runner.invoke(app, [command, "--help"], terminal_width=120)
+        assert "TOOL_OR_OUTPUT" in result.output, command
+
+
+def test_preview_of_a_tool_serves_the_gallery_filtered_to_it(tmp_path):
+    out = tmp_path / "p.html"
+    with (
+        patch("depictio.cli.cli.commands.catalog._bundle_missing", return_value=False),
+        patch("depictio.catalog.payload.render_gallery_html", return_value="<html>g</html>") as gal,
+        patch("depictio.catalog.payload.render_html") as single,
+    ):
+        result = runner.invoke(app, ["preview", "qiime2", "--out", str(out), "--no-open"])
+    assert result.exit_code == 0, result.output
+    single.assert_not_called()
+    assert [e.id for e in gal.call_args[0][0]] == ["qiime2"]
+    assert out.read_text() == "<html>g</html>"
+
+
+def test_preview_of_a_tool_with_one_output_previews_that_output(tmp_path):
+    out = tmp_path / "p.html"
+    with (
+        patch("depictio.cli.cli.commands.catalog._bundle_missing", return_value=False),
+        patch("depictio.catalog.payload.render_gallery_html") as gal,
+        patch("depictio.catalog.payload.render_html", return_value="<html>o</html>") as single,
+    ):
+        result = runner.invoke(app, ["preview", "pangolin", "--out", str(out), "--no-open"])
+    assert result.exit_code == 0, result.output
+    gal.assert_not_called()
+    assert single.call_args[0][0].id == "pangolin_report"
+
+
+def test_preview_of_a_tool_without_the_bundle_opens_the_tool_deep_link(no_bundle):
+    result = runner.invoke(app, ["preview", "qiime2"])
+    url = "https://depictio.github.io/depictio-catalog/v1.24.6/#tool=qiime2"
+    assert result.exit_code == 0, result.output
+    no_bundle.assert_called_once_with(url)
+
+
+def test_preview_accepts_the_short_form_of_an_output(no_bundle):
+    result = runner.invoke(app, ["preview", "qiime2/alpha_diversity"])
+    assert result.exit_code == 0, result.output
+    no_bundle.assert_called_once_with(
+        "https://depictio.github.io/depictio-catalog/v1.24.6/#output=qiime2_alpha_diversity"
+    )

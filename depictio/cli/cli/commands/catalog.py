@@ -233,6 +233,68 @@ def _find_words(find) -> list[str]:
     return lines
 
 
+def _close_matches(ref: str, entries) -> list[tuple[str, str]]:
+    """``(kind, id)`` of the tools and outputs nearest to ``ref``, tools first on a tie."""
+    import difflib
+
+    names: dict[str, str] = {}
+    for entry in entries:
+        names.setdefault(entry.id, "tool")
+        for out in entry.outputs:
+            names.setdefault(out.id, "output")
+    close = difflib.get_close_matches(ref, list(names), n=5, cutoff=0.5)
+    close += [n for n in names if ref.lower() in n.lower() and n not in close][:5]
+    return [(names[n], n) for n in close[:6]]
+
+
+def resolve_ref(ref: str, entries=None):
+    """A tool or an output by the one name a reader types: ``(entry, output | None)``.
+
+    Order: an output id, a tool id, then the output's short form (its id without
+    the ``<tool>_`` prefix, or ``<tool>/<short>``). A short form shared by several
+    tools, or a name that is none of these, prints the candidates (tools and
+    outputs both) and exits 1.
+    """
+    from depictio.cli.cli.utils.rich_utils import console
+    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+
+    if entries is None:
+        with _stdout_off_the_wire():
+            entries = load_catalog_entries()
+    for entry in entries:
+        for out in entry.outputs:
+            if out.id == ref:
+                return entry, out
+    for entry in entries:
+        if entry.id == ref:
+            return entry, None
+    tool_part, _, short = ref.partition("/")
+    shorts = [
+        (entry, out)
+        for entry in entries
+        for out in entry.outputs
+        if (not short and out.id.removeprefix(f"{entry.id}_") == ref)
+        or (short and entry.id == tool_part and out.id.removeprefix(f"{entry.id}_") == short)
+    ]
+    if len(shorts) == 1:
+        return shorts[0]
+    from rich.markup import escape as e
+
+    if shorts:
+        console.print(f"[red]'{e(ref)}' is ambiguous.[/red] It matches:")
+        for entry, out in shorts:
+            console.print(f"  output {e(out.id)}")
+    else:
+        console.print(f"[red]No tool or output '{e(ref)}'.[/red]")
+        close = _close_matches(ref, entries)
+        if close:
+            console.print("Close matches:")
+            for kind, name in close:
+                console.print(f"  {kind} {e(name)}")
+        console.print("Try [bold]depictio catalog list[/bold].")
+    raise typer.Exit(code=1)
+
+
 def _find_output(entry, ref: str):
     """An output by its full id, or by the short one without the tool's prefix."""
     for out in entry.outputs:
@@ -370,7 +432,14 @@ def _print_brief(entry, outputs, console) -> None:
 
 @app.command("info")
 def catalog_info(
-    tool_id: Annotated[str, typer.Argument(help="Tool id, e.g. qiime2 or pangolin")],
+    tool_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="TOOL_OR_OUTPUT",
+            help="A tool id (pangolin) or an output id (pangolin_report): "
+            "an output shows its tool and that output only",
+        ),
+    ],
     output: Annotated[
         str | None,
         typer.Option(
@@ -382,17 +451,22 @@ def catalog_info(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="The entry as JSON, for scripts")] = False,
 ) -> None:
-    """Show a tool and its outputs: the files it reads, its columns and what each one renders."""
+    """Show a tool and its outputs: the files it reads, its columns and what each one renders.
+
+    Takes a tool id or an output id, the same names `catalog preview` takes.
+    """
     import json
 
     from depictio.cli.cli.utils.rich_utils import console
-    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    with _stdout_off_the_wire():
-        entry = next((e for e in load_catalog_entries() if e.id == tool_id), None)
-    if entry is None:
-        console.print(f"[red]No tool '{tool_id}'.[/red] Try [bold]depictio catalog list[/bold].")
-        raise typer.Exit(code=1)
+    entry, picked = resolve_ref(tool_id)
+    if picked is not None:
+        if output and _find_output(entry, output) is not picked:
+            console.print(
+                f"[red]'{tool_id}' is an output; --output '{output}' names another.[/red]"
+            )
+            raise typer.Exit(code=1)
+        output = picked.id
     outputs = list(entry.outputs)
     if output:
         chosen = _find_output(entry, output)
@@ -494,7 +568,13 @@ def _serve_html(html: str, label: str, no_open: bool, port: int) -> None:
 
 @app.command("preview")
 def catalog_preview(
-    output_id: Annotated[str, typer.Argument(help="Output id, e.g. qiime2_alpha_diversity")],
+    output_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="TOOL_OR_OUTPUT",
+            help="An output id (qiime2_alpha_diversity) or a tool id (qiime2: all its outputs)",
+        ),
+    ],
     theme: Annotated[str, typer.Option("--theme", "-t", help="Theme: light or dark")] = "light",
     out: Annotated[
         str | None,
@@ -509,6 +589,9 @@ def catalog_preview(
 ) -> None:
     """Preview an output's components in the browser, on its bundled fixture.
 
+    Takes an output id, or a tool id to preview all of that tool's outputs on one
+    page (the gallery, filtered to the tool; a tool with one output opens it).
+
     Served on an ephemeral localhost server (Ctrl-C to stop); --out FILE exports a
     portable, self-contained HTML instead.
 
@@ -518,36 +601,41 @@ def catalog_preview(
     (cd depictio/viewer && pnpm run build:catalog-preview); without it (a PyPI
     install), opens the output in the published catalog instead.
     """
-    from depictio.catalog.payload import CatalogPayloadError, render_html
-    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+    from depictio.catalog.payload import CatalogPayloadError, render_gallery_html, render_html
 
-    pair = next(
-        ((e, o) for e in load_catalog_entries() for o in e.outputs if o.id == output_id),
-        None,
-    )
-    if pair is None:
-        typer.echo(f"No output '{output_id}'. Try `depictio catalog list`.")
-        raise typer.Exit(code=1)
-    entry, output = pair
+    entry, output = resolve_ref(output_id)
+    if output is None and len(entry.outputs) == 1:
+        output = entry.outputs[0]
+    whole_tool = output is None
 
     if _bundle_missing():
-        remote = catalog_site_url(output_id=output_id)
+        remote = (
+            catalog_site_url(tool_id=entry.id)
+            if whole_tool
+            else catalog_site_url(output_id=output.id)
+        )
         if out:
             _require_bundle(remote)
         _open_published_catalog(remote, no_open, "preview")
         return
 
+    label = f"catalog preview: {entry.id} ({len(entry.outputs)} outputs)" if whole_tool else None
     try:
         with _quiet_multiqc():
-            html = render_html(output, theme, tool=entry)
+            html = (
+                render_gallery_html([entry], theme)
+                if whole_tool
+                else render_html(output, theme, tool=entry)
+            )
     except CatalogPayloadError as exc:
         typer.echo(f"  could not preview {output_id!r}: {exc}")
         raise typer.Exit(code=1)
 
+    label = label or f"catalog preview: {output.id}"
     if out:
         _emit_html(html, Path(out), f"  Wrote preview to {out}", no_open)
     else:
-        _serve_html(html, f"catalog preview: {output_id}", no_open, port)
+        _serve_html(html, label, no_open, port)
 
 
 @app.command("gallery")
