@@ -456,7 +456,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
               spellCheck={false}
               data-testid="builder-dc-regex"
             />
-            <WildcardsEditor form={form} suggestion={suggestion} onChange={onChange} />
+            <WildcardsEditor form={form} suggestion={suggestion} files={matchResultOf(match)?.files} onChange={onChange} />
           </>
         )}
 

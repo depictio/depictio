@@ -1650,6 +1650,7 @@ export {
   defaultDcProps,
   defaultLinkResolver,
   builderDcColumns,
+  builderWildcardValues,
   acceptsRunsDefault,
   defaultLinkTargetField,
   fallbackBuilderCapabilities,

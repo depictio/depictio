@@ -23,6 +23,7 @@ import {
   scopeRemovals,
   blockingIssues,
   builderDcColumns,
+  builderWildcardValues,
   builderDraftKey,
   builderReducer,
   clearBuilderDraft,
@@ -1701,5 +1702,20 @@ describe('templateFileClaims', () => {
       's3://b/run',
     );
     expect(claims.get('multiqc/m.parquet')).toBe('m');
+  });
+});
+
+describe('builderWildcardValues', () => {
+  const sample = [{ name: 'sample', regex: '[A-Za-z0-9_]+' }];
+  it('reads a wildcard from the folder or the name of the file', () => {
+    expect(builderWildcardValues('{sample}/variants.csv', sample, 'runs/SAMPLE1_PE/variants.csv')).toEqual({
+      sample: 'SAMPLE1_PE',
+    });
+    expect(builderWildcardValues('{sample}\\.tsv', sample, 'a/b/S2.tsv')).toEqual({ sample: 'S2' });
+  });
+  it('gives nothing when the pattern does not match or declares no wildcard', () => {
+    expect(builderWildcardValues('{sample}/x.csv', sample, 'a/y.csv')).toEqual({});
+    expect(builderWildcardValues('x.csv', sample, 'a/x.csv')).toEqual({});
+    expect(builderWildcardValues('{sample}/x.csv', [], 'a/S1/x.csv')).toEqual({});
   });
 });

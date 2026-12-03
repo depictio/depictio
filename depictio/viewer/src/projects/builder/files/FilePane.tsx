@@ -13,7 +13,7 @@ import { useBrandAccents } from 'depictio-react-core';
 import type { BuilderStoreSummary, BuilderSuggestion } from 'depictio-react-core';
 
 import { RunFilePreviewView } from '../../fromRun/FilePreview';
-import type { RunFilePreviewState } from '../../fromRun/FilePreview';
+import type { PreviewLeadingColumn, RunFilePreviewState } from '../../fromRun/FilePreview';
 import { BuilderDcTypeIcon, DC_TYPE_META } from '../collections/dcTypes';
 import { suggestedType } from '../collections/dcForm';
 
@@ -80,6 +80,8 @@ export const FilePane: React.FC<{
   /** The picked entry is a store: never previewed. */
   store: boolean;
   preview: RunFilePreviewState;
+  /** Columns the table gets from the file name (the scan's wildcards). */
+  leading?: PreviewLeadingColumn[];
   /** Every column of a wide table is shown, not the first 30. */
   allColumns?: boolean;
   onToggleAllColumns?: () => void;
@@ -92,6 +94,7 @@ export const FilePane: React.FC<{
   activeFile,
   store,
   preview,
+  leading,
   allColumns,
   onToggleAllColumns,
   suggestion,
@@ -145,7 +148,7 @@ export const FilePane: React.FC<{
     );
   }
   const columns =
-    preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns.length : null;
+    preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns.length + (leading?.length ?? 0) : null;
   return (
     <Paper withBorder radius="md" p="sm" data-testid="builder-file-pane" data-path={activeFile}>
       <Stack gap={6}>
@@ -185,7 +188,7 @@ export const FilePane: React.FC<{
         {store ? (
           <StoreSummary store={suggestion?.store} loading={suggesting} />
         ) : (
-          <RunFilePreviewView state={preview} allColumns={allColumns} onToggleAllColumns={onToggleAllColumns} />
+          <RunFilePreviewView state={preview} leading={leading} allColumns={allColumns} onToggleAllColumns={onToggleAllColumns} />
         )}
       </Stack>
     </Paper>

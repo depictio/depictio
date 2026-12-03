@@ -23,6 +23,7 @@ import { Icon } from '@iconify/react';
 
 import {
   builderSuggest,
+  builderWildcardValues,
   findBuilderDc,
   isStorePath,
   isTrackFilePath,
@@ -32,6 +33,7 @@ import {
 import type { BuilderAction, BuilderRootSpec, BuilderState, BuilderSuggestion } from 'depictio-react-core';
 
 import { ALL_COLUMNS, RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
+import type { PreviewLeadingColumn } from '../fromRun/FilePreview';
 
 import { useBuilderCapabilities } from './BuilderCapabilitiesContext';
 import { CollectionEditor } from './collections/CollectionEditor';
@@ -213,6 +215,23 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   );
   const columns =
     preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns : [];
+  // The scan's wildcards are columns of the table that ingestion adds from
+  // each file's name: shown first, with what this file gives them.
+  const formDc = form?.dc;
+  const leadingColumns = useMemo<PreviewLeadingColumn[]>(() => {
+    if (!activeFile || !formDc || formDc.mode !== 'recursive') return [];
+    const declared = (formDc.wildcards ?? []).filter((w) => w.name.trim() && w.regex.trim());
+    const values = builderWildcardValues(formDc.regex ?? '', declared, activeFile);
+    return declared
+      .filter((w) => !columns.includes(w.name.trim()))
+      .map((w) => ({
+        name: w.name.trim(),
+        value: values[w.name.trim()] ?? null,
+        // Ingestion writes a wildcard as text.
+        dtype: 'String',
+        badge: 'from file name',
+      }));
+  }, [activeFile, formDc, columns]);
 
   const formWorkflow = form
     ? state.workflows.find((w) => w.id === form.workflowId) ?? activeWorkflow
@@ -524,6 +543,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       activeFile={activeFile}
       store={activeIsStore}
       preview={preview}
+      leading={leadingColumns}
       allColumns={allColumns}
       onToggleAllColumns={() => setAllColumns((on) => !on)}
       suggestion={suggestion}
