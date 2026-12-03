@@ -170,23 +170,37 @@ def include_regex(pattern: str) -> str:
     return glob_regex(pattern)
 
 
-def find_regexes(output: CatalogOutput) -> list[str]:
+# A glob with no folder and no literal name (``*.tsv``): it says only the extension.
+_BARE_GLOB = re.compile(r"^(?:\*\*/)?\*\.[A-Za-z0-9]{1,5}(?:\.gz)?$")
+
+
+def find_regexes(output: CatalogOutput, *, strict: bool = False) -> list[str]:
+    """The regexes of an output's ``find`` rules.
+
+    ``strict`` is for naming a file after what it looks like (the builder's
+    "Recognized" hint): only the canonical ``path_glob`` counts, not its
+    looser alternates (``**/*summary.txt``), and a glob that is nothing but an
+    extension (``*.tsv``) recognises no output.
+    """
     find = output.find
     if find.path_glob:
-        return [glob_regex(g) for g in find.path_globs()]
+        globs = [find.path_glob] if strict else find.path_globs()
+        if strict:
+            globs = [g for g in globs if not _BARE_GLOB.match(g)]
+        return [glob_regex(g) for g in globs]
     if find.filename:
         return [filename_regex(find.filename)]
     return []
 
 
 def match_files(
-    files: Sequence[str], entries: Iterable[CatalogEntry] | None = None
+    files: Sequence[str], entries: Iterable[CatalogEntry] | None = None, *, strict: bool = False
 ) -> list[CatalogMatch]:
     """``match_run_dir`` over an already-walked file list: one walk, not one per output."""
     matches: list[CatalogMatch] = []
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
-            regexes = [re.compile(r) for r in find_regexes(output)]
+            regexes = [re.compile(r) for r in find_regexes(output, strict=strict)]
             renders = [
                 f"{r.component}:{r.kind}" if r.kind else str(r.component) for r in output.renders_as
             ]

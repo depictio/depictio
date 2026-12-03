@@ -225,6 +225,35 @@ def anti_unify(paths: list[str]) -> str:
 _RUN_LIKE = re.compile(r"^(run|batch|seqrun|flowcell|\d{4}-?\d{2})[_\-.\w]*\d", re.IGNORECASE)
 
 
+# Tags that name nothing: a tool the catalog recognises says more.
+GENERIC_TAGS = frozenset(
+    {
+        "report",
+        "reports",
+        "results",
+        "result",
+        "summary",
+        "output",
+        "outputs",
+        "table",
+        "data",
+        "stats",
+        "metrics",
+        "x",
+    }
+)
+
+# A part of a file name that is a sample's (S1, SAMPLE12_PE, SRR123) or the aggregate over them.
+_ID_PART = re.compile(r"^[A-Za-z]{1,8}\d+[A-Za-z0-9]*(?:_[A-Za-z0-9]{1,3})?$")
+_AGGREGATE_PART = re.compile(
+    r"^(all[_\-]samples|all|combined|merged|aggregate[d]?|overall)$", re.IGNORECASE
+)
+
+
+def _is_sample_part(part: str) -> bool:
+    return bool(_ID_PART.match(part) or _AGGREGATE_PART.match(part))
+
+
 def _tag_for(rel: str, *, runs: bool = False) -> str:
     """A tag from a path: the file stem, prefixed by its top folder when it has one.
 
@@ -237,10 +266,29 @@ def _tag_for(rel: str, *, runs: bool = False) -> str:
         if stem.lower().endswith(suffix):
             stem = stem[: -len(suffix)]
             break
-    stem = stem.split(".", 1)[0] if stem.count(".") else stem
     top = path.parts[0] if len(path.parts) > 1 and not runs else ""
     if _RUN_LIKE.match(top):
         top = ""
+    if stem.count("."):
+        # ``all_samples.mosdepth.coverage``, ``S1_PE.pangolin``: what names the
+        # file is what the samples have in common, not the id or the aggregate.
+        every = [p for p in stem.split(".") if p]
+        parts = [p for p in every if not _is_sample_part(p)]
+        if parts and len(parts) < len(every):
+            return slug("_".join(parts))
+        stem = stem.split(".", 1)[0]
+    if _is_sample_part(stem) and len(path.parts) > 1:
+        # The file is named by its sample: the folder says what it holds.
+        folder = next(
+            (
+                part
+                for part in reversed(path.parts[:-1])
+                if not _RUN_LIKE.match(part) and not _is_sample_part(part)
+            ),
+            None,
+        )
+        if folder:
+            return slug(folder)
     if top and top.lower() not in stem.lower():
         return slug(f"{top}_{stem}")
     return slug(stem)
@@ -260,6 +308,17 @@ def _tag_for_glob(glob: str, rel: str, *, runs: bool = False) -> str:
     folders = [part for part in PurePosixPath(glob).parts[:-1] if "*" not in part and part != "."]
     if "*" not in name:
         return _tag_for(name if runs or not folders else f"{folders[-1]}/{name}", runs=runs)
+    # ``*.mosdepth.summary.txt``: what follows the sample names the file
+    # (``mosdepth_summary``) better than its folder, which may be a variant of it.
+    if name.startswith("*."):
+        stem = name[2:]
+        for ext in sorted({".gz", *TABULAR, ".txt"}, key=len):
+            if stem.lower().endswith(ext):
+                stem = stem[: -len(ext)]
+                break
+        words = [w for w in stem.split(".") if w]
+        if len(words) >= 2:
+            return slug("_".join(words))
     if folders:
         return slug(folders[-1])
     suffix = name.lstrip("*").lstrip(".")
@@ -486,7 +545,7 @@ def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
     """The catalog outputs that recognise the file ``rel``."""
     catalog: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for match in match_files([] if is_dir else [rel]):
+    for match in match_files([] if is_dir else [rel], strict=True):
         key = (match.tool_id, match.output_id)
         if key in seen:
             continue
@@ -796,6 +855,12 @@ def suggest(
     if dc_type == "multiqc":
         # Every MultiQC output is "multiqc", whatever folders it sits in.
         tag = _tag_for(name, runs=True)
+    elif tag in GENERIC_TAGS:
+        # A name that says nothing (report, results): the tool the catalog
+        # recognises the file as, when it is one tool.
+        tools = {c["tool_id"] for c in catalog if c["tool_id"] != "multiqc"}
+        if len(tools) == 1:
+            tag = slug(next(iter(tools)))
 
     return {
         "path": rel,
