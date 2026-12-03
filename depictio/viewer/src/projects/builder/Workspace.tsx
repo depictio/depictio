@@ -30,7 +30,9 @@ import type { BuilderAction, BuilderRootSpec, BuilderState, BuilderSuggestion } 
 import { RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
 import { useBuilderCapabilities } from './BuilderCapabilitiesContext';
 import { CollectionEditor } from './collections/CollectionEditor';
-import { applySuggestion, dcFormFromExisting, newDcForm, withManifest } from './collections/dcForm';
+import { collectionsFromShapes } from './collections/addFromRuns';
+import type { RunsShapeToAdd } from './collections/addFromRuns';
+import { applySuggestion, dcFormFromExisting, newDcForm, withManifest, withPathWildcard } from './collections/dcForm';
 import { dcTypeUnavailableReason } from './collections/dcTypes';
 import type { DcFormState } from './collections/dcForm';
 import { matchResultOf, useBuilderMatch } from './collections/useBuilderMatch';
@@ -106,6 +108,11 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   const [suggestion, setSuggestion] = useState<BuilderSuggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [treeRefresh, setTreeRefresh] = useState(0);
+  /** The file whose collection takes the suggestion's `{sample}` wildcard as
+   *  soon as it arrives (an "Add" of the runs panel); and a bump that asks
+   *  for the suggestion again when that file is the one already open. */
+  const wildcardFor = useRef<string | null>(null);
+  const [suggestNonce, setSuggestNonce] = useState(0);
   const [matchRefresh, setMatchRefresh] = useState(0);
   /** The step of the guide the reader chose by clicking it. */
   const [chosenStage, setChosenStage] = useState<GuideStage | null>(null);
@@ -160,7 +167,13 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       .then((s) => {
         if (controller.signal.aborted) return;
         setSuggestion(s);
-        setForm((f) => (f ? applySuggestion(stateRef.current, f, s, capabilitiesRef.current) : f));
+        const wildcard = wildcardFor.current === activeFile ? s.path_wildcard ?? null : null;
+        if (wildcardFor.current === activeFile) wildcardFor.current = null;
+        setForm((f) => {
+          if (!f) return f;
+          const filled = applySuggestion(stateRef.current, f, s, capabilitiesRef.current);
+          return wildcard ? withPathWildcard(filled, wildcard) : filled;
+        });
       })
       .catch(() => {
         if (!controller.signal.aborted) setSuggestion(null);
@@ -171,7 +184,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     return () => controller.abort();
     // `picked` is read through its key; `root` through its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeFile, pickedKey, rootKey, structure, runsRegex]);
+  }, [activeFile, pickedKey, rootKey, structure, runsRegex, suggestNonce]);
 
   // A store is never previewed: `/suggest` describes it instead.
   const activeIsStore = activeFile ? isStore(activeFile) : false;
@@ -237,6 +250,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       if (kind === 'store') storePaths.current.add(path);
       // Clicking the file already open keeps the collection being edited.
       if (path === activeFileRef.current) return;
+      wildcardFor.current = null;
       setActiveFile(path);
       setPicked(new Set([path]));
       setSuggestion(null);
@@ -251,6 +265,53 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       });
     },
     [],
+  );
+
+  /** "Add" on a shape of the runs panel: what a click on its file does (a new
+   *  collection, the suggestion filled in), and the suggestion's `{sample}`
+   *  wildcard applied on top. */
+  const addShape = useCallback((example: string) => {
+    wildcardFor.current = example;
+    setActiveFile(example);
+    setPicked(new Set([example]));
+    setSuggestion(null);
+    setForm(newDcForm(stateRef.current, example, stateRef.current.activeWorkflowId, capabilitiesRef.current));
+    setSuggestNonce((n) => n + 1);
+  }, []);
+
+  /** "Add all as collections": every shape saved from its suggestion, no form. */
+  const addAllShapes = useCallback(
+    async (shapes: RunsShapeToAdd[]) => {
+      const current = stateRef.current;
+      const target = current.workflows.find((w) => w.id === current.activeWorkflowId);
+      if (!target || shapes.length === 0) return;
+      try {
+        const added = await collectionsFromShapes(root, current, target, shapes, {
+          remote,
+          capabilities: capabilitiesRef.current,
+        });
+        for (const action of added.actions) dispatch(action);
+        if (added.tags.length > 0) {
+          notifications.show({
+            color: accent.secondary,
+            title: `${added.tags.length} data collection${added.tags.length === 1 ? '' : 's'} added`,
+            message: `${added.tags.join(', ')} → ${target.name || 'workflow'}`,
+            autoClose: 3000,
+          });
+        }
+        if (added.skipped.length > 0) {
+          notifications.show({
+            color: 'yellow',
+            title: `${added.skipped.length} left out`,
+            message: added.skipped.map((s) => `${s.shape} (${s.reason})`).join('; '),
+            autoClose: 8000,
+          });
+        }
+      } catch (err) {
+        notifications.show({ color: 'red', title: 'Could not add the collections', message: (err as Error).message });
+      }
+    },
+    [root, remote, dispatch, accent.secondary],
   );
 
   const togglePick = useCallback(
@@ -522,6 +583,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           workflow={activeWorkflow}
           root={root}
           focusRequest={workflowFocus}
+          runsActions={{ claimed, onAddShape: addShape, onAddAll: addAllShapes }}
           onChange={(patch) => dispatch({ type: 'workflow/patch', id: activeWorkflow.id, patch })}
         />
       )}

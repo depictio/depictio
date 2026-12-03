@@ -42,6 +42,7 @@ import { FactBadge } from '../../badges';
 import { OptionalBlock, SectionHead } from '../Requirement';
 import { RepoMetadata } from './RepoMetadata';
 import { RunsBadge } from './RunsBadge';
+import type { RunsShapeToAdd } from '../collections/addFromRuns';
 import { RunsPanel } from './RunsPanel';
 import { CATALOG_OPTIONS, ENGINE_OPTIONS, EngineBadge, engineLabel, WorkflowLogo } from './WorkflowLogo';
 import { MONO } from '../styles';
@@ -62,9 +63,23 @@ interface WorkflowEditorProps {
   /** Bumped to open the editor and bring it into view (the guide's first step). */
   focusRequest?: number;
   onChange: (patch: BuilderWorkflowPatch) => void;
+  /** What the runs panel offers: the collections already reading each file,
+   *  one shape opened in the collection form, every shape added at once. */
+  runsActions?: {
+    claimed: Map<string, string>;
+    onAddShape: (example: string) => void;
+    onAddAll: (shapes: RunsShapeToAdd[]) => Promise<void>;
+  };
 }
 
-export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ state, workflow, root, focusRequest = 0, onChange }) => {
+export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
+  state,
+  workflow,
+  root,
+  focusRequest = 0,
+  onChange,
+  runsActions,
+}) => {
   const accent = useBrandAccents();
   // Open until a collection exists: a new workflow is what the reader has to
   // look at first. Folded once it has collections, to leave room for them.
@@ -270,7 +285,15 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ state, workflow,
               />
             )}
           </SimpleGrid>
-          {workflow.structure === 'sequencing-runs' && <RunsPanel root={root} regex={workflow.runs_regex ?? ''} />}
+          {workflow.structure === 'sequencing-runs' && (
+            <RunsPanel
+              root={root}
+              regex={workflow.runs_regex ?? ''}
+              claimed={runsActions?.claimed}
+              onAddShape={runsActions?.onAddShape}
+              onAddAll={runsActions?.onAddAll}
+            />
+          )}
           <Text size="xs" c="dimmed">
             A data collection&apos;s pattern can include folders (e.g.{' '}
             <Text span ff="monospace" size="xs">

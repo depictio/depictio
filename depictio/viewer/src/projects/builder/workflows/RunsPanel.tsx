@@ -5,13 +5,14 @@
  * re-reads when the regex changes, so typing shows its effect.
  */
 import React, { useEffect, useState } from 'react';
-import { Alert, Anchor, Collapse, Group, Loader, Paper, Stack, Text } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { builderRunsOverview } from 'depictio-react-core';
+import { builderRunsOverview, useBrandAccents } from 'depictio-react-core';
 import type { BuilderRootSpec, BuilderRunsOverview } from 'depictio-react-core';
 
 import { NameChip, StatusBadge } from '../../badges';
+import type { RunsShapeToAdd } from '../collections/addFromRuns';
 
 const READ_DELAY_MS = 400;
 
@@ -96,10 +97,25 @@ const Chips: React.FC<{ names: string[]; total: number; dimmed?: boolean }> = ({
   </Group>
 );
 
-export const RunsPanel: React.FC<{ root: BuilderRootSpec; regex: string }> = ({ root, regex }) => {
+const ADD_TIP = 'Opens the collection form for this file, in every run';
+
+interface RunsPanelProps {
+  root: BuilderRootSpec;
+  regex: string;
+  /** File (relative to the root) → the tag of the collection that reads it. */
+  claimed?: Map<string, string>;
+  /** Open the collection form on this file. */
+  onAddShape?: (example: string) => void;
+  /** Create one collection per shape, no form; resolves when done. */
+  onAddAll?: (shapes: RunsShapeToAdd[]) => Promise<void>;
+}
+
+export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAddShape, onAddAll }) => {
+  const accent = useBrandAccents();
   const state = useRunsOverview(root, regex);
   const [showRuns, setShowRuns] = useState(false);
   const [showDiffs, setShowDiffs] = useState(false);
+  const [addingAll, setAddingAll] = useState(false);
 
   if (state.status === 'idle') return null;
   if (state.status === 'error') {
@@ -127,6 +143,14 @@ export const RunsPanel: React.FC<{ root: BuilderRootSpec; regex: string }> = ({ 
   else if (overview.deviating_total === 0) layout = 'consistent';
   const badge = LAYOUT_BADGE[layout];
   const total = overview.runs_read;
+  const canAdd = Boolean(onAddShape);
+  const tagOf = (example: string) => claimed?.get(example) ?? null;
+  const uncovered = overview.layout.filter((item) => item.example && !tagOf(item.example));
+  const addAll = () => {
+    if (!onAddAll) return;
+    setAddingAll(true);
+    onAddAll(uncovered.map(({ shape, example }) => ({ shape, example }))).finally(() => setAddingAll(false));
+  };
 
   return (
     <Paper
@@ -171,10 +195,25 @@ export const RunsPanel: React.FC<{ root: BuilderRootSpec; regex: string }> = ({ 
               A <b>*</b> stands for a name that changes from one sample or run to the next. The count says in
               how many runs the shape is found: fewer than {total} means the other runs do not have it.
             </Text>
+            {onAddAll && uncovered.length > 0 && (
+              <Button
+                size="compact-sm"
+                variant="light"
+                color={accent.secondary}
+                loading={addingAll}
+                onClick={addAll}
+                leftSection={<Icon icon="mdi:playlist-plus" width={16} />}
+                style={{ alignSelf: 'flex-start' }}
+                data-testid="builder-runs-add-all"
+              >
+                Add all as collections
+              </Button>
+            )}
             {overview.layout.map((item) => {
               const full = item.runs === total;
+              const tag = item.example ? tagOf(item.example) : null;
               return (
-                <Group key={item.shape} gap="xs" wrap="nowrap">
+                <Group key={item.shape} gap="xs" wrap="nowrap" data-testid="builder-runs-shape" data-shape={item.shape}>
                   <Icon
                     icon={full ? 'mdi:check-circle-outline' : 'mdi:alert-circle-outline'}
                     width={14}
@@ -186,6 +225,37 @@ export const RunsPanel: React.FC<{ root: BuilderRootSpec; regex: string }> = ({ 
                   <Text size="xs" c={full ? 'dimmed' : 'yellow.8'} style={{ flexShrink: 0 }}>
                     {full ? 'in every run' : `in ${item.runs} of ${total} runs (${total - item.runs} without)`}
                   </Text>
+                  {canAdd && tag && (
+                    <Tooltip label={`Read by “${tag}”`} withArrow>
+                      <Badge
+                        size="sm"
+                        variant="light"
+                        color={accent.secondary}
+                        tt="none"
+                        leftSection={<Icon icon="mdi:database-check" width={12} />}
+                        style={{ flexShrink: 0 }}
+                        data-testid="builder-runs-shape-tag"
+                      >
+                        {tag}
+                      </Badge>
+                    </Tooltip>
+                  )}
+                  {canAdd && !tag && item.example && (
+                    <Tooltip label={ADD_TIP} withArrow>
+                      <Button
+                        size="compact-xs"
+                        variant="light"
+                        color={accent.secondary}
+                        disabled={addingAll}
+                        onClick={() => onAddShape?.(item.example)}
+                        leftSection={<Icon icon="mdi:plus" width={13} />}
+                        style={{ flexShrink: 0 }}
+                        data-testid="builder-runs-shape-add"
+                      >
+                        Add
+                      </Button>
+                    </Tooltip>
+                  )}
                 </Group>
               );
             })}

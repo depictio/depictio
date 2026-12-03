@@ -1335,6 +1335,7 @@ export type {
   BuilderSuggestion,
   BuilderRunsRegex,
   BuilderRunsOverview,
+  BuilderRunsShape,
   BuilderSchemaMismatch,
   BuilderMatchResult,
   BuilderTemplateResult,

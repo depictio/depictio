@@ -159,19 +159,22 @@ def _wild(segment: str, last: bool) -> str:
     return f"*{suffix}" if suffix else "*"
 
 
-def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[str]]:
-    """Each run's files as shapes: the path with the names that belong to one
-    run only (a sample, a batch) replaced by ``*`` and the file's extension kept.
+def _shape_files(
+    per_run: dict[str, list[tuple[str, ...]]],
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Each run's files as shapes, ``{run: {shape: its first file's path parts}}``.
 
-    A name is part of the layout when it sits under the same folder shape in at
-    least half of the runs (and in two of them). Read depth by depth, so
+    The path with the names that belong to one run only (a sample, a batch)
+    replaced by ``*`` and the file's extension kept. A name is part of the
+    layout when it sits under the same folder shape in at least half of the
+    runs (and in two of them). Read depth by depth, so
     ``<sample>/counts/<sample>.tsv`` is ``*/counts/*.tsv`` whatever the samples
     are called.
     """
     threshold = _threshold(len(per_run))
     # (run, path parts, shape prefix so far)
     live = [(run, parts, ()) for run, files in per_run.items() for parts in files]
-    shapes: dict[str, set[str]] = defaultdict(set)
+    shapes: dict[str, dict[str, tuple[str, ...]]] = defaultdict(dict)
     depth = 0
     while live:
         seen: dict[tuple[str, ...], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -184,12 +187,17 @@ def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[st
             literal = len(seen[prefix][name]) >= threshold
             shape = (*prefix, name if literal else _wild(name, last))
             if last:
-                shapes[run].add("/".join(shape))
+                shapes[run].setdefault("/".join(shape), parts)
             else:
                 advanced.append((run, parts, shape))
         live = advanced
         depth += 1
     return shapes
+
+
+def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[str]]:
+    """Each run's files as shapes (see :func:`_shape_files`): ``{run: {shape}}``."""
+    return {run: set(found) for run, found in _shape_files(per_run).items()}
 
 
 def _runs_in_the_root(root: DataRoot, runs_regex: str | None) -> tuple[list[str], list[str], bool]:
@@ -217,21 +225,27 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
     files_total = 0
     for run in read:
         files = root.match(".*", within=run, max_depth=MAX_DEPTH)
-        parts = [
+        parts = sorted(
             rel_parts
             for rel in files
             if (rel_parts := PurePosixPath(rel).relative_to(run).parts)
             and not any(is_hidden_name(part) for part in rel_parts)
-        ]
+        )
         if len(parts) > MAX_FILES_PER_RUN:
             parts = parts[:MAX_FILES_PER_RUN]
             truncated = True
         per_run[run] = parts
         files_total += len(parts)
-    shapes = layout_shapes({run: files for run, files in per_run.items() if files})
+    found_files = _shape_files({run: files for run, files in per_run.items() if files})
+    shapes = {run: set(found) for run, found in found_files.items()}
     presence: Counter[str] = Counter()
     for found in shapes.values():
         presence.update(found)
+    # A file to stand for each shape: the first run's (by run order) that holds it.
+    example: dict[str, str] = {}
+    for run in read:
+        for shape, parts in found_files.get(run, {}).items():
+            example.setdefault(shape, "/".join((run, *parts)))
     needed = _threshold(len(read))
     core = {shape for shape, count in presence.items() if count >= needed}
     deviating = []
@@ -256,7 +270,9 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
         "runs_read": len(read),
         "skipped": others[:MAX_SKIPPED_SHOWN],
         "files": files_total,
-        "layout": [{"shape": shape, "runs": count} for shape, count in layout],
+        "layout": [
+            {"shape": shape, "runs": count, "example": example[shape]} for shape, count in layout
+        ],
         "consistent": len(read) - len(deviating),
         "deviating": deviating[:MAX_DEVIATING],
         "deviating_total": len(deviating),

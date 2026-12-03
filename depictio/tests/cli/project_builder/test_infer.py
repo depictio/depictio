@@ -578,6 +578,8 @@ class TestNameVariesByRun:
         }
         for n in (1, 2, 3):
             files[f"run_{n}/variants/ivar/summary.csv"] = b"a,b\n1,2\n"
+            files[f"run_{n}/variants/ivar/variants_long_table.csv"] = b"a,b\n1,2\n"
+            files[f"run_{n}/multiqc/multiqc_data/multiqc.parquet"] = b"x"
         return LocalDataRoot(str(write_tree(tmp_path / "root", files)))
 
     def suggest(self, root, rel, examples=None):
@@ -605,6 +607,13 @@ class TestNameVariesByRun:
         assert answer["glob"] == "**/summary.csv"
         assert answer["path_wildcard"] is None
         assert answer["tag"] == "summary"
+
+    def test_a_file_repeating_its_fixed_folder_name_is_not_a_sample(self, nextclade_root):
+        """``variants/ivar/variants_long_table.csv``: ``variants`` is part of the
+        file's name, but no sibling folder holds a twin of it."""
+        answer = self.suggest(nextclade_root, "run_1/variants/ivar/variants_long_table.csv")
+        assert answer["glob"] == "**/variants_long_table.csv"
+        assert answer["tag"] == "variants_long_table"
 
     def test_ticked_examples_across_runs_vary_as_whole_names(self, nextclade_root):
         answer = self.suggest(

@@ -265,20 +265,23 @@ def _is_sample_folder(root: DataRoot, run: str, parts: tuple[str, ...], index: i
     sample, named in the file) rather than a fixed part of the layout.
 
     A file named after its folder is ambiguous: ``<sample>/<sample>.tsv`` repeats
-    per sample, ``counts/counts.tsv`` does not. The siblings of the folder say
-    which: a sample's siblings hold the same file under their own name.
+    per sample, ``counts/counts.tsv`` does not, and ``variants/variants_long_table.csv``
+    only repeats the folder's name. The siblings of the folder say which: a
+    sample's siblings hold the same file under their own name.
     """
     folder, name = parts[index], parts[-1]
-    if PurePosixPath(name).name.split(".", 1)[0] != folder:
-        return True
+    # Without siblings to compare, a file named after its folder is a fixed
+    # part (``counts/counts.tsv``) and any other name holding it is a sample.
+    default = PurePosixPath(name).name.split(".", 1)[0] != folder
     parent = "/".join((run, *parts[:index]))
     try:
         siblings = [e["name"] for e in tree.list_folder(root, parent)["entries"] if e["is_dir"]]
     except BuilderRefused:
-        return False
-    for sibling in siblings[:5]:
-        if sibling == folder:
-            continue
+        return default
+    siblings = [sibling for sibling in siblings if sibling != folder][:5]
+    if not siblings:
+        return default
+    for sibling in siblings:
         twin = "/".join((parent, sibling, *parts[index + 1 : -1], name.replace(folder, sibling, 1)))
         if root.exists(twin):
             return True

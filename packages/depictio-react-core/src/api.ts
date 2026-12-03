@@ -7053,6 +7053,15 @@ export function builderRunsRegex(
 }
 
 /** Response of POST /projects/builder/runs_overview. */
+export interface BuilderRunsShape {
+  shape: string;
+  /** In how many of the runs read the shape is found. */
+  runs: number;
+  /** A real file of that shape, from the first run that holds it, relative to
+   *  the data root: what a collection for the shape is suggested from. */
+  example: string;
+}
+
 export interface BuilderRunsOverview {
   regex: string;
   /** Folders of the data root the regex takes as runs. */
@@ -7067,7 +7076,7 @@ export interface BuilderRunsOverview {
   files: number;
   /** The shapes of the files the runs hold (`*` for a name that belongs to
    *  one run), with how many runs hold each. */
-  layout: { shape: string; runs: number }[];
+  layout: BuilderRunsShape[];
   /** Runs that hold the whole layout. */
   consistent: number;
   deviating: { run: string; files: number; missing: string[]; extra: string[] }[];
