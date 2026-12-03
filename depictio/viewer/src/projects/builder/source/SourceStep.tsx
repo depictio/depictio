@@ -18,9 +18,11 @@ import {
   Alert,
   Box,
   Button,
+  Collapse,
   Group,
   Loader,
   Paper,
+  SegmentedControl,
   Stack,
   Switch,
   Text,
@@ -173,6 +175,39 @@ const RealtimeSwitch: React.FC<{
         </Group>
       )}
     </Stack>
+  );
+};
+
+/** Settings most projects leave alone, folded under a one-line summary of their values. */
+const MoreOptions: React.FC<{ summary: string; children: React.ReactNode }> = ({ summary, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid="builder-project-more">
+      <Button
+        variant="subtle"
+        size="compact-sm"
+        color="gray"
+        justify="flex-start"
+        leftSection={<Icon icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'} width={16} />}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        data-testid="builder-project-more-toggle"
+      >
+        <Group gap={8} wrap="nowrap" component="span">
+          <Text span size="sm" fw={600} inherit>
+            More options
+          </Text>
+          <Text span size="xs" c="dimmed" fw={400} data-testid="builder-project-more-summary">
+            {summary}
+          </Text>
+        </Group>
+      </Button>
+      <Collapse in={open}>
+        <Stack gap="sm" pt={6} pl={4}>
+          {children}
+        </Stack>
+      </Collapse>
+    </div>
   );
 };
 
@@ -360,19 +395,34 @@ export const SourceStep: React.FC<SourceStepProps> = ({
             maxRows={5}
             data-testid="builder-project-description"
           />
-          <Switch
-            label="Public project"
-            description="Visible to every user of the instance"
-            checked={project.is_public}
-            onChange={(e) => patch({ is_public: e.currentTarget.checked })}
-            color={accent.secondary}
-            data-testid="builder-project-public"
-          />
-          <RealtimeSwitch
-            checked={project.realtime}
-            remote={remote}
-            onChange={(realtime) => patch({ realtime })}
-          />
+          <MoreOptions
+            summary={`${project.is_public ? 'Public' : 'Private'} · Realtime ${project.realtime ? 'on' : 'off'}`}
+          >
+            <Stack gap={4}>
+              <SegmentedControl
+                size="xs"
+                w={220}
+                value={project.is_public ? 'public' : 'private'}
+                onChange={(v) => patch({ is_public: v === 'public' })}
+                data={[
+                  { value: 'private', label: 'Private' },
+                  { value: 'public', label: 'Public' },
+                ]}
+                color={accent.secondary}
+                data-testid="builder-project-public"
+              />
+              <Text size="xs" c="dimmed">
+                {project.is_public
+                  ? 'Public: every user of the instance can see this project.'
+                  : 'Private: only you, and whoever you share it with, can see this project.'}
+              </Text>
+            </Stack>
+            <RealtimeSwitch
+              checked={project.realtime}
+              remote={remote}
+              onChange={(realtime) => patch({ realtime })}
+            />
+          </MoreOptions>
         </Stack>
       </Paper>
       )}

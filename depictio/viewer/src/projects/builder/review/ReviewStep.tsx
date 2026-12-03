@@ -123,8 +123,8 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
   return (
     <Grid gutter="md" p="md" data-testid="builder-review">
       <Grid.Col span={{ base: 12, lg: 7 }}>
-        <Stack gap="md">
-          <Paper withBorder radius="md" p="md">
+        <Stack gap="sm">
+          <Paper withBorder radius="md" px="md" py="sm">
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap={4} style={{ minWidth: 0 }}>
                 <Group gap="xs">
@@ -141,7 +141,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                   )}
                 </Group>
                 {project.description.trim() && (
-                  <Text size="sm" c="dimmed">
+                  <Text size="sm" c="dimmed" lineClamp={2}>
                     {project.description.trim()}
                   </Text>
                 )}
@@ -174,8 +174,8 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
             collection{count === 1 ? '' : 's'}
           </Text>
           {state.workflows.map((w) => (
-            <Paper key={w.id} withBorder radius="md" p="sm" data-testid="builder-review-workflow" data-workflow={w.name}>
-              <Group gap="xs" mb={6}>
+            <Paper key={w.id} withBorder radius="md" px="sm" py={8} data-testid="builder-review-workflow" data-workflow={w.name}>
+              <Group gap="xs" mb={4}>
                 <WorkflowLogo engine={w.engine} catalog={w.catalog?.name} size={16} />
                 <Text size="sm" fw={600}>
                   {shownWorkflowName(state, w) || '(unnamed)'}
@@ -202,9 +202,9 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                 </Stack>
               )}
               {w.data_collections.length ? (
-                <Stack gap={6}>
+                <Stack gap={3}>
                   {w.data_collections.map((dc) => (
-                    <DcCard key={dc.tag} dc={dc} files={state.claimed[dc.tag]} onEdit={() => onEditDc(dc.tag)} />
+                    <DcCard key={dc.tag} dc={dc} files={state.claimed[dc.tag]} compact onEdit={() => onEditDc(dc.tag)} />
                   ))}
                 </Stack>
               ) : (

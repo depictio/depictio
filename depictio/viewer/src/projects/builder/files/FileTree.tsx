@@ -69,6 +69,9 @@ interface FileTreeProps {
   revealRequest?: { path: string; nonce: number } | null;
   /** Show what the default ignore list leaves out (greyed); else it is folded away. */
   showIgnored?: boolean;
+  /** Fold every folder (`collapse`), or open the folders of the files collections read
+   *  (`expand-matched`); a new nonce asks again. */
+  command?: { kind: 'collapse' | 'expand-matched'; nonce: number } | null;
 }
 
 /** Above this many matched files, their folders are counted but not opened:
@@ -78,7 +81,11 @@ const MAX_FOLDERS_OPENED = 30;
 const MAX_MATCH_FOLDERS = 150;
 const NO_FOLDERS: ReadonlySet<string> = new Set();
 
-const ROW: React.CSSProperties = { minWidth: '100%', width: 'max-content' };
+// A row is as wide as the tree: a long name is cut with an ellipsis (its full
+// path on hover) so the tag and size badges after it are never cut.
+const ROW: React.CSSProperties = { minWidth: 0, width: '100%' };
+const CUT: React.CSSProperties = { minWidth: 0, overflow: 'hidden' };
+const KEEP: React.CSSProperties = { flexShrink: 0, whiteSpace: 'nowrap' };
 const NOWRAP: React.CSSProperties = { whiteSpace: 'nowrap' };
 
 export const FileTree: React.FC<FileTreeProps> = ({
@@ -94,6 +101,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   showMatches = false,
   revealRequest = null,
   showIgnored = false,
+  command = null,
 }) => {
   const accent = useBrandAccents();
   const container = useRef<HTMLDivElement | null>(null);
@@ -199,6 +207,23 @@ export const FileTree: React.FC<FileTreeProps> = ({
       if (!foldersRef.current[f]) load(f);
     });
   }, [matchFolders, load]);
+
+  // The header's "Collapse all" / "Expand matched".
+  const commandNonce = command?.nonce ?? null;
+  useEffect(() => {
+    if (!command) return;
+    if (command.kind === 'collapse') {
+      setExpanded(new Set());
+      setClosedMatches(new Set());
+      return;
+    }
+    setClosedMatches(new Set());
+    const wanted = new Set<string>();
+    claimed.forEach((_tag, file) => ancestorFolders(file).forEach((a) => wanted.add(a)));
+    reveal([...wanted].sort().slice(0, MAX_MATCH_FOLDERS));
+    // A new request is a new nonce.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commandNonce]);
 
   // A file opened from elsewhere (a saved collection) shows in the tree.
   useEffect(() => {
@@ -408,7 +433,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   };
 
   return (
-    <Box ref={container} p="xs" style={{ width: '100%', minWidth: 'max-content' }} data-testid="builder-file-tree">
+    <Box ref={container} p="xs" style={{ width: '100%', minWidth: 0 }} data-testid="builder-file-tree">
       {renderFolder('', 0)}
     </Box>
   );
@@ -426,15 +451,16 @@ const DirRow: React.FC<{
   <UnstyledButton
     onClick={() => onToggle(entry.path)}
     style={{ display: 'block', padding: '2px 0', paddingLeft: depth * 14, ...ROW }}
+    title={entry.name}
     aria-expanded={open}
     data-testid="builder-tree-item"
     data-kind="dir"
     data-path={entry.path}
   >
-    <Group gap={4} wrap="nowrap">
-      <Icon icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'} width={14} />
-      <Icon icon={open ? 'mdi:folder-open-outline' : 'mdi:folder-outline'} width={14} color="var(--mantine-color-yellow-6)" />
-      <Text size="sm" style={NOWRAP}>
+    <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
+      <Icon icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'} width={14} style={KEEP} />
+      <Icon icon={open ? 'mdi:folder-open-outline' : 'mdi:folder-outline'} width={14} color="var(--mantine-color-yellow-6)" style={KEEP} />
+      <Text size="sm" truncate style={{ minWidth: 0 }}>
         {entry.name}
       </Text>
       {matchedCount > 0 && (
@@ -519,23 +545,30 @@ const FileRow: React.FC<{
         />
       </Tooltip>
       <Tooltip label={`Read by “${tag}”`} withArrow openDelay={300} disabled={!tag}>
-      <UnstyledButton onClick={() => onActivate(entry.path, kind)} style={NOWRAP} data-testid="builder-tree-file">
-        <Group gap={4} wrap="nowrap">
+      <UnstyledButton
+        onClick={() => onActivate(entry.path, kind)}
+        style={{ ...CUT, flex: 1 }}
+        title={entry.name}
+        data-testid="builder-tree-file"
+      >
+        <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
           <Icon
             icon={matched && !tag ? 'mdi:file-check-outline' : icon}
             width={14}
             color={tag || matched ? `var(--mantine-color-${accent}-6)` : 'var(--mantine-color-dimmed)'}
+            style={KEEP}
           />
           <Text
             size="sm"
             fw={active || matched ? 600 : undefined}
             c={matched ? `${accent}.7` : tag ? `${accent}.6` : undefined}
-            style={NOWRAP}
+            truncate
+            style={{ minWidth: 0 }}
           >
             {entry.name}
           </Text>
           {size && (
-            <Text size="xs" c="dimmed" style={NOWRAP}>
+            <Text size="xs" c="dimmed" style={KEEP}>
               {size}
             </Text>
           )}

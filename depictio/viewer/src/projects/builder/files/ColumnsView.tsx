@@ -31,8 +31,19 @@ const ColumnRow: React.FC<{ column: BuilderColumnInfo }> = ({ column }) => (
         )}
       </Group>
     </Table.Td>
-    <Table.Td style={{ whiteSpace: 'nowrap' }}>
-      <Badge size="xs" variant="light" color="gray" radius="sm" tt="none" fw={500}>
+    <Table.Td style={{ whiteSpace: 'nowrap', width: 1 }}>
+      {/* The full dtype name (String, Int64, Float64): the badge never cuts it. */}
+      <Badge
+        size="xs"
+        variant="light"
+        color="gray"
+        radius="sm"
+        tt="none"
+        fw={500}
+        maw="none"
+        styles={{ label: { overflow: 'visible', textOverflow: 'clip' } }}
+        data-testid="builder-column-dtype"
+      >
         {column.dtype}
       </Badge>
     </Table.Td>

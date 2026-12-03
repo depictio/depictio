@@ -301,6 +301,8 @@ export const PreviewBody: React.FC<{
                         tt="none"
                         fw={500}
                         mt={2}
+                        maw="none"
+                        styles={{ label: { overflow: 'visible', textOverflow: 'clip' } }}
                         data-testid="file-preview-dtype"
                         data-column={column}
                       >

@@ -17,6 +17,8 @@ export const DcCard: React.FC<{
   /** Files the collection matched when saved. */
   files?: string[];
   active?: boolean;
+  /** One line: the type, the tag, the badges, the file or pattern, edit. */
+  compact?: boolean;
   onEdit?: () => void;
   /** Clicking the tag shows the collection's files (in the file tree). */
   onShow?: () => void;
@@ -24,7 +26,7 @@ export const DcCard: React.FC<{
   /** Other workflows it can move to. */
   moveTargets?: BuilderWorkflowState[];
   onMove?: (workflowId: string) => void;
-}> = ({ dc, files, active = false, onEdit, onShow, onRemove, moveTargets = [], onMove }) => {
+}> = ({ dc, files, active = false, compact = false, onEdit, onShow, onRemove, moveTargets = [], onMove }) => {
   const accent = useBrandAccents();
   const target = dc.mode === 'recursive' ? dc.glob || dc.regex : dc.path;
   const summary = (
@@ -44,6 +46,53 @@ export const DcCard: React.FC<{
       {dc.optional && <Text size="xs">optional</Text>}
     </Stack>
   );
+  if (compact) {
+    return (
+      <Tooltip label={summary} withArrow multiline position="left" openDelay={300}>
+        <Group
+          gap={8}
+          wrap="nowrap"
+          px="xs"
+          py={3}
+          style={{
+            border: `1px solid ${active ? `var(--mantine-color-${accent.secondary}-5)` : 'var(--mantine-color-default-border)'}`,
+            borderRadius: 'var(--mantine-radius-sm)',
+          }}
+          data-testid="builder-dc-card"
+          data-tag={dc.tag}
+        >
+          <BuilderDcTypeIcon type={dc.type} size={14} />
+          <Text size="sm" fw={600} truncate style={{ flex: '0 1 38%', minWidth: 0 }}>
+            {dc.tag}
+          </Text>
+          <Badge size="xs" variant="light" color={dc.mode === 'recursive' ? 'grape' : 'blue'} tt="none" style={{ flexShrink: 0 }}>
+            {dc.mode === 'recursive' ? `scan${files ? ` · ${files.length}` : ''}` : 'one file'}
+          </Badge>
+          {dc.optional && (
+            <Badge size="xs" variant="light" color="gray" tt="none" style={{ flexShrink: 0 }}>
+              optional
+            </Badge>
+          )}
+          <Text size="xs" c="dimmed" ff="monospace" truncate style={{ flex: 1, minWidth: 0 }}>
+            {target || '(no file)'}
+          </Text>
+          {onEdit && (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="sm"
+              onClick={onEdit}
+              aria-label={`Edit ${dc.tag}`}
+              data-testid="builder-dc-card-edit"
+              style={{ flexShrink: 0 }}
+            >
+              <Icon icon="mdi:pencil-outline" width={14} />
+            </ActionIcon>
+          )}
+        </Group>
+      </Tooltip>
+    );
+  }
   return (
     <Paper
       withBorder

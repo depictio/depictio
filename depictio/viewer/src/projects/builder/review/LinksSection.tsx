@@ -136,11 +136,11 @@ const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = 
       : `${check.matched} of ${check.total} source values found in the target`;
   const side = check.status === 'full' ? 'Found' : 'Not found';
   return (
-    <Group gap="xs" wrap="wrap" style={{ opacity: pending ? 0.6 : 1 }} data-testid="builder-link-check" data-status={check.status}>
-      <Badge size="sm" color={colour} variant="light" tt="none" data-testid="builder-link-check-badge">
+    <Group gap="xs" wrap="nowrap" style={{ opacity: pending ? 0.6 : 1, minWidth: 0 }} data-testid="builder-link-check" data-status={check.status}>
+      <Badge size="xs" color={colour} variant="light" tt="none" style={{ flexShrink: 0 }} data-testid="builder-link-check-badge">
         {label}
       </Badge>
-      <Text size="xs" c="dimmed" ff="monospace">
+      <Text size="xs" c="dimmed" ff="monospace" truncate>
         {side}: {listed(check.source_examples)}
         {check.target_examples?.length ? ` · target holds: ${listed(check.target_examples)}` : ''}
         {check.sampled ? ' (sample of the files)' : ''}
@@ -165,10 +165,10 @@ const SuggestedLinks: React.FC<{
           Suggested links
         </Text>
         <Text size="xs" c="dimmed">
-          Collections that hold the same values. Click to add one.
+          Same values in both. Click to add.
         </Text>
       </Group>
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs">
+      <Group gap={6} wrap="wrap">
         {suggestions.map((s) => {
           const mapping = s.resolver === 'sample_mapping' && typeOf(s.target_tag) === 'multiqc';
           return (
@@ -183,30 +183,29 @@ const SuggestedLinks: React.FC<{
                 onClick={() => onAdd(s)}
                 style={{
                   border: '1px solid var(--mantine-color-default-border)',
-                  borderRadius: 'var(--mantine-radius-sm)',
-                  padding: '6px 10px',
+                  borderRadius: 999,
+                  padding: '2px 10px 2px 6px',
+                  maxWidth: '100%',
                 }}
                 data-testid="builder-link-suggestion"
                 data-source={s.source_tag}
                 data-target={s.target_tag}
               >
-                <Group gap={8} wrap="nowrap">
-                  <Icon icon="mdi:plus-circle-outline" width={18} color={`var(--mantine-color-${accent.secondary}-6)`} style={{ flexShrink: 0 }} />
-                  <Stack gap={0} style={{ minWidth: 0 }}>
-                    <Text size="sm" ff="monospace" truncate>
-                      {s.source_tag}.{s.source_column} → {s.target_tag}
-                      {mapping ? ' (sample mapping)' : `.${s.target_field}`}
-                    </Text>
-                    <Text size="xs" c={s.matched === s.total ? 'green' : 'dimmed'}>
-                      {s.matched} of {s.total} values found
-                    </Text>
-                  </Stack>
+                <Group gap={5} wrap="nowrap">
+                  <Icon icon="mdi:plus-circle-outline" width={14} color={`var(--mantine-color-${accent.secondary}-6)`} style={{ flexShrink: 0 }} />
+                  <Text size="xs" ff="monospace" truncate>
+                    {s.source_tag}.{s.source_column} → {s.target_tag}
+                    {mapping ? ' (sample mapping)' : `.${s.target_field}`}
+                  </Text>
+                  <Text size="xs" c={s.matched === s.total ? 'green' : 'dimmed'} style={{ flexShrink: 0 }}>
+                    {s.matched}/{s.total}
+                  </Text>
                 </Group>
               </UnstyledButton>
             </Tooltip>
           );
         })}
-      </SimpleGrid>
+      </Group>
     </Stack>
   );
 };
@@ -269,8 +268,8 @@ const LinkRow: React.FC<{
   };
 
   return (
-    <Paper withBorder radius="sm" p="sm" data-testid="builder-link" data-index={index}>
-      <Stack gap="xs">
+    <Paper withBorder radius="sm" px="sm" py={6} data-testid="builder-link" data-index={index}>
+      <Stack gap={4}>
         <Group justify="space-between" wrap="nowrap">
           <UnstyledButton
             onClick={onToggle}
@@ -466,8 +465,8 @@ export const LinksSection: React.FC<{
     });
   };
   return (
-    <Paper withBorder radius="md" p="md" data-testid="builder-links">
-      <Stack gap="sm">
+    <Paper withBorder radius="md" px="md" py="sm" data-testid="builder-links">
+      <Stack gap={6}>
         <Group justify="space-between" wrap="nowrap" align="flex-start">
           <Stack gap={2} style={{ minWidth: 0 }}>
             <Group gap="xs">

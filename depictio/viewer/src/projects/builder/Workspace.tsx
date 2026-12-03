@@ -124,6 +124,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   /** The file the reader asked to read as a table although no collection reads it. */
   const [forceTable, setForceTable] = useState<string | null>(null);
   const [treeRefresh, setTreeRefresh] = useState(0);
+  /** "Collapse all" / "Expand matched" of the tree header. */
+  const [treeCommand, setTreeCommand] = useState<{ kind: 'collapse' | 'expand-matched'; nonce: number } | null>(null);
   /** The default ignore list (pipeline_info, logs, reports...) folded away in the tree. */
   const [showIgnored, setShowIgnored] = useState(false);
   /** The file whose collection takes the suggestion's `{sample}` wildcard as
@@ -475,6 +477,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         showMatches={showMatches}
         revealRequest={revealRequest}
         showIgnored={showIgnored}
+        command={treeCommand}
       />
     </div>
   );
@@ -484,9 +487,43 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     <PanelHeader icon="mdi:file-tree" title="Files">
       <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
         <Tooltip label={root.data_root} withArrow>
-          <Text size="xs" c="dimmed" ff="monospace" truncate maw={180}>
-            {shortenFolder(root.data_root, { maxLength: 28 })}
+          <Text size="xs" c="dimmed" ff="monospace" truncate maw={110}>
+            {shortenFolder(root.data_root, { maxLength: 20 })}
           </Text>
+        </Tooltip>
+        <Tooltip label="Collapse all folders (and stop showing matched files)" withArrow>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            onClick={() => {
+              setShowMatchesChoice(false);
+              setTreeCommand((c) => ({ kind: 'collapse', nonce: (c?.nonce ?? 0) + 1 }));
+            }}
+            aria-label="Collapse all"
+            data-testid="builder-tree-collapse-all"
+          >
+            <Icon icon="mdi:unfold-less-horizontal" width={15} />
+          </ActionIcon>
+        </Tooltip>
+        <Tooltip
+          label={claimed.size === 0 ? 'Add a data collection first: nothing is matched yet' : 'Open the folders holding the files collections read'}
+          withArrow
+        >
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            disabled={claimed.size === 0}
+            onClick={() => {
+              setShowMatchesChoice(true);
+              setTreeCommand((c) => ({ kind: 'expand-matched', nonce: (c?.nonce ?? 0) + 1 }));
+            }}
+            aria-label="Expand matched"
+            data-testid="builder-tree-expand-matched"
+          >
+            <Icon icon="mdi:unfold-more-horizontal" width={15} />
+          </ActionIcon>
         </Tooltip>
         <Tooltip label="Read the folders again" withArrow>
           <ActionIcon
@@ -774,7 +811,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           {showTree && (
             <Box style={{ borderBottom: BORDER }}>
               {treeHeader}
-              <ScrollArea h={280} scrollbars="xy" type="auto">
+              <ScrollArea h={280} scrollbars="y" type="auto" offsetScrollbars>
                 {tree}
               </ScrollArea>
             </Box>
@@ -802,7 +839,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         }}
       >
         {treeHeader}
-        <ScrollArea style={{ flex: 1 }} scrollbars="xy" type="auto">
+        <ScrollArea style={{ flex: 1 }} scrollbars="y" type="auto" offsetScrollbars>
           {tree}
         </ScrollArea>
         <ResizeHandle side="right" onResize={growTree} label="Resize the files panel" />

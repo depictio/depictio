@@ -1277,6 +1277,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
 
+    await byTestId(page, "builder-project-more-toggle").click();
     const realtime = byTestId(page, "builder-project-realtime");
     await expect(realtime).toBeDisabled();
     await expect(realtime).not.toBeChecked();
@@ -1534,6 +1535,7 @@ test.describe("Project Builder, standalone", () => {
     await expect(byTestId(page, "builder-root-input")).toHaveCount(0);
     expect(calls.capabilities, "the capabilities are read once").toBe(1);
     // No server to ask whether real-time events are on: offered, with a warning.
+    await byTestId(page, "builder-project-more-toggle").click();
     await expect(byTestId(page, "builder-project-realtime")).toBeEnabled();
     await expect(byTestId(page, "builder-project-realtime-warning")).toContainText(
       "Takes effect only on a server with real-time events on",
