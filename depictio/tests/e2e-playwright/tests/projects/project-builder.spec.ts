@@ -1480,6 +1480,9 @@ test.describe("Project Builder, standalone", () => {
           mode: "standalone",
           data_root: DATA_ROOT,
           out_dir: OUT_DIR,
+          project_file: BUNDLE,
+          launch_dir: "/data",
+          home: "/home/e2e",
           writable: true,
           ingest_command: INGEST,
           watch_command: WATCH,
@@ -1525,7 +1528,9 @@ test.describe("Project Builder, standalone", () => {
     });
 
     await page.goto("/projects/build");
-    await expect(byTestId(page, "builder-root-fixed")).toHaveText(DATA_ROOT);
+    // Shown relative to where the builder was started; the whole path on hover.
+    await expect(byTestId(page, "builder-root-fixed")).toHaveText("e2e-survey");
+    await expect(byTestId(page, "builder-root-fixed")).toHaveAttribute("data-full-path", DATA_ROOT);
     await expect(byTestId(page, "builder-root-input")).toHaveCount(0);
     expect(calls.capabilities, "the capabilities are read once").toBe(1);
     // No server to ask whether real-time events are on: offered, with a warning.
@@ -1547,6 +1552,11 @@ test.describe("Project Builder, standalone", () => {
     ).toBeVisible();
     expect(plans[0]?.template).toEqual(TEMPLATE);
 
+    await expect(byTestId(page, "builder-write-where")).toContainText(
+      "Writes e2e-survey/project.yaml next to your data. Then ingest it:",
+    );
+    await expect(byTestId(page, "builder-ingest-preview")).toContainText(INGEST);
+
     // A bundle is there already: replacing it is confirmed first.
     const write = byTestId(page, "builder-write");
     await expect(write).toBeEnabled();
@@ -1554,7 +1564,8 @@ test.describe("Project Builder, standalone", () => {
     await expect(byTestId(page, "builder-overwrite-confirm")).toBeVisible();
     await byTestId(page, "builder-overwrite-confirm-button").click();
 
-    await expect(byTestId(page, "builder-written-path")).toHaveText(BUNDLE);
+    await expect(byTestId(page, "builder-written-path")).toHaveText("e2e-survey/project.yaml");
+    await expect(byTestId(page, "builder-written-path")).toHaveAttribute("data-full-path", BUNDLE);
     await expect(byTestId(page, "builder-ingest-command")).toHaveText(INGEST);
     // Not a realtime project: no watcher to run.
     await expect(byTestId(page, "builder-watch-command")).toHaveCount(0);

@@ -18,7 +18,6 @@ import {
   Alert,
   Box,
   Button,
-  Code,
   Group,
   Loader,
   Paper,
@@ -37,6 +36,7 @@ import type { BuilderAction, BuilderProjectFields } from 'depictio-react-core';
 import { plural } from '../../fromRun/plural';
 import { useBuilderCapabilities } from '../BuilderCapabilitiesContext';
 import { useBuilderMode } from '../BuilderModeContext';
+import { ShownPath } from '../ShownPath';
 import type { RootProbe, ServerRoot } from './useServerRoot';
 import type { StandaloneRoot } from './useStandaloneRoot';
 
@@ -265,15 +265,22 @@ export const SourceStep: React.FC<SourceStepProps> = ({
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Data root
                     </Text>
-                    <Code style={{ wordBreak: 'break-all', minWidth: 0 }} data-testid="builder-root-fixed">
-                      {standalone.context.data_root}
-                    </Code>
+                    <ShownPath
+                      path={standalone.context.data_root}
+                      launchDir={standalone.context.launch_dir}
+                      home={standalone.context.home}
+                      testId="builder-root-fixed"
+                    />
                   </Group>
                   <Group gap="xs" wrap="nowrap" align="flex-start">
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Writes to
                     </Text>
-                    <Code style={{ wordBreak: 'break-all', minWidth: 0 }}>{standalone.context.out_dir}</Code>
+                    <ShownPath
+                      path={standalone.context.out_dir}
+                      launchDir={standalone.context.launch_dir}
+                      home={standalone.context.home}
+                    />
                     <StatusBadge color={standalone.context.writable ? 'green' : 'yellow'}>
                       {standalone.context.writable ? 'writable' : 'read-only'}
                     </StatusBadge>

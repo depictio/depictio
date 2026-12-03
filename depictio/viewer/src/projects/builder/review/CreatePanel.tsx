@@ -51,6 +51,7 @@ import type {
 import { DisabledReason, GatedButton } from '../../../components/settings/SettingsSections';
 import { RunPreview } from '../../fromRun/RunPreview';
 import { useBuilderFolder } from '../FolderRunsContext';
+import { ShownPath } from '../ShownPath';
 
 type PlanState =
   | { status: 'idle' }
@@ -401,6 +402,9 @@ export const StandaloneCreatePanel: React.FC<{
       ? `${context.out_dir} is not writable: download the file instead.`
       : planBlocker(plan, current));
   const writtenCurrent = written !== null && written.yaml === yaml;
+  const projectFile = context.project_file ?? `${context.out_dir.replace(/\/+$/, '')}/project.yaml`;
+  // The file lands in the served folder, unless that is read-only.
+  const nextToData = context.out_dir === context.data_root;
   const watchCommand = written?.watch_command || context.watch_command || null;
 
   return (
@@ -420,14 +424,20 @@ export const StandaloneCreatePanel: React.FC<{
           </Alert>
         )}
         <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Text size="xs" c="dimmed" maw={420}>
-            Writes the project file (project.yaml) to{' '}
-            <Text span ff="monospace" size="xs">
-              {context.out_dir}
+          <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+            <Text size="sm" data-testid="builder-write-where">
+              Writes{' '}
+              <ShownPath
+                path={projectFile}
+                launchDir={context.launch_dir}
+                home={context.home}
+                testId="builder-write-path"
+              />{' '}
+              {nextToData ? 'next to your data. ' : ''}Then ingest it:
             </Text>
-            , ready for <Text span ff="monospace" size="xs">depictio ingest</Text>.
-          </Text>
-          <Stack gap={4} align="flex-end">
+            {!written && <CommandBlock command={context.ingest_command ?? ''} testId="builder-ingest-preview" />}
+          </Stack>
+          <Stack gap={4} align="flex-end" style={{ flexShrink: 0 }}>
             <GatedButton
               color={accent.secondary}
               leftSection={<Icon icon="mdi:content-save-outline" width={16} />}
@@ -452,15 +462,12 @@ export const StandaloneCreatePanel: React.FC<{
           >
             <Stack gap="xs">
               <Text size="sm">
-                <Text
-                  span
-                  ff="monospace"
-                  size="sm"
-                  style={{ overflowWrap: 'anywhere' }}
-                  data-testid="builder-written-path"
-                >
-                  {written.path}
-                </Text>
+                <ShownPath
+                  path={written.path}
+                  launchDir={context.launch_dir}
+                  home={context.home}
+                  testId="builder-written-path"
+                />
               </Text>
               <Text size="sm">Ingest the folder with it:</Text>
               <CommandBlock command={written.ingest_command} testId="builder-ingest-command" />
@@ -485,9 +492,7 @@ export const StandaloneCreatePanel: React.FC<{
         <Stack gap="md" data-testid="builder-overwrite-confirm">
           <Text size="sm">
             A project file already exists in{' '}
-            <Text span ff="monospace" size="sm">
-              {context.out_dir}
-            </Text>
+            <ShownPath path={context.out_dir} launchDir={context.launch_dir} home={context.home} copy={false} />
             . Writing replaces it.
           </Text>
           <Group justify="flex-end" gap="xs">

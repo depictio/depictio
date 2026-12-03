@@ -6,7 +6,8 @@ wheel) with a ``depictio-mode`` meta tag that tells the SPA to boot straight
 into the Project Builder with no sign-in, and the builder routes at the same
 paths as the main API, so the SPA's client is the same in both. On top:
 
-- ``GET  /context``: the folder served, where ``project.yaml`` will be written;
+- ``GET  /context``: the folder served, where ``project.yaml`` will be written, and the
+  folder the builder was launched from (paths are shown relative to it);
 - ``POST /plan``: what the template would ingest (a dry-run ``FromRunReport``);
 - ``POST /write``: write the project file (real locations) for
   ``depictio ingest --project-config-path``; ``{"kind": "template"}`` writes the
@@ -41,7 +42,11 @@ from pydantic import BaseModel, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from depictio.cli.cli.utils.data_root import LocalDataRoot
-from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
+from depictio.cli.cli.utils.file_preview import (
+    MAX_PREVIEW_COLUMNS,
+    RunFilePreview,
+    preview_root_file,
+)
 from depictio.models.local_access import LocalPathRefused
 from depictio.project_builder.bundle import (
     PROJECT_FILE,
@@ -94,6 +99,7 @@ class FilePreviewBody(BaseModel):
     max_rows: int = Field(default=20, ge=1, le=50)
     infer_types: bool = False
     separator: str | None = Field(default=None, min_length=1, max_length=1)
+    max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -243,6 +249,11 @@ def create_app(
             "mode": "standalone",
             "data_root": str(root_path),
             "out_dir": str(write_dir),
+            "project_file": str(project_file),
+            # Where the builder was started and the home folder: the page writes paths
+            # relative to the first, else under ``~``.
+            "launch_dir": str(launch),
+            "home": str(Path.home()),
             "writable": os.access(nearest_existing(write_dir), os.W_OK),
             "ingest_command": project_ingest_command(project_file, launch),
             "watch_command": project_watch_command(project_file, launch),
@@ -309,6 +320,7 @@ def create_app(
                     max_rows=body.max_rows,
                     infer_types=body.infer_types,
                     separator=body.separator,
+                    max_columns=body.max_columns,
                 )
             except FileNotFoundError as exc:
                 raise BuilderRefused(
