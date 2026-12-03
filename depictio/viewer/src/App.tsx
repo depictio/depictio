@@ -193,7 +193,7 @@ import ChangeMarksProvider from './changes/ChangeMarksProvider';
 import ChangesHeaderButton from './changes/ChangesHeaderButton';
 import type { NewsSplit } from './changes/newsSplit';
 import type { BulkComputeOptions } from 'depictio-react-core';
-import { panelsFromGroups } from 'depictio-react-core';
+import { ChromeButton, panelsFromGroups } from 'depictio-react-core';
 import { useFocusFromUrl } from './lib/focusComponent';
 
 /**
@@ -2154,13 +2154,13 @@ const App: React.FC = () => {
                     width: 72,
                     height: 72,
                     borderRadius: '50%',
-                    background: 'var(--mantine-color-gray-1)',
+                    background: 'light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5))',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Icon icon="mdi:view-dashboard-outline" width={36} color="var(--mantine-color-gray-5)" />
+                  <Icon icon="mdi:view-dashboard-outline" width={36} color="light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))" />
                 </Box>
                 <Stack gap={4} align="center">
                   <Title order={4} fw={700} ta="center">
@@ -2172,15 +2172,12 @@ const App: React.FC = () => {
                   </Text>
                 </Stack>
                 {canEditNow && (
-                  <Button
-                    component="a"
+                  <ChromeButton
+                    role="primary"
+                    icon="edit"
+                    label="Start editing"
                     href={`/dashboard-edit/${dashboardId}`}
-                    leftSection={<Icon icon="mdi:pencil" width={16} />}
-                    size="md"
-                    variant="filled"
-                  >
-                    Start editing
-                  </Button>
+                  />
                 )}
               </Stack>
             </Center>

@@ -3705,13 +3705,13 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
               width: 72,
               height: 72,
               borderRadius: '50%',
-              background: 'var(--mantine-color-gray-1)',
+              background: 'light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5))',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Icon icon="mdi:view-dashboard-outline" width={36} color="var(--mantine-color-gray-5)" />
+            <Icon icon="mdi:view-dashboard-outline" width={36} color="light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))" />
           </Box>
           <Stack gap={4} align="center">
             <Title order={4} fw={700} ta="center">No components yet</Title>
@@ -3719,15 +3719,12 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
               Add your first component to start building this dashboard.
             </Text>
           </Stack>
-          <Button
-            leftSection={<Icon icon="mdi:plus-circle" width={18} />}
-            color="green"
-            variant="filled"
-            size="md"
+          <ChromeButton
+            role="primary"
+            icon="add"
+            label="Add component"
             onClick={onAddComponent}
-          >
-            Add component
-          </Button>
+          />
         </Stack>
       </Center>
       </>
