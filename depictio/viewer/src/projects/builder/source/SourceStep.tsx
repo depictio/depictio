@@ -16,13 +16,13 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Badge,
   Box,
   Button,
   Collapse,
   Group,
   Loader,
   Paper,
-  SegmentedControl,
   Stack,
   Switch,
   Text,
@@ -178,8 +178,8 @@ const RealtimeSwitch: React.FC<{
   );
 };
 
-/** Settings most projects leave alone, folded under a one-line summary of their values. */
-const MoreOptions: React.FC<{ summary: string; children: React.ReactNode }> = ({ summary, children }) => {
+/** Settings most projects leave alone, folded away. */
+const MoreOptions: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [open, setOpen] = useState(false);
   return (
     <div data-testid="builder-project-more">
@@ -196,9 +196,6 @@ const MoreOptions: React.FC<{ summary: string; children: React.ReactNode }> = ({
         <Group gap={8} wrap="nowrap" component="span">
           <Text span size="sm" fw={600} inherit>
             More options
-          </Text>
-          <Text span size="xs" c="dimmed" fw={400} data-testid="builder-project-more-summary">
-            {summary}
           </Text>
         </Group>
       </Button>
@@ -395,39 +392,36 @@ export const SourceStep: React.FC<SourceStepProps> = ({
             maxRows={5}
             data-testid="builder-project-description"
           />
-          <MoreOptions
-            summary={`${project.is_public ? 'Public' : 'Private'} · Realtime ${project.realtime ? 'on' : 'off'}`}
-          >
+          <MoreOptions>
             <Stack gap={4}>
-              {/* As the projects list shows visibility: earth on green, lock on grape. */}
-              <SegmentedControl
-                size="xs"
-                w={220}
-                value={project.is_public ? 'public' : 'private'}
-                onChange={(v) => patch({ is_public: v === 'public' })}
-                color={project.is_public ? 'green' : 'grape'}
-                data={[
-                  {
-                    value: 'private',
-                    label: (
-                      <Group gap={4} justify="center" wrap="nowrap" component="span">
-                        <Icon icon="mdi:lock-outline" width={13} />
-                        <span>Private</span>
-                      </Group>
-                    ),
-                  },
-                  {
-                    value: 'public',
-                    label: (
-                      <Group gap={4} justify="center" wrap="nowrap" component="span">
-                        <Icon icon="mdi:earth" width={13} />
-                        <span>Public</span>
-                      </Group>
-                    ),
-                  },
-                ]}
-                data-testid="builder-project-public"
-              />
+              {/* As the projects table shows visibility: earth on green, lock on grape. */}
+              <Group gap={6} role="radiogroup" aria-label="Visibility" data-testid="builder-project-public">
+                {(['private', 'public'] as const).map((kind) => {
+                  const active = (project.is_public ? 'public' : 'private') === kind;
+                  const isPublic = kind === 'public';
+                  return (
+                    <Badge
+                      key={kind}
+                      component="button"
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      size="md"
+                      radius="sm"
+                      tt="none"
+                      color={isPublic ? 'green' : 'grape'}
+                      variant={active ? 'light' : 'default'}
+                      leftSection={<Icon icon={isPublic ? 'mdi:earth' : 'mdi:lock-outline'} width={13} />}
+                      onClick={() => patch({ is_public: isPublic })}
+                      style={{ cursor: 'pointer', opacity: active ? 1 : 0.7 }}
+                      data-testid={`builder-project-${kind}`}
+                      data-active={active || undefined}
+                    >
+                      {isPublic ? 'Public' : 'Private'}
+                    </Badge>
+                  );
+                })}
+              </Group>
               <Text size="xs" c="dimmed">
                 {project.is_public
                   ? 'Public: every user of the instance can see this project.'
