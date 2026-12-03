@@ -40,6 +40,7 @@ import type {
 import { catalogToolUrl, componentTypeVisual, defaultLayoutForType } from 'depictio-react-core';
 import {
   buildTileSnippet,
+  catalogRenderId,
   snippetNeedsBinding,
 } from '../../catalog-shared/tileSnippet';
 import PreviewLoading from '../shared/PreviewLoading';
@@ -274,7 +275,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   const current = renders[selectedIdx] ?? renders[0];
   // The bundle numbers renders over the output's full list; a columns match
   // offers only some, so use the position the server sent, not the tab's.
-  const renderId = `${match.output_id}-${current?.render_index ?? selectedIdx}`;
+  const renderId = catalogRenderId(match.output_id, current, selectedIdx);
   const tileBox = defaultLayoutForType(current?.component ?? '', 'right', 0);
   const box = { ...tileBox, ...(PREVIEW_BOX[current?.component ?? ''] ?? {}) };
   const tileHeight = box.h * GRID_ROW_HEIGHT + (box.h - 1) * GRID_MARGIN_Y;

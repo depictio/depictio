@@ -370,3 +370,105 @@ class TestColumnsLane:
     def test_the_recipe_lane_is_not_marked(self, entries):
         matched = _match_dc_to_catalog(entries, recipe="nextclade/nextclade_results.py")
         assert {m["via"] for m in matched} == {None}
+
+
+def _path_for(output) -> tuple[str, str] | None:
+    """A basename and a path the output's ``find`` rules recognise."""
+    find = output.find
+    if find.filename and "*" not in find.filename:
+        return find.filename, f"/data/run/{find.filename}"
+    glob = next(iter(find.path_globs()), None)
+    if glob is None:
+        return None
+    path = glob.replace("**", "a").replace("*", "b").replace("?", "c")
+    return path.rsplit("/", 1)[-1], "/" + path
+
+
+class TestRenderIndexEverywhere:
+    """Everything downstream (the preview iframe's ``<output>-<i>`` id, the
+    payload's ``_render`` / ``_yaml``) addresses a render by its position in the
+    output's FULL ``renders_as``. A match, whichever lane made it, must say that
+    position for every render it offers, never the position in the offered list."""
+
+    @staticmethod
+    def _assert_offers_are_addressable(output, offered):
+        from depictio.catalog.payload import _render_meta
+
+        full = list(output.renders_as)
+        for spec in offered:
+            i = spec["render_index"]
+            assert full[i].component == spec["component"]
+            # What the iframe resolves `<output_id>-<i>` to is this very render.
+            meta = _render_meta(full[i], output, i)
+            assert meta["index"] == f"{output.id}-{i}"
+            assert meta["_render"].get("title") == spec.get("title")
+            assert meta["_render"].get("id") == spec.get("id")
+
+    def test_regular_lanes_offer_the_whole_list_in_place(self, entries):
+        """A recipe or raw match offers every render, so position == render_index."""
+        checked = 0
+        for entry in entries:
+            for output in entry.outputs:
+                if output.recipe:
+                    matched = _match_dc_to_catalog(entries, recipe=output.recipe)
+                else:
+                    found = _path_for(output)
+                    if found is None:
+                        continue
+                    matched = _match_dc_to_catalog(entries, basename=found[0], full_path=found[1])
+                offered = next((m for m in matched if m["output_id"] == output.id), None)
+                if offered is None:
+                    continue
+                specs = offered["renders_as"]
+                assert [s["render_index"] for s in specs] == list(range(len(output.renders_as)))
+                self._assert_offers_are_addressable(output, specs)
+                checked += 1
+        assert checked > 20
+
+    def test_columns_lane_offers_point_at_their_own_render(self, entries):
+        """Hand-declared tables carrying only some renders' columns: whatever
+        subset is offered, each offer's index finds its own render in the full list."""
+        checked = partial = 0
+        for entry in entries:
+            for output in entry.outputs:
+                if not output.recipe or len(output.renders_as) < 3:
+                    continue
+                found = _path_for(output)
+                if found is None:
+                    continue
+                # Columns of every render but the first: the first is dropped
+                # (when it binds a column no other does) and the rest shift down.
+                columns = set().union(*(r.bound_columns() for r in output.renders_as[1:]))
+                matched = _match_dc_to_catalog(
+                    entries, basename=found[0], full_path=found[1], columns=columns
+                )
+                offered = next((m for m in matched if m["output_id"] == output.id), None)
+                if offered is None:
+                    continue
+                specs = offered["renders_as"]
+                self._assert_offers_are_addressable(output, specs)
+                checked += 1
+                if [s["render_index"] for s in specs] != list(range(len(specs))):
+                    partial += 1
+        assert checked > 5
+        assert partial > 0  # the case this class exists for actually occurs
+
+    def test_ivar_manhattan_keeps_its_catalog_position(self, entries):
+        """Observed: tab 'Manhattan plot' previewed the lollipop, 'histogram' the
+        oncoplot. Without the lollipop's `mutation_label` column the offered list
+        starts at the manhattan, which is the third render of the output."""
+        output = next(o for e in entries for o in e.outputs if o.id == "ivar_variants_long")
+        columns = {"sample", "GENE", "POS", "CHROM", "AF", "EFFECT"}
+        matched = _match_dc_to_catalog(
+            entries,
+            basename="variants_long_table.csv",
+            full_path="/data/run/variants_long_table.csv",
+            columns=columns,
+        )
+        offered = next(m for m in matched if m["output_id"] == output.id)["renders_as"]
+        by_id = {r.get("id"): r["render_index"] for r in offered if r.get("id")}
+        assert by_id["oncoplot"] == 1
+        assert by_id["manhattan"] == 2
+        assert "lollipop" not in by_id
+        histogram = next(r for r in offered if r.get("visu_type") == "histogram")
+        assert output.renders_as[histogram["render_index"]].title == histogram["title"]

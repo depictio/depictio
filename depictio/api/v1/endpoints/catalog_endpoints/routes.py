@@ -50,8 +50,11 @@ catalog_endpoint_router = APIRouter()
 _MATCHABLE_DC_TYPES = {"table", "multiqc"}
 
 
-def _render_to_dict(render, output) -> dict[str, Any]:
+def _render_to_dict(render, output, index: int) -> dict[str, Any]:
     """Serialise a render's ``renders_as`` declaration for the React builder.
+
+    ``index`` is the render's position in ``output.renders_as`` (the FULL list,
+    not the offered one).
 
     For advanced_viz renders, also attach the pre-computed ``config`` blob (role
     bindings + data-derived viz-control defaults) so a catalog-added component
@@ -62,9 +65,7 @@ def _render_to_dict(render, output) -> dict[str, Any]:
     # Position in the output's full render list: the preview bundle addresses a
     # render as ``<output_id>-<index>`` over all of them, while a table matched on
     # its columns is offered only some — the tab's own position would be wrong.
-    spec["render_index"] = next(
-        (i for i, r in enumerate(output.renders_as or []) if r is render), 0
-    )
+    spec["render_index"] = index
     if render.component == "advanced_viz":
         config = advanced_viz_persist_config(output, render)
         if config is not None:
@@ -135,6 +136,8 @@ def _match_dc_to_catalog(
             else:
                 matched = False
             if matched:
+                # Where each render sits in the full list, whichever are offered.
+                position = {id(r): i for i, r in enumerate(output.renders_as or [])}
                 matches.append(
                     {
                         "tool_id": entry.id,
@@ -160,7 +163,9 @@ def _match_dc_to_catalog(
                         # Where this offer is declared, so the picker can link to
                         # the module definition rather than only describing it.
                         "source_url": github_blob_url(output._source_file),
-                        "renders_as": [_render_to_dict(r, output) for r in renders or []],
+                        "renders_as": [
+                            _render_to_dict(r, output, position[id(r)]) for r in renders or []
+                        ],
                     }
                 )
     return matches
