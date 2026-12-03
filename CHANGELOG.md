@@ -3,6 +3,55 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.5
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.5</summary>
+
+### Changes 📜
+
+#### Chores 🧹
+
+* ci: install an exact CLI version and expect Python 3.14 to be refused [44de00a52]
+* ci: test the CLI install on learners' systems, and a CLI-only workshop codespace [468f61a0c]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.4 → 1.24.5 [dec988213]
+* feat(project-builder): --base-url to run behind a JupyterHub proxy [710a5569f]
+* fix(local): up's Stop hint names the home when DEPICTIO_LOCAL_HOME is set [5788834de]
+* feat(local): depictio local dev starts a worktree's stack in one command (refs #1502) [903d6fd26]
+* chore(deps): lock watchfiles for the local extra [3c237ac89]
+* feat(local): up --code runs a worktree's code; --reload on native fs events (refs #1502) [3616351bd]
+* fix(local): listing the viewer cache no longer marks every entry as used [632a366e6]
+* feat(local): depictio local cache list/prune for shared env and viewer caches (refs #1502, #1486) [5bfcbac95]
+* chore(pnpm): pin pnpm 10.34.9 via packageManager (refs #1502) [d964bd763]
+* feat(local): homes record their code; worktree prune script (refs #1502) [eba1b335f]
+* feat(local): one shared native env for every local home (refs #1502) [c421e69ae]
+* feat(local): share viewer builds across worktrees by source hash (refs #1486, #1502) [83933046e]
+* feat(local): depictio local clone forks an ingested home copy-on-write (refs #1502) [2d9de6175]
+* chore(tool-studio): regenerate figure modules snapshot [98a028f22]
+* fix(figure): grouped legends never show __depictio_group__ ([#1430](https://github.com/depictio/depictio/pull/1430)) [6e5ccd4a3]
+* feat(cli): depictio local list / prune for stale homes (refs #1502) [576e79d55]
+* fix(figure): box plot honours Color by ([#1503](https://github.com/depictio/depictio/pull/1503)) [63d220205]
+* fix(card): grouped gauges fit the card ([#1431](https://github.com/depictio/depictio/pull/1431)) [d55c657a1]
+* Update CHANGELOG.md for v1.24.4 [0679241da]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.4
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
