@@ -40,6 +40,7 @@ SCRIPT = textwrap.dedent(
         capabilities,
         errors,
         infer,
+        link_check,
         match,
         metadata,
         plan,

@@ -15,6 +15,7 @@ import {
   Button,
   Collapse,
   Group,
+  Loader,
   Paper,
   Select,
   SimpleGrid,
@@ -45,8 +46,10 @@ import type {
   BuilderAction,
   BuilderCapabilities,
   BuilderDcType,
+  BuilderLinkCheck,
   BuilderLinkDraft,
   BuilderLinkResolver,
+  BuilderLinkSuggestion,
   BuilderRootSpec,
   BuilderState,
 } from 'depictio-react-core';
@@ -55,6 +58,7 @@ import { DisabledReason } from '../../../components/settings/SettingsSections';
 import { BuilderDcTypeIcon, DC_TYPE_META } from '../collections/dcTypes';
 import { ColumnField } from '../collections/forms/shared';
 import { MONO } from '../styles';
+import { useLinksCheck } from './useLinksCheck';
 
 const RESOLVER_LABELS: Record<BuilderLinkResolver, string> = {
   direct: 'Direct: the same values',
@@ -113,18 +117,114 @@ function useMissingSchemas(
   }, [key]);
 }
 
+const listed = (values: string[] | undefined) => (values ?? []).join(', ');
+
+/** Under a link: how many of its source values the target holds. */
+const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = ({ check, pending }) => {
+  if (check.status === 'unchecked') {
+    return (
+      <Text size="xs" c="dimmed" data-testid="builder-link-check" data-status="unchecked">
+        {check.reason ?? 'Not checked.'}
+      </Text>
+    );
+  }
+  const colour = check.status === 'full' ? 'green' : check.status === 'partial' ? 'yellow' : 'red';
+  const label =
+    check.status === 'none'
+      ? 'No value in common'
+      : `${check.matched} of ${check.total} source values found in the target`;
+  const side = check.status === 'full' ? 'Found' : 'Not found';
+  return (
+    <Group gap="xs" wrap="wrap" style={{ opacity: pending ? 0.6 : 1 }} data-testid="builder-link-check" data-status={check.status}>
+      <Badge size="sm" color={colour} variant="light" tt="none" data-testid="builder-link-check-badge">
+        {label}
+      </Badge>
+      <Text size="xs" c="dimmed" ff="monospace">
+        {side}: {listed(check.source_examples)}
+        {check.target_examples?.length ? ` · target holds: ${listed(check.target_examples)}` : ''}
+        {check.sampled ? ' (sample of the files)' : ''}
+      </Text>
+    </Group>
+  );
+};
+
+const SuggestedLinks: React.FC<{
+  suggestions: BuilderLinkSuggestion[];
+  state: BuilderState;
+  onAdd: (suggestion: BuilderLinkSuggestion) => void;
+}> = ({ suggestions, state, onAdd }) => {
+  const accent = useBrandAccents();
+  if (suggestions.length === 0) return null;
+  const typeOf = (tag: string) => findProjectCollection(state, tag)?.type;
+  return (
+    <Stack gap={6} data-testid="builder-link-suggestions">
+      <Group gap={6}>
+        <Icon icon="mdi:lightbulb-on-outline" width={16} color={`var(--mantine-color-${accent.secondary}-6)`} />
+        <Text size="sm" fw={600}>
+          Suggested links
+        </Text>
+        <Text size="xs" c="dimmed">
+          Collections that hold the same values. Click to add one.
+        </Text>
+      </Group>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs">
+        {suggestions.map((s) => {
+          const mapping = s.resolver === 'sample_mapping' && typeOf(s.target_tag) === 'multiqc';
+          return (
+            <Tooltip
+              key={`${s.source_tag}.${s.source_column}>${s.target_tag}`}
+              withArrow
+              multiline
+              maw={320}
+              label={`${listed(s.source_examples)} → ${listed(s.target_examples)}`}
+            >
+              <UnstyledButton
+                onClick={() => onAdd(s)}
+                style={{
+                  border: '1px solid var(--mantine-color-default-border)',
+                  borderRadius: 'var(--mantine-radius-sm)',
+                  padding: '6px 10px',
+                }}
+                data-testid="builder-link-suggestion"
+                data-source={s.source_tag}
+                data-target={s.target_tag}
+              >
+                <Group gap={8} wrap="nowrap">
+                  <Icon icon="mdi:plus-circle-outline" width={18} color={`var(--mantine-color-${accent.secondary}-6)`} style={{ flexShrink: 0 }} />
+                  <Stack gap={0} style={{ minWidth: 0 }}>
+                    <Text size="sm" ff="monospace" truncate>
+                      {s.source_tag}.{s.source_column} → {s.target_tag}
+                      {mapping ? ' (sample mapping)' : `.${s.target_field}`}
+                    </Text>
+                    <Text size="xs" c={s.matched === s.total ? 'green' : 'dimmed'}>
+                      {s.matched} of {s.total} values found
+                    </Text>
+                  </Stack>
+                </Group>
+              </UnstyledButton>
+            </Tooltip>
+          );
+        })}
+      </SimpleGrid>
+    </Stack>
+  );
+};
+
 const LinkRow: React.FC<{
   index: number;
   link: BuilderLinkDraft;
   state: BuilderState;
   capabilities: BuilderCapabilities;
   issues: string[];
+  /** What comparing the link's values found; absent until it was asked. */
+  check?: BuilderLinkCheck;
+  checking?: boolean;
   /** Its fields shown; folded, the link is its one summary line. */
   open: boolean;
   onToggle: () => void;
   onPatch: (patch: Partial<BuilderLinkDraft>) => void;
   onRemove: () => void;
-}> = ({ index, link, state, capabilities, issues, open, onToggle, onPatch, onRemove }) => {
+}> = ({ index, link, state, capabilities, issues, check, checking = false, open, onToggle, onPatch, onRemove }) => {
   const columnsOf = (tag: string) =>
     builderDcColumns(tag ? findBuilderDc(state, tag)?.dc : null, state.schemas[tag]);
   // A template collection has no draft: only its type is known.
@@ -212,6 +312,7 @@ const LinkRow: React.FC<{
             </ActionIcon>
           </Tooltip>
         </Group>
+        {check && !issues.length && <LinkCheckBadge check={check} pending={checking} />}
         <Collapse in={open}>
           <Stack gap="xs">
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
@@ -329,10 +430,40 @@ export const LinksSection: React.FC<{
 }> = ({ state, dispatch, root, remote, capabilities }) => {
   const accent = useBrandAccents();
   useMissingSchemas(root, remote, state, capabilities, dispatch);
+  const found = useLinksCheck(root, remote, state, capabilities);
   const issues = linkIssues(state, capabilities);
   const blocker = addBlocker(state, capabilities);
   // The link just added is open; the others fold to their summary line.
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // Only what the draft can take: a source that links out, a target the server filters,
+  // and no pair already linked.
+  const offered = found.suggestions.filter(
+    (s) =>
+      linkSourceTags(state).includes(s.source_tag) &&
+      linkTargetTags(state, capabilities, s.source_tag).includes(s.target_tag) &&
+      !state.links.some(
+        (l) =>
+          (l.source_tag === s.source_tag && l.target_tag === s.target_tag) ||
+          (l.source_tag === s.target_tag && l.target_tag === s.source_tag),
+      ),
+  );
+  const addSuggested = (s: BuilderLinkSuggestion) => {
+    const own = findBuilderDc(state, s.target_tag)?.dc;
+    const target = own ?? { type: findProjectCollection(state, s.target_tag)?.type ?? 'table' };
+    dispatch({
+      type: 'link/add',
+      link: {
+        source_tag: s.source_tag,
+        source_column: s.source_column,
+        target_tag: s.target_tag,
+        resolver: s.resolver as BuilderLinkResolver,
+        target_field:
+          s.resolver === 'sample_mapping'
+            ? defaultLinkTargetField(target, s.source_column)
+            : s.target_field,
+      },
+    });
+  };
   return (
     <Paper withBorder radius="md" p="md" data-testid="builder-links">
       <Stack gap="sm">
@@ -369,6 +500,15 @@ export const LinksSection: React.FC<{
           </Button>
         </Group>
         <DisabledReason reason={blocker} icon="mdi:information-outline" testId="builder-link-add-reason" />
+        {found.status === 'loading' && found.suggestions.length === 0 && (
+          <Group gap={6} data-testid="builder-link-suggestions-loading">
+            <Loader size={12} />
+            <Text size="xs" c="dimmed">
+              Looking for the values the collections share...
+            </Text>
+          </Group>
+        )}
+        <SuggestedLinks suggestions={offered} state={state} onAdd={addSuggested} />
         {state.links.map((link, index) => (
           <LinkRow
             // eslint-disable-next-line react/no-array-index-key
@@ -378,6 +518,8 @@ export const LinksSection: React.FC<{
             state={state}
             capabilities={capabilities}
             issues={issues.filter((i) => i.linkIndex === index).map((i) => i.message)}
+            check={found.checks.get(index)}
+            checking={found.status === 'loading'}
             open={openIndex === index}
             onToggle={() => setOpenIndex((o) => (o === index ? null : index))}
             onPatch={(patch) => dispatch({ type: 'link/patch', index, patch })}

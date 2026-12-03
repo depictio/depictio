@@ -6470,6 +6470,8 @@ export async function previewRunFile(
     /** Read a text table with this one-character separator, not the one its
      *  name or text implies. Older backends ignore it. */
     separator?: string | null;
+    /** Columns shown of a table (30 when absent); ask for more to see them all. */
+    maxColumns?: number;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RunFilePreview> {
@@ -6482,6 +6484,7 @@ export async function previewRunFile(
       ...(input.storage ? { storage: input.storage } : {}),
       ...(input.inferTypes ? { infer_types: true } : {}),
       ...(input.separator ? { separator: input.separator } : {}),
+      ...(input.maxColumns ? { max_columns: input.maxColumns } : {}),
     }),
     signal: options.signal,
   });
@@ -6933,6 +6936,12 @@ export interface BuilderContext {
   data_root: string;
   /** Where `/write` puts the template bundle. */
   out_dir: string;
+  /** The project file `/write` makes, absolute. */
+  project_file?: string;
+  /** The folder the builder was started from: paths are shown relative to it. */
+  launch_dir?: string;
+  /** The home folder, for `~/...` display. */
+  home?: string;
   writable: boolean;
   /** `depictio ingest <dir> --template <bundle>`. */
   ingest_command?: string | null;
@@ -7119,6 +7128,108 @@ export function builderMatch(
     },
     'Failed to match the files',
     options,
+  );
+}
+
+/** A link of the draft, as the check reads it. */
+export interface BuilderLinkCheckRef {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  resolver?: string | null;
+  target_field?: string | null;
+  pattern?: string | null;
+}
+
+/** A link worth making: the values of `source_column` found in the target. */
+export interface BuilderLinkSuggestion {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  /** The target's column, or `sample_name` for a MultiQC report. */
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  /** Source values reached, and the target values they reach (three at most). */
+  source_examples: string[];
+  target_examples: string[];
+  /** The source is a metadata table. */
+  metadata: boolean;
+}
+
+/** How many source values a link reaches in its target; `unchecked` says why not. */
+export interface BuilderLinkCheck {
+  status: 'full' | 'partial' | 'none' | 'unchecked';
+  matched?: number;
+  total?: number;
+  /** Source values not reached (the ones reached when all are), three at most. */
+  source_examples?: string[];
+  /** Target values no source value reaches (the ones reached when all are). */
+  target_examples?: string[];
+  reason?: string;
+  /** Read from a sample of the files, rows or values. */
+  sampled?: boolean;
+}
+
+/** One column of a collection as the files hold it (a bounded sample of all the
+ *  matched files, not one), with the other collections that hold its values. */
+export interface BuilderColumnInfo {
+  name: string;
+  dtype: 'String' | 'Int64' | 'Float64';
+  /** Distinct values in the sample (at least this many when `capped`). */
+  distinct: number;
+  capped: boolean;
+  examples: string[];
+  /** A scan wildcard: its values come from the file names. */
+  from_file_name: boolean;
+  matches: { tag: string; field: string; resolver: string; matched: number; total: number }[];
+}
+
+/** A column of the source and a field of the target that share values. */
+export interface BuilderColumnPair {
+  source_column: string;
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  source_examples: string[];
+  target_examples: string[];
+}
+
+/** Response of POST /projects/builder/links_check. */
+export interface BuilderLinksCheck {
+  suggestions: BuilderLinkSuggestion[];
+  /** One per link sent, in order. */
+  checks: BuilderLinkCheck[];
+  /** The columns of `columnsOf`, wildcards first; empty when not asked for. */
+  columns: BuilderColumnInfo[];
+  /** The column pairs of `compare` that share values; empty when not asked for. */
+  pairs: BuilderColumnPair[];
+  collections: Record<string, { problem: string | null; sampled: boolean }>;
+}
+
+/** Whether the values of the draft's collections meet: the links worth making
+ *  (`suggest`) and each of `links` checked. `collections` carry the files each
+ *  matched (root-relative); the server reads a bounded sample of them. */
+export function builderLinksCheck(
+  root: BuilderRootSpec,
+  collections: { collection: BuilderDcDraft; files: string[] }[],
+  links: BuilderLinkCheckRef[],
+  options: BuilderRequestOptions & {
+    suggest?: boolean;
+    /** The tag of a collection whose columns are wanted. */
+    columnsOf?: string | null;
+    /** [source tag, target tag]: the column pairs they share values in. */
+    compare?: [string, string] | null;
+  } = {},
+): Promise<BuilderLinksCheck> {
+  const { suggest = true, columnsOf = null, compare = null, ...request } = options;
+  return postBuilder(
+    'links_check',
+    { root: builderRoot(root), collections, links, suggest, columns_of: columnsOf, compare },
+    'Failed to check the links',
+    request,
   );
 }
 

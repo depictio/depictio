@@ -63,3 +63,27 @@ def parquet_has_general_stats(path: str | Path) -> bool:
     from depictio.cli.cli.utils.multiqc_processor import _parquet_has_general_stats
 
     return bool(_parquet_has_general_stats(str(path)))
+
+
+def parquet_sample_names(
+    location: str, storage_options: dict | None = None, *, limit: int = 5000
+) -> list[str]:
+    """The sample names a report's tables and plots are keyed by (``plot_input_row``
+    rows), sorted, read with polars alone; [] if unreadable.
+
+    What ``multiqc.list_samples()`` lists at ingest, without the ``multiqc`` package.
+    """
+    import polars as pl
+
+    try:
+        frame = (
+            pl.scan_parquet(location, storage_options=storage_options)
+            .filter(pl.col("type") == "plot_input_row")
+            .select(pl.col("sample").cast(pl.String).drop_nulls().unique().sort())
+            .head(limit)
+            .collect()
+        )
+    except Exception as exc:  # noqa: BLE001 - one unreadable report is no sample names
+        logger.debug(f"Could not read sample names of {location}: {exc}")
+        return []
+    return [name for name in frame["sample"].to_list() if name.strip()]
