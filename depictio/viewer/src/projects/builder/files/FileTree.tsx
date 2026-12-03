@@ -14,8 +14,14 @@
  * scrolled to the first) and the files any collection reads, the template's
  * included (a lighter tint, the collection named on hover). Rows never
  * truncate: long names scroll sideways.
+ *
+ * "Show matched files" (`showMatches`) opens every folder holding a file some
+ * collection reads, from the matches the collections already carry (no
+ * listing beyond those folders) and names the collection on each file; off,
+ * the tree is back to the folders the reader opened. `revealRequest` scrolls
+ * to one file (a click on a collection of the sidebar).
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
   Badge,
@@ -57,11 +63,18 @@ interface FileTreeProps {
   onTogglePick: (path: string, kind: TreePickKind) => void;
   /** A refusal the page can act on (a private bucket's details). */
   onError?: (code: string | null) => void;
+  /** Open the folders of every file a collection reads, and tag those files. */
+  showMatches?: boolean;
+  /** Scroll to this file (its folders open); a new nonce asks again. */
+  revealRequest?: { path: string; nonce: number } | null;
 }
 
 /** Above this many matched files, their folders are counted but not opened:
  *  a scan over hundreds of runs would unfold the whole tree. */
 const MAX_FOLDERS_OPENED = 30;
+/** "Show matched files" opens at most this many folders (parents first). */
+const MAX_MATCH_FOLDERS = 150;
+const NO_FOLDERS: ReadonlySet<string> = new Set();
 
 const ROW: React.CSSProperties = { minWidth: '100%', width: 'max-content' };
 const NOWRAP: React.CSSProperties = { whiteSpace: 'nowrap' };
@@ -76,11 +89,15 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onActivate,
   onTogglePick,
   onError,
+  showMatches = false,
+  revealRequest = null,
 }) => {
   const accent = useBrandAccents();
   const container = useRef<HTMLDivElement | null>(null);
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  /** Folders "Show matched files" opened that the reader closed again. */
+  const [closedMatches, setClosedMatches] = useState<Set<string>>(new Set());
   const controllers = useRef<Map<string, AbortController>>(new Map());
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -131,7 +148,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
       return;
     }
     load('');
-    expandedRef.current.forEach((path) => load(path));
+    new Set([...expandedRef.current, ...matchFoldersRef.current]).forEach((path) => load(path));
   }, [rootKey, refreshKey, load]);
 
   useEffect(
@@ -155,6 +172,30 @@ export const FileTree: React.FC<FileTreeProps> = ({
     },
     [load],
   );
+
+  // The folders above every file a collection reads, while "Show matched
+  // files" is on: open on top of what the reader opened, never stored in it, so
+  // turning it off folds them back.
+  const matchFolders = useMemo<ReadonlySet<string>>(() => {
+    if (!showMatches || claimed.size === 0) return NO_FOLDERS;
+    const all = new Set<string>();
+    claimed.forEach((_tag, file) => ancestorFolders(file).forEach((a) => all.add(a)));
+    // Sorted, a folder comes before what it holds: a cut keeps whole branches.
+    return new Set([...all].sort().slice(0, MAX_MATCH_FOLDERS));
+  }, [showMatches, claimed]);
+  const matchFoldersRef = useRef(matchFolders);
+  matchFoldersRef.current = matchFolders;
+  const isOpen = (path: string) =>
+    expanded.has(path) || (matchFolders.has(path) && !closedMatches.has(path));
+  useEffect(() => {
+    setClosedMatches(new Set());
+  }, [showMatches]);
+  // Only the folders above matched files are read, none else.
+  useEffect(() => {
+    matchFolders.forEach((f) => {
+      if (!foldersRef.current[f]) load(f);
+    });
+  }, [matchFolders, load]);
 
   // A file opened from elsewhere (a saved collection) shows in the tree.
   useEffect(() => {
@@ -192,27 +233,79 @@ export const FileTree: React.FC<FileTreeProps> = ({
     return () => clearTimeout(timer);
   }, [matchedKey]);
 
-  /** Matched files under a folder, at any depth. */
+  /** Scroll to the first row `find` accepts, once its folder is read (folders
+   *  load one request at a time, so it is looked for a few times). */
+  const scrollToRow = useCallback((find: (row: HTMLElement) => boolean) => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      const rows = container.current?.querySelectorAll<HTMLElement>('[data-kind="file"],[data-kind="store"]');
+      const row = rows && [...rows].find(find);
+      if (row) {
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      tries += 1;
+      if (tries < 20) timer = setTimeout(go, 150);
+    };
+    timer = setTimeout(go, 50);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // A click on a collection of the sidebar: its file is shown.
+  const revealNonce = revealRequest?.nonce ?? null;
+  useEffect(() => {
+    if (!revealRequest) return undefined;
+    reveal(ancestorFolders(revealRequest.path));
+    const path = revealRequest.path;
+    return scrollToRow((row) => row.dataset.path === path);
+    // A new request is a new nonce.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealNonce]);
+
+  // "Show matched files" turned on (or a first collection made it default):
+  // the tree goes to the first file a collection reads.
+  const shown = useRef(showMatches);
+  useEffect(() => {
+    const wasShown = shown.current;
+    shown.current = showMatches;
+    if (!showMatches || wasShown) return undefined;
+    return scrollToRow((row) => row.dataset.claimedTag !== undefined);
+  }, [showMatches, scrollToRow]);
+
+  /** Files a collection reads (and, with the switch on, the matched ones) under a folder. */
   const matchedUnder = (folder: string): number => {
     let n = 0;
     const prefix = `${folder}/`;
     matched.forEach((f) => {
       if (f.startsWith(prefix)) n += 1;
     });
+    if (showMatches) {
+      claimed.forEach((_tag, f) => {
+        if (f.startsWith(prefix) && !matched.has(f)) n += 1;
+      });
+    }
     return n;
   };
 
   const toggle = useCallback(
     (path: string) => {
+      const open = expandedRef.current.has(path) || (matchFolders.has(path) && !closedMatches.has(path));
       setExpanded((prev) => {
         const next = new Set(prev);
-        if (next.has(path)) next.delete(path);
+        if (open) next.delete(path);
         else next.add(path);
         return next;
       });
-      if (!folders[path] || folders[path].status === 'error') load(path);
+      setClosedMatches((prev) => {
+        const next = new Set(prev);
+        if (open) next.add(path);
+        else next.delete(path);
+        return next;
+      });
+      if (!open && (!folders[path] || folders[path].status === 'error')) load(path);
     },
-    [folders, load],
+    [folders, load, matchFolders, closedMatches],
   );
 
   const renderFolder = (path: string, depth: number): React.ReactNode => {
@@ -256,12 +349,12 @@ export const FileTree: React.FC<FileTreeProps> = ({
               <DirRow
                 entry={entry}
                 depth={depth}
-                open={expanded.has(entry.path)}
+                open={isOpen(entry.path)}
                 matchedCount={matchedUnder(entry.path)}
                 accent={accent.secondary}
                 onToggle={toggle}
               />
-              {expanded.has(entry.path) && renderFolder(entry.path, depth + 1)}
+              {isOpen(entry.path) && renderFolder(entry.path, depth + 1)}
             </Box>
           ) : (
             <FileRow
@@ -272,6 +365,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               picked={picked.has(entry.path)}
               matched={matched.has(entry.path)}
               tag={claimed.get(entry.path) ?? null}
+              showTag={showMatches}
               accent={accent.secondary}
               onActivate={onActivate}
               onTogglePick={onTogglePick}
@@ -339,10 +433,12 @@ const FileRow: React.FC<{
   picked: boolean;
   matched: boolean;
   tag: string | null;
+  /** Name the collection on the row. */
+  showTag: boolean;
   accent: string;
   onActivate: (path: string, kind: TreePickKind) => void;
   onTogglePick: (path: string, kind: TreePickKind) => void;
-}> = ({ entry, depth, active, picked, matched, tag, accent, onActivate, onTogglePick }) => {
+}> = ({ entry, depth, active, picked, matched, tag, showTag, accent, onActivate, onTogglePick }) => {
   const kind: TreePickKind = entry.store ? 'store' : 'file';
   const pickLabel =
     matched && !picked
@@ -417,6 +513,19 @@ const FileRow: React.FC<{
           {kind === 'store' && (
             <Badge size="xs" variant="light" color="gray" radius="sm" tt="none" style={{ flexShrink: 0 }}>
               store
+            </Badge>
+          )}
+          {showTag && tag && (
+            <Badge
+              size="xs"
+              variant="light"
+              color={accent}
+              radius="sm"
+              tt="none"
+              style={{ flexShrink: 0 }}
+              data-testid="builder-tree-file-tag"
+            >
+              {tag}
             </Badge>
           )}
         </Group>

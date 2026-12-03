@@ -18,11 +18,13 @@ export const DcCard: React.FC<{
   files?: string[];
   active?: boolean;
   onEdit?: () => void;
+  /** Clicking the tag shows the collection's files (in the file tree). */
+  onShow?: () => void;
   onRemove?: () => void;
   /** Other workflows it can move to. */
   moveTargets?: BuilderWorkflowState[];
   onMove?: (workflowId: string) => void;
-}> = ({ dc, files, active = false, onEdit, onRemove, moveTargets = [], onMove }) => {
+}> = ({ dc, files, active = false, onEdit, onShow, onRemove, moveTargets = [], onMove }) => {
   const accent = useBrandAccents();
   const target = dc.mode === 'recursive' ? dc.glob || dc.regex : dc.path;
   const summary = (
@@ -56,9 +58,15 @@ export const DcCard: React.FC<{
     >
       <Stack gap={4}>
         <Group justify="space-between" wrap="nowrap" gap={4}>
-          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+          <Group
+            gap={6}
+            wrap="nowrap"
+            style={{ minWidth: 0, cursor: onShow ? 'pointer' : undefined }}
+            onClick={onShow}
+            data-testid={onShow ? 'builder-dc-card-show' : undefined}
+          >
             <BuilderDcTypeIcon type={dc.type} size={16} />
-            <Tooltip label={dc.tag} withArrow openDelay={300}>
+            <Tooltip label={onShow ? `${dc.tag}: show its files in the tree` : dc.tag} withArrow openDelay={300}>
               <Text size="sm" fw={600} truncate>
                 {dc.tag}
               </Text>

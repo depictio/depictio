@@ -16,7 +16,7 @@
  * collection's matches are asked for live and tinted in the tree.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionIcon, Badge, Box, Button, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Badge, Box, Button, Group, ScrollArea, Stack, Switch, Text, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
@@ -128,6 +128,10 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   /** A template collection to open in the template panel. */
   const [baseFocus, setBaseFocus] = useState<{ tag: string; nonce: number } | null>(null);
   const treePanelRef = useRef<HTMLDivElement>(null);
+  /** The reader's choice for "Show matched files"; null: on once a collection reads a file. */
+  const [showMatchesChoice, setShowMatchesChoice] = useState<boolean | null>(null);
+  /** A collection of the sidebar was clicked: the tree goes to its first file. */
+  const [revealRequest, setRevealRequest] = useState<{ path: string; nonce: number } | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -241,6 +245,16 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     for (const [f, tag] of templateTree.claims) if (!m.has(f)) m.set(f, tag);
     return m;
   }, [state.claimed, templateTree.claims]);
+
+  const showMatches = showMatchesChoice ?? claimed.size > 0;
+
+  /** The tree scrolls to the first file `tag` reads. */
+  const showDcFiles = useCallback((tag: string) => {
+    const located = findBuilderDc(stateRef.current, tag);
+    const file = stateRef.current.claimed[tag]?.[0] ?? (located?.dc.mode === 'single' ? located.dc.path : '');
+    if (!file) return;
+    setRevealRequest((prev) => ({ path: file, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
 
   const clearForm = useCallback(() => {
     setForm(null);
@@ -408,11 +422,14 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         onActivate={activate}
         onTogglePick={togglePick}
         onError={onRootError}
+        showMatches={showMatches}
+        revealRequest={revealRequest}
       />
     </div>
   );
 
   const treeHeader = (
+    <>
     <PanelHeader icon="mdi:file-tree" title="Files">
       <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
         <Tooltip label={root.data_root} withArrow>
@@ -434,6 +451,29 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         </Tooltip>
       </Group>
     </PanelHeader>
+    <Box px="sm" py={6} style={{ borderBottom: BORDER }}>
+      <Tooltip
+        label={
+          claimed.size === 0
+            ? 'Add a data collection to see the files it reads'
+            : 'Open every folder holding a file a collection reads, and name the collection on it'
+        }
+        withArrow
+        multiline
+        maw={260}
+        openDelay={400}
+      >
+        <Switch
+          size="xs"
+          label="Show matched files"
+          color={accent.secondary}
+          checked={showMatches}
+          onChange={(e) => setShowMatchesChoice(e.currentTarget.checked)}
+          data-testid="builder-tree-show-matches"
+        />
+      </Tooltip>
+    </Box>
+    </>
   );
 
   // A file picked (or a collection open) takes the whole centre: the form is
@@ -593,6 +633,10 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
             onRemove={(id) => dispatch({ type: 'workflow/remove', id })}
             onEditDc={(tag) => {
               editDc(tag);
+              onOpenCollections();
+            }}
+            onShowDc={(tag) => {
+              showDcFiles(tag);
               onOpenCollections();
             }}
             onRemoveDc={removeDc}
