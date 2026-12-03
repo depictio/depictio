@@ -103,9 +103,9 @@ def _suffix(name: str) -> str:
     return f".{suffix.lower()}" if dot and stem else ""
 
 
-def _gunzip(head: bytes) -> tuple[bytes, bool]:
-    """Up to :data:`MAX_GZ_BYTES` of the gzip data ``head`` decompresses to, and
-    whether that is all of it.
+def _gunzip(head: bytes, limit: int = MAX_GZ_BYTES) -> tuple[bytes, bool]:
+    """Up to ``limit`` (:data:`MAX_GZ_BYTES`) of the gzip data ``head`` decompresses to,
+    and whether that is all of it.
 
     Member after member, since a block-gzipped file (``bgzip``) is a series of
     them. A head cut mid-member yields what it holds. ``zlib.error`` when the
@@ -114,10 +114,10 @@ def _gunzip(head: bytes) -> tuple[bytes, bool]:
     """
     out = bytearray()
     data = head
-    while data and len(out) < MAX_GZ_BYTES:
+    while data and len(out) < limit:
         decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
         try:
-            out += decompressor.decompress(data, MAX_GZ_BYTES - len(out))
+            out += decompressor.decompress(data, limit - len(out))
         except zlib.error:
             if not out:
                 raise
@@ -250,6 +250,7 @@ def _table(
     max_rows: int,
     base: dict,
     infer_types: bool = False,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
 ) -> RunFilePreview | None:
     """``text`` read as a table with a header, None when polars cannot parse it."""
     data = _without_leading_comments(text, separator).encode()
@@ -272,6 +273,7 @@ def _table(
         rows_total=frame.height if complete else None,
         cut=not complete,
         max_rows=max_rows,
+        max_columns=max_columns,
         base=base,
     )
 
@@ -284,14 +286,15 @@ def _frame_preview(
     cut: bool,
     max_rows: int,
     base: dict,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
 ) -> RunFilePreview:
-    """A table preview of the first ``max_rows`` rows and :data:`MAX_PREVIEW_COLUMNS`
-    columns of ``frame``, every cell as text.
+    """A table preview of the first ``max_rows`` rows and ``max_columns``
+    (:data:`MAX_PREVIEW_COLUMNS`) columns of ``frame``, every cell as text.
 
     ``columns_total`` and ``rows_total`` are those of the file, which ``frame``
     may hold only the start of; ``cut``: some of the file was left unread.
     """
-    shown = frame.columns[:MAX_PREVIEW_COLUMNS]
+    shown = frame.columns[:max_columns]
     rows: list[list[str | None]] = []
     cells_cut = False
     for values in frame.select(shown).head(max_rows).rows():
@@ -330,7 +333,14 @@ def _not_shown(reason: str, *, base: dict) -> RunFilePreview:
     return RunFilePreview(**base, format="none", reason=reason)
 
 
-def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> RunFilePreview:
+def _parquet(
+    root,
+    *,
+    max_rows: int,
+    base: dict,
+    infer_types: bool = False,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
+) -> RunFilePreview:
     """The schema, the row count and the first rows of a parquet file.
 
     Through polars, which reads the footer and the row groups the first rows
@@ -350,7 +360,7 @@ def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> R
         schema = scan.collect_schema()
         names = schema.names()
         rows_total = int(scan.select(pl.len()).collect().item())
-        frame = scan.select(names[:MAX_PREVIEW_COLUMNS]).head(max_rows).collect()
+        frame = scan.select(names[:max_columns]).head(max_rows).collect()
     except Exception as exc:  # noqa: BLE001 - a preview never fails on a file it cannot parse
         logger.info(f"run_file_preview: cannot read parquet {base['location']}: {exc}")
         return _not_shown("This parquet file could not be read.", base=base)
@@ -362,6 +372,7 @@ def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> R
         rows_total=rows_total,
         cut=False,
         max_rows=max_rows,
+        max_columns=max_columns,
         base=base,
     )
 
@@ -375,6 +386,7 @@ def _decoded_preview(
     base: dict,
     infer_types: bool = False,
     separator: str | None = None,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
 ) -> RunFilePreview:
     """The preview of ``data``, the start of a file whose (inner) suffix is ``suffix``:
     a table when it is one, a text when it is text, nothing shown otherwise.
@@ -401,6 +413,7 @@ def _decoded_preview(
             max_rows=max_rows,
             base=base,
             infer_types=infer_types,
+            max_columns=max_columns,
         )
         if table is not None:
             return table
@@ -443,6 +456,7 @@ def preview_root_file(
     max_rows: int = 20,
     infer_types: bool = False,
     separator: str | None = None,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
 ) -> RunFilePreview:
     """The preview of the file ``relative`` (root-relative) of ``root``.
 
@@ -460,7 +474,9 @@ def preview_root_file(
 
     base = {"location": root.url(relative), "name": name, "size": size}
     if suffix == ".parquet":
-        return _parquet(root, max_rows=max_rows, base=base, infer_types=infer_types)
+        return _parquet(
+            root, max_rows=max_rows, base=base, infer_types=infer_types, max_columns=max_columns
+        )
     if inner in NOT_PREVIEWED:
         return _not_shown(NOT_PREVIEWED[inner], base=base)
 
@@ -480,4 +496,77 @@ def preview_root_file(
         base=base,
         infer_types=infer_types,
         separator=separator if separator and len(separator) == 1 else None,
+        max_columns=max_columns,
     )
+
+
+# ── the start of a table, for its values ─────────────────────────────────────
+
+# What the Project Builder's link check reads of one file: more than a preview
+# shows, still never the file whole.
+VALUES_HEAD_BYTES = 2 * 1024 * 1024
+VALUES_GZ_BYTES = 8 * 1024 * 1024
+
+
+def read_table_head(
+    root: DataRoot,
+    relative: str,
+    *,
+    max_rows: int,
+    separator: str | None = None,
+) -> pl.DataFrame | None:
+    """The first ``max_rows`` rows of the table file ``relative`` of ``root``, as text.
+
+    Every column of a text table is read as text (the caller decides which look
+    like identifiers); of a parquet file only the text, categorical and integer
+    columns come back, as text. None when the file is no table or cannot be read.
+    Read through the root alone, so its confinement applies (``FileNotFoundError``,
+    ``LocalPathRefused``).
+    """
+    name = relative.rsplit("/", 1)[-1]
+    suffix = _suffix(name)
+    inner = _suffix(name[: -len(suffix)]) if suffix == ".gz" else suffix
+    if suffix == ".parquet":
+        root.read_head(relative, 0)
+        try:
+            scan = pl.scan_parquet(root.url(relative), storage_options=root.storage_options())
+            schema = scan.collect_schema()
+            wanted = [
+                column
+                for column, dtype in schema.items()
+                if dtype in (pl.String, pl.Categorical) or dtype.is_integer()
+            ]
+            if not wanted:
+                return None
+            frame = scan.select(wanted).head(max_rows).collect()
+        except Exception as exc:  # noqa: BLE001 - a file that cannot be parsed is no table here
+            logger.debug(f"read_table_head: cannot read parquet {relative}: {exc}")
+            return None
+        return frame.cast(dict.fromkeys(frame.columns, pl.String))
+    if inner in NOT_PREVIEWED or inner in TEXT_SUFFIXES:
+        return None
+    head, size = root.read_head(relative, VALUES_HEAD_BYTES)
+    complete = len(head) >= size if size is not None else len(head) < VALUES_HEAD_BYTES
+    data = head
+    if suffix == ".gz":
+        try:
+            data, ended = _gunzip(head, VALUES_GZ_BYTES)
+        except zlib.error:
+            return None
+        complete = complete and ended
+    text = _whole_lines(data.decode("utf-8", errors="replace"), complete)
+    chosen = separator if separator and len(separator) == 1 else _separator_for(inner, text)
+    if chosen is None:
+        return None
+    try:
+        return pl.read_csv(
+            io.BytesIO(_without_leading_comments(text, chosen).encode()),
+            separator=chosen,
+            has_header=True,
+            infer_schema_length=0,
+            truncate_ragged_lines=True,
+            n_rows=max_rows,
+        )
+    except (pl.exceptions.PolarsError, ValueError) as exc:
+        logger.debug(f"read_table_head: {relative} is not a table: {exc}")
+        return None

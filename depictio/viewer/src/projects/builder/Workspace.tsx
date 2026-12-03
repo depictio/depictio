@@ -31,7 +31,8 @@ import {
 } from 'depictio-react-core';
 import type { BuilderAction, BuilderRootSpec, BuilderState, BuilderSuggestion } from 'depictio-react-core';
 
-import { RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
+import { ALL_COLUMNS, RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
+
 import { useBuilderCapabilities } from './BuilderCapabilitiesContext';
 import { CollectionEditor } from './collections/CollectionEditor';
 import { collectionsFromShapes } from './collections/addFromRuns';
@@ -203,9 +204,12 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   // columns shown (and offered to links) are the ones that separator makes.
   const formProps = form?.dc.props;
   const formSeparator = formProps && 'separator' in formProps ? formProps.separator ?? null : null;
+  // A wide table shows its first 30 columns; the reader can ask for them all.
+  const [allColumns, setAllColumns] = useState(false);
   const preview = useRunFilePreview(
     activeFile && !activeIsStore ? joinRoot(root.data_root, activeFile) : null,
     formSeparator,
+    allColumns ? ALL_COLUMNS : null,
   );
   const columns =
     preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns : [];
@@ -520,6 +524,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       activeFile={activeFile}
       store={activeIsStore}
       preview={preview}
+      allColumns={allColumns}
+      onToggleAllColumns={() => setAllColumns((on) => !on)}
       suggestion={suggestion}
       suggesting={suggesting}
       examples={picked.size}

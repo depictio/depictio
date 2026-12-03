@@ -80,12 +80,25 @@ export const FilePane: React.FC<{
   /** The picked entry is a store: never previewed. */
   store: boolean;
   preview: RunFilePreviewState;
+  /** Every column of a wide table is shown, not the first 30. */
+  allColumns?: boolean;
+  onToggleAllColumns?: () => void;
   suggestion: BuilderSuggestion | null;
   suggesting: boolean;
   /** How many files are ticked as examples. */
   examples: number;
   workflowName: string;
-}> = ({ activeFile, store, preview, suggestion, suggesting, examples, workflowName }) => {
+}> = ({
+  activeFile,
+  store,
+  preview,
+  allColumns,
+  onToggleAllColumns,
+  suggestion,
+  suggesting,
+  examples,
+  workflowName,
+}) => {
   const accent = useBrandAccents();
   if (!activeFile) {
     return (
@@ -172,7 +185,7 @@ export const FilePane: React.FC<{
         {store ? (
           <StoreSummary store={suggestion?.store} loading={suggesting} />
         ) : (
-          <RunFilePreviewView state={preview} />
+          <RunFilePreviewView state={preview} allColumns={allColumns} onToggleAllColumns={onToggleAllColumns} />
         )}
       </Stack>
     </Paper>

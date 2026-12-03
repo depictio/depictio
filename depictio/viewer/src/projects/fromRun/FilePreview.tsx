@@ -15,6 +15,7 @@ import {
   ActionIcon,
   Alert,
   Badge,
+  Button,
   Code,
   Collapse,
   Group,
@@ -67,16 +68,21 @@ export type RunFilePreviewState =
   | { status: 'error'; error: string }
   | { status: 'ready'; preview: RunFilePreview };
 
+/** How many columns a wide table is asked for when the reader wants them all. */
+export const ALL_COLUMNS = 1000;
+
 function usePreview(
   scope: RunFileScopeValue | null,
   location: string | null,
   separator: string | null = null,
+  maxColumns: number | null = null,
 ): RunFilePreviewState {
   // A scope asking for types keeps its answers apart: one without them would
-  // otherwise be served from the cache. So does a separator the reader chose.
+  // otherwise be served from the cache. So does a separator the reader chose,
+  // and a wider table.
   const key =
     scope && location
-      ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}${separator ? `\nsep:${separator}` : ''}`
+      ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}${separator ? `\nsep:${separator}` : ''}${maxColumns ? `\ncols:${maxColumns}` : ''}`
       : null;
   const [state, setState] = useState<RunFilePreviewState>(() => {
     const known = key ? previews.get(key) : undefined;
@@ -102,6 +108,7 @@ function usePreview(
         storage: scope.storage,
         ...(scope.inferTypes ? { inferTypes: true } : {}),
         ...(separator ? { separator } : {}),
+        ...(maxColumns ? { maxColumns } : {}),
       },
       { signal: controller.signal },
     )
@@ -125,12 +132,14 @@ function usePreview(
  *  around the caller; `idle` without a scope or a location. For a page that
  *  needs the columns too (the Project Builder), shown with
  *  `RunFilePreviewView`. `separator`: the one the reader chose for a text
- *  table; the preview is read again when it changes. */
+ *  table; the preview is read again when it changes. `maxColumns`: more than
+ *  the first 30 columns of a wide table (`ALL_COLUMNS`: all of them). */
 export function useRunFilePreview(
   location: string | null,
   separator: string | null = null,
+  maxColumns: number | null = null,
 ): RunFilePreviewState {
-  return usePreview(useRunFileScope(), location, separator);
+  return usePreview(useRunFileScope(), location, separator, maxColumns);
 }
 
 /** "First 20 rows of 1 240 · 14 of 30 columns · 12.3 KB". */
@@ -152,8 +161,26 @@ function tableFooter(preview: RunFilePreview): string {
   return parts.join(' · ');
 }
 
-/** The preview itself: a table, the first lines, or why it is not shown. */
-export const PreviewBody: React.FC<{ preview: RunFilePreview }> = ({ preview }) => {
+/** A column shown at the left of a table preview that the file itself does not
+ *  hold: a scan wildcard, read from the file's name. */
+export interface PreviewLeadingColumn {
+  name: string;
+  /** What the previewed file gives it; null when the pattern does not match it. */
+  value: string | null;
+  dtype?: string;
+  /** Why it is there, under the name. */
+  badge?: string;
+}
+
+/** The preview itself: a table, the first lines, or why it is not shown.
+ *  `leading`: columns that come from the file name, shown first. `onToggleAllColumns`:
+ *  makes "14 of 30 columns" actionable. */
+export const PreviewBody: React.FC<{
+  preview: RunFilePreview;
+  leading?: PreviewLeadingColumn[];
+  allColumns?: boolean;
+  onToggleAllColumns?: () => void;
+}> = ({ preview, leading = [], allColumns = false, onToggleAllColumns }) => {
   if (preview.format === 'none') {
     return (
       <Text size="xs" c="dimmed" data-testid="file-preview-none">
@@ -180,7 +207,9 @@ export const PreviewBody: React.FC<{ preview: RunFilePreview }> = ({ preview }) 
   }
   return (
     <Stack gap={4}>
-      <ScrollArea.Autosize mah={260} type="auto" offsetScrollbars>
+      {/* The scrollbars stay on screen: overlay ones hide, and a wide table
+          then looks cut off rather than scrollable. */}
+      <ScrollArea.Autosize mah={260} type="always" scrollbars="xy" offsetScrollbars data-testid="file-preview-scroll">
         <Table
           // Explicit: a table inside a fixed-layout table (the checks, the
           // plan) inherits its layout otherwise, and its columns overlap.
@@ -196,6 +225,27 @@ export const PreviewBody: React.FC<{ preview: RunFilePreview }> = ({ preview }) 
         >
           <Table.Thead>
             <Table.Tr>
+              {leading.map((column) => (
+                <Table.Th
+                  key={`leading-${column.name}`}
+                  ff="monospace"
+                  style={{ background: 'var(--mantine-color-teal-light)' }}
+                  data-testid="file-preview-leading-column"
+                  data-column={column.name}
+                >
+                  {column.name}
+                  {column.badge && (
+                    <Badge display="block" size="xs" variant="light" color="teal" radius="sm" tt="none" fw={500} mt={2}>
+                      {column.badge}
+                    </Badge>
+                  )}
+                  {column.dtype && (
+                    <Badge display="block" size="xs" variant="light" color="gray" radius="sm" tt="none" fw={500} mt={2}>
+                      {column.dtype}
+                    </Badge>
+                  )}
+                </Table.Th>
+              ))}
               {preview.columns.map((column, index) => {
                 const dtype = preview.dtypes?.[column];
                 return (
@@ -228,6 +278,17 @@ export const PreviewBody: React.FC<{ preview: RunFilePreview }> = ({ preview }) 
             {preview.rows.map((row, r) => (
               // eslint-disable-next-line react/no-array-index-key
               <Table.Tr key={r}>
+                {leading.map((column) => (
+                  <Table.Td
+                    key={`leading-${column.name}`}
+                    ff="monospace"
+                    fw={600}
+                    c={column.value === null ? 'dimmed' : undefined}
+                    style={{ background: 'var(--mantine-color-teal-light)' }}
+                  >
+                    {column.value ?? 'no match'}
+                  </Table.Td>
+                ))}
                 {row.map((cell, c) => (
                   // eslint-disable-next-line react/no-array-index-key
                   <Table.Td key={c} ff="monospace" c={cell === null ? 'dimmed' : undefined}>
@@ -239,9 +300,22 @@ export const PreviewBody: React.FC<{ preview: RunFilePreview }> = ({ preview }) 
           </Table.Tbody>
         </Table>
       </ScrollArea.Autosize>
-      <Text size="xs" c="dimmed" data-testid="file-preview-footer">
-        {tableFooter(preview)}
-      </Text>
+      <Group gap={6} wrap="wrap">
+        <Text size="xs" c="dimmed" data-testid="file-preview-footer">
+          {tableFooter(preview)}
+          {leading.length > 0 && ` · ${plural(leading.length, 'column')} from the file name`}
+        </Text>
+        {onToggleAllColumns && (preview.columns_total > preview.columns.length || allColumns) && (
+          <Button
+            size="compact-xs"
+            variant="light"
+            onClick={onToggleAllColumns}
+            data-testid="file-preview-all-columns"
+          >
+            {allColumns ? 'Show the first columns only' : `Show all ${preview.columns_total} columns`}
+          </Button>
+        )}
+      </Group>
     </Stack>
   );
 };
@@ -260,7 +334,12 @@ const PreviewPanel: React.FC<{ scope: RunFileScopeValue; location: string }> = (
 
 /** A preview already read (`useRunFilePreview`): the rows, a loader or why
  *  not; nothing while idle. */
-export const RunFilePreviewView: React.FC<{ state: RunFilePreviewState }> = ({ state }) => {
+export const RunFilePreviewView: React.FC<{
+  state: RunFilePreviewState;
+  leading?: PreviewLeadingColumn[];
+  allColumns?: boolean;
+  onToggleAllColumns?: () => void;
+}> = ({ state, leading, allColumns, onToggleAllColumns }) => {
   if (state.status === 'idle') return null;
   return (
     <Stack
@@ -293,7 +372,14 @@ export const RunFilePreviewView: React.FC<{ state: RunFilePreviewState }> = ({ s
           <Text size="xs">{state.error}</Text>
         </Alert>
       )}
-      {state.status === 'ready' && <PreviewBody preview={state.preview} />}
+      {state.status === 'ready' && (
+        <PreviewBody
+          preview={state.preview}
+          leading={leading}
+          allColumns={allColumns}
+          onToggleAllColumns={onToggleAllColumns}
+        />
+      )}
     </Stack>
   );
 };

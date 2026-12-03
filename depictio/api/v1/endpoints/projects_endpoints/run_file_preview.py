@@ -32,7 +32,11 @@ from depictio.api.v1.endpoints.projects_endpoints.from_run import (
 )
 from depictio.api.v1.endpoints.projects_endpoints.local_dirs import CodedHTTPException
 from depictio.api.v1.endpoints.projects_endpoints.storage_config import RunStorageIn
-from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
+from depictio.cli.cli.utils.file_preview import (
+    MAX_PREVIEW_COLUMNS,
+    RunFilePreview,
+    preview_root_file,
+)
 from depictio.models.local_access import LocalPathRefused
 
 OUTSIDE_RUN = "location_outside_run"
@@ -54,6 +58,8 @@ class RunFilePreviewRequest(BaseModel):
     infer_types: bool = False
     # Read a text table with this separator, not the one its name or text implies.
     separator: str | None = Field(default=None, min_length=1, max_length=1)
+    # Columns shown of a table (the first 30 by default); a wide one can ask for all.
+    max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
 
 
 # ── the route ────────────────────────────────────────────────────────────────
@@ -95,6 +101,7 @@ def preview_run_file(payload: RunFilePreviewRequest, *, request, current_user) -
             max_rows=payload.max_rows,
             infer_types=payload.infer_types,
             separator=payload.separator,
+            max_columns=payload.max_columns,
         )
     except FileNotFoundError as exc:
         raise CodedHTTPException(

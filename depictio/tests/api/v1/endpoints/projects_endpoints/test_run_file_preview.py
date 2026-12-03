@@ -176,6 +176,20 @@ def test_wide_tables_show_their_first_columns_and_long_cells_are_cut(run):
     assert preview.truncated is True
 
 
+def test_a_wide_table_can_be_asked_for_all_its_columns(run):
+    header = ",".join(f"c{index}" for index in range(94))
+    (run / "input" / "wide.csv").write_text(f"{header}\n{','.join(['1'] * 94)}\n")
+    preview = _preview(run, "input/wide.csv", max_columns=1000)
+    assert len(preview.columns) == 94
+    assert len(preview.rows[0]) == 94
+    assert preview.columns_total == 94
+    assert len(_preview(run, "input/wide.csv", max_columns=5).columns) == 5
+
+    frame = pl.DataFrame({f"c{index}": [1, 2] for index in range(94)})
+    frame.write_parquet(run / "multiqc" / "wide.parquet")
+    assert len(_preview(run, "multiqc/wide.parquet", max_columns=1000).columns) == 94
+
+
 def test_a_parquet_file_shows_its_first_rows_and_counts_them_all(run):
     frame = pl.DataFrame({f"c{index}": list(range(100)) for index in range(35)})
     frame.write_parquet(run / "multiqc" / "multiqc.parquet")
