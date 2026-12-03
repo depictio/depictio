@@ -60,6 +60,7 @@ import {
   suggestedType,
   suggestionDiffers,
   withGlob,
+  formGlobIssue,
   withMode,
   withRegex,
   withSuggestedPattern,
@@ -422,6 +423,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
               placeholder={dc.regex && !dc.glob ? '(a hand-written regex below)' : '*.tsv'}
               value={dc.glob ?? ''}
               onChange={(e) => onChange(withGlob(form, e.currentTarget.value, state))}
+              error={formGlobIssue(form) ?? undefined}
               leftSection={<Icon icon="mdi:file-search-outline" width={16} />}
               styles={MONO}
               spellCheck={false}

@@ -2,7 +2,10 @@
  * The data root as a tree, read one folder at a time (`POST
  * /projects/builder/tree`) as folders open. A click on a file previews it and
  * starts a collection from it; its checkbox adds it as another example of the
- * same collection, which generalises the suggested pattern.
+ * same collection, which generalises the suggested pattern. The checkbox is
+ * checked (in the accent colour) for every file the collection reads: the
+ * examples, and the files the scan matches; clicking a matched one adds it as
+ * an example, clicking an example removes it (the first stays).
  *
  * A `*.zarr` folder is a store: one leaf, never opened, picked like a file.
  *
@@ -341,6 +344,10 @@ const FileRow: React.FC<{
   onTogglePick: (path: string, kind: TreePickKind) => void;
 }> = ({ entry, depth, active, picked, matched, tag, accent, onActivate, onTogglePick }) => {
   const kind: TreePickKind = entry.store ? 'store' : 'file';
+  const pickLabel =
+    matched && !picked
+      ? 'Matched by the scan. Click to also use it as an example'
+      : 'Another example of the same collection';
   const size = kind === 'store' ? null : fileSize(entry.size);
   let icon = 'mdi:file-outline';
   if (kind === 'store') icon = 'mdi:cube-outline';
@@ -371,12 +378,16 @@ const FileRow: React.FC<{
       data-path={entry.path}
       data-active={active || undefined}
       data-matched={matched || undefined}
+      data-picked={picked || undefined}
       data-claimed-tag={tag ?? undefined}
     >
-      <Tooltip label="Another example of the same collection" withArrow openDelay={500}>
+      <Tooltip label={pickLabel} withArrow openDelay={500}>
         <Checkbox
           size="xs"
-          checked={picked}
+          // Checked for every file the collection reads: the ones the reader
+          // ticked as examples, and the ones the scan matches (green, as the row).
+          checked={picked || matched}
+          color={accent}
           onChange={() => onTogglePick(entry.path, kind)}
           aria-label={`Use ${entry.name} as an example`}
           data-testid="builder-tree-pick"

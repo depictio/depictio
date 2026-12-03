@@ -52,6 +52,8 @@ class RunFilePreviewRequest(BaseModel):
     max_rows: int = Field(default=20, ge=1, le=50)
     # Name each column's dtype too (``RunFilePreview.dtypes``).
     infer_types: bool = False
+    # Read a text table with this separator, not the one its name or text implies.
+    separator: str | None = Field(default=None, min_length=1, max_length=1)
 
 
 # ── the route ────────────────────────────────────────────────────────────────
@@ -88,7 +90,11 @@ def preview_run_file(payload: RunFilePreviewRequest, *, request, current_user) -
         )
     try:
         return preview_root_file(
-            root, relative, max_rows=payload.max_rows, infer_types=payload.infer_types
+            root,
+            relative,
+            max_rows=payload.max_rows,
+            infer_types=payload.infer_types,
+            separator=payload.separator,
         )
     except FileNotFoundError as exc:
         raise CodedHTTPException(

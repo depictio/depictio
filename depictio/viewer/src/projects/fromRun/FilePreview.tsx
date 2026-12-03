@@ -67,11 +67,17 @@ export type RunFilePreviewState =
   | { status: 'error'; error: string }
   | { status: 'ready'; preview: RunFilePreview };
 
-function usePreview(scope: RunFileScopeValue | null, location: string | null): RunFilePreviewState {
+function usePreview(
+  scope: RunFileScopeValue | null,
+  location: string | null,
+  separator: string | null = null,
+): RunFilePreviewState {
   // A scope asking for types keeps its answers apart: one without them would
-  // otherwise be served from the cache.
+  // otherwise be served from the cache. So does a separator the reader chose.
   const key =
-    scope && location ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}` : null;
+    scope && location
+      ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}${separator ? `\nsep:${separator}` : ''}`
+      : null;
   const [state, setState] = useState<RunFilePreviewState>(() => {
     const known = key ? previews.get(key) : undefined;
     if (!key) return { status: 'idle' };
@@ -95,6 +101,7 @@ function usePreview(scope: RunFileScopeValue | null, location: string | null): R
         location,
         storage: scope.storage,
         ...(scope.inferTypes ? { inferTypes: true } : {}),
+        ...(separator ? { separator } : {}),
       },
       { signal: controller.signal },
     )
@@ -117,9 +124,13 @@ function usePreview(scope: RunFileScopeValue | null, location: string | null): R
 /** The start of `location`, read below the folder of the `RunFileScope`
  *  around the caller; `idle` without a scope or a location. For a page that
  *  needs the columns too (the Project Builder), shown with
- *  `RunFilePreviewView`. */
-export function useRunFilePreview(location: string | null): RunFilePreviewState {
-  return usePreview(useRunFileScope(), location);
+ *  `RunFilePreviewView`. `separator`: the one the reader chose for a text
+ *  table; the preview is read again when it changes. */
+export function useRunFilePreview(
+  location: string | null,
+  separator: string | null = null,
+): RunFilePreviewState {
+  return usePreview(useRunFileScope(), location, separator);
 }
 
 /** "First 20 rows of 1 240 · 14 of 30 columns · 12.3 KB". */

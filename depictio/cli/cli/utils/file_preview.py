@@ -181,6 +181,24 @@ def _sniffed_separator(text: str) -> str | None:
     return None
 
 
+def _separator_for(suffix: str, text: str) -> str | None:
+    """The separator to read ``text`` with: the one the suffix declares, unless
+    that leaves the header as a single column while the text is plainly
+    another table (a ``;``-separated ``.csv``, as spreadsheets in some locales
+    write them); the sniffed one then. Sniffed alone for other suffixes."""
+    declared = TABLE_SEPARATORS.get(suffix)
+    sniffed = _sniffed_separator(text)
+    if declared is None:
+        return sniffed
+    if sniffed is not None and sniffed != declared:
+        header = next(
+            (line for line in text.splitlines() if line.strip() and not line.startswith("#")), ""
+        )
+        if declared not in header:
+            return sniffed
+    return declared
+
+
 def _without_leading_comments(text: str, separator: str) -> str:
     """``text`` from its header on: the leading ``#`` lines narrower than its first
     data line are comments (a MultiQC custom-content header, a QIIME 2 feature
@@ -356,9 +374,13 @@ def _decoded_preview(
     max_rows: int,
     base: dict,
     infer_types: bool = False,
+    separator: str | None = None,
 ) -> RunFilePreview:
     """The preview of ``data``, the start of a file whose (inner) suffix is ``suffix``:
-    a table when it is one, a text when it is text, nothing shown otherwise."""
+    a table when it is one, a text when it is text, nothing shown otherwise.
+
+    ``separator``: the one the reader chose, read with in place of the one the
+    suffix declares or the text shows."""
     if suffix in TABLE_SEPARATORS or suffix in TEXT_SUFFIXES or suffix in SNIFFED_SUFFIXES:
         # Declared text: an invalid byte is replaced rather than refused.
         text = data.decode("utf-8", errors="replace")
@@ -370,11 +392,11 @@ def _decoded_preview(
     text = _whole_lines(text, complete)
     if suffix in TEXT_SUFFIXES:
         return _text(text, complete=complete, base=base)
-    separator = TABLE_SEPARATORS.get(suffix) or _sniffed_separator(text)
-    if separator is not None:
+    chosen = separator or _separator_for(suffix, text)
+    if chosen is not None:
         table = _table(
             text,
-            separator,
+            chosen,
             complete=complete,
             max_rows=max_rows,
             base=base,
@@ -385,11 +407,42 @@ def _decoded_preview(
     return _text(text, complete=complete, base=base)
 
 
+def sniff_table_separator(root: DataRoot, relative: str) -> str | None:
+    """The separator the start of the table file ``relative`` really uses, or None
+    when it cannot be read or is no table.
+
+    The read is the preview's own (:data:`MAX_HEAD_BYTES`, a gzip file
+    decompressed up to :data:`MAX_GZ_BYTES`); it never fails, since a guess made
+    from a file's name does not need the file to be readable.
+    """
+    name = relative.rsplit("/", 1)[-1]
+    suffix = _suffix(name)
+    inner = _suffix(name[: -len(suffix)]) if suffix == ".gz" else suffix
+    if inner in NOT_PREVIEWED or suffix == ".parquet" or inner in TEXT_SUFFIXES:
+        return None
+    try:
+        head, size = root.read_head(relative, MAX_HEAD_BYTES)
+        complete = len(head) >= size if size is not None else len(head) < MAX_HEAD_BYTES
+        if suffix == ".gz":
+            head, ended = _gunzip(head)
+            complete = complete and ended
+    except Exception as exc:  # noqa: BLE001 - a guess never fails on a file it cannot read
+        logger.debug(f"sniff_table_separator: cannot read {relative}: {exc}")
+        return None
+    text = _whole_lines(head.decode("utf-8", errors="replace"), complete)
+    return _separator_for(inner, text)
+
+
 # ── one file of a root ───────────────────────────────────────────────────────
 
 
 def preview_root_file(
-    root: DataRoot, relative: str, *, max_rows: int = 20, infer_types: bool = False
+    root: DataRoot,
+    relative: str,
+    *,
+    max_rows: int = 20,
+    infer_types: bool = False,
+    separator: str | None = None,
 ) -> RunFilePreview:
     """The preview of the file ``relative`` (root-relative) of ``root``.
 
@@ -420,5 +473,11 @@ def preview_root_file(
             return _not_shown("This file could not be decompressed.", base=base)
         complete = complete and ended
     return _decoded_preview(
-        data, inner, complete=complete, max_rows=max_rows, base=base, infer_types=infer_types
+        data,
+        inner,
+        complete=complete,
+        max_rows=max_rows,
+        base=base,
+        infer_types=infer_types,
+        separator=separator if separator and len(separator) == 1 else None,
     )

@@ -30,6 +30,8 @@ import {
   dcTypeAvailability,
   defaultDcProps,
   fallbackBuilderCapabilities,
+  acceptsRunsDefault,
+  globIssue,
   globToRegex,
   initialBuilderState,
   isTagTaken,
@@ -408,6 +410,41 @@ describe('glob and regex', () => {
     }
     expect(regexToGlob('^sample_\\d\\.csv$')).toBe('sample_[0-9].csv');
     expect(regexToGlob('counts\\.tsv')).toBe('counts.tsv*');
+  });
+
+  it('reads a {name} wildcard placeholder as * and keeps it when the glob is typed', () => {
+    expect(regexToGlob('^variants/nextclade/{sample}\\.csv$')).toBe('variants/nextclade/*.csv');
+    expect(globToRegex('variants/{sample}.csv', ['sample'])).toBe('variants/{sample}\\.csv$');
+    // Not a declared wildcard: brace alternatives, as before.
+    expect(globToRegex('a.{csv,tsv}', ['sample'])).toBe('a\\.(?:csv|tsv)$');
+  });
+
+  it('refuses glob text that is regex, instead of escaping it into a regex matching nothing', () => {
+    expect(globIssue('SAMPLE{[\\d.]+}_PE.csv')).toMatch(/looks like a regex/);
+    expect(globIssue('SAMPLE(\\d+)_PE.csv')).toMatch(/looks like a regex/);
+    expect(globIssue('n/{sample}.csv')).toMatch(/wildcard placeholder/);
+    expect(globIssue('n/{sample}.csv', ['sample'])).toBeNull();
+    expect(globIssue('sample_?.{csv,tsv}')).toBeNull();
+    expect(globIssue('[!.]*.txt')).toBeNull();
+    expect(globIssue('')).toBeNull();
+  });
+
+  it('starts the first workflow as sequencing runs only for numbered, look-alike run folders', () => {
+    const found = (runs: string[], folders = runs.length) => ({
+      regex: '^x$',
+      runs,
+      folders,
+      skipped: [],
+      truncated: false,
+    });
+    expect(acceptsRunsDefault(found(['run_2026-11-03', 'run_2026-11-10']))).toBe(true);
+    expect(acceptsRunsDefault(found(['run_1', 'run_2'], 3))).toBe(true);
+    // Two look-alike names are no runs: fastqc/multiqc, a single run, a few runs among many folders.
+    expect(acceptsRunsDefault(found(['fastqc', 'multiqc']))).toBe(false);
+    expect(acceptsRunsDefault(found(['run_1']))).toBe(false);
+    expect(acceptsRunsDefault(found(['run_1', 'run_2'], 9))).toBe(false);
+    expect(acceptsRunsDefault({ ...found(['run_1', 'run_2']), regex: null })).toBe(false);
+    expect(acceptsRunsDefault(null)).toBe(false);
   });
 
   it('gives up on regexes a glob cannot say', () => {

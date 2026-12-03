@@ -748,8 +748,11 @@ async function addTwoCollections(page: Page, calls: BuilderCalls): Promise<void>
   await expectMatches(page, 3);
   expect(calls.suggest.at(-1)).toMatchObject({ path: "quant/S1.tsv", examples: ["quant/S2.tsv"] });
   expect(calls.match.at(-1)?.collection).toMatchObject({ tag: "quant", mode: "recursive", regex: QUANT_REGEX });
-  // Every file the scan matches is tinted in the tree, the unticked one too.
+  // Every file the scan matches is tinted in the tree, the unticked one too,
+  // and its checkbox shows checked (it is read, though not an example).
   await expect(treeItem(page, "quant/S3.tsv")).toHaveAttribute("data-matched", "true");
+  await expect(treeItem(page, "quant/S3.tsv")).not.toHaveAttribute("data-picked", "true");
+  await expect(treeItem(page, "quant/S3.tsv").getByRole("checkbox")).toBeChecked();
 
   await byTestId(page, "builder-add-dc").click();
   await expect(page.locator("[data-testid='builder-dc-card'][data-tag='quant']")).toBeVisible();

@@ -93,6 +93,7 @@ class FilePreviewBody(BaseModel):
     storage: dict[str, Any] | None = None
     max_rows: int = Field(default=20, ge=1, le=50)
     infer_types: bool = False
+    separator: str | None = Field(default=None, min_length=1, max_length=1)
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -293,7 +294,11 @@ def create_app(
                 )
             try:
                 return preview_root_file(
-                    served, relative, max_rows=body.max_rows, infer_types=body.infer_types
+                    served,
+                    relative,
+                    max_rows=body.max_rows,
+                    infer_types=body.infer_types,
+                    separator=body.separator,
                 )
             except FileNotFoundError as exc:
                 raise BuilderRefused(

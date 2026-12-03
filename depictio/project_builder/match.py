@@ -53,9 +53,9 @@ def _runs(root: DataRoot, structure: str, runs_regex: str | None) -> list[str]:
     return root.runs(runs_regex)
 
 
-def _schema(root: DataRoot, rel: str) -> dict[str, str] | None:
+def _schema(root: DataRoot, rel: str, separator: str | None = None) -> dict[str, str] | None:
     try:
-        preview = preview_root_file(root, rel, max_rows=1, infer_types=True)
+        preview = preview_root_file(root, rel, max_rows=1, infer_types=True, separator=separator)
     except (FileNotFoundError, LocalPathRefused) as exc:
         logger.debug(f"builder match: cannot read {rel}: {exc}")
         return None
@@ -211,7 +211,9 @@ def match_collection(
     widened: dict[str, Any] = {}
     if dc.type in ("table", "image", "genomic_tracks") and files and not stores:
         sample = files[: SCHEMA_SAMPLE_REMOTE if root.is_remote else SCHEMA_SAMPLE_LOCAL]
-        schemas = {rel: _schema(root, rel) for rel in sample}
+        # The collection's own separator: a ';' table is not one column.
+        separator = dc.props.separator if isinstance(dc.props, TableProps) else None
+        schemas = {rel: _schema(root, rel, separator) for rel in sample}
         schema, consistent, mismatches, widened = _compare(sample, schemas)
         if len(files) > len(sample):
             warnings.append(f"Schemas compared on the first {len(sample)} of {len(files)} files.")

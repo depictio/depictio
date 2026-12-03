@@ -27,6 +27,7 @@ import type {
   BuilderBaseCollection,
   BuilderCapabilities,
   BuilderRepoMetadata,
+  BuilderRunsRegex,
   BuilderScanEdit,
   BuilderSourceEdit,
   BuilderWorkflowEdit,
@@ -446,6 +447,19 @@ export const DEFAULT_WORKFLOW_NAME = 'main';
 export const DEFAULT_ENGINE = 'python';
 /** Sub-folders treated as runs when a workflow switches to sequencing runs. */
 const DEFAULT_RUNS_REGEX = 'run_.*';
+
+/** Whether what the first-level folders of a data root look like says "these are
+ *  sequencing runs", enough to start the first workflow as one. Stricter than the
+ *  regex alone, which any two look-alike folders give (``fastqc``, ``multiqc``
+ *  share ``^[a-z]+$``): at least two runs, every run name numbered or dated
+ *  (``run_2026-11-03``, ``batch07``), and the runs are at least half of the
+ *  folders (a ``notes`` folder beside them is fine). The reader can still switch
+ *  to flat, and ``Detect`` stays as before. */
+export function acceptsRunsDefault(found: BuilderRunsRegex | null | undefined): boolean {
+  if (!found?.regex || found.runs.length < 2) return false;
+  if (!found.runs.every((name) => /\d/.test(name))) return false;
+  return found.runs.length * 2 >= found.folders;
+}
 
 function newWorkflow(id: string, name: string): BuilderWorkflowState {
   return {
@@ -2092,7 +2106,7 @@ const escapeLiteral = (text: string): string =>
  * the data root and `*` stops at `/`. A leading `**\/` is dropped: a file-name
  * pattern already reaches every depth.
  */
-export function globToRegex(glob: string): string {
+export function globToRegex(glob: string, wildcards: readonly string[] = []): string {
   let g = glob.trim();
   while (g.startsWith('**/')) g = g.slice(3);
   if (!g) return '';
@@ -2128,6 +2142,10 @@ export function globToRegex(glob: string): string {
       const end = g.indexOf('}', i);
       if (end === -1) {
         out += '\\{';
+      } else if (wildcards.includes(g.slice(i + 1, end))) {
+        // A declared wildcard's placeholder stays one, as the regex spells it.
+        out += g.slice(i, end + 1);
+        i = end;
       } else {
         const alternatives = g.slice(i + 1, end).split(',').map(escapeLiteral);
         out += `(?:${alternatives.join('|')})`;
@@ -2138,6 +2156,30 @@ export function globToRegex(glob: string): string {
     }
   }
   return `${out}$`;
+}
+
+/** A `{name}` wildcard placeholder, as a regex spells it. */
+const PLACEHOLDER_ANYWHERE = /\{[A-Za-z_]\w*\}/g;
+const PLACEHOLDER_MARK = '\u0000';
+
+/**
+ * What is wrong with text typed in the Glob field, or null. A glob says `*`,
+ * `?`, `[abc]` and `{a,b}`; regex syntax (`\d`, `(...)`, `[\d.]+` in braces) or
+ * a `{name}` that is no declared wildcard would be turned into literals that
+ * match nothing, so the page says so and leaves the regex as it is.
+ */
+export function globIssue(glob: string, wildcards: readonly string[] = []): string | null {
+  const g = glob.trim();
+  if (!g) return null;
+  if (/[\\()|^$]/.test(g) || /\{[^}]*[[\]+?][^}]*\}/.test(g) || /\]\+/.test(g)) {
+    return 'This looks like a regex: write it in the Regex field. A glob takes *, ?, [abc] and {a,b}.';
+  }
+  for (const match of g.matchAll(/\{([A-Za-z_]\w*)\}/g)) {
+    if (!wildcards.includes(match[1])) {
+      return `{${match[1]}} is a wildcard placeholder: declare the wildcard below and write it in the Regex field, or use * here.`;
+    }
+  }
+  return null;
 }
 
 const QUANTIFIERS = new Set(['*', '+', '?', '{']);
@@ -2158,10 +2200,17 @@ export function regexToGlob(regex: string): string | null {
     anchored = true;
     r = r.slice(0, -1);
   }
+  // A wildcard placeholder stands for whatever it matches: `*` in the glob.
+  r = r.replace(PLACEHOLDER_ANYWHERE, PLACEHOLDER_MARK);
   let out = '';
   let i = 0;
   const next = (n = 0) => r[i + n];
   while (i < r.length) {
+    if (r[i] === PLACEHOLDER_MARK) {
+      out += '*';
+      i += 1;
+      continue;
+    }
     if (r.startsWith('(?:.*/)?', i)) {
       out += '**/';
       i += 8;

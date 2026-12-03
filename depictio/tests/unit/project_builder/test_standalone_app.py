@@ -292,6 +292,19 @@ def test_file_preview_shim(client: TestClient, folder: Path):
     assert refused.status_code == 422 and refused.json()["code"] == "location_outside_run"
 
 
+def test_file_preview_follows_the_separator_the_reader_picks(client: TestClient, folder: Path):
+    """A ';' file is read with its own separator, sniffed or chosen; a bad one is refused."""
+    (folder / "semi.csv").write_bytes(b"sample;reads\nS1;1\n")
+    url = "/depictio/api/v1/projects/run_file_preview"
+    body = {"data_root": str(folder), "location": str(folder / "semi.csv")}
+    assert client.post(url, json=body).json()["columns"] == ["sample", "reads"]
+    forced = client.post(url, json={**body, "separator": ","}).json()
+    assert forced["columns"] == ["sample;reads"]
+    chosen = client.post(url, json={**body, "separator": ";"}).json()
+    assert chosen["columns"] == ["sample", "reads"]
+    assert client.post(url, json={**body, "separator": ";;"}).status_code == 422
+
+
 def test_a_non_loopback_host_is_refused(folder: Path, viewer_dist: Path):
     app = create_app(folder, viewer_dist=viewer_dist)
     rebinding = TestClient(app, base_url="http://attacker.example:8129")

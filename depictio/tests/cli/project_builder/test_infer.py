@@ -282,7 +282,8 @@ class TestSuggest:
     def test_a_blank_example_is_ignored(self, root):
         with_blank = infer.suggest(root, "star/S1/quant.tsv", ["", "star/S2/quant.tsv"])
         assert with_blank["glob"] == "star/S*/quant.tsv"
-        assert infer.suggest(root, "star/S1/quant.tsv", [""])["mode"] == "single"
+        # A file with no twin elsewhere stays one file.
+        assert infer.suggest(root, "trees/tree.nwk", [""])["mode"] == "single"
 
     def test_the_tag_is_a_slug_of_the_file_prefixed_by_its_top_folder(self, tmp_path):
         from depictio.cli.cli.utils.data_root import LocalDataRoot
@@ -330,6 +331,29 @@ class TestSuggest:
         with pytest.raises(BuilderRefused) as exc:
             infer.suggest(s3_root, "star/S9/quant.tsv")
         assert exc.value.code == "file_missing"
+
+
+class TestAntiUnifyTokens:
+    """What differs across a token boundary varies as whole tokens."""
+
+    def test_names_differing_across_an_underscore_vary_as_a_whole(self):
+        names = ["n/SAMPLE1_PE.csv", "n/SAMPLE2_PE.csv", "n/SAMPLE3_SE.csv"]
+        assert infer.anti_unify(names) == "n/*.csv"
+        assert infer.path_wildcard("n/*.csv") == {
+            "pattern": r"^n/{sample}\.csv$",
+            "wildcards": [{"name": "sample", "regex": "[^/]+?"}],
+        }
+
+    def test_a_difference_inside_one_token_keeps_the_shared_start_and_end(self):
+        assert infer.anti_unify(["n/SAMPLE1_PE.csv", "n/SAMPLE2_PE.csv"]) == "n/SAMPLE*_PE.csv"
+        assert infer.anti_unify(["sample1_counts.tsv", "sample2_counts.tsv"]) == (
+            "sample*_counts.tsv"
+        )
+
+    def test_the_glob_still_matches_every_example(self):
+        names = ["x/a_one-1.tsv", "x/b_two-22.tsv", "x/c_three-3.tsv"]
+        regex = re.compile(glob_regex(infer.anti_unify(names)))
+        assert all(regex.match(name) for name in names)
 
 
 class TestTags:
@@ -457,7 +481,178 @@ class TestSuggestInRuns:
         assert answer["mode"] == "single"
         assert answer["in_run"] is False
 
-    def test_without_runs_nothing_changes(self, runs_root):
+    def test_without_runs_the_file_is_read_by_its_path_not_inside_a_run(self, runs_root):
         answer = infer.suggest(runs_root, "run_1/alpha/info/labels.tsv")
-        assert answer["mode"] == "single"
         assert answer["in_run"] is False
+        # Flat: the same file under the sibling folders is found (see TestSameFileElsewhere).
+        assert answer["glob"] == "run_*/*/info/labels.tsv"
+
+
+# ── the same file elsewhere (Flat) ───────────────────────────────────────────
+
+
+class TestSameFileElsewhere:
+    @pytest.fixture
+    def twins(self, tmp_path):
+        from depictio.cli.cli.utils.data_root import LocalDataRoot
+
+        files = {
+            "a/x/report.csv": b"k,v\n1,2\n",
+            "b/x/report.csv": b"k,v\n1,2\n",
+            "c/x/report.csv": b"k,v\n1,2\n",
+            "c/x/other.csv": b"k,v\n1,2\n",
+            "d/y/lonely.csv": b"k,v\n1,2\n",
+            "top.csv": b"k,v\n1,2\n",
+        }
+        return LocalDataRoot(str(write_tree(tmp_path / "root", files)))
+
+    def test_the_file_found_under_sibling_folders_is_a_scan_over_all_of_them(self, twins):
+        answer = infer.suggest(twins, "a/x/report.csv")
+        assert answer["mode"] == "recursive"
+        assert answer["glob"] == "*/x/report.csv"
+        assert answer["regex"] == glob_regex("*/x/report.csv")
+        assert answer["in_run"] is False
+        assert answer["tag"] == "x_report"
+
+    def test_the_varying_folder_is_offered_as_a_wildcard(self, twins):
+        answer = infer.suggest(twins, "b/x/report.csv")
+        assert answer["path_wildcard"]["wildcards"] == [{"name": "sample", "regex": "[^/]+"}]
+        assert answer["path_wildcard"]["pattern"] == r"^{sample}/x/report\.csv$"
+
+    def test_it_is_what_ticking_the_twins_gives(self, twins):
+        ticked = infer.suggest(twins, "a/x/report.csv", ["b/x/report.csv", "c/x/report.csv"])
+        assert infer.suggest(twins, "a/x/report.csv") == ticked
+
+    def test_a_file_without_a_twin_stays_one_file(self, twins):
+        answer = infer.suggest(twins, "d/y/lonely.csv")
+        assert (answer["mode"], answer["glob"], answer["path_wildcard"]) == (
+            "single",
+            "**/lonely.csv",
+            None,
+        )
+
+    def test_a_file_at_the_root_has_no_sibling_folder(self, twins):
+        assert infer.suggest(twins, "top.csv")["mode"] == "single"
+
+    def test_examples_ticked_by_the_reader_are_left_alone(self, twins):
+        answer = infer.suggest(twins, "a/x/report.csv", ["b/x/report.csv"])
+        assert answer["glob"] == "*/x/report.csv"
+
+    def test_a_root_too_wide_to_search_cheaply_gives_nothing(self, twins, monkeypatch):
+        monkeypatch.setattr(infer, "MAX_SEARCH_LISTINGS", 2)
+        assert infer.suggest(twins, "a/x/report.csv")["mode"] == "single"
+
+    def test_a_multiqc_report_is_one_collection_named_multiqc(self, tmp_path):
+        from depictio.cli.cli.utils.data_root import LocalDataRoot
+
+        rel = "multiqc/multiqc_data/multiqc.parquet"
+        files = {f"{run}/{rel}": b"PAR1" for run in ("run_1", "run_2")}
+        local = LocalDataRoot(str(write_tree(tmp_path / "root", files)))
+        answer = infer.suggest(local, f"run_1/{rel}")
+        assert (answer["mode"], answer["glob"], answer["tag"]) == (
+            "recursive",
+            f"run_*/{rel}",
+            "multiqc",
+        )
+
+    def test_an_s3_prefix_finds_them_too(self, s3_root, root):
+        assert infer.suggest(s3_root, "star/S1/quant.tsv") == infer.suggest(
+            root, "star/S1/quant.tsv"
+        )
+        assert infer.suggest(root, "star/S1/quant.tsv")["glob"] == "star/S*/quant.tsv"
+
+
+# ── a file name that belongs to its run ──────────────────────────────────────
+
+
+class TestNameVariesByRun:
+    NEXTCLADE = "variants/ivar/consensus/bcftools/nextclade"
+
+    @pytest.fixture
+    def nextclade_root(self, tmp_path):
+        from depictio.cli.cli.utils.data_root import LocalDataRoot
+
+        files = {
+            f"run_{n}/{self.NEXTCLADE}/{sample}.csv": b"a;b\n1;2\n"
+            for n, sample in ((1, "SAMPLE1_PE"), (2, "SAMPLE2_PE"), (3, "SAMPLE3_SE"))
+        }
+        for n in (1, 2, 3):
+            files[f"run_{n}/variants/ivar/summary.csv"] = b"a,b\n1,2\n"
+        return LocalDataRoot(str(write_tree(tmp_path / "root", files)))
+
+    def suggest(self, root, rel, examples=None):
+        return infer.suggest(root, rel, examples, runs=True, runs_regex=r"^run_\d+$")
+
+    def test_a_name_that_differs_in_each_run_is_scanned_by_its_folder(self, nextclade_root):
+        answer = self.suggest(nextclade_root, f"run_1/{self.NEXTCLADE}/SAMPLE1_PE.csv")
+        assert answer["in_run"] is True
+        assert answer["mode"] == "recursive"
+        assert answer["glob"] == f"{self.NEXTCLADE}/*.csv"
+        assert answer["tag"] == "nextclade"
+
+    def test_the_sample_wildcard_is_offered_in_one_click(self, nextclade_root):
+        answer = self.suggest(nextclade_root, f"run_2/{self.NEXTCLADE}/SAMPLE2_PE.csv")
+        wildcard = answer["path_wildcard"]
+        assert wildcard["pattern"] == rf"^{self.NEXTCLADE}/{{sample}}\.csv$"
+        assert wildcard["wildcards"] == [{"name": "sample", "regex": "[^/]+?"}]
+
+    def test_the_separator_of_a_semicolon_csv_is_read_from_the_file(self, nextclade_root):
+        answer = self.suggest(nextclade_root, f"run_1/{self.NEXTCLADE}/SAMPLE1_PE.csv")
+        assert (answer["format"], answer["separator"]) == ("csv", ";")
+
+    def test_a_name_every_run_has_stays_literal(self, nextclade_root):
+        answer = self.suggest(nextclade_root, "run_1/variants/ivar/summary.csv")
+        assert answer["glob"] == "**/summary.csv"
+        assert answer["path_wildcard"] is None
+        assert answer["tag"] == "summary"
+
+    def test_ticked_examples_across_runs_vary_as_whole_names(self, nextclade_root):
+        answer = self.suggest(
+            nextclade_root,
+            f"run_1/{self.NEXTCLADE}/SAMPLE1_PE.csv",
+            [f"run_2/{self.NEXTCLADE}/SAMPLE2_PE.csv", f"run_3/{self.NEXTCLADE}/SAMPLE3_SE.csv"],
+        )
+        assert answer["glob"] == f"{self.NEXTCLADE}/*.csv"
+        assert answer["path_wildcard"]["pattern"] == rf"^{self.NEXTCLADE}/{{sample}}\.csv$"
+        assert answer["tag"] == "nextclade"
+
+
+# ── the separator of a table ─────────────────────────────────────────────────
+
+
+class TestSeparatorSniffed:
+    @pytest.fixture
+    def tables(self, tmp_path):
+        from depictio.cli.cli.utils.data_root import LocalDataRoot
+
+        files = {
+            "semi.csv": b"sample;reads\nS1;1\nS2;2\n",
+            "comma.csv": b"sample,reads\nS1,1\n",
+            "tabbed.tsv": b"sample\treads\nS1\t1\n",
+            "commas.tsv": b"sample,reads\nS1,1\n",
+            "one.csv": b"sample\nS1\nS2\n",
+        }
+        return LocalDataRoot(str(write_tree(tmp_path / "root", files)))
+
+    @pytest.mark.parametrize(
+        ("rel", "expected"),
+        [
+            ("semi.csv", ("csv", ";")),
+            ("comma.csv", ("csv", ",")),
+            ("tabbed.tsv", ("tsv", "\t")),
+            # The file says commas, whatever its name promises.
+            ("commas.tsv", ("csv", ",")),
+            # One column says nothing: the extension's separator stays.
+            ("one.csv", ("csv", ",")),
+        ],
+    )
+    def test_the_file_beats_its_extension(self, tables, rel, expected):
+        answer = infer.suggest(tables, rel)
+        assert (answer["format"], answer["separator"]) == expected
+
+    def test_a_file_that_cannot_be_read_keeps_the_extensions_separator(self, tables, monkeypatch):
+        def broken(*_args, **_kwargs):
+            raise OSError("gone")
+
+        monkeypatch.setattr(type(tables), "read_head", broken)
+        assert infer.suggest(tables, "semi.csv")["separator"] == ","

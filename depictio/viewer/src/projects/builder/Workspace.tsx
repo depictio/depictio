@@ -175,7 +175,14 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
 
   // A store is never previewed: `/suggest` describes it instead.
   const activeIsStore = activeFile ? isStore(activeFile) : false;
-  const preview = useRunFilePreview(activeFile && !activeIsStore ? joinRoot(root.data_root, activeFile) : null);
+  // The separator the form reads the file with: the preview follows it, so the
+  // columns shown (and offered to links) are the ones that separator makes.
+  const formProps = form?.dc.props;
+  const formSeparator = formProps && 'separator' in formProps ? formProps.separator ?? null : null;
+  const preview = useRunFilePreview(
+    activeFile && !activeIsStore ? joinRoot(root.data_root, activeFile) : null,
+    formSeparator,
+  );
   const columns =
     preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns : [];
 

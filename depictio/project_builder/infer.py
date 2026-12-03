@@ -18,7 +18,8 @@ from typing import Any
 
 from depictio.cli.cli.utils.compose import TABULAR, glob_regex, match_files, slug
 from depictio.cli.cli.utils.data_root import DataRoot
-from depictio.models.local_access import is_multiqc_output
+from depictio.cli.cli.utils.file_preview import sniff_table_separator
+from depictio.models.local_access import is_hidden_name, is_multiqc_output
 from depictio.project_builder import tree
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.roots import confine_rel
@@ -37,6 +38,13 @@ DC_TYPES = (
 )
 # Stands where the varying segment of a generalised glob was, until it is the wildcard.
 _WILDCARD_MARK = "DEPICTIOWILDCARDMARK"
+# What a search for the same file elsewhere (or for a file name that varies by
+# run) reads at most: folder listings, files it names, runs it probes.
+MAX_SEARCH_LISTINGS = 400
+MAX_SEARCH_HITS = 200
+MAX_RUNS_PROBED = 8
+_TOKEN_SEPARATORS = re.compile(r"[_.-]")
+_SEPARATOR_FORMAT = {",": "csv", "\t": "tsv"}
 
 PHYLOGENY_SUFFIXES = {
     ".nwk": "newick",
@@ -124,6 +132,15 @@ def _wildcard_token(names: list[str]) -> str:
     room = min(len(item) for item in unique) - len(prefix)
     if len(suffix) > room:
         suffix = suffix[len(suffix) - room :] if room > 0 else ""
+    # Where what differs spans a token boundary (SAMPLE1_PE, SAMPLE3_SE: "1_P",
+    # "3_S"), the shared start and end cut tokens in two (SAMPLE, E.csv): the
+    # wildcard takes the whole tokens instead, so it reads *.csv, not SAMPLE*E.csv.
+    middles = [item[len(prefix) : len(item) - len(suffix)] for item in unique]
+    if any(_TOKEN_SEPARATORS.search(middle) for middle in middles):
+        cut = max(prefix.rfind(sep) for sep in "_.-")
+        prefix = prefix[: cut + 1]
+        found = _TOKEN_SEPARATORS.search(suffix)
+        suffix = suffix[found.start() :] if found else ""
     return f"{prefix}*{suffix}"
 
 
@@ -286,6 +303,91 @@ def _sample_glob(root: DataRoot, run: str, inside: str) -> str:
     return f"**/{name}"
 
 
+def _same_name_elsewhere(root: DataRoot, rel: str) -> list[str]:
+    """The other files named like ``rel`` at its depth, under any folders.
+
+    ``a/x/report.csv`` finds ``b/x/report.csv`` and ``c/y/report.csv``. The
+    search is bounded (:data:`MAX_SEARCH_LISTINGS` folder listings): a root too
+    wide to read that cheaply gives nothing, as does a file at the root, which
+    has no sibling folder to be repeated in.
+    """
+    *folders, name = PurePosixPath(rel).parts
+    if not folders:
+        return []
+    frontier = [""]
+    listings = 0
+    hits: list[str] = []
+    for level in range(len(folders) + 1):
+        nxt: list[str] = []
+        for parent in frontier:
+            listings += 1
+            if listings > MAX_SEARCH_LISTINGS:
+                return []
+            try:
+                entries = root.children(parent)
+            except (OSError, ValueError):
+                continue
+            if level == len(folders):
+                found = f"{parent}/{name}"
+                if found != rel and any(e.name == name and not e.is_dir for e in entries):
+                    hits.append(found)
+                continue
+            nxt.extend(
+                f"{parent}/{e.name}" if parent else e.name
+                for e in entries
+                if e.is_dir and not is_hidden_name(e.name) and not is_store_name(e.name)
+            )
+        if len(hits) >= MAX_SEARCH_HITS:
+            break
+        frontier = nxt
+    return sorted(hits)[:MAX_SEARCH_HITS]
+
+
+def _name_extension(name: str) -> str:
+    """The extension a name ends with, ``.gz`` and the one under it kept
+    (``S1.csv`` → ``.csv``, ``S1.tsv.gz`` → ``.tsv.gz``); empty for none."""
+    suffixes = PurePosixPath(name).suffixes
+    keep = 2 if suffixes[-1:] == [".gz"] and len(suffixes) > 1 else 1
+    return "".join(suffixes[-keep:])
+
+
+def _varying_name_glob(root: DataRoot, run: str, inside: str, runs_regex: str | None) -> str | None:
+    """The glob of a file whose name belongs to its run (a sample's, a batch's), or None.
+
+    ``variants/nextclade/S1.csv`` of ``run_1`` is a different file name in each
+    run: the others hold ``variants/nextclade/S2.csv``, never ``S1.csv``. The
+    glob is then the folder and the extension, ``variants/nextclade/*.csv``,
+    read inside each run. A name any probed run also has is the layout's own.
+    """
+    path = PurePosixPath(inside)
+    extension = _name_extension(path.name)
+    if not extension or path.name == extension:
+        return None
+    folder = path.parent.as_posix()
+    probed = 0
+    varies = False
+    try:
+        others = (
+            [r for r in root.runs(runs_regex) if r != run]
+            if runs_regex
+            else [e.name for e in root.children("") if e.is_dir and e.name != run]
+        )
+    except (OSError, ValueError, re.error):
+        return None
+    for other in others:
+        if probed >= MAX_RUNS_PROBED:
+            break
+        probed += 1
+        where = other if folder == "." else f"{other}/{folder}"
+        names = [e.name for e in root.children(where) if not e.is_dir]
+        if path.name in names:
+            return None
+        varies = varies or any(n.endswith(extension) for n in names)
+    if not varies:
+        return None
+    return f"*{extension}" if folder == "." else f"{folder}/*{extension}"
+
+
 def suggest(
     root: DataRoot,
     rel: str,
@@ -329,6 +431,11 @@ def suggest(
     )
     dc_type = guess_type(name)
     fmt, separator = table_format(name)
+    if dc_type == "table" and fmt in _SEPARATOR_FORMAT.values() and not entry.is_dir:
+        # What the file says beats what its extension promises (a ';' .csv).
+        sniffed = sniff_table_separator(root, rel)
+        if sniffed and sniffed != separator:
+            separator, fmt = sniffed, _SEPARATOR_FORMAT.get(sniffed, fmt)
     warnings: list[str] = []
     store = None
     tracks = None
@@ -349,13 +456,29 @@ def suggest(
                 "index": index if index and root.exists(index) else None,
             }
 
+    # Flat: the same file under sibling folders (a/x/report.csv, b/x/report.csv)
+    # is one collection, as if the reader had ticked them.
+    if (
+        not scan_others
+        and not runs
+        and not entry.is_dir
+        and dc_type in ("table", "multiqc", "phylogeny", "geojson")
+    ):
+        scan_others = _same_name_elsewhere(root, rel)
+
+    name_varies = False
     if dc_type in ("indexed_file", "genomic_tracks") and not scan_others:
         # One file per sample is the norm: every file of that kind, anywhere.
         glob = "**/*" + name[len(name.split(".", 1)[0]) :]
     elif dc_type == "multiqc" and not scan_others:
         glob = scan_rel
     elif inside is not None and not scan_others:
-        glob = _sample_glob(root, PurePosixPath(rel).parts[0], inside)
+        run = PurePosixPath(rel).parts[0]
+        glob = _sample_glob(root, run, inside)
+        if glob == f"**/{PurePosixPath(inside).name}":
+            varying = _varying_name_glob(root, run, inside, runs_regex)
+            if varying:
+                glob, name_varies = varying, True
     else:
         glob = anti_unify([scan_rel, *scan_others])
     recursive = bool(scan_others) or inside is not None or dc_type in ("indexed_file", "multiqc")
@@ -374,6 +497,9 @@ def suggest(
     in_run = inside is not None
     glob_varies = bool(scan_others) or (in_run and "*" in PurePosixPath(glob).name)
     tag = _tag_for_glob(glob, rel, runs=in_run) if glob_varies else _tag_for(rel, runs=in_run)
+    if dc_type == "multiqc":
+        # Every MultiQC output is "multiqc", whatever folders it sits in.
+        tag = _tag_for(name, runs=True)
 
     return {
         "path": rel,
@@ -388,7 +514,7 @@ def suggest(
         "multiqc": dc_type == "multiqc",
         "store": store,
         "tracks": tracks,
-        "path_wildcard": path_wildcard(glob) if scan_others else None,
+        "path_wildcard": path_wildcard(glob) if scan_others or name_varies else None,
         "in_run": in_run,
         "warnings": warnings,
     }

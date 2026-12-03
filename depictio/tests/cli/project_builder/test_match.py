@@ -540,3 +540,27 @@ class TestCompareWidening:
         _, consistent, mismatches, _ = _compare(list(schemas), schemas)
         assert consistent is False
         assert (mismatches[0]["missing"], mismatches[0]["extra"]) == (["y"], ["z"])
+
+
+class TestSchemaSeparator:
+    """The columns a collection offers (for links) are read with its separator."""
+
+    @pytest.fixture
+    def semicolons(self, tmp_path):
+        files = {f"run_{n}/nextclade/S{n}.csv": b"sample;clade\nS1;19A\n" for n in (1, 2)}
+        return LocalDataRoot(str(write_tree(tmp_path / "root", files)))
+
+    def test_the_collections_separator_makes_the_columns(self, semicolons):
+        def dc(separator):
+            return DcDraft(
+                tag="nextclade",
+                type="table",
+                mode="recursive",
+                regex=r"^nextclade/S\d\.csv$",
+                props=TableProps(format="csv", separator=separator),
+            )
+
+        right = _match(semicolons, dc(";"), "sequencing-runs", r"^run_\d$")
+        assert right["schema"] == {"sample": "String", "clade": "String"}
+        wrong = _match(semicolons, dc(","), "sequencing-runs", r"^run_\d$")
+        assert list(wrong["schema"]) == ["sample;clade"]

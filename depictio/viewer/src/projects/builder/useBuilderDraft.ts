@@ -23,6 +23,8 @@ import type { BuilderAction, BuilderState } from 'depictio-react-core';
 interface Holder {
   root: string | null;
   draft: BuilderState;
+  /** The draft was read from a saved one, not started fresh for this root. */
+  restored: boolean;
 }
 
 /** `draft` null: none was saved; start fresh with the project fields typed
@@ -35,6 +37,7 @@ function holderReducer(holder: Holder, action: HolderAction): Holder {
     return {
       root: action.root,
       draft: action.draft ?? { ...initialBuilderState(), project: holder.draft.project },
+      restored: action.draft !== null,
     };
   }
   const draft = builderReducer(holder.draft, action);
@@ -47,6 +50,9 @@ export function useBuilderDraft(dataRoot: string | null): {
   /** The folder whose saved draft (or fresh one) the state holds: null until
    *  the first folder is read. */
   loadedRoot: string | null;
+  /** The draft of `loadedRoot` was saved earlier (the reader's own choices),
+   *  rather than started fresh. */
+  restored: boolean;
   /** Drop the draft of this root and start over. */
   reset: () => void;
   /** Forget the saved draft (the project was created). */
@@ -55,6 +61,7 @@ export function useBuilderDraft(dataRoot: string | null): {
   const [holder, dispatchHolder] = useReducer(holderReducer, undefined, () => ({
     root: null,
     draft: initialBuilderState(),
+    restored: false,
   }));
   const holderRef = useRef(holder);
   holderRef.current = holder;
@@ -83,5 +90,5 @@ export function useBuilderDraft(dataRoot: string | null): {
     if (root) clearBuilderDraft(root);
   }, []);
 
-  return { state: holder.draft, dispatch: dispatchHolder, loadedRoot: holder.root, reset, forget };
+  return { state: holder.draft, dispatch: dispatchHolder, loadedRoot: holder.root, restored: holder.restored, reset, forget };
 }

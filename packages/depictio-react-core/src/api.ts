@@ -6467,6 +6467,9 @@ export async function previewRunFile(
     maxRows?: number;
     /** Ask for each column's dtype (`RunFilePreview.dtypes`). */
     inferTypes?: boolean;
+    /** Read a text table with this one-character separator, not the one its
+     *  name or text implies. Older backends ignore it. */
+    separator?: string | null;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RunFilePreview> {
@@ -6478,6 +6481,7 @@ export async function previewRunFile(
       max_rows: input.maxRows ?? 20,
       ...(input.storage ? { storage: input.storage } : {}),
       ...(input.inferTypes ? { infer_types: true } : {}),
+      ...(input.separator ? { separator: input.separator } : {}),
     }),
     signal: options.signal,
   });

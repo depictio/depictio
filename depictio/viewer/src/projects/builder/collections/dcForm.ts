@@ -10,6 +10,7 @@ import {
   bioimageFormatOf,
   dcTypeAvailability,
   defaultDcProps,
+  globIssue,
   globToRegex,
   isStorePath,
   regexToGlob,
@@ -167,8 +168,21 @@ export function withMode(
   return { ...form, dc, touched: { ...form.touched, mode: true } };
 }
 
+/** The names of the wildcards the form declares. */
+function wildcardNames(form: DcFormState): string[] {
+  return (form.dc.wildcards ?? []).map((w) => w.name.trim()).filter(Boolean);
+}
+
+/** What is wrong with the glob typed in the form (regex syntax, an undeclared
+ *  `{name}`), or null. The glob is then kept as typed and the regex untouched. */
+export function formGlobIssue(form: DcFormState): string | null {
+  return globIssue(form.dc.glob ?? '', wildcardNames(form));
+}
+
 export function withGlob(form: DcFormState, glob: string, state?: BuilderState): DcFormState {
-  const dc: BuilderDcDraft = { ...form.dc, glob, regex: globToRegex(glob) };
+  // Text a glob cannot say never rewrites the regex into literals that match nothing.
+  if (globIssue(glob, wildcardNames(form))) return { ...form, dc: { ...form.dc, glob } };
+  const dc: BuilderDcDraft = { ...form.dc, glob, regex: globToRegex(glob, wildcardNames(form)) };
   dc.tag = scanTag(state, form, dc);
   return { ...form, dc, touched: { ...form.touched, regex: true } };
 }
