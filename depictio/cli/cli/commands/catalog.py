@@ -72,6 +72,54 @@ def catalog_list() -> None:
 
 GITHUB_BLOB = "https://github.com/depictio/depictio/blob"
 
+CATALOG_SITE_URL = "https://depictio.github.io/depictio-catalog/"
+CATALOG_SITE_ENV = "DEPICTIO_CATALOG_SITE_URL"
+
+
+def catalog_site_url(*, tool_id: str | None = None, output_id: str | None = None) -> str:
+    """The published catalog site, deep-linked to a tool or an output when given.
+
+    A release build points at its own copy (``v1.24.6/``), a development build at
+    the site root, which forwards to the latest published release. The site reads
+    ``#output=<id>`` and ``#tool=<id>`` on load. ``DEPICTIO_CATALOG_SITE_URL``
+    replaces the base, as given (no version added). Nothing is fetched here: the
+    URL is only built.
+    """
+    import os
+    from urllib.parse import quote
+
+    from depictio.version import get_version
+
+    base = os.environ.get(CATALOG_SITE_ENV, "").strip()
+    if not base:
+        release = get_version()
+        slot = f"v{release}/" if re.fullmatch(r"\d+\.\d+\.\d+", release) else ""
+        base = CATALOG_SITE_URL + slot
+    if not base.endswith("/"):
+        base += "/"
+    if output_id:
+        return f"{base}#output={quote(output_id, safe='')}"
+    if tool_id:
+        return f"{base}#tool={quote(tool_id, safe='')}"
+    return base
+
+
+def _open_published_catalog(url: str, no_open: bool, what: str) -> None:
+    """Fallback when the prebuilt bundle is not in this install (a PyPI wheel does
+    not ship it): send the reader to the published catalog. The URL is always
+    printed, as a browser launched from JupyterHub or a remote VS Code may open
+    nothing."""
+    import webbrowser
+
+    if no_open:
+        typer.echo(f"The {what} bundle is not in this install: the published catalog is at {url}")
+    else:
+        typer.echo(
+            f"The {what} bundle is not in this install: opening the published catalog, {url}"
+        )
+    if not no_open:
+        webbrowser.open(url)
+
 
 def recipe_source_url(
     recipe: str, search_dir: Path | None = None, version: str | None = None
@@ -119,6 +167,7 @@ def catalog_info(
         raise typer.Exit(code=1)
     console.print(f"[bold magenta]{entry.name}[/bold magenta]  ([cyan]{entry.id}[/cyan])")
     console.print(f"  {entry.description}")
+    console.print(f"  [dim]catalog:[/dim]   {catalog_site_url(tool_id=entry.id)}", soft_wrap=True)
     if entry.homepage:
         console.print(f"  [dim]homepage:[/dim]  {entry.homepage}", soft_wrap=True)
     if entry.biotools_url:
@@ -131,6 +180,9 @@ def catalog_info(
         mode = f"  [{out.mode}]" if out.mode else ""
         console.print(f"\n  [bold]── {out.id}{mode}[/bold]")
         console.print(f"     {out.description}")
+        console.print(
+            f"     [dim]catalog:[/dim] {catalog_site_url(output_id=out.id)}", soft_wrap=True
+        )
         if out.mode:
             console.print(f"     [dim]keyword:[/dim] {out.mode}")
         console.print(f"     [dim]find:[/dim]    {out.find.model_dump(exclude_none=True)}")
@@ -152,7 +204,13 @@ def catalog_info(
             console.print(f"     [dim]render:[/dim]  {tgt}{roles}")
 
 
-def _require_bundle() -> None:
+def _bundle_missing() -> bool:
+    from depictio.catalog.payload import TEMPLATE_PATH
+
+    return not TEMPLATE_PATH.exists()
+
+
+def _require_bundle(remote_url: str) -> None:
     """Stop now when the prebuilt bundle the page goes into is missing, rather than
     after building every output for it: some 20 seconds for the gallery."""
     from rich.markup import escape
@@ -163,7 +221,8 @@ def _require_bundle() -> None:
     if not TEMPLATE_PATH.exists():
         rich_print_checked_statement(
             f"The catalog-preview bundle is not built: {escape(str(TEMPLATE_PATH))} is "
-            "missing. Build it with `cd depictio/viewer && pnpm run build:catalog-preview`.",
+            "missing. Build it with `cd depictio/viewer && pnpm run build:catalog-preview`. "
+            f"The published catalog is at {escape(remote_url)}.",
             "error",
         )
         raise typer.Exit(code=1)
@@ -244,12 +303,12 @@ def catalog_preview(
     Renders every renders_as target through the depictio React viewer's real
     ComponentRenderer (figure/card/table today). The data is computed Dash-free from
     the output's bundled fixture. Needs the prebuilt bundle
-    (cd depictio/viewer && pnpm run build:catalog-preview).
+    (cd depictio/viewer && pnpm run build:catalog-preview); without it (a PyPI
+    install), opens the output in the published catalog instead.
     """
     from depictio.catalog.payload import CatalogPayloadError, render_html
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    _require_bundle()
     pair = next(
         ((e, o) for e in load_catalog_entries() for o in e.outputs if o.id == output_id),
         None,
@@ -258,6 +317,13 @@ def catalog_preview(
         typer.echo(f"No output '{output_id}'. Try `depictio catalog list`.")
         raise typer.Exit(code=1)
     entry, output = pair
+
+    if _bundle_missing():
+        remote = catalog_site_url(output_id=output_id)
+        if out:
+            _require_bundle(remote)
+        _open_published_catalog(remote, no_open, "preview")
+        return
 
     try:
         with _quiet_multiqc():
@@ -297,12 +363,18 @@ def catalog_gallery(
     instead.
 
     Served or exported, the page needs the prebuilt bundle
-    (cd depictio/viewer && pnpm run build:catalog-preview).
+    (cd depictio/viewer && pnpm run build:catalog-preview); without it (a PyPI
+    install), opens the published catalog instead (--out then fails).
     """
     from depictio.catalog.payload import CatalogPayloadError, render_gallery_html
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    _require_bundle()
+    if _bundle_missing():
+        remote = catalog_site_url()
+        if out:
+            _require_bundle(remote)
+        _open_published_catalog(remote, no_open, "gallery")
+        return
     entries = load_catalog_entries()
     if not entries:
         typer.echo("No catalog entries found.")

@@ -17,13 +17,12 @@ runner = CliRunner()
 @pytest.mark.parametrize(
     ("args", "build"),
     [
-        (["gallery", "--no-open"], "render_gallery_html"),
         (["gallery", "--out", "g.html", "--no-open"], "render_gallery_html"),
-        (["preview", "qiime2_alpha_diversity", "--no-open"], "render_html"),
+        (["preview", "qiime2_alpha_diversity", "--out", "p.html", "--no-open"], "render_html"),
     ],
-    ids=["gallery", "gallery --out", "preview"],
+    ids=["gallery --out", "preview --out"],
 )
-def test_without_the_bundle_it_stops_before_building(tmp_path, args, build):
+def test_exporting_without_the_bundle_stops_before_building(tmp_path, args, build):
     """Building the gallery takes some 20 seconds, for a page with nowhere to go."""
     with (
         patch("depictio.catalog.payload.TEMPLATE_PATH", tmp_path / "missing.html"),
@@ -36,6 +35,88 @@ def test_without_the_bundle_it_stops_before_building(tmp_path, args, build):
     message = " ".join(result.output.split())
     assert "catalog-preview bundle is not built" in message
     assert "pnpm run build:catalog-preview" in message
+    assert "https://depictio.github.io/depictio-catalog/" in message
+
+
+@pytest.fixture
+def no_bundle(tmp_path, monkeypatch):
+    monkeypatch.delenv(catalog.CATALOG_SITE_ENV, raising=False)
+    with (
+        patch("depictio.catalog.payload.TEMPLATE_PATH", tmp_path / "missing.html"),
+        patch("depictio.version.get_version", return_value="1.24.6"),
+        patch("webbrowser.open") as browser,
+    ):
+        yield browser
+
+
+def test_gallery_without_the_bundle_opens_the_published_catalog(no_bundle):
+    with patch("depictio.catalog.payload.render_gallery_html") as render:
+        result = runner.invoke(app, ["gallery"])
+
+    url = "https://depictio.github.io/depictio-catalog/v1.24.6/"
+    assert result.exit_code == 0, result.output
+    render.assert_not_called()
+    assert (
+        f"The gallery bundle is not in this install: opening the published catalog, {url}"
+        in " ".join(result.output.split())
+    )
+    no_bundle.assert_called_once_with(url)
+
+
+def test_gallery_without_the_bundle_and_no_open_only_prints_the_url(no_bundle):
+    result = runner.invoke(app, ["gallery", "--no-open"])
+
+    assert result.exit_code == 0, result.output
+    assert "https://depictio.github.io/depictio-catalog/v1.24.6/" in result.output
+    no_bundle.assert_not_called()
+
+
+def test_preview_without_the_bundle_opens_the_output_deep_link(no_bundle):
+    with patch("depictio.catalog.payload.render_html") as render:
+        result = runner.invoke(app, ["preview", "qiime2_alpha_diversity"])
+
+    url = "https://depictio.github.io/depictio-catalog/v1.24.6/#output=qiime2_alpha_diversity"
+    assert result.exit_code == 0, result.output
+    render.assert_not_called()
+    assert url in " ".join(result.output.split())
+    no_bundle.assert_called_once_with(url)
+
+
+def test_preview_of_an_unknown_output_still_fails_without_the_bundle(no_bundle):
+    result = runner.invoke(app, ["preview", "no_such_output"])
+
+    assert result.exit_code == 1
+    assert "No output 'no_such_output'" in result.output
+    no_bundle.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("version", "env", "kwargs", "expected"),
+    [
+        ("1.24.6", None, {}, "https://depictio.github.io/depictio-catalog/v1.24.6/"),
+        ("1.24.7.dev0", None, {}, "https://depictio.github.io/depictio-catalog/"),
+        (
+            "1.24.6",
+            None,
+            {"tool_id": "pangolin"},
+            "https://depictio.github.io/depictio-catalog/v1.24.6/#tool=pangolin",
+        ),
+        (
+            "1.24.6",
+            "http://localhost:8000/site",
+            {"output_id": "a b"},
+            "http://localhost:8000/site/#output=a%20b",
+        ),
+    ],
+    ids=["release", "dev build", "tool", "env override"],
+)
+def test_catalog_site_url(monkeypatch, version, env, kwargs, expected):
+    if env:
+        monkeypatch.setenv(catalog.CATALOG_SITE_ENV, env)
+    else:
+        monkeypatch.delenv(catalog.CATALOG_SITE_ENV, raising=False)
+    with patch("depictio.version.get_version", return_value=version):
+        assert catalog.catalog_site_url(**kwargs) == expected
 
 
 def test_export_site_without_the_bundle_stops_before_building(tmp_path):
@@ -188,3 +269,12 @@ def test_catalog_info_prints_the_recipe_link():
     result = CliRunner().invoke(app, ["info", "pangolin"])
     assert result.exit_code == 0, result.output
     assert "depictio/catalog/pangolin/pangolin_lineages.py" in result.output
+
+
+def test_catalog_info_links_to_the_published_catalog():
+    result = CliRunner().invoke(app, ["info", "pangolin"])
+    assert result.exit_code == 0, result.output
+    text = "".join(result.output.split())
+    assert "catalog:" in result.output
+    assert "depictio-catalog/" in text and "#tool=pangolin" in text
+    assert "#output=pangolin_report" in text
