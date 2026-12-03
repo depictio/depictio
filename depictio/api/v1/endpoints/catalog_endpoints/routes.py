@@ -30,7 +30,11 @@ from depictio.catalog.payload import (
     json_safe,
     multiqc_module,
 )
-from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+from depictio.models.components.advanced_viz.catalog import (
+    display_kind,
+    load_catalog_entries,
+    output_columns,
+)
 from depictio.models.models.multiqc_reports import general_stats_available
 from depictio.models.models.users import User
 
@@ -56,6 +60,10 @@ def _render_to_dict(render, output) -> dict[str, Any]:
         config = advanced_viz_persist_config(output, render)
         if config is not None:
             spec["config"] = config
+    elif render.component == "figure" and render.visu_type:
+        # A label only (a histogram over a category reads as a bar chart): the
+        # figure itself is built from `visu_type`, which is left as declared.
+        spec["display_kind"] = display_kind(render, output_columns(output)[0])
     return spec
 
 

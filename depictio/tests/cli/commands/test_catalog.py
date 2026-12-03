@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from depictio.cli.cli.commands import catalog
 from depictio.cli.cli.commands.catalog import app
+from depictio.models.components.advanced_viz.catalog import display_kind
 
 runner = CliRunner()
 
@@ -386,17 +387,17 @@ def _figure(visu_type, **kwargs):
 
 def test_a_histogram_is_named_for_what_its_axis_makes_it():
     cols = {"lineage": "String", "length": "Int64", "vaf": "Float64", "n": "Int64"}
-    assert catalog.display_kind(_figure("histogram", x="lineage"), cols) == "bar (count)"
-    assert catalog.display_kind(_figure("histogram", x="vaf"), cols) == "histogram"
-    assert catalog.display_kind(_figure("histogram", x="length"), cols) == "histogram"
+    assert display_kind(_figure("histogram", x="lineage"), cols) == "bar (count)"
+    assert display_kind(_figure("histogram", x="vaf"), cols) == "histogram"
+    assert display_kind(_figure("histogram", x="length"), cols) == "histogram"
     # Unknown column or no columns at all: left as the catalog says.
-    assert catalog.display_kind(_figure("histogram", x="mystery"), cols) == "histogram"
-    assert catalog.display_kind(_figure("histogram", x="lineage"), None) == "histogram"
+    assert display_kind(_figure("histogram", x="mystery"), cols) == "histogram"
+    assert display_kind(_figure("histogram", x="lineage"), None) == "histogram"
     # A categorical x with a y sums it, and says so.
-    assert catalog.display_kind(_figure("histogram", x="lineage", y="n"), cols) == "bar (sum)"
+    assert display_kind(_figure("histogram", x="lineage", y="n"), cols) == "bar (sum)"
     # A bar with no y counts rows too; with a y it is a plain bar.
-    assert catalog.display_kind(_figure("bar", x="lineage"), cols) == "bar (count)"
-    assert catalog.display_kind(_figure("bar", x="lineage", y="n"), cols) == "bar"
+    assert display_kind(_figure("bar", x="lineage"), cols) == "bar (count)"
+    assert display_kind(_figure("bar", x="lineage", y="n"), cols) == "bar"
 
 
 def test_describe_render_bindings_of_counted_and_numeric_histograms():

@@ -38,6 +38,7 @@ import type {
   CatalogRender,
 } from 'depictio-react-core';
 import { catalogToolUrl, componentTypeVisual, defaultLayoutForType } from 'depictio-react-core';
+import { figureKindLabel } from '../../catalog-shared/renderKind';
 import {
   buildTileSnippet,
   snippetNeedsBinding,
@@ -61,7 +62,7 @@ interface CatalogPreviewPanelProps {
 /** What distinguishes one render of an output from its siblings. */
 export function renderVariant(render: CatalogRender, vizKinds: VizKinds): string {
   if (render.kind) return vizKinds.get(render.kind)?.label ?? render.kind.replace(/_/g, ' ');
-  if (render.visu_type) return render.visu_type;
+  if (render.visu_type) return figureKindLabel(render);
   if (render.aggregation)
     return render.column ? `${render.aggregation} · ${render.column}` : render.aggregation;
   if (render.code) return 'custom code';

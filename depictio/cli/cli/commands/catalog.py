@@ -179,58 +179,16 @@ def _join_cols(cols: list[str]) -> str:
     return "+".join(shown) + more
 
 
-_NUMERIC_DTYPE = re.compile(r"^(U?Int\d*|Float\d*|Decimal.*|Date.*|Time)$")
-
-
-def _figure_shape(render, columns: dict[str, str] | None) -> tuple[str, str]:
-    """``(display kind, binding)`` of a UI-mode figure.
-
-    plotly's ``histogram`` on a categorical axis draws one bar per category, the
-    row count (or the sum of ``y``): a bar chart to the eye, so it is named for
-    what it shows. A ``bar`` with no ``y`` counts rows the same way. A numeric
-    axis, or a column whose type is not known, stays a histogram.
-    """
-    from depictio.models.components.advanced_viz.catalog import _FIGURE_COLUMN_KWARGS
-
-    kwargs = {
-        k: v
-        for k, v in render.dict_kwargs.items()
-        if k in _FIGURE_COLUMN_KWARGS and isinstance(v, str)
-    }
-    kind = str(render.visu_type or ("code" if render.code else ""))
-    axis = "x" if "x" in kwargs else "y"
-    others = [f"{k}={v}" for k, v in kwargs.items() if k != axis]
-    if kind == "histogram" and axis in kwargs:
-        dtype = (columns or {}).get(kwargs[axis])
-        if dtype and not _NUMERIC_DTYPE.match(dtype):
-            value_axis = "y" if axis == "x" else "x"
-            if value_axis in kwargs:
-                func = str(render.dict_kwargs.get("histfunc") or "sum")
-                others = [o for o in others if not o.startswith(f"{value_axis}=")]
-                return "bar (sum)", ", ".join(
-                    [f"{func} of {kwargs[value_axis]} by {kwargs[axis]}", *others]
-                )
-            return "bar (count)", ", ".join([f"count by {kwargs[axis]}", *others])
-    if kind == "bar" and "x" in kwargs and "y" not in kwargs:
-        return "bar (count)", ", ".join([f"count by {kwargs['x']}", *others])
-    return kind, " ".join(f"{k}={v}" for k, v in kwargs.items())
-
-
-def display_kind(render, columns: dict[str, str] | None = None) -> str:
-    """What a render looks like: its kind, with a figure named for what it draws."""
-    if render.component == "figure":
-        return _figure_shape(render, columns)[0]
-    return str(render.kind or render.visu_type or "")
-
-
 def describe_render(render, columns: dict[str, str] | None = None) -> tuple[str, str, str, str]:
     """A render as ``(component, kind, title, binding)``, each a short plain string.
 
-    The kind is the advanced_viz kind or what the figure draws (see `_figure_shape`;
+    The kind is the advanced_viz kind or what the figure draws (see `figure_shape`;
     ``columns`` are the output's ``name -> dtype``); the binding says which columns
     it reads and how: ``x=sample color=lineage`` for a plot, ``count by lineage,
     color=qc_status`` for a counted bar, ``nunique(lineage) +count`` for a card.
     """
+    from depictio.models.components.advanced_viz.catalog import figure_shape
+
     c = str(render.component)
     kind = str(render.kind or render.visu_type or ("code" if render.code else ""))
     title = render.title or render.id or ""
@@ -239,7 +197,7 @@ def describe_render(render, columns: dict[str, str] | None = None) -> tuple[str,
         for role, value in render.roles.items():
             binding.append(f"{role}={_join_cols(value) if isinstance(value, list) else value}")
     elif c == "figure":
-        kind, shape = _figure_shape(render, columns)
+        kind, shape = figure_shape(render, columns)
         binding = [shape]
     elif c == "card":
         hero = f"{render.aggregation}({render.column})"
@@ -275,25 +233,6 @@ def _find_words(find) -> list[str]:
     return lines
 
 
-def _output_columns(out) -> tuple[dict[str, str], str]:
-    """The output's bindable columns, and where they come from.
-
-    Declared in the YAML when the file is read as is; otherwise the recipe's
-    ``OUTPUT_SCHEMA``. Empty when neither says (a MultiQC section, a figure in code).
-    """
-    if out.columns:
-        return dict(out.columns), "declared"
-    if out.recipe:
-        from depictio.recipes import load_recipe
-
-        try:
-            schema = load_recipe(out.recipe, search_dir=out._source_dir).OUTPUT_SCHEMA
-        except Exception:  # noqa: BLE001 - columns are a courtesy here, never a failure
-            return {}, ""
-        return {name: str(dtype) for name, dtype in schema.items()}, "from the recipe"
-    return {}, ""
-
-
 def _find_output(entry, ref: str):
     """An output by its full id, or by the short one without the tool's prefix."""
     for out in entry.outputs:
@@ -304,6 +243,8 @@ def _find_output(entry, ref: str):
 
 def _entry_json(entry, outputs) -> dict:
     """The entry as plain JSON for scripts: every field, plus the links this CLI builds."""
+    from depictio.models.components.advanced_viz.catalog import display_kind, output_columns
+
     data = entry.model_dump(mode="json", exclude_none=True)
     data["catalog_url"] = catalog_site_url(tool_id=entry.id)
     by_id = {o.id: o for o in outputs}
@@ -311,7 +252,7 @@ def _entry_json(entry, outputs) -> dict:
     for item in data["outputs"]:
         out = by_id[item["id"]]
         item["catalog_url"] = catalog_site_url(output_id=out.id)
-        columns, _ = _output_columns(out)
+        columns, _ = output_columns(out)
         for raw, render in zip(item.get("renders_as", []), out.renders_as, strict=True):
             raw["display_kind"] = display_kind(render, columns)
         if out.recipe:
@@ -350,6 +291,8 @@ def _print_output(out, console) -> None:
     from rich.padding import Padding
     from rich.table import Table
 
+    from depictio.models.components.advanced_viz.catalog import output_columns
+
     headline = _short(out.description or out.name or "", 110)
     sep = f" — {e(headline)}" if headline else ""
     console.print(f"\n[bold]{e(out.id)}[/bold]{sep}")
@@ -369,7 +312,7 @@ def _print_output(out, console) -> None:
         built = "read as is (no recipe)"
     info.add_row("Built by", built)
 
-    columns, origin = _output_columns(out)
+    columns, origin = output_columns(out)
     if columns:
         cols = "  ".join(f"{e(n)}[dim]:{e(t)}[/dim]" for n, t in columns.items())
         info.add_row(

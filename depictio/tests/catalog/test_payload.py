@@ -514,3 +514,16 @@ def test_a_coverage_track_gets_the_category_it_colours_by() -> None:
     [result] = [v for v in payload["data"]["compute"].values() if "summary" in v]
     assert result["columns"]["category"] == "compartment"
     assert set(result["rows"]["compartment"]) - {None} == {"A", "B"}
+
+
+def test_the_gallery_variant_names_a_figure_for_what_it_draws():
+    from depictio.catalog.payload import _render_meta
+
+    entry = next(e for e in load_catalog_entries() if e.id == "pangolin")
+    output = entry.outputs[0]
+    figure = next(i for i, r in enumerate(output.renders_as) if r.component == "figure")
+    meta = _render_meta(output.renders_as[figure], output, figure)
+    assert meta["_variant"] == "bar (count)"  # declared histogram, over a category
+    # The YAML snippet and the render a tile is built from keep the declared type.
+    assert "visu_type: histogram" in meta["_yaml"]
+    assert meta["_render"]["visu_type"] == "histogram"

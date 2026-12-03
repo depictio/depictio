@@ -28,6 +28,8 @@ from depictio.models import palettes
 from depictio.models.components.advanced_viz.catalog import (
     CATALOG_DIR,
     _config_columns,
+    display_kind,
+    output_columns,
     role_config_key,
 )
 
@@ -1027,13 +1029,20 @@ def _embedding_payload(df, render) -> dict[str, Any]:
     )
 
 
-def _render_variant(render) -> str:
+def _render_variant(render, output: Any = None) -> str:
     """Sub-label qualifying a component (the type itself is shown as a badge).
 
-    e.g. figure → ``code``/``box``; advanced_viz → ``manhattan``; card → ``mean``.
+    e.g. figure → ``code``/``box``/``bar (count)``; advanced_viz → ``manhattan``;
+    card → ``mean``. A figure is named for what it draws (a histogram over a
+    category is a bar of counts), which needs the output's column types; without
+    them it keeps the declared chart type. A label only: the figure is built from
+    ``visu_type``.
     """
     if render.component == "figure":
-        return "code" if render.code else str(render.visu_type or "")
+        if render.code:
+            return "code"
+        columns = output_columns(output)[0] if output is not None else None
+        return display_kind(render, columns)
     if render.component == "card":
         return str(render.aggregation or "")
     if render.component == "advanced_viz":
@@ -1131,7 +1140,7 @@ def _render_meta(render, output: Any, i: int) -> dict[str, Any]:
         "component_type": render.component,
         "wf_id": "catalog::wf",
         "dc_id": f"catalog::{index}",
-        "_variant": _render_variant(render),
+        "_variant": _render_variant(render, output),
         "_yaml": _render_yaml(render),
         # The `renders_as` entry itself, so the panel can build the dashboard
         # tile that reproduces this render without reconstructing it from the
