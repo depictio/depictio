@@ -3,6 +3,34 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.6
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.6</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.5 → 1.24.6 [2872d1640]
+* fix(project-builder): open behind code-server, Codespaces and JupyterHub proxies [ff62e67f9]
+* Update CHANGELOG.md for v1.24.5 [8ee03b227]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.5
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
