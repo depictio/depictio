@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -194,9 +194,20 @@ def find_regexes(output: CatalogOutput, *, strict: bool = False) -> list[str]:
 
 
 def match_files(
-    files: Sequence[str], entries: Iterable[CatalogEntry] | None = None, *, strict: bool = False
+    files: Sequence[str],
+    entries: Iterable[CatalogEntry] | None = None,
+    *,
+    strict: bool = False,
+    columns_of: Callable[[str], Sequence[str] | None] | None = None,
 ) -> list[CatalogMatch]:
-    """``match_run_dir`` over an already-walked file list: one walk, not one per output."""
+    """``match_run_dir`` over an already-walked file list: one walk, not one per output.
+
+    ``columns_of`` (file -> its columns, None when unknown) is for naming a file
+    as it stands, not as a recipe will rewrite it: an output made by a recipe
+    then recognises the file only when the columns hold everything its renders
+    bind to, the rule the catalog endpoint applies to a collection declared by
+    hand (``via: "columns"``).
+    """
     matches: list[CatalogMatch] = []
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
@@ -206,6 +217,10 @@ def match_files(
             ]
             for path in files:
                 if any(r.match(path) for r in regexes):
+                    if columns_of is not None and output.recipe:
+                        columns = columns_of(path)
+                        if columns is None or not output.covered_by(columns):
+                            continue
                     matches.append(
                         CatalogMatch(
                             tool_id=entry.id,

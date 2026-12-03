@@ -24,6 +24,7 @@ is done by `depictio catalog validate` (a trusted CLI/CI context), not here.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fnmatch import fnmatch
 from functools import lru_cache
 from pathlib import Path
@@ -743,6 +744,19 @@ class CatalogOutput(BaseModel):
     # caller as far as the tool folder, and the picker links to the module's own
     # definition.
     _source_file: Path | None = PrivateAttr(default=None)
+
+    def render_columns(self) -> set[str]:
+        """Every column the output's renders bind to."""
+        cols: set[str] = set()
+        for render in self.renders_as:
+            cols |= render.bound_columns()
+        return cols
+
+    def covered_by(self, columns: Iterable[str]) -> bool:
+        """Whether ``columns`` hold everything the renders bind to (and the renders
+        bind to something): a table that has them is this output's, whatever made it."""
+        needed = self.render_columns()
+        return bool(needed) and needed <= set(columns)
 
     def fixture_file(self) -> Path | None:
         """Resolved path of the co-located fixture, if any."""

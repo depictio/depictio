@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -19,7 +20,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from depictio.api.v1.configs.security_headers import csp_with_script_nonce
-from depictio.api.v1.db import files_collection, multiqc_collection, projects_collection
+from depictio.api.v1.db import (
+    deltatables_collection,
+    files_collection,
+    multiqc_collection,
+    projects_collection,
+)
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.api.v1.permissions import build_access_query, get_user_group_ids
 from depictio.api.v1.source_links import github_blob_url
@@ -31,6 +37,7 @@ from depictio.catalog.payload import (
     multiqc_module,
 )
 from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+from depictio.models.models.deltatables import latest_complete_aggregation
 from depictio.models.models.multiqc_reports import general_stats_available
 from depictio.models.models.users import User
 
@@ -60,7 +67,12 @@ def _render_to_dict(render, output) -> dict[str, Any]:
 
 
 def _match_dc_to_catalog(
-    entries, *, basename: str = "", full_path: str = "", recipe: str | None = None
+    entries,
+    *,
+    basename: str = "",
+    full_path: str = "",
+    recipe: str | None = None,
+    columns: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return catalog output matches for a DC identified by path and/or recipe.
 
@@ -86,25 +98,34 @@ def _match_dc_to_catalog(
     computed straight into a delta table (no scan block at all) or materialised
     as a canonical seed file. Recipe paths are namespaced per tool and pipeline,
     so equality on them cannot collide the way a bare canonical basename would.
+
+    One more way in, for a table a user declared by hand (the Project Builder):
+    it carries no recipe, but its file is the one a recipe output's ``find`` rules
+    describe and its ``columns`` hold everything that output's renders bind to.
+    Then the output is offered on it (``via: "columns"``); a table missing one of
+    those columns still is not, since the render would fail on it.
     """
     matches = []
     for entry in entries:
         for output in entry.outputs:
             find = output.find
+            via = None
+            found = bool(
+                (basename and find.filename and fnmatch(basename, find.filename))
+                or (full_path and any(PurePosixPath(full_path).match(g) for g in find.path_globs()))
+            )
             if output.recipe is None:
                 # Raw lane. The `basename` / `full_path` guards keep a recipe-only
                 # lookup, which passes neither, from matching a wildcard `find`
                 # pattern on "".
-                matched = bool(
-                    (basename and find.filename and fnmatch(basename, find.filename))
-                    or (
-                        full_path
-                        and any(PurePosixPath(full_path).match(g) for g in find.path_globs())
-                    )
-                )
-            else:
+                matched = found
+            elif recipe is not None and recipe == output.recipe:
                 # Recipe lane: only the recipe that produced the DC binds it.
-                matched = recipe is not None and recipe == output.recipe
+                matched = True
+            elif recipe is None and found and columns is not None and output.covered_by(columns):
+                matched, via = True, "columns"
+            else:
+                matched = False
             if matched:
                 matches.append(
                     {
@@ -123,6 +144,7 @@ def _match_dc_to_catalog(
                         # round-trip to show where an offered render comes from.
                         "mode": output.mode,
                         "recipe": output.recipe,
+                        "via": via,
                         "fixture": output.fixture,
                         "nf_core_url": output.nf_core_url or entry.nf_core_url,
                         "biotools_url": output.biotools_url or entry.biotools_url,
@@ -241,6 +263,31 @@ def _dc_match_inputs(config: dict[str, Any]) -> tuple[str | None, str, str]:
     params = scan.get("scan_parameters")
     filename = params.get("filename") if isinstance(params, dict) else None
     return recipe, str(scan.get("mode") or ""), str(filename or "")
+
+
+def _dc_columns(dc_id: str, dc_type: str) -> list[str] | None:
+    """The columns a table DC was ingested with, or None when they are not known
+    (a report, a DC not ingested yet)."""
+    if dc_type != "table":
+        return None
+    doc = None
+    for key in (dc_id, _object_id(dc_id)):
+        if key is not None:
+            doc = deltatables_collection.find_one({"data_collection_id": key}, {"aggregation": 1})
+            if doc:
+                break
+    if not doc:
+        return None
+    latest = latest_complete_aggregation(doc.get("aggregation")) or {}
+    names = [spec.get("name") for spec in latest.get("aggregation_columns_specs") or []]
+    return [n for n in names if isinstance(n, str)] or None
+
+
+def _object_id(value: str) -> ObjectId | None:
+    try:
+        return ObjectId(value)
+    except Exception:
+        return None
 
 
 def _add_matches(
@@ -366,7 +413,12 @@ async def compose_project(
                 logger.debug("catalog/compose: DC %s — single filename=%r", dc_tag, filename)
                 _add_matches(
                     modules_by_tool,
-                    _match_dc_to_catalog(entries, basename=Path(filename).name, full_path=filename),
+                    _match_dc_to_catalog(
+                        entries,
+                        basename=Path(filename).name,
+                        full_path=filename,
+                        columns=_dc_columns(dc_id_str, dc_type),
+                    ),
                     dc_id_str,
                     wf_id,
                     wf_tag,
@@ -380,6 +432,7 @@ async def compose_project(
                     dc_oid = ObjectId(dc_id_str)
                     recursive_dc_ids.append(dc_oid)
                     dc_meta[dc_id_str] = {
+                        "columns": _dc_columns(dc_id_str, dc_type),
                         "wf_id": wf_id,
                         "wf_tag": wf_tag,
                         "dc_tag": dc_tag,
@@ -417,7 +470,9 @@ async def compose_project(
             logger.debug(
                 "catalog/compose: recursive DC %s — file_location=%r", meta["dc_tag"], file_location
             )
-            matches = _match_dc_to_catalog(entries, basename=basename, full_path=file_location)
+            matches = _match_dc_to_catalog(
+                entries, basename=basename, full_path=file_location, columns=meta["columns"]
+            )
             if dc_id_str in multiqc_sections:
                 matches = _keep_present_multiqc_sections(matches, multiqc_sections[dc_id_str])
             _add_matches(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from depictio.cli.cli.utils.compose import match_files
 from depictio.cli.cli.utils.data_root import LocalDataRoot
 from depictio.project_builder import infer
 
@@ -82,7 +83,15 @@ class TestRecognitionNeedsContext:
             root, "run_1/variants/bowtie2/mosdepth/genome/SAMPLE1_PE.mosdepth.summary.txt"
         )
         assert "genomescope" not in tools
-        assert "mosdepth" in tools
+        # By its path alone the file still names its tool (the badge also asks
+        # for the columns, see TestRecognitionNeedsColumns).
+        assert "mosdepth" in {
+            m.tool_id
+            for m in match_files(
+                ["run_1/variants/bowtie2/mosdepth/genome/SAMPLE1_PE.mosdepth.summary.txt"],
+                strict=True,
+            )
+        }
 
     def test_a_bare_extension_glob_recognises_nothing(self, root):
         assert self._tools(root, "overall_summary.tsv") == set()
@@ -91,3 +100,29 @@ class TestRecognitionNeedsContext:
         assert "ivar" not in self._tools(
             root, "run_1/quast/contigs_reports/all_alignments_SAMPLE1_PE-consensus.tsv"
         )
+
+
+class TestRecognitionNeedsColumns:
+    """An output a recipe makes recognises a raw table only when the table holds
+    the columns its renders bind to."""
+
+    REL = "run_1/variants/ivar/consensus/bcftools/nextclade/SAMPLE1_PE.csv"
+
+    def _outputs(self, columns):
+        return {
+            m.output_id for m in match_files([self.REL], strict=True, columns_of=lambda _p: columns)
+        }
+
+    def test_the_columns_of_the_recipe_output_recognise_it(self):
+        assert "nextclade_report" in self._outputs(
+            ["clade", "coverage", "qc_overallStatus", "totalMissing", "seqName"]
+        )
+
+    def test_a_table_missing_a_bound_column_is_not_recognised(self):
+        assert "nextclade_report" not in self._outputs(["clade", "coverage"])
+
+    def test_unknown_columns_recognise_no_recipe_output(self):
+        assert "nextclade_report" not in self._outputs(None)
+
+    def test_without_the_rule_the_path_alone_decides(self):
+        assert "nextclade_report" in {m.output_id for m in match_files([self.REL], strict=True)}

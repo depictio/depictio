@@ -317,3 +317,32 @@ class TestPreviewPayloadSerialisation:
             "n": 7,
             "nested": [{"z": [[1.0, None]]}],
         }
+
+
+class TestColumnsLane:
+    """A table declared by hand: no recipe, the file a recipe output describes,
+    and the columns its renders bind to."""
+
+    PATH = "/data/run_1/variants/ivar/consensus/bcftools/nextclade/SAMPLE1_PE.csv"
+    COVERING = ["clade", "coverage", "qc_overallStatus", "totalMissing", "seqName"]
+
+    def _match(self, entries, columns):
+        return _match_dc_to_catalog(
+            entries, basename="SAMPLE1_PE.csv", full_path=self.PATH, columns=columns
+        )
+
+    def test_covering_columns_offer_the_output(self, entries):
+        matched = [
+            m for m in self._match(entries, self.COVERING) if m["output_id"] == "nextclade_report"
+        ]
+        assert [m["via"] for m in matched] == ["columns"]
+
+    def test_a_missing_column_does_not(self, entries):
+        assert "nextclade_report" not in _ids(self._match(entries, ["clade", "coverage"]))
+
+    def test_no_columns_known_does_not(self, entries):
+        assert "nextclade_report" not in _ids(self._match(entries, None))
+
+    def test_the_recipe_lane_is_not_marked(self, entries):
+        matched = _match_dc_to_catalog(entries, recipe="nextclade/nextclade_results.py")
+        assert {m["via"] for m in matched} == {None}

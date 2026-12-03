@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
 from depictio.cli.cli.utils.compose import TABULAR, glob_regex, match_files, slug
 from depictio.cli.cli.utils.data_root import DataRoot
-from depictio.cli.cli.utils.file_preview import sniff_table_separator
-from depictio.models.local_access import is_hidden_name, is_multiqc_output
+from depictio.cli.cli.utils.file_preview import preview_root_file, sniff_table_separator
+from depictio.models.local_access import LocalPathRefused, is_hidden_name, is_multiqc_output
 from depictio.project_builder import reader_proposal, siblings, tree
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.ignore import ignored_reason, is_large
@@ -541,11 +541,17 @@ def _flags(rel: str, entry) -> dict[str, Any]:
     }
 
 
-def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
-    """The catalog outputs that recognise the file ``rel``."""
+def _catalog_for(
+    rel: str, is_dir: bool, columns: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
+    """The catalog outputs that recognise the file ``rel``.
+
+    An output a recipe makes needs the file's ``columns`` to hold what its
+    renders bind to, as the catalog endpoint asks of a collection declared by hand.
+    """
     catalog: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for match in match_files([] if is_dir else [rel], strict=True):
+    for match in match_files([] if is_dir else [rel], strict=True, columns_of=lambda _p: columns):
         key = (match.tool_id, match.output_id)
         if key in seen:
             continue
@@ -554,6 +560,15 @@ def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
             {"tool_id": match.tool_id, "output_id": match.output_id, "renders": match.renders}
         )
     return catalog
+
+
+def _file_columns(root: DataRoot, rel: str, separator: str | None) -> list[str] | None:
+    """The column names of a table file as it reads (None when it does not read)."""
+    try:
+        preview = preview_root_file(root, rel, max_rows=1, separator=separator)
+    except (FileNotFoundError, LocalPathRefused, OSError, ValueError):
+        return None
+    return list(preview.columns) if preview.format == "table" else None
 
 
 def _siblings_of(root: DataRoot, rel: str, samples: list[str] | None = None) -> list[str]:
@@ -847,7 +862,11 @@ def suggest(
     if dc_type == "table" and not entry.is_dir and fmt in ("csv", "tsv", "txt"):
         proposal = reader_proposal.propose(root, rel, separator, fmt)
 
-    catalog = _catalog_for(rel, entry.is_dir)
+    catalog = _catalog_for(
+        rel,
+        entry.is_dir,
+        _file_columns(root, rel, separator) if dc_type == "table" and not entry.is_dir else None,
+    )
 
     in_run = inside is not None
     glob_varies = bool(scan_others) or (in_run and "*" in PurePosixPath(glob).name)
@@ -858,7 +877,12 @@ def suggest(
     elif tag in GENERIC_TAGS:
         # A name that says nothing (report, results): the tool the catalog
         # recognises the file as, when it is one tool.
-        tools = {c["tool_id"] for c in catalog if c["tool_id"] != "multiqc"}
+        # By the path alone: the file names its tool whatever its columns hold.
+        tools = {
+            c.tool_id
+            for c in match_files([] if entry.is_dir else [rel], strict=True)
+            if c.tool_id != "multiqc"
+        }
         if len(tools) == 1:
             tag = slug(next(iter(tools)))
 
