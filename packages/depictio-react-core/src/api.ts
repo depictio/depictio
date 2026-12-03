@@ -6675,6 +6675,11 @@ export interface BuilderTreeEntry {
   size: number | null;
   /** A `*.zarr` folder: one pickable leaf, never opened. */
   store?: 'zarr' | null;
+  /** On the default ignore list (pipeline bookkeeping, logs, reports): the
+   *  rule that says so, else null. Older backends omit it. */
+  ignored?: string | null;
+  /** A file over 50 MB: shown with a badge, never added on its own. */
+  large?: boolean;
 }
 
 /** Response of POST /projects/builder/tree: one folder level. */
@@ -6727,6 +6732,9 @@ export interface BuilderSuggestion {
   /** What the reader should know about the file, e.g. why its suggested
    *  type is not available on this server. */
   warnings?: string[];
+  /** The file is on the default ignore list (the rule), and/or over 50 MB. */
+  ignored?: string | null;
+  large?: boolean;
 }
 
 /** What `/suggest` reads of a store: its format, NGFF version and elements. */
@@ -7095,6 +7103,15 @@ export interface BuilderRunsShape {
   /** A real file of that shape, from the first run that holds it, relative to
    *  the data root: what a collection for the shape is suggested from. */
   example: string;
+  /** What a collection for it would be: a table (csv, tsv, parquet), MultiQC,
+   *  a text that may be one (`maybe_table`), a type of its own, or no table. */
+  kind?: 'table' | 'multiqc' | 'maybe_table' | 'other' | 'not_table';
+  /** 0 first: tables, then maybe-tables, other types, then non-tables. */
+  rank?: number;
+  /** Why it is no table ("not a table (json)"). */
+  reason?: string | null;
+  /** The example file is over 50 MB: never added on its own. */
+  large?: boolean;
 }
 
 export interface BuilderRunsOverview {
@@ -7109,6 +7126,10 @@ export interface BuilderRunsOverview {
   skipped: string[];
   /** Files seen in the runs read. */
   files: number;
+  /** Shapes in all (the layout lists the first ones), and files left aside by
+   *  the default ignore list. */
+  layout_total?: number;
+  ignored_files?: number;
   /** The shapes of the files the runs hold (`*` for a name that belongs to
    *  one run), with how many runs hold each. */
   layout: BuilderRunsShape[];

@@ -67,6 +67,8 @@ interface FileTreeProps {
   showMatches?: boolean;
   /** Scroll to this file (its folders open); a new nonce asks again. */
   revealRequest?: { path: string; nonce: number } | null;
+  /** Show what the default ignore list leaves out (greyed); else it is folded away. */
+  showIgnored?: boolean;
 }
 
 /** Above this many matched files, their folders are counted but not opened:
@@ -91,6 +93,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onError,
   showMatches = false,
   revealRequest = null,
+  showIgnored = false,
 }) => {
   const accent = useBrandAccents();
   const container = useRef<HTMLDivElement | null>(null);
@@ -333,8 +336,19 @@ export const FileTree: React.FC<FileTreeProps> = ({
         </Group>
       );
     }
-    const { entries, truncated } = folder.listing;
-    if (entries.length === 0) {
+    const { truncated } = folder.listing;
+    // The ignore list folds away unless asked for; a file in use stays.
+    const entries = folder.listing.entries.filter(
+      (e) =>
+        showIgnored ||
+        !e.ignored ||
+        e.path === activeFile ||
+        picked.has(e.path) ||
+        claimed.has(e.path) ||
+        matchedUnder(e.path) > 0,
+    );
+    const hiddenCount = folder.listing.entries.length - entries.length;
+    if (entries.length === 0 && hiddenCount === 0) {
       return (
         <Text size="xs" c="dimmed" py={2} style={{ paddingLeft: depth * 14 + 6 }}>
           Empty folder
@@ -345,7 +359,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
       <>
         {entries.map((entry) =>
           entry.is_dir && !entry.store ? (
-            <Box key={entry.path}>
+            <Box key={entry.path} style={entry.ignored ? { opacity: 0.5 } : undefined} data-ignored={entry.ignored ? 'true' : undefined}>
               <DirRow
                 entry={entry}
                 depth={depth}
@@ -371,6 +385,18 @@ export const FileTree: React.FC<FileTreeProps> = ({
               onTogglePick={onTogglePick}
             />
           ),
+        )}
+        {hiddenCount > 0 && (
+          <Text
+            size="xs"
+            c="dimmed"
+            fs="italic"
+            py={2}
+            style={{ paddingLeft: depth * 14 + 6, ...NOWRAP }}
+            data-testid="builder-tree-ignored-note"
+          >
+            {hiddenCount} ignored (pipeline_info, logs, reports...)
+          </Text>
         )}
         {truncated && (
           <Text size="xs" c="dimmed" fs="italic" py={2} style={{ paddingLeft: depth * 14 + 6 }}>
@@ -445,6 +471,7 @@ const FileRow: React.FC<{
       ? 'Matched by the scan. Click to also use it as an example'
       : 'Another example of the same collection';
   const size = kind === 'store' ? null : fileSize(entry.size);
+  const ignored = Boolean(entry.ignored);
   let icon = 'mdi:file-outline';
   if (kind === 'store') icon = 'mdi:cube-outline';
   if (tag) icon = 'mdi:database-check';
@@ -468,7 +495,9 @@ const FileRow: React.FC<{
         // The border is always reserved so the text never shifts.
         borderLeft: `2px solid ${bar}`,
         background,
+        opacity: ignored && !active && !picked && !tag ? 0.5 : undefined,
       }}
+      data-ignored={ignored ? 'true' : undefined}
       data-testid="builder-tree-item"
       data-kind={kind}
       data-path={entry.path}
@@ -514,6 +543,13 @@ const FileRow: React.FC<{
             <Badge size="xs" variant="light" color="gray" radius="sm" tt="none" style={{ flexShrink: 0 }}>
               store
             </Badge>
+          )}
+          {entry.large && (
+            <Tooltip label="Over 50 MB: never added on its own" withArrow openDelay={300}>
+              <Badge size="xs" variant="light" color="orange" radius="sm" tt="none" style={{ flexShrink: 0 }} data-testid="builder-tree-large">
+                large
+              </Badge>
+            </Tooltip>
           )}
           {showTag && tag && (
             <Badge

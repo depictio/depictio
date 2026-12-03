@@ -22,6 +22,7 @@ from depictio.cli.cli.utils.file_preview import sniff_table_separator
 from depictio.models.local_access import is_hidden_name, is_multiqc_output
 from depictio.project_builder import tree
 from depictio.project_builder.errors import BuilderRefused
+from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import confine_rel
 from depictio.project_builder.stores import describe_store, is_ome_tiff, is_store_name
 
@@ -356,6 +357,14 @@ def _sample_glob(root: DataRoot, run: str, inside: str) -> str:
     return f"**/{name}"
 
 
+def _flags(rel: str, entry) -> dict[str, Any]:
+    """Whether ``rel`` is on the default ignore list (with the rule), and whether it is large."""
+    return {
+        "ignored": ignored_reason(rel, is_dir=entry.is_dir),
+        "large": not entry.is_dir and is_large(entry.size),
+    }
+
+
 def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
     """The catalog outputs that recognise the file ``rel``."""
     catalog: list[dict[str, Any]] = []
@@ -403,7 +412,10 @@ def _same_name_elsewhere(root: DataRoot, rel: str) -> list[str]:
             nxt.extend(
                 f"{parent}/{e.name}" if parent else e.name
                 for e in entries
-                if e.is_dir and not is_hidden_name(e.name) and not is_store_name(e.name)
+                if e.is_dir
+                and not is_hidden_name(e.name)
+                and not is_store_name(e.name)
+                and not ignored_reason(f"{parent}/{e.name}" if parent else e.name, is_dir=True)
             )
         if len(hits) >= MAX_SEARCH_HITS:
             break
@@ -527,6 +539,7 @@ def suggest(
                 "path_wildcard": None,
                 "in_run": inside is not None,
                 "warnings": [],
+                **_flags(rel, entry),
             }
     if sniffed and sniffed != separator:
         separator = sniffed
@@ -604,4 +617,5 @@ def suggest(
         "path_wildcard": path_wildcard(glob) if scan_others or name_varies else None,
         "in_run": in_run,
         "warnings": warnings,
+        **_flags(rel, entry),
     }

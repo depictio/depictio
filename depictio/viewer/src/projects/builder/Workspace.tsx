@@ -124,6 +124,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   /** The file the reader asked to read as a table although no collection reads it. */
   const [forceTable, setForceTable] = useState<string | null>(null);
   const [treeRefresh, setTreeRefresh] = useState(0);
+  /** The default ignore list (pipeline_info, logs, reports...) folded away in the tree. */
+  const [showIgnored, setShowIgnored] = useState(false);
   /** The file whose collection takes the suggestion's `{sample}` wildcard as
    *  soon as it arrives (an "Add" of the runs panel); and a bump that asks
    *  for the suggestion again when that file is the one already open. */
@@ -472,6 +474,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         onError={onRootError}
         showMatches={showMatches}
         revealRequest={revealRequest}
+        showIgnored={showIgnored}
       />
     </div>
   );
@@ -518,6 +521,23 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           checked={showMatches}
           onChange={(e) => setShowMatchesChoice(e.currentTarget.checked)}
           data-testid="builder-tree-show-matches"
+        />
+      </Tooltip>
+      <Tooltip
+        label="pipeline_info, work, logs, HTML and PDF reports, BAMs, databases: folded away by default"
+        withArrow
+        multiline
+        maw={260}
+        openDelay={400}
+      >
+        <Switch
+          size="xs"
+          mt={6}
+          label="Show ignored"
+          color={accent.secondary}
+          checked={showIgnored}
+          onChange={(e) => setShowIgnored(e.currentTarget.checked)}
+          data-testid="builder-tree-show-ignored"
         />
       </Tooltip>
     </Box>

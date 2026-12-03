@@ -179,6 +179,8 @@ SUGGESTION_KEYS = {
     "store",
     "tracks",
     "path_wildcard",
+    "ignored",
+    "large",
     "in_run",
     "warnings",
 }

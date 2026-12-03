@@ -53,6 +53,10 @@ export async function collectionsFromShapes(
     if (holdsFile(working, example)) continue;
     try {
       const suggestion = await builderSuggest(root, example, [], { signal }, wf);
+      if (suggestion.type === null || suggestion.large) {
+        out.skipped.push({ shape, reason: suggestion.reason ?? (suggestion.large ? 'over 50 MB' : 'not a table') });
+        continue;
+      }
       let form = applySuggestion(working, newDcForm(working, example, workflow.id, capabilities), suggestion, capabilities);
       if (suggestion.path_wildcard) form = withPathWildcard(form, suggestion.path_wildcard);
       let files: string[] | undefined;

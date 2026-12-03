@@ -101,6 +101,9 @@ const Chips: React.FC<{ names: string[]; total: number; dimmed?: boolean }> = ({
   </Group>
 );
 
+/** Shapes listed before "Show all": a full pipeline output has a few hundred. */
+const SHAPES_PAGE = 40;
+
 const ADD_TIP = 'Opens the collection form for this file, in every run';
 
 interface RunsPanelProps {
@@ -130,6 +133,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
   const [showRuns, setShowRuns] = useState(false);
   const [showDiffs, setShowDiffs] = useState(false);
   const [addingAll, setAddingAll] = useState(false);
+  const [allShapes, setAllShapes] = useState(false);
 
   if (state.status === 'idle') return null;
   if (state.status === 'error') {
@@ -163,7 +167,12 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
   const total = overview.runs_read;
   const canAdd = Boolean(onAddShape);
   const tagOf = (example: string) => claimed?.get(example) ?? null;
-  const uncovered = overview.layout.filter((item) => item.example && !tagOf(item.example));
+  // Never added on their own: what is no table, and what is over 50 MB.
+  const addable = (item: BuilderRunsOverview['layout'][number]) =>
+    Boolean(item.example) && item.kind !== 'not_table' && !item.large;
+  const uncovered = overview.layout.filter((item) => addable(item) && !tagOf(item.example));
+  const shown = allShapes ? overview.layout : overview.layout.slice(0, SHAPES_PAGE);
+  const single = overview.runs_total === 1;
   const addAll = () => {
     if (!onAddAll) return;
     setAddingAll(true);
@@ -208,12 +217,25 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
         {!summary && overview.layout.length > 0 && (
           <Stack gap={4} data-testid="builder-runs-layout">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-              What every run contains
+              {single ? 'What this run contains' : 'What every run contains'}
             </Text>
             <Text size="xs" c="dimmed">
-              Every file of the {total} run{total === 1 ? '' : 's'} read ({overview.files.toLocaleString()} in all), grouped by shape.
-              A <b>*</b> stands for a name that changes from one sample or run to the next. The count says in
-              how many runs the shape is found: fewer than {total} means the other runs do not have it.
+              {single ? (
+                <>
+                  Every file of the run ({overview.files.toLocaleString()}), grouped by shape. A <b>*</b> stands
+                  for a name that changes from one sample to the next.
+                </>
+              ) : (
+                <>
+                  Every file of the {total} run{total === 1 ? '' : 's'} read ({overview.files.toLocaleString()} in
+                  all), grouped by shape. A <b>*</b> stands for a name that changes from one sample or run to the
+                  next. The count says in how many runs the shape is found: fewer than {total} means the other runs
+                  do not have it.
+                </>
+              )}{' '}
+              Tables come first.
+              {(overview.ignored_files ?? 0) > 0 &&
+                ` ${overview.ignored_files?.toLocaleString()} files of the pipeline's own bookkeeping (pipeline_info, logs, reports, BAMs) are left out.`}
             </Text>
             {onAddAll && uncovered.length > 0 && (
               <Button
@@ -229,8 +251,9 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
                 Add all as collections
               </Button>
             )}
-            {overview.layout.map((item) => {
+            {shown.map((item) => {
               const full = item.runs === total;
+              const notTable = item.kind === 'not_table';
               const tag = item.example ? tagOf(item.example) : null;
               return (
                 <Group key={item.shape} gap="xs" wrap="nowrap" data-testid="builder-runs-shape" data-shape={item.shape}>
@@ -239,11 +262,31 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
                     width={14}
                     color={full ? 'var(--mantine-color-green-6)' : 'var(--mantine-color-yellow-7)'}
                   />
-                  <Text size="xs" ff="monospace" truncate style={{ minWidth: 0, flex: 1 }}>
+                  <Text
+                    size="xs"
+                    ff="monospace"
+                    truncate
+                    style={{ minWidth: 0, flex: 1, opacity: notTable ? 0.55 : undefined }}
+                    title={item.shape}
+                  >
                     {item.shape}
                   </Text>
+                  {notTable && (
+                    <Badge size="xs" variant="light" color="gray" tt="none" style={{ flexShrink: 0 }} data-testid="builder-runs-shape-not-table">
+                      {item.reason ?? 'not a table'}
+                    </Badge>
+                  )}
+                  {item.large && (
+                    <Badge size="xs" variant="light" color="orange" tt="none" style={{ flexShrink: 0 }} data-testid="builder-runs-shape-large">
+                      large
+                    </Badge>
+                  )}
                   <Text size="xs" c={full ? 'dimmed' : 'yellow.8'} style={{ flexShrink: 0 }}>
-                    {full ? 'in every run' : `in ${item.runs} of ${total} runs (${total - item.runs} without)`}
+                    {single
+                      ? ''
+                      : full
+                        ? 'in every run'
+                        : `in ${item.runs} of ${total} runs (${total - item.runs} without)`}
                   </Text>
                   {canAdd && tag && (
                     <Tooltip label={`Read by “${tag}”`} withArrow>
@@ -260,7 +303,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
                       </Badge>
                     </Tooltip>
                   )}
-                  {canAdd && !tag && item.example && (
+                  {canAdd && !tag && addable(item) && (
                     <Tooltip label={ADD_TIP} withArrow>
                       <Button
                         size="compact-xs"
@@ -279,6 +322,20 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
                 </Group>
               );
             })}
+            {overview.layout.length > SHAPES_PAGE && (
+              <Anchor
+                size="xs"
+                component="button"
+                type="button"
+                onClick={() => setAllShapes((v) => !v)}
+                style={{ alignSelf: 'flex-start' }}
+                data-testid="builder-runs-all-shapes"
+              >
+                {allShapes
+                  ? `Show the first ${SHAPES_PAGE} shapes only`
+                  : `Show all ${(overview.layout_total ?? overview.layout.length).toLocaleString()} shapes`}
+              </Anchor>
+            )}
           </Stack>
         )}
 
