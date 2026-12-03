@@ -1,4 +1,5 @@
-"""Write an ad-hoc template where ``depictio ingest --template`` can read it."""
+"""Write what the builder defined: a project file (``depictio ingest --project-config-path``),
+or an ad-hoc template (``--template``), and the track manifests that go with them."""
 
 from __future__ import annotations
 
@@ -11,10 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from depictio.cli.cli.utils.compose import slug
-from depictio.project_builder.assemble import template_yaml
+from depictio.project_builder.assemble import build_project, project_yaml, template_yaml
 from depictio.project_builder.errors import BuilderRefused
 
 BUNDLE_FILE = "template.yaml"
+PROJECT_FILE = "project.yaml"
 
 
 def nearest_existing(path: Path) -> Path:
@@ -24,12 +26,11 @@ def nearest_existing(path: Path) -> Path:
     return path
 
 
-def default_bundle_dir(data_root: Path, name: str) -> Path:
-    """``<data root>/.depictio/template``, or a folder under ``~/.depictio/builder``
-    when the data root is not writable (a shared, read-only results folder)."""
-    inside = data_root / ".depictio" / "template"
-    if os.access(nearest_existing(inside if inside.exists() else data_root), os.W_OK):
-        return inside
+def default_out_dir(data_root: Path, name: str) -> Path:
+    """The data root itself, or a folder under ``~/.depictio/builder`` when the
+    data root is not writable (a shared, read-only results folder)."""
+    if os.access(data_root, os.W_OK):
+        return data_root
     digest = hashlib.sha256(str(data_root.resolve()).encode()).hexdigest()[:8]
     return Path.home() / ".depictio" / "builder" / f"{slug(name, 40)}-{digest}"
 
@@ -44,34 +45,67 @@ def watch_command(data_root: str, bundle: Path) -> str:
     return f"depictio watch {shlex.quote(data_root)} --template {shlex.quote(str(bundle))}"
 
 
-def write_bundle(
-    template: dict[str, Any], out_dir: Path, *, data_root: str, overwrite: bool = False
-) -> dict[str, Any]:
-    """Write ``template`` to ``<out_dir>/template.yaml``.
+def project_ingest_command(project_file: Path) -> str:
+    """Ingest a project file (its locations are real, no data root to name)."""
+    return f"depictio ingest --project-config-path {shlex.quote(str(project_file))}"
 
-    An existing bundle is a 409 ``bundle_exists`` unless ``overwrite``, which
-    keeps the previous one next to it as ``template.yaml.bak``.
+
+def project_watch_command(project_file: Path) -> str:
+    """Keep the project of a project file fed as files land."""
+    return f"depictio watch --project-config-path {shlex.quote(str(project_file))}"
+
+
+def write_text_file(out_dir: Path, filename: str, text: str, *, overwrite: bool = False) -> Path:
+    """Write ``text`` to ``<out_dir>/<filename>``, creating the folder.
+
+    An existing file is a 409 ``bundle_exists`` unless ``overwrite``, which
+    keeps the previous one next to it as ``<filename>.bak``.
     """
-    path = out_dir / BUNDLE_FILE
+    path = out_dir / filename
     if path.exists() and not overwrite:
         raise BuilderRefused(
             409, f"{path} already exists. Overwrite it to replace it.", "bundle_exists"
         )
-    text = template_yaml(template)
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            shutil.copyfile(path, path.with_name(BUNDLE_FILE + ".bak"))
+            shutil.copyfile(path, path.with_name(filename + ".bak"))
         path.write_text(text)
     except OSError as exc:
         raise BuilderRefused(
             500, f"Could not write {path}: {exc.strerror or exc}", "bundle_unwritable"
         ) from exc
+    return path
+
+
+def write_bundle(
+    template: dict[str, Any], out_dir: Path, *, data_root: str, overwrite: bool = False
+) -> dict[str, Any]:
+    """Write ``template`` to ``<out_dir>/template.yaml`` (``--template`` reads it)."""
+    text = template_yaml(template)
+    path = write_text_file(out_dir, BUNDLE_FILE, text, overwrite=overwrite)
     return {
         "path": str(path),
         "yaml": text,
         "ingest_command": ingest_command(data_root, path),
         "watch_command": watch_command(data_root, path),
+    }
+
+
+def write_project(
+    template: dict[str, Any], out_dir: Path, *, data_root: str, overwrite: bool = False
+) -> dict[str, Any]:
+    """Write the project ``template`` stands for on ``data_root`` to ``<out_dir>/project.yaml``.
+
+    Real locations, no ``template`` block: ``depictio ingest --project-config-path`` reads it.
+    """
+    text = project_yaml(build_project(template, data_root))
+    path = write_text_file(out_dir, PROJECT_FILE, text, overwrite=overwrite)
+    return {
+        "path": str(path),
+        "yaml": text,
+        "ingest_command": project_ingest_command(path),
+        "watch_command": project_watch_command(path),
     }
 
 
@@ -97,7 +131,7 @@ def write_manifest(
     except ValueError:
         raise BuilderRefused(
             409,
-            f"The template folder {out_dir} is outside {root}: download the manifest and "
+            f"The output folder {out_dir} is outside {root}: download the manifest and "
             "place it in the folder instead.",
             "manifest_outside_root",
         ) from None

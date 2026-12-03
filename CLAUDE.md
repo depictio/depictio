@@ -258,7 +258,9 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 - Two doors, one core: the SPA page `/projects/build` on a server (creates the project via
   `POST /projects/from_run {template}`), and `depictio project-builder <dir>`, a thin no-Mongo
   FastAPI app serving the same `viewer/dist` with a `depictio-mode` meta tag; it writes
-  `<dir>/.depictio/template/template.yaml` for `depictio ingest <dir|s3://…> --template`
+  `<dir>/project.yaml` (real locations, `build_project`) for
+  `depictio ingest --project-config-path <file>` (`{"kind": "template"}` on `/write` still
+  writes the `template.yaml` bundle)
 - The core asks everything of a `DataRoot` (local or `s3://`) and imports no FastAPI outside
   `routes.py`/`standalone.py`: it must run on the CLI-only install (`cli-base-install.yaml`)
 - The match panel is `template_preview.scan_dc_hits`, the scan's own rule

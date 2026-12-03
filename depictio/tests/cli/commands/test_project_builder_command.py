@@ -18,6 +18,7 @@ def test_help_answers_without_importing_fastapi():
     result = runner.invoke(app, ["project-builder", "--help"])
     assert result.exit_code == 0
     assert "--out" in result.output
+    assert "project.yaml" in result.output
 
 
 def test_a_missing_server_extra_names_the_install(monkeypatch, tmp_path):

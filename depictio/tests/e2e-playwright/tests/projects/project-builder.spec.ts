@@ -1442,14 +1442,14 @@ async function serveStandalone(page: Page): Promise<void> {
 }
 
 test.describe("Project Builder, standalone", () => {
-  test("boots without a session on the served folder and writes the template next to it", async ({
+  test("boots without a session on the served folder and writes the project file next to it", async ({
     page,
   }) => {
-    const OUT_DIR = `${DATA_ROOT}/.depictio/template`;
-    const BUNDLE = `${OUT_DIR}/template.yaml`;
-    const INGEST = `depictio ingest ${DATA_ROOT} --template ${BUNDLE}`;
+    const OUT_DIR = DATA_ROOT;
+    const BUNDLE = `${OUT_DIR}/project.yaml`;
+    const INGEST = `depictio ingest --project-config-path ${BUNDLE}`;
 
-    const WATCH = `depictio watch ${DATA_ROOT} --template ${BUNDLE}`;
+    const WATCH = `depictio watch --project-config-path ${BUNDLE}`;
 
     await serveStandalone(page);
     await page.route("**/api/v1/projects/builder/context", (route) =>

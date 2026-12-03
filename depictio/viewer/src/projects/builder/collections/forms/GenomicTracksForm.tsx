@@ -7,7 +7,7 @@
  *
  * Without a manifest yet, one can be generated from the track files ticked
  * in the tree (`POST /tracks_manifest`): offered as a download in server mode
- * (placed in the folder, then picked), written next to the template and used
+ * (placed in the folder, then picked), written next to the project file and used
  * straight away standalone (`POST /write_manifest`).
  */
 import React, { useState } from 'react';
@@ -96,7 +96,7 @@ const ManifestGenerator: React.FC<{ tools: ManifestTools }> = ({ tools }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [manifest, setManifest] = useState<BuilderTracksManifest | null>(null);
-  /** Standalone: the manifest exists (offer to replace it), or the bundle
+  /** Standalone: the manifest exists (offer to replace it), or the output
    *  folder is outside the data root (offer the download instead). */
   const [conflict, setConflict] = useState<'exists' | 'outside' | null>(null);
   const files = tools.trackFiles;
@@ -240,7 +240,7 @@ const ManifestGenerator: React.FC<{ tools: ManifestTools }> = ({ tools }) => {
               <Group justify="flex-end" gap="xs">
                 {conflict === 'exists' && (
                   <Text size="xs" c="yellow.8" style={{ flex: 1 }}>
-                    {name}.tsv already exists next to the template.
+                    {name}.tsv already exists next to the project file.
                   </Text>
                 )}
                 <Button
@@ -258,7 +258,7 @@ const ManifestGenerator: React.FC<{ tools: ManifestTools }> = ({ tools }) => {
               <>
                 {conflict === 'outside' && (
                   <Text size="xs" c="yellow.8">
-                    The template is written outside the data folder, so the manifest cannot go next to
+                    The project file is written outside the data folder, so the manifest cannot go next to
                     it: download it instead.
                   </Text>
                 )}

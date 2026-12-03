@@ -6,9 +6,11 @@ wheel) with a ``depictio-mode`` meta tag that tells the SPA to boot straight
 into the Project Builder with no sign-in, and the builder routes at the same
 paths as the main API, so the SPA's client is the same in both. On top:
 
-- ``GET  /context``: the folder served, where the bundle will be written;
+- ``GET  /context``: the folder served, where ``project.yaml`` will be written;
 - ``POST /plan``: what the template would ingest (a dry-run ``FromRunReport``);
-- ``POST /write``: write the template bundle for ``depictio ingest --template``;
+- ``POST /write``: write the project file (real locations) for
+  ``depictio ingest --project-config-path``; ``{"kind": "template"}`` writes the
+  ad-hoc ``template.yaml`` for ``--template`` instead;
 - ``POST /write_manifest``: write a generated track manifest next to it;
 - ``POST /depictio/api/v1/projects/run_file_preview``: the run-folder dialog's
   file preview, for that folder only.
@@ -30,7 +32,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -42,13 +44,14 @@ from depictio.cli.cli.utils.data_root import LocalDataRoot
 from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
 from depictio.models.local_access import LocalPathRefused
 from depictio.project_builder.bundle import (
-    BUNDLE_FILE,
-    default_bundle_dir,
-    ingest_command,
+    PROJECT_FILE,
+    default_out_dir,
     nearest_existing,
-    watch_command,
+    project_ingest_command,
+    project_watch_command,
     write_bundle,
     write_manifest,
+    write_project,
 )
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.plan import plan_inline
@@ -75,6 +78,7 @@ class PlanBody(BaseModel):
 class WriteBody(BaseModel):
     template: dict[str, Any]
     overwrite: bool = False
+    kind: Literal["project", "template"] = "project"
 
 
 class WriteManifestBody(BaseModel):
@@ -172,7 +176,7 @@ def create_app(
     base = normalize_base_url(base_url)
     root = standalone_root(folder)
     root_path = Path(root.location)
-    bundle_dir = out_dir or default_bundle_dir(root_path, root_path.name)
+    write_dir = out_dir or default_out_dir(root_path, root_path.name)
     index_html = viewer_index(viewer_dist)
     if base:
         index_html = prefix_paths(index_html, base)
@@ -183,7 +187,7 @@ def create_app(
         openapi_url=f"{BUILDER_PREFIX}/openapi.json",
     )
     app.state.root = root
-    app.state.bundle_dir = bundle_dir
+    app.state.out_dir = write_dir
     if base:
         app.add_middleware(_StripBase, base=base)
 
@@ -227,15 +231,15 @@ def create_app(
 
     @extra.get("/context")
     async def get_context() -> dict[str, Any]:
-        """The folder this builder serves, and where it writes the template bundle."""
-        bundle = bundle_dir / BUNDLE_FILE
+        """The folder this builder serves, and where it writes the project file."""
+        project_file = write_dir / PROJECT_FILE
         return {
             "mode": "standalone",
             "data_root": str(root_path),
-            "out_dir": str(bundle_dir),
-            "writable": os.access(nearest_existing(bundle_dir), os.W_OK),
-            "ingest_command": ingest_command(str(root_path), bundle),
-            "watch_command": watch_command(str(root_path), bundle),
+            "out_dir": str(write_dir),
+            "writable": os.access(nearest_existing(write_dir), os.W_OK),
+            "ingest_command": project_ingest_command(project_file),
+            "watch_command": project_watch_command(project_file),
         }
 
     @extra.post("/plan")
@@ -250,24 +254,26 @@ def create_app(
 
     @extra.post("/write")
     async def post_write(body: WriteBody):
-        """Write the template bundle; 409 ``bundle_exists`` unless ``overwrite``."""
+        """Write ``project.yaml`` (or ``template.yaml`` for ``kind: template``);
+        409 ``bundle_exists`` unless ``overwrite``."""
 
         def run():
             validate_inline_template(body.template, remote=False)
             plan_inline(body.template, root)
-            return write_bundle(
-                body.template, bundle_dir, data_root=str(root_path), overwrite=body.overwrite
+            write = write_project if body.kind == "project" else write_bundle
+            return write(
+                body.template, write_dir, data_root=str(root_path), overwrite=body.overwrite
             )
 
         return await run_refusable(run)
 
     @extra.post("/write_manifest")
     async def post_write_manifest(body: WriteManifestBody):
-        """Write a track manifest into the template folder, when it is inside the served one."""
+        """Write a track manifest into the output folder, when it is inside the served one."""
 
         def run():
             return write_manifest(
-                body.name, body.tsv, bundle_dir, data_root=root_path, overwrite=body.overwrite
+                body.name, body.tsv, write_dir, data_root=root_path, overwrite=body.overwrite
             )
 
         return await run_refusable(run)

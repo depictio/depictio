@@ -12,7 +12,14 @@ import yaml
 
 from depictio.project_builder import bundle
 from depictio.project_builder.assemble import build_template, template_yaml
-from depictio.project_builder.bundle import default_bundle_dir, ingest_command, write_bundle
+from depictio.project_builder.bundle import (
+    default_out_dir,
+    ingest_command,
+    project_ingest_command,
+    project_watch_command,
+    write_bundle,
+    write_project,
+)
 from depictio.project_builder.errors import BuilderRefused
 
 from ._fixtures import project, scan_dc, table_dc
@@ -143,20 +150,12 @@ class TestWriteBundle:
         assert bundle.BUNDLE_FILE == "template.yaml"
 
 
-# ── where the bundle goes ────────────────────────────────────────────────────
+# ── where the file goes ────────────────────────────────────────────────────
 
 
-class TestDefaultBundleDir:
-    def test_a_writable_root_keeps_its_bundle_inside(self, tmp_path, home):
-        assert default_bundle_dir(tmp_path, "Lab Run") == tmp_path / ".depictio" / "template"
-
-    def test_an_existing_bundle_folder_is_the_one_asked_about(self, tmp_path, home):
-        (tmp_path / ".depictio" / "template").mkdir(parents=True)
-        assert default_bundle_dir(tmp_path, "Lab Run") == tmp_path / ".depictio" / "template"
-
-    def test_a_root_that_does_not_exist_yet_is_judged_by_its_nearest_parent(self, tmp_path, home):
-        target = tmp_path / "not" / "made" / "yet"
-        assert default_bundle_dir(target, "Lab Run") == target / ".depictio" / "template"
+class TestDefaultOutDir:
+    def test_a_writable_root_is_the_folder_itself(self, tmp_path, home):
+        assert default_out_dir(tmp_path, "Lab Run") == tmp_path
 
     def _unwritable(self, monkeypatch, *folders: Path):
         """``os.access`` says no to ``folders``: a read-only results folder, also as root."""
@@ -177,7 +176,7 @@ class TestDefaultBundleDir:
         shared.mkdir()
         self._unwritable(monkeypatch, shared)
 
-        chosen = default_bundle_dir(shared, "Lab Run")
+        chosen = default_out_dir(shared, "Lab Run")
 
         digest = hashlib.sha256(str(shared.resolve()).encode()).hexdigest()[:8]
         assert chosen == home / ".depictio" / "builder" / f"lab_run-{digest}"
@@ -190,28 +189,19 @@ class TestDefaultBundleDir:
         first.mkdir()
         second.mkdir()
         self._unwritable(monkeypatch, first, second)
-        a1 = default_bundle_dir(first, "Run")
-        assert default_bundle_dir(first, "Run") == a1
-        assert default_bundle_dir(second, "Run") != a1
+        a1 = default_out_dir(first, "Run")
+        assert default_out_dir(first, "Run") == a1
+        assert default_out_dir(second, "Run") != a1
 
     def test_the_name_is_slugged_and_cut_for_the_folder_name(self, tmp_path, home, monkeypatch):
         shared = tmp_path / "shared"
         shared.mkdir()
         self._unwritable(monkeypatch, shared)
-        chosen = default_bundle_dir(shared, "Lab Run / 2026! " + "x" * 100)
+        chosen = default_out_dir(shared, "Lab Run / 2026! " + "x" * 100)
         assert chosen.parent == home / ".depictio" / "builder"
         slug, _, digest = chosen.name.rpartition("-")
         assert slug.startswith("lab_run_2026_") and len(slug) <= 40
         assert len(digest) == 8
-
-    def test_an_existing_bundle_in_a_read_only_root_is_judged_by_that_folder(
-        self, tmp_path, home, monkeypatch
-    ):
-        shared = tmp_path / "shared"
-        inside = shared / ".depictio" / "template"
-        inside.mkdir(parents=True)
-        self._unwritable(monkeypatch, inside)
-        assert default_bundle_dir(shared, "Run").parent == home / ".depictio" / "builder"
 
     def test_a_real_read_only_folder(self, tmp_path, home):
         shared = tmp_path / "shared-results"
@@ -220,7 +210,7 @@ class TestDefaultBundleDir:
         try:
             if os.access(shared, os.W_OK):
                 pytest.skip("this user can write to a read-only folder (running as root)")
-            chosen = default_bundle_dir(shared, "Lab Run")
+            chosen = default_out_dir(shared, "Lab Run")
             assert chosen.parent == home / ".depictio" / "builder"
         finally:
             shared.chmod(0o755)
@@ -231,7 +221,42 @@ class TestDefaultBundleDir:
         shared = tmp_path / "shared"
         shared.mkdir()
         self._unwritable(monkeypatch, shared)
-        out = default_bundle_dir(shared, "Lab Run")
+        out = default_out_dir(shared, "Lab Run")
         written = write_bundle(template, out, data_root=str(shared))
         assert Path(written["path"]).is_file()
         assert str(home) in written["path"]
+
+
+# ── write_project ────────────────────────────────────────────────────────────
+
+
+class TestWriteProject:
+    def test_the_project_file_has_real_locations_and_no_template_block(self, template, tmp_path):
+        written = write_project(template, tmp_path / "out", data_root="/data/run1")
+        path = Path(written["path"])
+        assert path == tmp_path / "out" / "project.yaml"
+        assert path.read_text() == written["yaml"]
+        assert "{DATA_ROOT}" not in written["yaml"]
+        assert "/data/run1" in written["yaml"]
+        assert "template" not in yaml.safe_load(written["yaml"])
+
+    def test_the_commands_read_the_project_file(self, template, tmp_path):
+        written = write_project(template, tmp_path / "my out", data_root="/d")
+        quoted = shlex.quote(str(tmp_path / "my out" / "project.yaml"))
+        assert written["ingest_command"] == f"depictio ingest --project-config-path {quoted}"
+        assert written["watch_command"] == f"depictio watch --project-config-path {quoted}"
+        assert project_ingest_command(Path("/p/project.yaml")) == (
+            "depictio ingest --project-config-path /p/project.yaml"
+        )
+        assert project_watch_command(Path("/p/project.yaml")) == (
+            "depictio watch --project-config-path /p/project.yaml"
+        )
+
+    def test_an_existing_file_is_refused_then_replaced_with_a_backup(self, template, tmp_path):
+        write_project(template, tmp_path, data_root="/d")
+        with pytest.raises(BuilderRefused) as refused:
+            write_project(template, tmp_path, data_root="/d")
+        assert (refused.value.status, refused.value.code) == (409, "bundle_exists")
+        (tmp_path / "project.yaml").write_text("old")
+        write_project(template, tmp_path, data_root="/d", overwrite=True)
+        assert (tmp_path / "project.yaml.bak").read_text() == "old"
