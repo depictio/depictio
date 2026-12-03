@@ -4,7 +4,7 @@ Dashboard CLI commands.
 Provides simple commands for dashboard YAML management:
 - validate: Validate a YAML file locally (and optionally against server schema)
 - import: Import YAML to server (project from YAML or --project override)
-- export: Export dashboard from server to YAML
+- export: Export a dashboard from the server: YAML, Quarto, rendered report or offline HTML
 - build-static: Build a backend-less static bundle from a spec + local Parquet
 - combine-report: Turn a rendered report into the combined report + dashboard file
 """
@@ -20,6 +20,16 @@ import httpx
 import typer
 from rich.console import Console
 
+from depictio.cli.cli.utils.dashboard_export import (
+    DEFAULT_POLL_INTERVAL_S,
+    DEFAULT_TIMEOUT_S,
+    NOTEBOOK_FORMATS,
+    ExportError,
+    ExportFormat,
+    PdfStyle,
+    ReportTheme,
+    export_via_api,
+)
 from depictio.cli.cli.utils.server_target import (
     DEFAULT_CLI_CONFIG,
     DashboardServerOption,
@@ -896,6 +906,9 @@ def export_static_cmd(
 ) -> None:
     """Export a static bundle from a RUNNING instance (serverless producer A).
 
+    `depictio dashboard export <id> --format static` builds the same file through
+    the server's API instead, with the CLI token and no access to its services.
+
     Runs fully local against the instance's backing services — MongoDB and
     S3/MinIO must be reachable from this process (configure via the standard
     DEPICTIO_MONGODB_* / DEPICTIO_MINIO_* environment variables, exactly as the
@@ -1050,25 +1063,145 @@ def combine_report_cmd(
         webbrowser.open(target.resolve().as_uri())
 
 
+def _export_through_api(
+    export_format: ExportFormat,
+    dashboard_id: str,
+    server: str | None,
+    config_path: str | None,
+    api_url: str | None,
+    **options: Any,
+) -> None:
+    """`export` for every format but yaml: the server's export API, then the file."""
+    config_file = resolve_server(server, config_path, legacy_option="--config")
+    try:
+        api_url, headers = _connect(config_file, api_url)
+    except typer.Exit:
+        raise
+    except Exception as e:
+        console.print(f"[red]Error loading CLI config: {e}[/red]")
+        console.print(_CONFIG_HINT)
+        raise typer.Exit(1)
+
+    try:
+        target = export_via_api(
+            export_format, dashboard_id, api_url, headers, console=console, **options
+        )
+    except ExportError as e:
+        console.print(f"[red]Error: {e.message}[/red]")
+        if e.connect_failed:
+            _say_local_server_hint(config_file)
+        raise typer.Exit(e.exit_code)
+    size_mb = target.stat().st_size / 1_048_576
+    console.print(f"[green]✓ Dashboard exported to: {target} ({size_mb:.2f} MB)[/green]")
+
+
 @app.command()
 def export(
     dashboard_id: Annotated[str, typer.Argument(help="Dashboard ID to export")],
     server: DashboardServerOption = None,
     config_path: LegacyConfigOption = None,
-    output: Annotated[Path, typer.Option("--output", "-o", help="Output file path")] = Path(
-        "dashboard.yaml"
-    ),
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Output file, or a directory to put it in. Default: dashboard.yaml for yaml, "
+                "else the name the server gives (from the dashboard's title) in the current "
+                "directory."
+            ),
+        ),
+    ] = None,
+    export_format: Annotated[
+        ExportFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            help=(
+                "yaml: the dashboard definition, for version control and re-import. "
+                "qmd: a Quarto document. html / pdf: the rendered report. combined: the "
+                "report and the interactive dashboard in one HTML file. static: the "
+                "offline dashboard HTML."
+            ),
+        ),
+    ] = ExportFormat.yaml,
+    theme: Annotated[
+        ReportTheme | None,
+        typer.Option(
+            "--theme",
+            help="Look of the report (qmd, html, pdf, combined): paper (default) or classic.",
+            show_default=False,
+        ),
+    ] = None,
+    pdf_style: Annotated[
+        PdfStyle | None,
+        typer.Option(
+            "--pdf-style",
+            help="Colours of the PDF (--format pdf): color (default) or mono (for printing).",
+            show_default=False,
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            min=1,
+            help="Seconds to wait for a rendered export (html, pdf, combined, static).",
+        ),
+    ] = DEFAULT_TIMEOUT_S,
+    poll_interval: Annotated[
+        float,
+        typer.Option(
+            "--poll-interval",
+            min=0.1,
+            help="Seconds between two checks of a rendered export's progress.",
+        ),
+    ] = DEFAULT_POLL_INTERVAL_S,
     api_url: ApiUrlOption = None,
 ) -> None:
-    """Export a dashboard from the server to a YAML file.
+    """Export a dashboard from the server: YAML, Quarto, a rendered report, or offline HTML.
 
-    Downloads the dashboard configuration and saves it as a minimal YAML file
-    suitable for version control and re-import.
+    The default, --format yaml, saves the dashboard configuration as a minimal YAML
+    file for version control and re-import. The other formats go through the server's
+    export API, as the web UI does, with the CLI token: the CLI starts the export,
+    follows its progress and downloads the file.
+
+    The reports need the server's export switched on (DEPICTIO_NOTEBOOK_EXPORT_ENABLED,
+    and DEPICTIO_NOTEBOOK_EXPORT_RENDER_ENABLED for html, pdf and combined). Static
+    export (DEPICTIO_STATIC_EXPORT_ENABLED) is limited to the owners of the project,
+    as in the UI. To build a static bundle on the server's own host without the API,
+    see `depictio dashboard export-static`.
 
     Example:
         depictio dashboard export 6824cb3b89d2b72169309737 --server local
         depictio dashboard export 6824cb3b89d2b72169309737 --server admin_config.yaml -o my-dashboard.yaml
+        depictio dashboard export 6824cb3b89d2b72169309737 --format qmd
+        depictio dashboard export 6824cb3b89d2b72169309737 --format pdf --pdf-style mono -o reports/
+        depictio dashboard export 6824cb3b89d2b72169309737 --format combined --timeout 1800
+        depictio dashboard export 6824cb3b89d2b72169309737 --format static -o offline.html
     """
+    if export_format not in NOTEBOOK_FORMATS and theme is not None:
+        raise typer.BadParameter(
+            f"has no effect with --format {export_format.value}", param_hint="--theme"
+        )
+    if export_format is not ExportFormat.pdf and pdf_style is not None:
+        raise typer.BadParameter("only applies to --format pdf", param_hint="--pdf-style")
+    if export_format is not ExportFormat.yaml:
+        _export_through_api(
+            export_format,
+            dashboard_id,
+            server,
+            config_path,
+            api_url,
+            output=output,
+            theme=theme,
+            pdf_style=pdf_style,
+            timeout=timeout,
+            interval=poll_interval,
+        )
+        return
+    output = output or Path("dashboard.yaml")
+
     config_file = resolve_server(server, config_path, legacy_option="--config")
 
     # Load CLI config for authentication. It names its server itself.
