@@ -286,6 +286,9 @@ async function adjustInBuilder(page: Page, root: string): Promise<void> {
   await expect(byTestId(page, "builder-template-start")).toHaveAttribute("data-state", "loaded", {
     timeout: 20_000,
   });
+  // The first step is left only once the project is named (the dialog gave no name).
+  const name = byTestId(page, "builder-project-name");
+  if ((await name.count()) > 0 && (await name.inputValue()) === "") await name.fill("E2E handoff project");
 }
 
 /** Source -> Preview -> Create, in the dialog. */

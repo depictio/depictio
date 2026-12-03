@@ -868,6 +868,11 @@ test.describe("Project Builder", () => {
     );
     expect(new Set(asked)).toEqual(new Set([AMPLISEQ_TEMPLATE_ID]));
 
+    // The project needs a name before the first step can be left (the dialog gave none).
+    await expect(byTestId(page, "builder-step-1")).toHaveAttribute("data-blocked", "true");
+    await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
+    await expect(byTestId(page, "builder-step-1")).not.toHaveAttribute("data-blocked", "true");
+
     // Workflow: the template's settings; Data collections: its collections, each removable.
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });

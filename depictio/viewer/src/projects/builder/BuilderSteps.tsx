@@ -150,11 +150,12 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
   const workflowReason = workflowProblem(state);
 
   // Why a step cannot be opened yet, the first rule in the way: back is
-  // always open, forward goes through the source, the workflow and the
-  // collections. The stepper, its arrows and the footer all ask this.
+  // always open, forward goes through the source (and the project's
+  // name), the workflow and the collections. The stepper, its arrows and the footer all ask this.
   const reasonFor = (target: number): string | null => {
     if (target <= step) return null;
     if (notReadyReason) return notReadyReason;
+    if (!state.project.name.trim()) return 'Name the project first.';
     if (target > WORKFLOW && workflowReason) return workflowReason;
     if (target > COLLECTIONS && dcCount === 0) return 'Add a data collection first.';
     return null;
