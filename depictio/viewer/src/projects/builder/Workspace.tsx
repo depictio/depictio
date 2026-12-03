@@ -383,8 +383,9 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         activeWorkflow.version?.trim() ||
         activeWorkflow.engine_version?.trim() ||
         activeWorkflow.repository_url?.trim() ||
-        activeWorkflow.catalog ||
-        activeWorkflow.structure !== 'flat'),
+        activeWorkflow.catalog),
+    // The structure is left out: the builder may switch it to sequencing runs
+    // on its own, and the reader still has to name the workflow and its engine.
   );
 
   const selectStage = (stage: GuideStage) => {

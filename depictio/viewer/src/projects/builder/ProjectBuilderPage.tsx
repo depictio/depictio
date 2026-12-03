@@ -147,6 +147,7 @@ const ServerFlow: React.FC<{
     root: root.rootSpec,
     loadedRoot: draft.loadedRoot,
     restored: draft.restored,
+    epoch: draft.epoch,
     state: draft.state,
     dispatch: draft.dispatch,
   });
@@ -370,6 +371,7 @@ const StandaloneFlow: React.FC = () => {
     root: root.rootSpec,
     loadedRoot: draft.loadedRoot,
     restored: draft.restored,
+    epoch: draft.epoch,
     state: draft.state,
     dispatch: draft.dispatch,
   });

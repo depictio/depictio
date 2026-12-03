@@ -33,32 +33,36 @@ export function useRunsDefault(options: {
   loadedRoot: string | null;
   /** That draft was read from storage: the reader's own. */
   restored: boolean;
+  /** Changes when the draft starts fresh (Start over): the reading is asked again. */
+  epoch: number;
   state: BuilderState;
   dispatch: Dispatch<BuilderAction>;
 }): void {
-  const { root, loadedRoot, restored, state, dispatch } = options;
+  const { root, loadedRoot, restored, epoch, state, dispatch } = options;
   const location = root?.data_root ?? null;
   const storageKey = JSON.stringify(root?.storage ?? null);
   const rootRef = useRef(root);
   rootRef.current = root;
   const stateRef = useRef(state);
   stateRef.current = state;
-  // The folder whose reading was applied or judged: asked once per folder.
+  // The folder (and fresh start) whose reading was applied or judged: asked
+  // once per folder, and again after Start over.
   const settledFor = useRef<string | null>(null);
   const ready = Boolean(location) && loadedRoot === location;
 
   useEffect(() => {
     const spec = rootRef.current;
-    if (!ready || !spec || settledFor.current === spec.data_root) return undefined;
+    const key = `${spec?.data_root ?? ''}#${epoch}`;
+    if (!ready || !spec || settledFor.current === key) return undefined;
     if (restored) {
-      settledFor.current = spec.data_root;
+      settledFor.current = key;
       return undefined;
     }
     const controller = new AbortController();
     builderRunsRegex(spec, { signal: controller.signal })
       .then((found) => {
         if (controller.signal.aborted) return;
-        settledFor.current = spec.data_root;
+        settledFor.current = key;
         const current = stateRef.current;
         if (!acceptsRunsDefault(found) || !isUntouchedFlatStart(current)) return;
         dispatch({
@@ -70,5 +74,5 @@ export function useRunsDefault(options: {
       .catch(() => undefined);
     return () => controller.abort();
     // `root.storage` is a fresh object per render; its key decides.
-  }, [ready, location, storageKey, restored, dispatch]);
+  }, [ready, location, storageKey, restored, epoch, dispatch]);
 }
