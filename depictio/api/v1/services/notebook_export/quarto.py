@@ -46,8 +46,8 @@ class QuartoFrontMatter:
     # front matter so the export stays one file; ``None`` keeps Quarto's
     # stock Bootstrap (the classic look).
     brand: dict[str, Any] | None = None
-    # The same brand for a reader who prefers dark: with it the report follows
-    # the reader's colour scheme (and offers Quarto's toggle).
+    # The same brand for the dark scheme: with it the report ships both, light
+    # first, and offers Quarto's toggle.
     brand_dark: dict[str, Any] | None = None
     # Markup placed at the very top of the page, above Quarto's layout: the
     # report's header bar (``report_chrome.appbar_html``).
@@ -127,8 +127,11 @@ class QuartoFrontMatter:
             }
             doc["format"]["typst"] = typst
         if self.brand and self.brand_dark:
+            # Not ``respect-user-color-scheme``: it follows the OS, so every
+            # reader on a dark system opened a "dark first" report. Quarto
+            # opens in the first scheme listed (the toggle, and the reader's
+            # remembered choice, still switch it).
             doc["brand"] = {"light": self.brand, "dark": self.brand_dark}
-            doc["format"]["html"]["respect-user-color-scheme"] = True
         elif self.brand:
             doc["brand"] = self.brand
         doc["jupyter"] = "python3"
