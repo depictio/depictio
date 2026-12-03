@@ -281,13 +281,19 @@ def test_catalog_info_links_to_the_published_catalog():
     assert "#output=pangolin_report" in text
 
 
-def test_catalog_info_describes_each_render():
+def test_catalog_info_describes_each_render(monkeypatch):
+    from depictio.cli.cli.utils.rich_utils import console
+
+    monkeypatch.setattr(console, "_width", 100)  # a terminal's width, not the 80 of a pipe
     result = CliRunner().invoke(app, ["info", "pangolin"])
     assert result.exit_code == 0, result.output
     out = result.output
     # Title, kind and column bindings, not just the component type.
     assert '"Lineage calls by QC status"' in out
-    assert "histogram" in out and "x=lineage color=qc_status" in out
+    # A histogram on a categorical column is a bar chart of counts, and says so.
+    assert "bar (count)" in out and "count by lineage, color=qc_status" in out
+    assert "histogram" not in out
+    assert "Mode" not in out
     assert "nunique(lineage)" in out
     assert "Renders (4)" in out
     # Plain words and no Python dict repr anywhere.
@@ -307,6 +313,9 @@ def test_catalog_info_json_parses():
     first = data["outputs"][0]
     assert first["id"] == "pangolin_report"
     assert first["renders_as"][0]["title"] == "Lineage calls by QC status"
+    assert first["renders_as"][0]["visu_type"] == "histogram"
+    assert first["renders_as"][0]["display_kind"] == "bar (count)"
+    assert first["mode"] == "run"
     assert first["recipe_source_url"].endswith("pangolin/pangolin_lineages.py")
 
 
@@ -335,7 +344,7 @@ def test_catalog_info_brief_is_one_line_per_output():
     assert result.exit_code == 0, result.output
     lines = [line for line in result.output.splitlines() if line.strip().startswith("multiqc_")]
     assert len(lines) == len([e for e in catalog_entries() if e.id == "multiqc"][0].outputs)
-    assert "Renders" in result.output and "title" not in result.output.lower()
+    assert "Renders" in result.output and "running mode" not in result.output
 
 
 def test_catalog_list_is_one_row_per_tool():
@@ -367,3 +376,39 @@ def catalog_entries():
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
     return load_catalog_entries()
+
+
+def _figure(visu_type, **kwargs):
+    from depictio.models.components.advanced_viz.catalog import Render
+
+    return Render(component="figure", visu_type=visu_type, dict_kwargs=kwargs)
+
+
+def test_a_histogram_is_named_for_what_its_axis_makes_it():
+    cols = {"lineage": "String", "length": "Int64", "vaf": "Float64", "n": "Int64"}
+    assert catalog.display_kind(_figure("histogram", x="lineage"), cols) == "bar (count)"
+    assert catalog.display_kind(_figure("histogram", x="vaf"), cols) == "histogram"
+    assert catalog.display_kind(_figure("histogram", x="length"), cols) == "histogram"
+    # Unknown column or no columns at all: left as the catalog says.
+    assert catalog.display_kind(_figure("histogram", x="mystery"), cols) == "histogram"
+    assert catalog.display_kind(_figure("histogram", x="lineage"), None) == "histogram"
+    # A categorical x with a y sums it, and says so.
+    assert catalog.display_kind(_figure("histogram", x="lineage", y="n"), cols) == "bar (sum)"
+    # A bar with no y counts rows too; with a y it is a plain bar.
+    assert catalog.display_kind(_figure("bar", x="lineage"), cols) == "bar (count)"
+    assert catalog.display_kind(_figure("bar", x="lineage", y="n"), cols) == "bar"
+
+
+def test_describe_render_bindings_of_counted_and_numeric_histograms():
+    cols = {"lineage": "String", "qc": "String", "vaf": "Float64"}
+    counted = catalog.describe_render(_figure("histogram", x="lineage", color="qc"), cols)
+    assert counted[1:] == ("bar (count)", "", "count by lineage, color=qc")
+    numeric = catalog.describe_render(_figure("histogram", x="vaf", color="qc"), cols)
+    assert numeric[1] == "histogram" and numeric[3] == "x=vaf color=qc"
+
+
+def test_catalog_info_labels_a_numeric_histogram_as_one():
+    # ampcombi_clusters bins a numeric column (members).
+    result = CliRunner().invoke(app, ["info", "ampcombi", "--output", "ampcombi_clusters"])
+    assert result.exit_code == 0, result.output
+    assert "histogram" in result.output and "x=members" in result.output

@@ -179,12 +179,57 @@ def _join_cols(cols: list[str]) -> str:
     return "+".join(shown) + more
 
 
-def describe_render(render) -> tuple[str, str, str, str]:
+_NUMERIC_DTYPE = re.compile(r"^(U?Int\d*|Float\d*|Decimal.*|Date.*|Time)$")
+
+
+def _figure_shape(render, columns: dict[str, str] | None) -> tuple[str, str]:
+    """``(display kind, binding)`` of a UI-mode figure.
+
+    plotly's ``histogram`` on a categorical axis draws one bar per category, the
+    row count (or the sum of ``y``): a bar chart to the eye, so it is named for
+    what it shows. A ``bar`` with no ``y`` counts rows the same way. A numeric
+    axis, or a column whose type is not known, stays a histogram.
+    """
+    from depictio.models.components.advanced_viz.catalog import _FIGURE_COLUMN_KWARGS
+
+    kwargs = {
+        k: v
+        for k, v in render.dict_kwargs.items()
+        if k in _FIGURE_COLUMN_KWARGS and isinstance(v, str)
+    }
+    kind = str(render.visu_type or ("code" if render.code else ""))
+    axis = "x" if "x" in kwargs else "y"
+    others = [f"{k}={v}" for k, v in kwargs.items() if k != axis]
+    if kind == "histogram" and axis in kwargs:
+        dtype = (columns or {}).get(kwargs[axis])
+        if dtype and not _NUMERIC_DTYPE.match(dtype):
+            value_axis = "y" if axis == "x" else "x"
+            if value_axis in kwargs:
+                func = str(render.dict_kwargs.get("histfunc") or "sum")
+                others = [o for o in others if not o.startswith(f"{value_axis}=")]
+                return "bar (sum)", ", ".join(
+                    [f"{func} of {kwargs[value_axis]} by {kwargs[axis]}", *others]
+                )
+            return "bar (count)", ", ".join([f"count by {kwargs[axis]}", *others])
+    if kind == "bar" and "x" in kwargs and "y" not in kwargs:
+        return "bar (count)", ", ".join([f"count by {kwargs['x']}", *others])
+    return kind, " ".join(f"{k}={v}" for k, v in kwargs.items())
+
+
+def display_kind(render, columns: dict[str, str] | None = None) -> str:
+    """What a render looks like: its kind, with a figure named for what it draws."""
+    if render.component == "figure":
+        return _figure_shape(render, columns)[0]
+    return str(render.kind or render.visu_type or "")
+
+
+def describe_render(render, columns: dict[str, str] | None = None) -> tuple[str, str, str, str]:
     """A render as ``(component, kind, title, binding)``, each a short plain string.
 
-    The kind is the advanced_viz kind or the figure's chart type; the binding says
-    which columns it reads and how: ``x=sample color=lineage`` for a plot,
-    ``nunique(lineage) +count`` for a card.
+    The kind is the advanced_viz kind or what the figure draws (see `_figure_shape`;
+    ``columns`` are the output's ``name -> dtype``); the binding says which columns
+    it reads and how: ``x=sample color=lineage`` for a plot, ``count by lineage,
+    color=qc_status`` for a counted bar, ``nunique(lineage) +count`` for a card.
     """
     c = str(render.component)
     kind = str(render.kind or render.visu_type or ("code" if render.code else ""))
@@ -194,13 +239,8 @@ def describe_render(render) -> tuple[str, str, str, str]:
         for role, value in render.roles.items():
             binding.append(f"{role}={_join_cols(value) if isinstance(value, list) else value}")
     elif c == "figure":
-        from depictio.models.components.advanced_viz.catalog import _FIGURE_COLUMN_KWARGS
-
-        binding = [
-            f"{key}={val}"
-            for key, val in render.dict_kwargs.items()
-            if key in _FIGURE_COLUMN_KWARGS and isinstance(val, str)
-        ]
+        kind, shape = _figure_shape(render, columns)
+        binding = [shape]
     elif c == "card":
         hero = f"{render.aggregation}({render.column})"
         extras = "".join(f" +{a}" for a in render.aggregations)
@@ -271,6 +311,9 @@ def _entry_json(entry, outputs) -> dict:
     for item in data["outputs"]:
         out = by_id[item["id"]]
         item["catalog_url"] = catalog_site_url(output_id=out.id)
+        columns, _ = _output_columns(out)
+        for raw, render in zip(item.get("renders_as", []), out.renders_as, strict=True):
+            raw["display_kind"] = display_kind(render, columns)
         if out.recipe:
             item["recipe_source_url"] = recipe_source_url(out.recipe, search_dir=out._source_dir)
     return data
@@ -315,11 +358,6 @@ def _print_output(out, console) -> None:
     info.add_column(style="dim", no_wrap=True)
     info.add_column(overflow="fold")
 
-    if out.mode:
-        info.add_row(
-            "Mode",
-            f"[yellow]{e(out.mode)}[/yellow]  [dim](the tool's running mode or subcommand)[/dim]",
-        )
     words = _find_words(out.find)
     info.add_row("Files", e(words[0]) + "".join(f"\n{e(w)}" for w in words[1:]))
 
@@ -346,7 +384,7 @@ def _print_output(out, console) -> None:
     renders.add_column(overflow="fold")
     renders.add_column(style="dim", overflow="fold")
     for render in out.renders_as:
-        comp, kind, title, binding = describe_render(render)
+        comp, kind, title, binding = describe_render(render, columns)
         renders.add_row(comp, kind or "·", f'"{e(title)}"' if title else "·", e(binding))
     console.print(f"[dim]Renders ({len(out.renders_as)})[/dim]")
     console.print(Padding(renders, (0, 0, 0, 2)))
@@ -429,10 +467,7 @@ def catalog_info(
     if brief:
         console.print()
         _print_brief(entry, outputs, console)
-        console.print(
-            f"[dim]Detail:[/dim] depictio catalog info {entry.id} --output <id>   "
-            "[dim]mode = the tool's running mode or subcommand[/dim]"
-        )
+        console.print(f"[dim]Detail:[/dim] depictio catalog info {entry.id} --output <id>")
         return
     for out in outputs:
         _print_output(out, console)
