@@ -1281,6 +1281,8 @@ class IngestOptions:
     triggered_by: str = "manual"
     user: str | None = None
     provisioning_key: str | None = None
+    # Create the project Public rather than leave a template run Private.
+    public: bool = False
     streaming: bool = False
     preview_recipes: bool = False
     rich_tables: bool = False
@@ -2287,11 +2289,14 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                 # the report always describes how the data currently on the
                 # project got there.
                 project_config_dict["triggered_by"] = triggered_by
-                # Provisioned (per-user) runs must stay private: templates
-                # often ship `is_public: true` for showcase visibility, but
-                # that would expose one user's project to everyone on the
-                # instance — defeating the per-user separation --user is for.
-                if user:
+                # Templates ship `is_public: true` for the reference datasets the
+                # server seeds, but a run ingested from one is someone's own data:
+                # Private unless --public, and always for a provisioned --user. A
+                # project file keeps what it says. Only creation reads this: the
+                # server keeps the visibility of a project it already has.
+                if opts.public:
+                    project_config_dict["is_public"] = True
+                elif is_template_mode or user:
                     project_config_dict["is_public"] = False
                 sync_verdict = api_sync_project_config_to_server(
                     CLI_config=CLI_config,
@@ -3032,6 +3037,17 @@ def register_run_command(app: typer.Typer):
                 rich_help_panel=PROJECT_PANEL,
             ),
         ] = None,
+        public: Annotated[
+            bool,
+            typer.Option(
+                "--public",
+                help="Create the project Public: any signed-in user can open it. Without it, "
+                "a project ingested from a template is Private, and a project file keeps its "
+                "`is_public`. A project that exists keeps its visibility: change it on its "
+                "Permissions page. Not with --user.",
+                rich_help_panel=PROJECT_PANEL,
+            ),
+        ] = False,
         attach_run: Annotated[
             bool,
             typer.Option(
@@ -3458,6 +3474,12 @@ def register_run_command(app: typer.Typer):
                 param_hint="--drop-missing-runs",
             )
 
+        if public and user:
+            raise typer.BadParameter(
+                "give --public or --user, not both: a provisioned user's project stays private",
+                param_hint="--public",
+            )
+
         rich_print_command_usage("ingest")
         CLI_config_path = resolve_server(server, CLI_config_path)
         # Size the shared connection pool before the first request: it is created
@@ -3489,6 +3511,7 @@ def register_run_command(app: typer.Typer):
             triggered_by=triggered_by,
             user=user,
             provisioning_key=provisioning_key,
+            public=public,
             streaming=streaming,
             preview_recipes=preview_recipes,
             rich_tables=rich_tables,
