@@ -373,7 +373,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
         className="bgl-cat-bar"
         style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
       >
-        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: '1 1 0' }}>
           <Badge variant="dot" color={tone} size="sm" style={{ flexShrink: 0 }}>
             {toolName}
           </Badge>
@@ -389,7 +389,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
             </Code>
           </Tooltip>
           {match.description && (
-            <Text size="xs" c="dimmed" lineClamp={1} style={{ minWidth: 0 }}>
+            <Text size="xs" c="dimmed" truncate="end" style={{ minWidth: 0, flex: '1 1 0' }}>
               {match.description}
             </Text>
           )}
@@ -477,8 +477,10 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                   </ActionIcon>
                 </Tooltip>
               </Popover.Target>
-              <Popover.Dropdown p="sm">
-                <Stack gap={6}>
+              {/* Bounded: a long line scrolls inside the box, the popover never
+                  widens past the viewport. */}
+              <Popover.Dropdown p="sm" style={{ maxWidth: 'min(640px, calc(100vw - 32px))' }}>
+                <Stack gap={6} style={{ minWidth: 0 }}>
                   <Group justify="space-between" wrap="nowrap" gap="xs">
                     <Text size="xs" c="dimmed">
                       Paste under a dashboard&rsquo;s <Code fz={10}>components:</Code>
@@ -495,7 +497,16 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                       </ActionIcon>
                     </Tooltip>
                   </Group>
-                  <Code block fz={11} style={{ whiteSpace: 'pre', overflowX: 'auto' }}>
+                  <Code
+                    block
+                    fz={11}
+                    style={{
+                      whiteSpace: 'pre',
+                      overflow: 'auto',
+                      maxWidth: '100%',
+                      maxHeight: 'min(60vh, 420px)',
+                    }}
+                  >
                     {useSnippet}
                   </Code>
                   {snippetUnbound ? (
