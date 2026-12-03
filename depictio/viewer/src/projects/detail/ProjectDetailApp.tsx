@@ -1681,6 +1681,27 @@ const WORKFLOW_BRAND_IMAGE: Record<string, string> = {
   iwc: 'iwc.png',
 };
 
+/** An engine's mark where the workflow has no catalog (nf-core...) and the project no template. */
+const ENGINE_BRAND_IMAGE: Record<string, string> = {
+  nextflow: 'nextflow.png',
+  snakemake: 'snakemake.png',
+  galaxy: 'galaxy.png',
+  python: 'python.svg',
+  r: 'r.svg',
+};
+
+/** A workflow's brand image: the project's template source, else the
+ *  workflow's catalog, else its engine. */
+function brandImageFor(wf: WorkflowShape, templateSource: string | null, offline: boolean): string | undefined {
+  if (offline) return undefined;
+  const engine = typeof wf.engine === 'string' ? wf.engine : wf.engine?.name;
+  return (
+    (templateSource ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined) ||
+    (wf.catalog?.name ? WORKFLOW_BRAND_IMAGE[wf.catalog.name.toLowerCase()] : undefined) ||
+    (engine ? ENGINE_BRAND_IMAGE[engine.toLowerCase()] : undefined)
+  );
+}
+
 const WorkflowsPanel: React.FC<{
   workflows: WorkflowShape[];
   /** Lower-cased project template source (e.g. ``'nf-core'``) — when set we
@@ -1697,8 +1718,6 @@ const WorkflowsPanel: React.FC<{
   // nothing next to the file: the generic mark and the engine stand in (as
   // the template chip's initials do).
   const offline = useIsStaticBundle();
-  const brandImage =
-    templateSource && !offline ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined;
   if (glass) {
     // A lone workflow is the scope whether or not it was clicked, so it
     // always shows as selected and cannot be toggled off.
@@ -1734,6 +1753,7 @@ const WorkflowsPanel: React.FC<{
             const isSelected = only || id === selectedWorkflowId;
             const dcCount = wf.data_collections?.length ?? 0;
             const engine = engineDescription(wf);
+            const brandImage = brandImageFor(wf, templateSource, offline);
             const toggle = () => {
               if (!only) onSelect(isSelected ? null : id);
             };
@@ -1833,6 +1853,7 @@ const WorkflowsPanel: React.FC<{
           const isSelected = id === selectedWorkflowId;
           const dcCount = wf.data_collections?.length ?? 0;
           const engine = engineDescription(wf);
+          const brandImage = brandImageFor(wf, templateSource, offline);
           return (
             <Card
               key={id}
