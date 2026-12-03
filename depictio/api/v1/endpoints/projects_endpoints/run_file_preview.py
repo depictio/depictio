@@ -24,6 +24,8 @@ Synchronous: the route dispatches via ``asyncio.to_thread``.
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from depictio.api.v1.endpoints.projects_endpoints.from_run import (
@@ -60,6 +62,8 @@ class RunFilePreviewRequest(BaseModel):
     separator: str | None = Field(default=None, min_length=1, max_length=1)
     # Columns shown of a table (the first 30 by default); a wide one can ask for all.
     max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
+    # The Project Builder's reader options: the file is read as ingestion reads it.
+    reader: dict[str, Any] | None = None
 
 
 # ── the route ────────────────────────────────────────────────────────────────
@@ -102,6 +106,7 @@ def preview_run_file(payload: RunFilePreviewRequest, *, request, current_user) -
             infer_types=payload.infer_types,
             separator=payload.separator,
             max_columns=payload.max_columns,
+            reader=payload.reader,
         )
     except FileNotFoundError as exc:
         raise CodedHTTPException(

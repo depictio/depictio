@@ -30,6 +30,9 @@ RESULT_KEYS = {
     "consistent",
     "mismatches",
     "widened",
+    "ingest_ok",
+    "ingest_failed",
+    "ingest_errors",
     "missing_indexes",
     "stores",
     "tracks",
@@ -341,14 +344,14 @@ class TestSchemas:
         )
         root = LocalDataRoot(str(base))
         # Gone between the listing and the read.
-        original = match.preview_root_file
+        original = match.reading.read_for_ingest
 
-        def vanishing(root_, rel, **kwargs):
+        def vanishing(root_, rel, *args, **kwargs):
             if rel == "b.tsv":
                 raise FileNotFoundError(rel)
-            return original(root_, rel, **kwargs)
+            return original(root_, rel, *args, **kwargs)
 
-        monkeypatch.setattr(match, "preview_root_file", vanishing)
+        monkeypatch.setattr(match.reading, "read_for_ingest", vanishing)
         result = _match(root, scan_dc(regex=r".*\.tsv$"))
         assert result["count"] == 2
         assert result["schema"] == {"gene": "String", "count": "Int64"}
@@ -358,7 +361,7 @@ class TestSchemas:
         def vanishing(*args, **kwargs):
             raise FileNotFoundError("gone")
 
-        monkeypatch.setattr(match, "preview_root_file", vanishing)
+        monkeypatch.setattr(match.reading, "read_for_ingest", vanishing)
         result = _match(root, scan_dc())
         assert result["count"] == 3
         assert (result["schema"], result["consistent"], result["mismatches"]) == (None, None, [])
@@ -369,7 +372,7 @@ class TestSchemas:
         def refused(*args, **kwargs):
             raise LocalPathRefused("outside", "local_path_outside")
 
-        monkeypatch.setattr(match, "preview_root_file", refused)
+        monkeypatch.setattr(match.reading, "read_for_ingest", refused)
         result = _match(root, table_dc())
         assert (result["schema"], result["consistent"]) == (None, None)
 

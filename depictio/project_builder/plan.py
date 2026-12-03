@@ -9,13 +9,16 @@ run-folder dialog already renders.
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 from pydantic import ValidationError
 
 from depictio.cli.cli.utils.data_root import DataRoot
-from depictio.cli.cli.utils.template_preview import preview_data_root, report_rows
+from depictio.cli.cli.utils.template_preview import preview_data_root, report_rows, scan_dc_hits
 from depictio.cli.cli.utils.templates import resolve_template_config
+from depictio.models.logging import logger
+from depictio.project_builder import reading
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.validate import INVALID
 
@@ -65,6 +68,55 @@ def declared_variables(resolved: dict[str, str], metadata) -> dict[str, str]:
     return {name: value for name, value in resolved.items() if name in names}
 
 
+# Files of a collection read for the ingestion check (a plan is asked for often).
+PLAN_FILES_CHECKED = 20
+
+
+def _collection_files(dc_config: dict[str, Any], root: DataRoot, runs: list[str]) -> list[str]:
+    """The root-relative files a resolved collection reads."""
+    scan = dc_config.get("scan") or {}
+    mode = str(scan.get("mode") or "").lower()
+    if mode in ("single", "url"):
+        location = (scan.get("scan_parameters") or {}).get("filename") or ""
+        relative = root.relative_of(location) if location else None
+        return [relative] if relative and root.exists(relative) else []
+    return sorted(scan_dc_hits(dc_config, root, runs) or [])
+
+
+def ingest_checks(config: dict[str, Any], root: DataRoot) -> dict[str, dict[str, Any]]:
+    """``{tag: ingest_ok / ingest_failed / ingest_errors}`` for each text table of ``config``.
+
+    The files are read the way ingestion reads them (``reading``), so a
+    collection ingestion would refuse is named before anything is created.
+    """
+    checks: dict[str, dict[str, Any]] = {}
+    for workflow in config.get("workflows") or []:
+        location = workflow.get("data_location") or {}
+        runs: list[str] = []
+        if location.get("structure") == "sequencing-runs" and location.get("runs_regex"):
+            try:
+                runs = root.runs(location["runs_regex"])
+            except (re.error, OSError, ValueError):
+                runs = []
+        for entry in workflow.get("data_collections") or []:
+            dc_config = entry.get("config") or {}
+            if str(dc_config.get("type") or "").lower() not in ("table", "image"):
+                continue
+            properties = dc_config.get("dc_specific_properties") or {}
+            if str(properties.get("format") or "").lower() not in ("csv", "tsv", "txt"):
+                continue
+            try:
+                files = _collection_files(dc_config, root, runs)[:PLAN_FILES_CHECKED]
+                checks[entry["data_collection_tag"]] = reading.check_files(root, files, properties)[
+                    1
+                ]
+            except (OSError, ValueError, re.error) as exc:
+                logger.debug(
+                    f"builder plan: cannot check {entry.get('data_collection_tag')}: {exc}"
+                )
+    return checks
+
+
 def plan_inline(
     template: dict[str, Any], root: DataRoot, *, project_name: str | None = None
 ) -> dict[str, Any]:
@@ -75,6 +127,15 @@ def plan_inline(
     preview = preview_data_root(
         template_id=metadata.template_id, data_root=root, resolution=resolution
     )
+    checks = ingest_checks(config, root)
+    rows = [row.model_dump() for row in report_rows(preview.data_collections)]
+    for row in rows:
+        row.update(
+            checks.get(
+                row["data_collection_tag"],
+                {"ingest_ok": None, "ingest_failed": 0, "ingest_errors": []},
+            )
+        )
     return {
         "project_id": None,
         "project_name": config.get("name") or "",
@@ -86,7 +147,7 @@ def plan_inline(
         "shared_samples": [],
         "samples_check_gaps": [],
         "resolved_variables": declared_variables(preview.resolved_variables, metadata),
-        "data_collections": [row.model_dump() for row in report_rows(preview.data_collections)],
+        "data_collections": rows,
         "dashboards": [],
         "pruned_optional_dcs": list(preview.pruned_optional_dcs),
         "truncated": preview.truncated,

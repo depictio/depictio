@@ -22,6 +22,7 @@ from depictio.cli.cli.utils.file_preview import preview_root_file
 from depictio.cli.cli.utils.template_preview import scan_dc_hits
 from depictio.models.local_access import LocalPathRefused
 from depictio.models.logging import logger
+from depictio.project_builder import reading
 from depictio.project_builder.assemble import (
     BioimageProps,
     DcDraft,
@@ -209,11 +210,17 @@ def match_collection(
     consistent: bool | None = None
     mismatches: list[dict[str, Any]] = []
     widened: dict[str, Any] = {}
+    ingest: dict[str, Any] = {"ingest_ok": None, "ingest_failed": 0, "ingest_errors": []}
     if dc.type in ("table", "image", "genomic_tracks") and files and not stores:
         sample = files[: SCHEMA_SAMPLE_REMOTE if root.is_remote else SCHEMA_SAMPLE_LOCAL]
-        # The collection's own separator: a ';' table is not one column.
-        separator = dc.props.separator if isinstance(dc.props, TableProps) else None
-        schemas = {rel: _schema(root, rel, separator) for rel in sample}
+        # Read as ingestion reads: the collection's own separator and reader options.
+        properties = config.get("dc_specific_properties") or {}
+        schemas: dict[str, dict[str, str] | None] = {}
+        if str(properties.get("format") or "").lower() in ("csv", "tsv", "txt"):
+            reads, ingest = reading.check_files(root, sample, properties)
+            schemas = {rel: read["schema"] for rel, read in reads.items()}
+        else:
+            schemas = {rel: _schema(root, rel) for rel in sample}
         schema, consistent, mismatches, widened = _compare(sample, schemas)
         if len(files) > len(sample):
             warnings.append(f"Schemas compared on the first {len(sample)} of {len(files)} files.")
@@ -244,9 +251,6 @@ def match_collection(
         if len(files) > 1:
             warnings.append(f"Track checks read the first of {len(files)} manifests.")
 
-    if isinstance(dc.props, TableProps) and dc.props.reader and dc.props.reader.polars_kwargs():
-        warnings.append("Schemas are read without the reader options; ingestion applies them.")
-
     return {
         "regex": regex,
         "files": files[:MAX_LISTED],
@@ -257,6 +261,7 @@ def match_collection(
         "consistent": consistent,
         "mismatches": mismatches,
         "widened": widened,
+        **ingest,
         "missing_indexes": missing_indexes,
         "stores": bool(stores),
         "tracks": tracks,

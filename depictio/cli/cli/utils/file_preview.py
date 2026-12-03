@@ -92,6 +92,13 @@ class RunFilePreview(BaseModel):
     # Each column's polars dtype name, read with type inference; only when
     # asked for (``infer_types``) and only for a table.
     dtypes: dict[str, str] | None = None
+    # Lines before the table that were not read as part of it: the leading ``#``
+    # lines a default read drops, or the ``skip_rows`` of the reader options
+    # given. ``skipped_text`` holds the first of them.
+    skipped_lines: int = 0
+    skipped_text: list[str] = Field(default_factory=list)
+    # With reader options: why ingestion would refuse the file, when it would.
+    read_error: str | None = None
 
 
 # ── decoding ─────────────────────────────────────────────────────────────────
@@ -199,6 +206,12 @@ def _separator_for(suffix: str, text: str) -> str | None:
     return declared
 
 
+def _leading_comment_count(text: str, separator: str) -> int:
+    """How many leading lines :func:`_without_leading_comments` drops."""
+    lines = text.splitlines(keepends=True)
+    return len(lines) - len(_without_leading_comments(text, separator).splitlines(keepends=True))
+
+
 def _without_leading_comments(text: str, separator: str) -> str:
     """``text`` from its header on: the leading ``#`` lines narrower than its first
     data line are comments (a MultiQC custom-content header, a QIIME 2 feature
@@ -217,20 +230,48 @@ def _without_leading_comments(text: str, separator: str) -> str:
     return "".join(lines[start:])
 
 
-def _inferred_dtypes(data: bytes, separator: str) -> dict[str, str] | None:
+# The reader options a preview applies as they are (polars read_csv keywords).
+READER_KEYWORDS = (
+    "has_header",
+    "skip_rows",
+    "comment_prefix",
+    "null_values",
+    "quote_char",
+    "decimal_comma",
+    "skip_rows_after_header",
+    "new_columns",
+    "truncate_ragged_lines",
+)
+
+
+def _reader_keywords(reader: dict | None) -> dict:
+    return {key: value for key, value in (reader or {}).items() if key in READER_KEYWORDS}
+
+
+def _inferred_dtypes(
+    data: bytes, separator: str, reader: dict | None = None
+) -> dict[str, str] | None:
     """Each column's dtype as polars infers it from the head ``data``, or None.
 
     The preview itself reads every cell as text, so a cell polars cannot type
     never hides the table; this second, typed read only names the types.
     """
     try:
-        frame = pl.read_csv(
-            io.BytesIO(data),
-            separator=separator,
-            has_header=True,
-            infer_schema_length=INFER_SCHEMA_ROWS,
-            truncate_ragged_lines=True,
-        )
+        if reader is None:
+            frame = pl.read_csv(
+                io.BytesIO(data),
+                separator=separator,
+                has_header=True,
+                infer_schema_length=INFER_SCHEMA_ROWS,
+                truncate_ragged_lines=True,
+            )
+        else:
+            frame = pl.read_csv(
+                io.BytesIO(data),
+                separator=separator,
+                infer_schema_length=INFER_SCHEMA_ROWS,
+                **_reader_keywords(reader),
+            )
     except (pl.exceptions.PolarsError, ValueError):
         return None
     return dtype_names(frame.schema)
@@ -251,23 +292,49 @@ def _table(
     base: dict,
     infer_types: bool = False,
     max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview | None:
-    """``text`` read as a table with a header, None when polars cannot parse it."""
-    data = _without_leading_comments(text, separator).encode()
+    """``text`` read as a table with a header, None when polars cannot parse it.
+
+    ``reader``: the collection's reader options, applied as ingestion applies
+    them and nothing else (no comment stripping, no ragged-line cut); a file
+    ingestion would refuse comes back as ``format: none`` with ``read_error``.
+    Without it, the leading ``#`` lines narrower than the table are dropped, and
+    counted in ``skipped_lines``.
+    """
+    if reader is None:
+        body = _without_leading_comments(text, separator)
+        skipped = _leading_comment_count(text, separator)
+        keywords: dict = {"has_header": True, "truncate_ragged_lines": True}
+    else:
+        body = text
+        keywords = _reader_keywords(reader)
+        skipped = int(keywords.get("skip_rows") or 0)
+    data = body.encode()
+    skipped_text = [line[:MAX_CELL_CHARS] for line in text.splitlines()[:skipped][:3]]
     try:
         frame = pl.read_csv(
             io.BytesIO(data),
             separator=separator,
-            has_header=True,
             infer_schema_length=0,
-            truncate_ragged_lines=True,
+            **keywords,
         )
     except (pl.exceptions.PolarsError, ValueError) as exc:
         logger.debug(f"run_file_preview: {base['location']} is not a table: {exc}")
-        return None
+        if reader is None:
+            return None
+        error = " ".join(str(exc).split("Consider setting")[0].split())[:240]
+        return RunFilePreview(
+            **base,
+            format="none",
+            reason=f"Ingestion would refuse this file: {error}",
+            read_error=error,
+            skipped_lines=skipped,
+            skipped_text=skipped_text,
+        )
     if infer_types:
-        base = {**base, "dtypes": _inferred_dtypes(data, separator)}
-    return _frame_preview(
+        base = {**base, "dtypes": _inferred_dtypes(data, separator, reader)}
+    preview = _frame_preview(
         frame,
         columns_total=frame.width,
         rows_total=frame.height if complete else None,
@@ -276,6 +343,9 @@ def _table(
         max_columns=max_columns,
         base=base,
     )
+    preview.skipped_lines = skipped
+    preview.skipped_text = skipped_text
+    return preview
 
 
 def _frame_preview(
@@ -387,6 +457,7 @@ def _decoded_preview(
     infer_types: bool = False,
     separator: str | None = None,
     max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview:
     """The preview of ``data``, the start of a file whose (inner) suffix is ``suffix``:
     a table when it is one, a text when it is text, nothing shown otherwise.
@@ -414,6 +485,7 @@ def _decoded_preview(
             base=base,
             infer_types=infer_types,
             max_columns=max_columns,
+            reader=reader,
         )
         if table is not None:
             return table
@@ -457,6 +529,7 @@ def preview_root_file(
     infer_types: bool = False,
     separator: str | None = None,
     max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview:
     """The preview of the file ``relative`` (root-relative) of ``root``.
 
@@ -497,6 +570,7 @@ def preview_root_file(
         infer_types=infer_types,
         separator=separator if separator and len(separator) == 1 else None,
         max_columns=max_columns,
+        reader=reader,
     )
 
 

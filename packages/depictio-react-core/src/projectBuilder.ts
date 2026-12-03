@@ -1473,7 +1473,7 @@ function describedColumns(
 
 /** The reader options as sent: csv/tsv only, defaults and blanks dropped,
  *  and only the options the server allows when it says which. */
-function normalizeReaderOptions(
+export function normalizeReaderOptions(
   reader: BuilderReaderOptions | null | undefined,
   format: string,
   allowed?: readonly string[] | null,

@@ -27,6 +27,7 @@ import {
   findBuilderDc,
   isStorePath,
   isTrackFilePath,
+  normalizeReaderOptions,
   shortenFolder,
   useBrandAccents,
 } from 'depictio-react-core';
@@ -209,10 +210,20 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   const formSeparator = formProps && 'separator' in formProps ? formProps.separator ?? null : null;
   // A wide table shows its first 30 columns; the reader can ask for them all.
   const [allColumns, setAllColumns] = useState(false);
+  // The preview reads the file as the collection will be ingested: its reader
+  // options, nothing dropped on the side. A new collection waits for the
+  // suggestion, which proposes them.
+  const formReader = useMemo(() => {
+    if (!form || !formProps || !('reader' in formProps)) return null;
+    const format = 'format' in formProps ? formProps.format : 'csv';
+    return (normalizeReaderOptions(formProps.reader, format ?? 'csv') ?? {}) as Record<string, unknown>;
+  }, [form, formProps]);
+  const waitingForSuggestion = Boolean(form && form.originalTag === null && suggesting);
   const preview = useRunFilePreview(
-    activeFile && !activeIsStore ? joinRoot(root.data_root, activeFile) : null,
+    activeFile && !activeIsStore && !waitingForSuggestion ? joinRoot(root.data_root, activeFile) : null,
     formSeparator,
     allColumns ? ALL_COLUMNS : null,
+    formReader,
   );
   const columns =
     preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns : [];

@@ -1669,6 +1669,7 @@ export {
   loadBuilderDraft,
   newLinkDraft,
   normalizeDcDraft,
+  normalizeReaderOptions,
   offeredDcTypes,
   parseBuilderState,
   regexToGlob,

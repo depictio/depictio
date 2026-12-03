@@ -100,6 +100,8 @@ class FilePreviewBody(BaseModel):
     infer_types: bool = False
     separator: str | None = Field(default=None, min_length=1, max_length=1)
     max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
+    # The collection's reader options: the file is then read as ingestion reads it.
+    reader: dict[str, Any] | None = None
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -321,6 +323,7 @@ def create_app(
                     infer_types=body.infer_types,
                     separator=body.separator,
                     max_columns=body.max_columns,
+                    reader=body.reader,
                 )
             except FileNotFoundError as exc:
                 raise BuilderRefused(

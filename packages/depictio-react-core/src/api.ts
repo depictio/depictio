@@ -6050,6 +6050,11 @@ export interface FromRunDCPreview {
   /** The type the template declares (`table`, `multiqc`, `phylogeny`,
    *  `image`...), lower-cased. Older backends omit it. */
   dc_type?: string | null;
+  /** Project Builder plans: whether a text table reads as ingestion reads it;
+   *  null when it is not one or nothing could be read. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
 }
 
 /** One input a recipe reads: files found by a pattern or a path, another
@@ -6454,6 +6459,14 @@ export interface RunFilePreview {
   /** column → inferred dtype, when the request asked for it (`inferTypes`)
    *  and the file is a table. Older backends omit it. */
   dtypes?: Record<string, string> | null;
+  /** Lines before the table that were not read as part of it (leading `#` lines
+   *  a default read drops, or the reader options' `skip_rows`). Project Builder
+   *  backends only. */
+  skipped_lines?: number;
+  /** The first of them. */
+  skipped_text?: string[];
+  /** With reader options: why ingestion would refuse the file. */
+  read_error?: string | null;
 }
 
 /** Read the start of one file of a run folder: its first rows as a table, or
@@ -6472,6 +6485,9 @@ export async function previewRunFile(
     separator?: string | null;
     /** Columns shown of a table (30 when absent); ask for more to see them all. */
     maxColumns?: number;
+    /** The collection's reader options (Project Builder): the file is read as
+     *  ingestion reads it, no comment line dropped on the side. */
+    reader?: Record<string, unknown> | null;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RunFilePreview> {
@@ -6485,6 +6501,7 @@ export async function previewRunFile(
       ...(input.inferTypes ? { infer_types: true } : {}),
       ...(input.separator ? { separator: input.separator } : {}),
       ...(input.maxColumns ? { max_columns: input.maxColumns } : {}),
+      ...(input.reader ? { reader: input.reader } : {}),
     }),
     signal: options.signal,
   });
@@ -6764,6 +6781,11 @@ export interface BuilderMatchResult {
   /** Indexed files whose index was not found next to them. */
   missing_indexes: string[];
   warnings: string[];
+  /** Read as ingestion reads them: false when ingestion would refuse a file
+   *  (`ingest_errors` names the first ones); null when nothing was judged. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
   /** The matches are stores (`*.zarr` folders), not files. */
   stores?: boolean;
   /** Genomic tracks only: the manifest's checks. */

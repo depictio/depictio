@@ -76,13 +76,15 @@ function usePreview(
   location: string | null,
   separator: string | null = null,
   maxColumns: number | null = null,
+  reader: Record<string, unknown> | null = null,
 ): RunFilePreviewState {
+  const readerKey = reader ? JSON.stringify(reader) : '';
   // A scope asking for types keeps its answers apart: one without them would
   // otherwise be served from the cache. So does a separator the reader chose,
   // and a wider table.
   const key =
     scope && location
-      ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}${separator ? `\nsep:${separator}` : ''}${maxColumns ? `\ncols:${maxColumns}` : ''}`
+      ? `${scope.dataRoot}\n${location}${scope.inferTypes ? '\ntypes' : ''}${separator ? `\nsep:${separator}` : ''}${maxColumns ? `\ncols:${maxColumns}` : ''}${reader ? `\nreader:${readerKey}` : ''}`
       : null;
   const [state, setState] = useState<RunFilePreviewState>(() => {
     const known = key ? previews.get(key) : undefined;
@@ -109,6 +111,7 @@ function usePreview(
         ...(scope.inferTypes ? { inferTypes: true } : {}),
         ...(separator ? { separator } : {}),
         ...(maxColumns ? { maxColumns } : {}),
+        ...(reader ? { reader } : {}),
       },
       { signal: controller.signal },
     )
@@ -133,13 +136,16 @@ function usePreview(
  *  needs the columns too (the Project Builder), shown with
  *  `RunFilePreviewView`. `separator`: the one the reader chose for a text
  *  table; the preview is read again when it changes. `maxColumns`: more than
- *  the first 30 columns of a wide table (`ALL_COLUMNS`: all of them). */
+ *  the first 30 columns of a wide table (`ALL_COLUMNS`: all of them).
+ *  `reader`: the collection's reader options; the file is then read as
+ *  ingestion reads it (nothing dropped on the side). */
 export function useRunFilePreview(
   location: string | null,
   separator: string | null = null,
   maxColumns: number | null = null,
+  reader: Record<string, unknown> | null = null,
 ): RunFilePreviewState {
-  return usePreview(useRunFileScope(), location, separator, maxColumns);
+  return usePreview(useRunFileScope(), location, separator, maxColumns, reader);
 }
 
 /** "First 20 rows of 1 240 · 14 of 30 columns · 12.3 KB". */
@@ -172,6 +178,22 @@ export interface PreviewLeadingColumn {
   badge?: string;
 }
 
+/** "Skipped 2 comment lines": what is before the table and not part of it. */
+const SkippedLines: React.FC<{ preview: RunFilePreview }> = ({ preview }) => {
+  const n = preview.skipped_lines ?? 0;
+  if (n <= 0) return null;
+  const shown = (preview.skipped_text ?? []).join('\n');
+  return (
+    <Tooltip label={shown || 'Lines before the table'} withArrow multiline maw={420} disabled={!shown}>
+      <Text size="xs" c="dimmed" data-testid="file-preview-skipped" style={{ width: 'fit-content' }}>
+        <Icon icon="mdi:skip-next-outline" width={13} style={{ verticalAlign: 'text-bottom' }} /> Skipped{' '}
+        {plural(n, 'line')} before the table
+        {shown ? `: ${shown.length > 90 ? `${shown.slice(0, 90)}...` : shown.replace(/\n/g, ' / ')}` : ''}
+      </Text>
+    </Tooltip>
+  );
+};
+
 /** The preview itself: a table, the first lines, or why it is not shown.
  *  `leading`: columns that come from the file name, shown first. `onToggleAllColumns`:
  *  makes "14 of 30 columns" actionable. */
@@ -183,10 +205,18 @@ export const PreviewBody: React.FC<{
 }> = ({ preview, leading = [], allColumns = false, onToggleAllColumns }) => {
   if (preview.format === 'none') {
     return (
-      <Text size="xs" c="dimmed" data-testid="file-preview-none">
-        {preview.reason || 'This file cannot be previewed.'}
-        {fileSize(preview.size) ? ` (${fileSize(preview.size)})` : ''}
-      </Text>
+      <Stack gap={2}>
+        <Text
+          size="xs"
+          c={preview.read_error ? 'red' : 'dimmed'}
+          data-testid="file-preview-none"
+          data-read-error={preview.read_error ? 'true' : undefined}
+        >
+          {preview.reason || 'This file cannot be previewed.'}
+          {fileSize(preview.size) ? ` (${fileSize(preview.size)})` : ''}
+        </Text>
+        <SkippedLines preview={preview} />
+      </Stack>
     );
   }
   if (preview.format === 'text') {
@@ -308,6 +338,7 @@ export const PreviewBody: React.FC<{
           </Table.Tbody>
         </Table>
       </ScrollArea>
+      <SkippedLines preview={preview} />
       <Group gap={6} wrap="wrap">
         <Text size="xs" c="dimmed" data-testid="file-preview-footer">
           {tableFooter(preview)}
