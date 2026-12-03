@@ -110,6 +110,29 @@ def test_context_names_the_folder_and_the_project_file(client: TestClient, folde
     }
 
 
+def test_the_commands_are_relative_to_where_the_builder_was_started(
+    folder: Path, viewer_dist: Path
+):
+    """Started from the folder's parent, the commands say ``results/project.yaml``; the
+    path of the written file stays absolute."""
+    app = create_app(folder, viewer_dist=viewer_dist, launch_dir=folder.parent)
+    client = TestClient(app, base_url="http://127.0.0.1:8129")
+    context = client.get(f"{P}/context").json()
+    assert context["ingest_command"] == "depictio ingest --project-config-path results/project.yaml"
+    assert context["watch_command"] == "depictio watch --project-config-path results/project.yaml"
+    template = _template(client, SHEET)
+    written = client.post(f"{P}/write", json={"template": template}).json()
+    assert written["path"] == str(folder.resolve() / "project.yaml")
+    assert written["ingest_command"] == context["ingest_command"]
+    # Started somewhere else, the same file is named absolutely.
+    elsewhere = TestClient(
+        create_app(folder, viewer_dist=viewer_dist, launch_dir=folder.parent / "other"),
+        base_url="http://127.0.0.1:8129",
+    )
+    command = elsewhere.get(f"{P}/context").json()["ingest_command"]
+    assert command == f"depictio ingest --project-config-path {folder.resolve() / 'project.yaml'}"
+
+
 def test_the_project_file_goes_in_the_folder_itself_by_default(folder: Path, viewer_dist: Path):
     app = create_app(folder, viewer_dist=viewer_dist)
     client = TestClient(app, base_url="http://127.0.0.1:8129")

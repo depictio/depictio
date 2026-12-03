@@ -252,6 +252,27 @@ class TestWriteProject:
             "depictio watch --project-config-path /p/project.yaml"
         )
 
+    def test_the_commands_name_the_file_relative_to_where_the_builder_started(
+        self, template, tmp_path
+    ):
+        written = write_project(
+            template, tmp_path / "runs dir", data_root="/d", relative_to=tmp_path
+        )
+        quoted = shlex.quote("runs dir/project.yaml")
+        assert written["ingest_command"] == f"depictio ingest --project-config-path {quoted}"
+        assert written["watch_command"] == f"depictio watch --project-config-path {quoted}"
+        # The path of the response stays absolute.
+        assert Path(written["path"]) == tmp_path / "runs dir" / "project.yaml"
+
+    def test_a_file_outside_where_the_builder_started_is_named_absolutely(self, template, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        started = tmp_path / "here"
+        started.mkdir()
+        written = write_project(template, elsewhere, data_root="/d", relative_to=started)
+        assert written["ingest_command"] == (
+            f"depictio ingest --project-config-path {shlex.quote(str(elsewhere / 'project.yaml'))}"
+        )
+
     def test_an_existing_file_is_refused_then_replaced_with_a_backup(self, template, tmp_path):
         write_project(template, tmp_path, data_root="/d")
         with pytest.raises(BuilderRefused) as refused:

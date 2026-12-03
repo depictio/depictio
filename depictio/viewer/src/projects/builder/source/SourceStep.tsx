@@ -265,7 +265,7 @@ export const SourceStep: React.FC<SourceStepProps> = ({
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Data root
                     </Text>
-                    <Code style={{ wordBreak: 'break-all' }} data-testid="builder-root-fixed">
+                    <Code style={{ wordBreak: 'break-all', minWidth: 0 }} data-testid="builder-root-fixed">
                       {standalone.context.data_root}
                     </Code>
                   </Group>
@@ -273,7 +273,7 @@ export const SourceStep: React.FC<SourceStepProps> = ({
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Writes to
                     </Text>
-                    <Code style={{ wordBreak: 'break-all' }}>{standalone.context.out_dir}</Code>
+                    <Code style={{ wordBreak: 'break-all', minWidth: 0 }}>{standalone.context.out_dir}</Code>
                     <StatusBadge color={standalone.context.writable ? 'green' : 'yellow'}>
                       {standalone.context.writable ? 'writable' : 'read-only'}
                     </StatusBadge>

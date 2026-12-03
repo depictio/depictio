@@ -11,7 +11,7 @@
  * The plan belongs to the template it was made with: once the draft
  * changes, it has to be previewed again before acting.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -27,6 +27,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
 import {
@@ -133,7 +134,12 @@ const CommandBlock: React.FC<{ command: string; testId: string }> = ({ command, 
   const accent = useBrandAccents();
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start">
-      <Code block style={{ flex: 1, minWidth: 0 }} data-testid={testId}>
+      {/* Wrapped, never scrolled sideways: a long path would push the copy button out of view. */}
+      <Code
+        block
+        style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+        data-testid={testId}
+      >
         {command}
       </Code>
       <CopyButton value={command} timeout={1500}>
@@ -144,6 +150,7 @@ const CommandBlock: React.FC<{ command: string; testId: string }> = ({ command, 
               color={copied ? accent.secondary : 'gray'}
               onClick={copy}
               aria-label="Copy the command"
+              style={{ flexShrink: 0 }}
               data-testid={`${testId}-copy`}
             >
               <Icon icon={copied ? 'mdi:check' : 'mdi:content-copy'} width={16} />
@@ -337,6 +344,21 @@ export const StandaloneCreatePanel: React.FC<{
   const [written, setWritten] = useState<(BuilderWriteResult & { yaml: string }) | null>(null);
   const yaml = template?.yaml ?? '';
   const current = plan.status !== 'idle' && plan.yaml === yaml;
+  // The result lands below the button, often out of view: bring it in, once
+  // per result (the object is new for each write), and say so briefly.
+  const writtenRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!written) return;
+    writtenRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    notifications.show({
+      color: accent.secondary,
+      title: 'Project file written',
+      message: written.path,
+      autoClose: 2500,
+    });
+    // `accent` only colours the notification.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [written]);
 
   const runPlan = () => {
     if (!template?.template) return;
@@ -421,6 +443,7 @@ export const StandaloneCreatePanel: React.FC<{
         </Group>
         {written && (
           <Alert
+            ref={writtenRef}
             color={writtenCurrent ? accent.secondary : 'yellow'}
             variant="light"
             icon={<Icon icon={writtenCurrent ? 'mdi:check-circle' : 'mdi:alert'} width={18} />}
@@ -429,7 +452,13 @@ export const StandaloneCreatePanel: React.FC<{
           >
             <Stack gap="xs">
               <Text size="sm">
-                <Text span ff="monospace" size="sm" data-testid="builder-written-path">
+                <Text
+                  span
+                  ff="monospace"
+                  size="sm"
+                  style={{ overflowWrap: 'anywhere' }}
+                  data-testid="builder-written-path"
+                >
                   {written.path}
                 </Text>
               </Text>

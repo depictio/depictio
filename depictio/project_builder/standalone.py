@@ -167,13 +167,18 @@ def create_app(
     allowed_hosts: frozenset[str] | None = LOOPBACK_HOSTS,
     base_url: str = "",
     behind_proxy: bool = False,
+    launch_dir: Path | None = None,
 ) -> FastAPI:
     """The standalone app serving ``folder``. ``allowed_hosts=None`` turns the Host check off.
 
     ``base_url`` is the sub-path a reverse proxy serves it under (``/user/x/proxy/8129``);
     behind one the Host check is off too (the proxy forwards its own public ``Host``), as it
     is with ``behind_proxy`` alone (a subdomain proxy: public ``Host``, empty base).
+
+    ``launch_dir``: the folder the builder was started from (the current one at serve
+    time by default); the commands it prints name the project file relative to it.
     """
+    launch = (launch_dir or Path.cwd()).resolve()
     base = normalize_base_url(base_url)
     root = standalone_root(folder)
     root_path = Path(root.location)
@@ -239,8 +244,8 @@ def create_app(
             "data_root": str(root_path),
             "out_dir": str(write_dir),
             "writable": os.access(nearest_existing(write_dir), os.W_OK),
-            "ingest_command": project_ingest_command(project_file),
-            "watch_command": project_watch_command(project_file),
+            "ingest_command": project_ingest_command(project_file, launch),
+            "watch_command": project_watch_command(project_file, launch),
         }
 
     @extra.post("/plan")
@@ -262,8 +267,13 @@ def create_app(
             validate_inline_template(body.template, remote=False)
             plan_inline(body.template, root)
             write = write_project if body.kind == "project" else write_bundle
+            extra_args = {"relative_to": launch} if body.kind == "project" else {}
             return write(
-                body.template, write_dir, data_root=str(root_path), overwrite=body.overwrite
+                body.template,
+                write_dir,
+                data_root=str(root_path),
+                overwrite=body.overwrite,
+                **extra_args,
             )
 
         return await run_refusable(run)
