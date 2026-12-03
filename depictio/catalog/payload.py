@@ -8,9 +8,9 @@ renders these through the viewer's real ``ComponentRenderer`` (see
 ``depictio/viewer/src/catalog-preview/``).
 
 No Dash imports: figures use plotly-express / a trusted exec of the catalog's
-code snippet; cards/tables use polars. ``advanced_viz`` / ``multiqc`` / ``image``
-are emitted as metadata without data yet (the bundle shows a friendly
-placeholder) — Phase B wires their computes.
+code snippet; cards/tables use polars; advanced_viz and multiqc are computed from
+the fixture. Components that need a server (image, map, jbrowse) are emitted as
+metadata with a note, and the bundle shows that note beside the render's YAML.
 """
 
 from __future__ import annotations
@@ -334,11 +334,6 @@ def _table_payload(df) -> dict[str, Any]:
 # Advanced viz (client-side `fetchAdvancedVizData` kinds)
 # ---------------------------------------------------------------------------
 
-# Kinds whose viewer renderer computes server-side via a Celery dispatch/poll
-# (not wired into the offline preview yet) — shown as a placeholder.
-_ADVANCED_VIZ_DISPATCH_KINDS = frozenset(
-    {"embedding", "upset_plot", "upset", "coverage_track", "sankey"}
-)
 # The two spellings the catalog and the renderer use for the same plot.
 _UPSET_KINDS = frozenset({"upset_plot", "upset"})
 
@@ -518,19 +513,70 @@ def _coverage_track_payload(df, render) -> tuple[dict[str, Any], dict[str, Any]]
 _MULTIQC_MAX_PLOTS = 3
 
 
+# Plot anchors whose leading token is not the name of the module that draws
+# them: AdapterRemoval abbreviates (``ar_retained_plot``) and DamageProfiler
+# names its plots after what they show (``fiveprime_misinc_plot``,
+# ``length-distribution-Forward``). Matched on the start of the anchor, so a
+# module whose own anchors merely begin with ``length`` is not swept in.
+_MULTIQC_ANCHOR_MODULES: tuple[tuple[str, str], ...] = (
+    ("ar_", "adapterremoval"),
+    ("fiveprime_misinc", "damageprofiler"),
+    ("threeprime_misinc", "damageprofiler"),
+    ("length-distribution-", "damageprofiler"),
+)
+
+
 def multiqc_module(anchor: str) -> str:
-    """MultiQC module that owns a plot anchor — its leading token.
+    """MultiQC module that owns a plot anchor — usually its leading token.
 
     Anchors are prefixed by the producing module: ``fastqc_*``, ``samtools-*``,
     ``bcftools_stats_*``, ``mosdepth-*``, … One catalog output per module keys
     off this so each ``section: <module>`` card surfaces only that tool's plots.
+    The few modules whose anchors do not carry their name are listed in
+    ``_MULTIQC_ANCHOR_MODULES``.
 
     Public because the compose endpoint normalises an ingested report's anchor
     list with the same rule before deciding which sections a project offers.
     """
     import re
 
-    return re.split(r"[-_]", anchor or "")[0]
+    anchor = anchor or ""
+    for prefix, module in _MULTIQC_ANCHOR_MODULES:
+        if anchor.lower().startswith(prefix):
+            return module
+    return re.split(r"[-_]", anchor)[0]
+
+
+def _multiqc_section_rows(df, render) -> list[dict[str, Any]]:
+    """The fixture's plot rows that belong to a multiqc render's section.
+
+    Rows with renderable plot data; for a per-module card keep only the plots
+    whose anchor belongs to that module ("report" = the whole parquet).
+    """
+    section = render.section or "report"
+    if "plot_input_data" not in df.columns:
+        return []
+    plot_rows = df.filter(df["plot_input_data"].is_not_null())
+    return [
+        r
+        for r in plot_rows.iter_rows(named=True)
+        # Lowercased on both sides. The compose endpoint already normalises this
+        # way (`multiqc_module(str(m).lower())`), and a recipe names the module
+        # in lower case, so a camelCase anchor like `featureCounts_assignment_plot`
+        # matched there and not here — the one module in the catalog whose
+        # preview was a placeholder for no reason but casing.
+        if section == "report" or multiqc_module(r["anchor"]).lower() == section.lower()
+    ]
+
+
+# What a multiqc render says when it has no plot to draw. The fixture is a whole
+# pipeline report shared by many modules, so "no rows for this module" is a gap
+# in the bundled sample, not a feature the preview lacks.
+MULTIQC_NO_FIXTURE = "No MultiQC fixture for this module yet"
+MULTIQC_NOT_DRAWN = (
+    "The bundled MultiQC fixture has plot data for this module, but none of it "
+    "could be drawn as a figure"
+)
 
 
 def _multiqc_payload(df, render, theme: str = "light") -> list[dict[str, Any]]:
@@ -544,21 +590,7 @@ def _multiqc_payload(df, render, theme: str = "light") -> list[dict[str, Any]]:
 
     from multiqc.core.special_case_modules.load_multiqc_data import load_plot_input
 
-    section = render.section or "report"
-
-    # Rows with renderable plot data; for a per-module card keep only the plots
-    # whose anchor belongs to that module ("report" = the whole parquet).
-    plot_rows = df.filter(df["plot_input_data"].is_not_null())
-    rows_sorted = [
-        r
-        for r in plot_rows.iter_rows(named=True)
-        # Lowercased on both sides. The compose endpoint already normalises this
-        # way (`multiqc_module(str(m).lower())`), and a recipe names the module
-        # in lower case, so a camelCase anchor like `featureCounts_assignment_plot`
-        # matched there and not here — the one module in the catalog whose
-        # preview was a placeholder for no reason but casing.
-        if section == "report" or multiqc_module(r["anchor"]).lower() == section.lower()
-    ]
+    rows_sorted = _multiqc_section_rows(df, render)
 
     results = []
     for row in rows_sorted:
@@ -1192,6 +1224,11 @@ def _normalise_theme(theme: str) -> str:
 # unique values / ranges / specs computed below.
 _NON_TABULAR_COMPONENTS = frozenset({"image", "text", "map"})
 
+# What a component the offline preview cannot draw says: they read data from a
+# Depictio server (images from object storage, map layers, a genome browser's
+# tracks), which a static page does not have. The render's YAML still shows.
+_SERVER_ONLY_NOTE = "Rendered on a Depictio server; not in the offline preview"
+
 
 def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[str, Any]:
     """Compute the full ``window.__CATALOG_PREVIEW__`` blob for an output."""
@@ -1217,11 +1254,24 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                     data["multiqc"][index] = {"figure": plots[0]["figure"]}
                     meta["_multiqc_anchor"] = plots[0]["anchor"]
                 else:
-                    meta["_unsupported"] = "preview for 'multiqc' is not wired yet"
+                    # A fixture with no rows for this module is a gap in the
+                    # bundled sample; rows that would not draw are a failure.
+                    has_rows = df is not None and bool(_multiqc_section_rows(df, render))
+                    if has_rows:
+                        meta["_error"] = MULTIQC_NOT_DRAWN
+                    else:
+                        meta["_unsupported"] = MULTIQC_NO_FIXTURE
+                renders.append(meta)
+                continue
+            if comp == "text" and (render.title or render.description):
+                # `TextRenderer` draws a heading and a markdown body: the
+                # render's own title and description are exactly those.
+                meta["body"] = render.description or ""
+                meta["_preview_height"] = 160
                 renders.append(meta)
                 continue
             if comp in _NON_TABULAR_COMPONENTS:
-                meta["_unsupported"] = f"preview for '{comp}' is not wired yet"
+                meta["_unsupported"] = _SERVER_ONLY_NOTE
                 renders.append(meta)
                 continue
             if df is None:
@@ -1324,10 +1374,7 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 if render.kind in _COLUMN_MENU_KINDS:
                     _column_menu_support(df, dc_id, data, av["columns"])
             else:
-                # Phase B: multiqc / image / map / interactive / text.
-                meta["_unsupported"] = (
-                    f"preview for '{comp}' is not wired yet (figure/card/table/advanced_viz supported)"
-                )
+                meta["_unsupported"] = _SERVER_ONLY_NOTE
         except Exception as exc:  # noqa: BLE001 — one bad render degrades to a per-card error, never blanks the page
             meta["_error"] = str(exc)
         renders.append(meta)
