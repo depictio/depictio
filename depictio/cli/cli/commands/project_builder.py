@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlparse
 
 import typer
 
+BUILD_PATH = "/projects/build"
 INSTALL_BUILDER = "uv tool install 'depictio[builder]'  (or: pip install 'depictio[builder]')"
 
 
@@ -66,6 +69,30 @@ def _viewer_dist() -> Path:
     return root / "viewer" / "dist"
 
 
+def resolve_proxy(
+    base_url_opt: str | None, port: int, environ: Mapping[str, str]
+) -> tuple[str, str | None]:
+    """``(base path, full public URL or None)`` the builder is served under.
+
+    Priority: ``--base-url`` (``""`` means no proxy) > ``$VSCODE_PROXY_URI`` (code-server's
+    ``https://host/user/u/codeserver/proxy/{{port}}/`` or a subdomain form, ignored without
+    ``{{port}}``) > GitHub Codespaces (``https://<name>-<port>.<domain>/``, empty base) >
+    ``$JUPYTERHUB_SERVICE_PREFIX/proxy/<port>`` (path only) > none (laptop, local devcontainer).
+    """
+    if base_url_opt is not None:
+        return base_url_opt.rstrip("/"), None
+    template = environ.get("VSCODE_PROXY_URI", "")
+    if "{{port}}" in template:
+        url = template.replace("{{port}}", str(port)).rstrip("/")
+        return urlparse(url).path.rstrip("/"), url + BUILD_PATH
+    codespace = environ.get("CODESPACE_NAME")
+    domain = environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN")
+    if codespace and domain:
+        return "", f"https://{codespace}-{port}.{domain}{BUILD_PATH}"
+    prefix = environ.get("JUPYTERHUB_SERVICE_PREFIX")
+    return (f"{prefix.rstrip('/')}/proxy/{port}" if prefix else ""), None
+
+
 def register_project_builder_command(app: typer.Typer) -> None:
     @app.command("project-builder")
     def project_builder(
@@ -91,7 +118,7 @@ def register_project_builder_command(app: typer.Typer) -> None:
             typer.Option(
                 "--base-url",
                 help="URL path the builder is served under, behind a proxy (default on "
-                "JupyterHub: $JUPYTERHUB_SERVICE_PREFIX/proxy/<port>)",
+                "JupyterHub: $VSCODE_PROXY_URI, Codespaces, else $JUPYTERHUB_SERVICE_PREFIX/proxy/<port>)",
             ),
         ] = None,
     ) -> None:
@@ -113,13 +140,13 @@ def register_project_builder_command(app: typer.Typer) -> None:
         viewer_dist = _viewer_dist()
         from depictio.project_builder.standalone import serve
 
-        if base_url is None:
-            prefix = os.environ.get("JUPYTERHUB_SERVICE_PREFIX")
-            base_url = f"{prefix.rstrip('/')}/proxy/{port}" if prefix else ""
-        base_url = base_url.rstrip("/")
+        base_url, public_url = resolve_proxy(base_url, port, os.environ)
+        behind_proxy = bool(base_url or public_url)
         shown_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         typer.echo(f"  Depictio Project Builder on {root}")
-        if base_url:
+        if public_url:
+            typer.echo(f"  Open {public_url}  (Ctrl-C to stop)")
+        elif base_url:
             typer.echo(
                 f"  Open {base_url}/projects/build in the browser of this JupyterHub (Ctrl-C to stop)"
             )
@@ -132,8 +159,13 @@ def register_project_builder_command(app: typer.Typer) -> None:
                 host=host,
                 port=port,
                 out_dir=out.expanduser().resolve() if out else None,
-                open_browser=not no_open and not base_url,
+                open_browser=not no_open and not behind_proxy,
                 base_url=base_url,
+                behind_proxy=behind_proxy,
+                # code-server's $BROWSER helper opens the tab on the user's machine.
+                open_url=public_url
+                if public_url and not no_open and os.environ.get("BROWSER")
+                else None,
             )
         except KeyboardInterrupt:
             typer.echo("\n  Stopped.")

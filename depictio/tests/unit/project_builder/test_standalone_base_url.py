@@ -115,3 +115,35 @@ def test_without_a_base_nothing_is_rewritten(tmp_path, viewer_dist):
     assert client.get("/dashboard/assets/a.css").text == CSS
     assert 'src="/dashboard/assets/index.js"' in client.get("/projects/build").text
     assert client.get("/").headers["location"] == "/projects/build"
+
+
+HUB_HOST = {"host": "jupyterhub.test.embl.de"}
+
+
+def test_behind_a_proxy_the_loopback_host_check_is_off(tmp_path, viewer_dist):
+    client = _client(tmp_path, viewer_dist, BASE)
+    path = f"{BUILDER_PREFIX}/context"
+    assert client.get(f"{BASE}{path}", headers=HUB_HOST).status_code == 200
+    assert client.get(path, headers=HUB_HOST).status_code == 200
+
+
+def test_without_a_base_a_non_loopback_host_is_refused(tmp_path, viewer_dist):
+    client = _client(tmp_path, viewer_dist, "")
+    response = client.get(f"{BUILDER_PREFIX}/context", headers=HUB_HOST)
+    assert response.status_code == 403
+    assert response.json()["code"] == "non_loopback_host"
+    assert client.get(f"{BUILDER_PREFIX}/context").status_code == 200
+
+
+def test_a_subdomain_proxy_with_an_empty_base_needs_behind_proxy(tmp_path, viewer_dist):
+    host = {"host": "name-8129.app.github.dev"}
+    path = f"{BUILDER_PREFIX}/context"
+    folder = tmp_path / "data"
+    folder.mkdir()
+
+    def client(**kwargs):
+        app = create_app(folder, viewer_dist=viewer_dist, out_dir=tmp_path / "bundle", **kwargs)
+        return TestClient(app, base_url="http://127.0.0.1:8129")
+
+    assert client(behind_proxy=True).get(path, headers=host).status_code == 200
+    assert client().get(path, headers=host).status_code == 403

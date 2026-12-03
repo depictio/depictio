@@ -15,7 +15,10 @@ paths as the main API, so the SPA's client is the same in both. On top:
 
 Every request names the folder it reads, and anything but the served one is
 refused. The server binds 127.0.0.1 by default and refuses a request whose
-``Host`` is not a loopback name (DNS rebinding), unless started on another host.
+``Host`` is not a loopback name (DNS rebinding), unless started on another host
+or behind a proxy (``base_url``): the check guards against a browser on the same
+machine, and behind a remote proxy the browser is elsewhere and the server is
+reachable only through the proxy, which authenticates.
 
 Behind a sub-path reverse proxy (JupyterHub's ``/user/<u>/proxy/<port>/``),
 ``base_url`` prefixes the absolute paths of the bundle (``/dashboard/...``,
@@ -158,10 +161,13 @@ def create_app(
     out_dir: Path | None = None,
     allowed_hosts: frozenset[str] | None = LOOPBACK_HOSTS,
     base_url: str = "",
+    behind_proxy: bool = False,
 ) -> FastAPI:
     """The standalone app serving ``folder``. ``allowed_hosts=None`` turns the Host check off.
 
-    ``base_url`` is the sub-path a reverse proxy serves it under (``/user/x/proxy/8129``).
+    ``base_url`` is the sub-path a reverse proxy serves it under (``/user/x/proxy/8129``);
+    behind one the Host check is off too (the proxy forwards its own public ``Host``), as it
+    is with ``behind_proxy`` alone (a subdomain proxy: public ``Host``, empty base).
     """
     base = normalize_base_url(base_url)
     root = standalone_root(folder)
@@ -181,7 +187,7 @@ def create_app(
     if base:
         app.add_middleware(_StripBase, base=base)
 
-    if allowed_hosts is not None:
+    if allowed_hosts is not None and not (base or behind_proxy):
 
         @app.middleware("http")
         async def _loopback_only(request: Request, call_next):
@@ -329,19 +335,34 @@ def serve(
     out_dir: Path | None = None,
     open_browser: bool = True,
     base_url: str = "",
+    open_url: str | None = None,
+    behind_proxy: bool = False,
 ) -> None:
-    """Run the standalone builder until interrupted."""
+    """Run the standalone builder until interrupted.
+
+    ``open_url`` is opened in the browser instead of the local address (the public
+    URL behind a proxy); ``open_browser`` opens the local address when it is not set.
+    """
     import uvicorn
 
     base = normalize_base_url(base_url)
-    allowed = LOOPBACK_HOSTS if host in LOOPBACK_HOSTS else None
+    # Behind a proxy the Host is the proxy's public one: no loopback check (see module doc).
+    behind_proxy = behind_proxy or bool(base)
+    allowed = LOOPBACK_HOSTS if host in LOOPBACK_HOSTS and not behind_proxy else None
     app = create_app(
-        folder, viewer_dist=viewer_dist, out_dir=out_dir, allowed_hosts=allowed, base_url=base
+        folder,
+        viewer_dist=viewer_dist,
+        out_dir=out_dir,
+        allowed_hosts=allowed,
+        base_url=base,
+        behind_proxy=behind_proxy,
     )
-    if open_browser:
+    url = open_url
+    if url is None and open_browser:
+        url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}{base}/projects/build"
+    if url:
         import threading
         import webbrowser
 
-        url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}{base}/projects/build"
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=host, port=port, log_level="warning")
