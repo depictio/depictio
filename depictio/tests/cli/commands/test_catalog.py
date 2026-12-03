@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from unittest.mock import patch
 
@@ -278,3 +279,91 @@ def test_catalog_info_links_to_the_published_catalog():
     assert "catalog:" in result.output
     assert "depictio-catalog/" in text and "#tool=pangolin" in text
     assert "#output=pangolin_report" in text
+
+
+def test_catalog_info_describes_each_render():
+    result = CliRunner().invoke(app, ["info", "pangolin"])
+    assert result.exit_code == 0, result.output
+    out = result.output
+    # Title, kind and column bindings, not just the component type.
+    assert '"Lineage calls by QC status"' in out
+    assert "histogram" in out and "x=lineage color=qc_status" in out
+    assert "nunique(lineage)" in out
+    assert "Renders (4)" in out
+    # Plain words and no Python dict repr anywhere.
+    assert "files named *.pangolin.csv" in out
+    assert "{'" not in out and "path_glob_alt" not in out
+    assert "keyword:" not in out
+    assert "depictio catalog preview pangolin_report" in out
+    assert "sample:String" in out  # the recipe's columns
+
+
+def test_catalog_info_json_parses():
+    result = CliRunner().invoke(app, ["info", "pangolin", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["id"] == "pangolin"
+    assert data["catalog_url"].endswith("#tool=pangolin")
+    first = data["outputs"][0]
+    assert first["id"] == "pangolin_report"
+    assert first["renders_as"][0]["title"] == "Lineage calls by QC status"
+    assert first["recipe_source_url"].endswith("pangolin/pangolin_lineages.py")
+
+
+def test_catalog_info_output_filters_to_one_output():
+    entry = next(e for e in catalog_entries() if len(e.outputs) > 1)
+    wanted = entry.outputs[1]
+    result = CliRunner().invoke(app, ["info", entry.id, "--output", wanted.id])
+    assert result.exit_code == 0, result.output
+    assert f"depictio catalog preview {wanted.id}" in result.output
+    assert f"depictio catalog preview {entry.outputs[0].id}" not in result.output
+    as_json = CliRunner().invoke(app, ["info", entry.id, "--output", wanted.id, "--json"])
+    assert [o["id"] for o in json.loads(as_json.output)["outputs"]] == [wanted.id]
+    # The short id, without the tool prefix, works too.
+    short = wanted.id.removeprefix(f"{entry.id}_")
+    assert CliRunner().invoke(app, ["info", entry.id, "--output", short]).exit_code == 0
+
+
+def test_catalog_info_unknown_output_lists_the_valid_ones():
+    result = CliRunner().invoke(app, ["info", "pangolin", "--output", "nope"])
+    assert result.exit_code == 1
+    assert "pangolin_report" in result.output
+
+
+def test_catalog_info_brief_is_one_line_per_output():
+    result = CliRunner().invoke(app, ["info", "multiqc", "--brief"])
+    assert result.exit_code == 0, result.output
+    lines = [line for line in result.output.splitlines() if line.strip().startswith("multiqc_")]
+    assert len(lines) == len([e for e in catalog_entries() if e.id == "multiqc"][0].outputs)
+    assert "Renders" in result.output and "title" not in result.output.lower()
+
+
+def test_catalog_list_is_one_row_per_tool():
+    result = CliRunner().invoke(app, ["list"])
+    assert result.exit_code == 0, result.output
+    assert "Outputs" in result.output and "Renders" in result.output
+    rows = [line for line in result.output.splitlines() if line.strip().startswith("pangolin")]
+    assert len(rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("render", "binding"),
+    [
+        ({"component": "table", "columns": ["a", "b"]}, "2 columns: a+b"),
+        (
+            {"component": "interactive", "interactive_type": "Select", "column_name": "c"},
+            "Select on c",
+        ),
+        ({"component": "multiqc", "section": "fastqc"}, "section=fastqc"),
+    ],
+)
+def test_describe_render_bindings(render, binding):
+    from depictio.models.components.advanced_viz.catalog import Render
+
+    assert catalog.describe_render(Render(**render))[3] == binding
+
+
+def catalog_entries():
+    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+
+    return load_catalog_entries()

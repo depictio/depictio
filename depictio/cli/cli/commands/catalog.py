@@ -39,10 +39,20 @@ def _stdout_off_the_wire() -> Iterator[None]:
 dev_app = typer.Typer()
 
 
+def _short(text: str, limit: int) -> str:
+    """The first sentence of ``text``, cut to ``limit`` characters."""
+    text = " ".join(text.split())
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
+
+
 @app.command("list")
 def catalog_list() -> None:
-    """List every tool + output with its recipe and render targets."""
-    from depictio.cli.cli.utils.rich_utils import console, render_records_table
+    """List every tool with its output and render counts."""
+    from rich import box
+    from rich.table import Table
+
+    from depictio.cli.cli.utils.rich_utils import console
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
     entries = load_catalog_entries()
@@ -50,23 +60,29 @@ def catalog_list() -> None:
         console.print("[yellow]No catalog entries found.[/yellow]")
         return
     # "Tool" is the id you pass to `catalog info <Tool>` (the display name adds
-    # nothing — id and name are near-identical — so it's dropped).
-    records = [
-        {
-            "Tool": entry.id,
-            "Output": out.id,
-            "Keyword": out.mode or "—",
-            "Source": out.recipe or ("columns" if out.columns else "—"),
-            "Renders as": ", ".join(r.kind or r.component for r in out.renders_as) or "—",
-        }
-        for entry in entries
-        for out in entry.outputs
-    ]
-    render_records_table(records, title=f"Catalog tools ({len(entries)})")
+    # nothing: id and name are near-identical, so it is dropped).
+    table = Table(
+        title=f"Catalog tools ({len(entries)})",
+        box=box.SIMPLE_HEAD,
+        header_style="bold magenta",
+        title_justify="left",
+    )
+    table.add_column("Tool", style="cyan", no_wrap=True)
+    table.add_column("Outputs", justify="right", no_wrap=True, min_width=7)
+    table.add_column("Renders", justify="right", no_wrap=True)
+    table.add_column("Description", overflow="ellipsis", no_wrap=True)
+    # What the description may take: the width left by the other three columns.
+    room = max(30, console.width - max(len(e.id) for e in entries) - 26)
+    for entry in entries:
+        renders = sum(len(o.renders_as) for o in entry.outputs)
+        table.add_row(
+            entry.id, str(len(entry.outputs)), str(renders), _short(entry.description, room) or "—"
+        )
+    console.print(table)
     example = entries[0].id
     console.print(
-        f"\n[dim]Details for one tool:[/dim] [cyan]depictio catalog info <Tool>[/cyan]"
-        f"  [dim](e.g. depictio catalog info {example})[/dim]"
+        f"[dim]One tool, with its files, columns and renders:[/dim] "
+        f"[cyan]depictio catalog info <Tool>[/cyan]  [dim](e.g. depictio catalog info {example})[/dim]"
     )
 
 
@@ -153,55 +169,273 @@ def recipe_source_url(
     return f"{GITHUB_BLOB}/{ref}/{relative}"
 
 
+_ROLE_LIST_MAX = 3
+
+
+def _join_cols(cols: list[str]) -> str:
+    """``a+b+c``, with the tail folded once a list runs past a few columns."""
+    shown = cols[:_ROLE_LIST_MAX]
+    more = f"+{len(cols) - _ROLE_LIST_MAX}" if len(cols) > _ROLE_LIST_MAX else ""
+    return "+".join(shown) + more
+
+
+def describe_render(render) -> tuple[str, str, str, str]:
+    """A render as ``(component, kind, title, binding)``, each a short plain string.
+
+    The kind is the advanced_viz kind or the figure's chart type; the binding says
+    which columns it reads and how: ``x=sample color=lineage`` for a plot,
+    ``nunique(lineage) +count`` for a card.
+    """
+    c = str(render.component)
+    kind = str(render.kind or render.visu_type or ("code" if render.code else ""))
+    title = render.title or render.id or ""
+    binding: list[str] = []
+    if c == "advanced_viz":
+        for role, value in render.roles.items():
+            binding.append(f"{role}={_join_cols(value) if isinstance(value, list) else value}")
+    elif c == "figure":
+        from depictio.models.components.advanced_viz.catalog import _FIGURE_COLUMN_KWARGS
+
+        binding = [
+            f"{key}={val}"
+            for key, val in render.dict_kwargs.items()
+            if key in _FIGURE_COLUMN_KWARGS and isinstance(val, str)
+        ]
+    elif c == "card":
+        hero = f"{render.aggregation}({render.column})"
+        extras = "".join(f" +{a}" for a in render.aggregations)
+        layout = ""
+        if render.secondary_layout:
+            layout = f" · {render.secondary_layout}"
+            if render.breakdown_col:
+                layout += f" by {render.breakdown_col}"
+        binding = [f"{hero}{extras}{layout}"]
+    elif c == "table":
+        binding = (
+            [f"{len(render.columns)} columns: {_join_cols(render.columns)}"]
+            if (render.columns)
+            else ["all columns"]
+        )
+    elif c == "interactive":
+        binding = [f"{render.interactive_type} on {render.column_name}"]
+    elif c == "multiqc" and render.section:
+        binding = [f"section={render.section}"]
+    return c, kind, title, " ".join(binding)
+
+
+def _find_words(find) -> list[str]:
+    """The find rule as lines a reader can follow, not a dict."""
+    if find.filename and find.path_glob:
+        lines = [f"files named {find.filename}, under {find.path_glob}"]
+    elif find.filename:
+        lines = [f"files named {find.filename}"]
+    else:
+        lines = [f"path matching {find.path_glob}"]
+    lines += [f"or under {g}" for g in find.path_globs()[1:]]
+    return lines
+
+
+def _output_columns(out) -> tuple[dict[str, str], str]:
+    """The output's bindable columns, and where they come from.
+
+    Declared in the YAML when the file is read as is; otherwise the recipe's
+    ``OUTPUT_SCHEMA``. Empty when neither says (a MultiQC section, a figure in code).
+    """
+    if out.columns:
+        return dict(out.columns), "declared"
+    if out.recipe:
+        from depictio.recipes import load_recipe
+
+        try:
+            schema = load_recipe(out.recipe, search_dir=out._source_dir).OUTPUT_SCHEMA
+        except Exception:  # noqa: BLE001 - columns are a courtesy here, never a failure
+            return {}, ""
+        return {name: str(dtype) for name, dtype in schema.items()}, "from the recipe"
+    return {}, ""
+
+
+def _find_output(entry, ref: str):
+    """An output by its full id, or by the short one without the tool's prefix."""
+    for out in entry.outputs:
+        if ref in (out.id, out.id.removeprefix(f"{entry.id}_")):
+            return out
+    return None
+
+
+def _entry_json(entry, outputs) -> dict:
+    """The entry as plain JSON for scripts: every field, plus the links this CLI builds."""
+    data = entry.model_dump(mode="json", exclude_none=True)
+    data["catalog_url"] = catalog_site_url(tool_id=entry.id)
+    by_id = {o.id: o for o in outputs}
+    data["outputs"] = [o for o in data["outputs"] if o["id"] in by_id]
+    for item in data["outputs"]:
+        out = by_id[item["id"]]
+        item["catalog_url"] = catalog_site_url(output_id=out.id)
+        if out.recipe:
+            item["recipe_source_url"] = recipe_source_url(out.recipe, search_dir=out._source_dir)
+    return data
+
+
+def _print_header(entry, console) -> None:
+    from rich.markup import escape as e
+
+    version = f"  [dim]v{entry.version}[/dim]"
+    console.print(
+        f"[bold magenta]{e(entry.name)}[/bold magenta] ([cyan]{e(entry.id)}[/cyan]){version}"
+    )
+    if entry.description:
+        console.print(e(" ".join(entry.description.split())))
+    links = [
+        ("homepage", entry.homepage),
+        ("bio.tools", entry.biotools_url),
+        ("nf-core module", entry.nf_core_url),
+    ]
+    links = [(label, url) for label, url in links if url]
+    if links:
+        if console.is_terminal:
+            # Clickable labels where the terminal can follow them.
+            console.print(" · ".join(f"[link={url}]{label}[/link]" for label, url in links))
+        else:
+            # Piped or captured: the labels would lose their targets, so give the URLs.
+            for label, url in links:
+                console.print(f"[dim]{label}:[/dim] {e(url)}", soft_wrap=True)
+    console.print(f"[dim]catalog:[/dim] {catalog_site_url(tool_id=entry.id)}", soft_wrap=True)
+
+
+def _print_output(out, console) -> None:
+    from rich.markup import escape as e
+    from rich.padding import Padding
+    from rich.table import Table
+
+    headline = _short(out.description or out.name or "", 110)
+    sep = f" — {e(headline)}" if headline else ""
+    console.print(f"\n[bold]{e(out.id)}[/bold]{sep}")
+
+    info = Table.grid(padding=(0, 2))
+    info.add_column(style="dim", no_wrap=True)
+    info.add_column(overflow="fold")
+
+    if out.mode:
+        info.add_row(
+            "Mode",
+            f"[yellow]{e(out.mode)}[/yellow]  [dim](the tool's running mode or subcommand)[/dim]",
+        )
+    words = _find_words(out.find)
+    info.add_row("Files", e(words[0]) + "".join(f"\n{e(w)}" for w in words[1:]))
+
+    recipe_url = None
+    if out.recipe:
+        recipe_url = recipe_source_url(out.recipe, search_dir=out._source_dir)
+        built = f"recipe [cyan]{e(out.recipe)}[/cyan]"
+    else:
+        built = "read as is (no recipe)"
+    info.add_row("Built by", built)
+
+    columns, origin = _output_columns(out)
+    if columns:
+        cols = "  ".join(f"{e(n)}[dim]:{e(t)}[/dim]" for n, t in columns.items())
+        info.add_row(
+            f"Columns ({len(columns)})", cols + (f"\n[dim]{origin}[/dim]" if origin else "")
+        )
+
+    console.print(info)
+
+    renders = Table(box=None, show_header=False, padding=(0, 1), pad_edge=False)
+    renders.add_column(style="cyan", no_wrap=True)
+    renders.add_column(style="green", no_wrap=True)
+    renders.add_column(overflow="fold")
+    renders.add_column(style="dim", overflow="fold")
+    for render in out.renders_as:
+        comp, kind, title, binding = describe_render(render)
+        renders.add_row(comp, kind or "·", f'"{e(title)}"' if title else "·", e(binding))
+    console.print(f"[dim]Renders ({len(out.renders_as)})[/dim]")
+    console.print(Padding(renders, (0, 0, 0, 2)))
+
+    if recipe_url:
+        console.print(f"[dim]Source[/dim]   {e(recipe_url)}", soft_wrap=True)
+    console.print(f"[dim]Preview[/dim]  depictio catalog preview {e(out.id)}")
+    console.print(f"         {catalog_site_url(output_id=out.id)}", soft_wrap=True)
+
+
+def _print_brief(entry, outputs, console) -> None:
+    from rich import box
+    from rich.markup import escape as e
+    from rich.table import Table
+
+    # The mode is left out when it only repeats the output's own name (every MultiQC
+    # section does): a column that says nothing new costs the files their room.
+    def redundant(out) -> bool:
+        return not out.mode or out.mode == out.id.removeprefix(f"{entry.id}_")
+
+    show_mode = not all(redundant(o) for o in outputs)
+    table = Table(
+        box=box.SIMPLE_HEAD, header_style="bold magenta", pad_edge=False, collapse_padding=True
+    )
+    table.add_column("Output", style="cyan", no_wrap=True)
+    if show_mode:
+        table.add_column("Mode", style="yellow", overflow="ellipsis", no_wrap=True, max_width=14)
+    table.add_column("Files", overflow="fold")
+    table.add_column("Renders", justify="right")
+    for out in outputs:
+        files = out.find.filename or out.find.path_glob or ""
+        if out.find.filename and out.find.path_glob:
+            files = f"{out.find.filename} in {out.find.path_glob}"
+        row = [e(out.id)]
+        if show_mode:
+            row.append("·" if redundant(out) else e(out.mode))
+        table.add_row(*row, e(files), str(len(out.renders_as)))
+    console.print(table)
+
+
 @app.command("info")
 def catalog_info(
     tool_id: Annotated[str, typer.Argument(help="Tool id, e.g. qiime2 or pangolin")],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output", "-o", help="Show only this output (full id, or without the tool prefix)"
+        ),
+    ] = None,
+    brief: Annotated[
+        bool, typer.Option("--brief", help="One line per output: id, mode, files, renders")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="The entry as JSON, for scripts")] = False,
 ) -> None:
-    """Show one tool's identity (clickable URLs) + every output in detail."""
+    """Show a tool and its outputs: the files it reads, its columns and what each one renders."""
+    import json
+
     from depictio.cli.cli.utils.rich_utils import console
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    entry = next((e for e in load_catalog_entries() if e.id == tool_id), None)
+    with _stdout_off_the_wire():
+        entry = next((e for e in load_catalog_entries() if e.id == tool_id), None)
     if entry is None:
         console.print(f"[red]No tool '{tool_id}'.[/red] Try [bold]depictio catalog list[/bold].")
         raise typer.Exit(code=1)
-    console.print(f"[bold magenta]{entry.name}[/bold magenta]  ([cyan]{entry.id}[/cyan])")
-    console.print(f"  {entry.description}")
-    console.print(f"  [dim]catalog:[/dim]   {catalog_site_url(tool_id=entry.id)}", soft_wrap=True)
-    if entry.homepage:
-        console.print(f"  [dim]homepage:[/dim]  {entry.homepage}", soft_wrap=True)
-    if entry.biotools_url:
-        console.print(f"  [dim]bio.tools:[/dim] {entry.biotools_url}", soft_wrap=True)
-    if entry.nf_core_url:
-        console.print(f"  [dim]nf-core:[/dim]   {entry.nf_core_url}", soft_wrap=True)
-    for t in entry.edam_topics:
-        console.print(f"  [dim]EDAM:[/dim]      {t}")
-    for out in entry.outputs:
-        mode = f"  [{out.mode}]" if out.mode else ""
-        console.print(f"\n  [bold]── {out.id}{mode}[/bold]")
-        console.print(f"     {out.description}")
+    outputs = list(entry.outputs)
+    if output:
+        chosen = _find_output(entry, output)
+        if chosen is None:
+            ids = ", ".join(o.id for o in entry.outputs)
+            console.print(f"[red]No output '{output}' in {entry.id}.[/red] Outputs: {ids}")
+            raise typer.Exit(code=1)
+        outputs = [chosen]
+    if as_json:
+        with _stdout_off_the_wire():
+            data = _entry_json(entry, outputs)
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    _print_header(entry, console)
+    if brief:
+        console.print()
+        _print_brief(entry, outputs, console)
         console.print(
-            f"     [dim]catalog:[/dim] {catalog_site_url(output_id=out.id)}", soft_wrap=True
+            f"[dim]Detail:[/dim] depictio catalog info {entry.id} --output <id>   "
+            "[dim]mode = the tool's running mode or subcommand[/dim]"
         )
-        if out.mode:
-            console.print(f"     [dim]keyword:[/dim] {out.mode}")
-        console.print(f"     [dim]find:[/dim]    {out.find.model_dump(exclude_none=True)}")
-        if out.recipe:
-            url = recipe_source_url(out.recipe, search_dir=out._source_dir)
-            if url:
-                console.print(f"     [dim]recipe:[/dim]  [link={url}]{out.recipe}[/link]")
-                # The URL in full too: not every terminal makes linked text clickable.
-                console.print(f"     [dim]source:[/dim]  {url}", soft_wrap=True)
-            else:
-                console.print(f"     [dim]recipe:[/dim]  {out.recipe}")
-        if out.columns:
-            console.print(
-                f"     [dim]columns:[/dim] {', '.join(f'{c}:{t}' for c, t in out.columns.items())}"
-            )
-        for r in out.renders_as:
-            tgt = f"{r.component}:{r.kind}" if r.kind else r.component
-            roles = f"  roles={r.roles}" if r.roles else ""
-            console.print(f"     [dim]render:[/dim]  {tgt}{roles}")
+        return
+    for out in outputs:
+        _print_output(out, console)
 
 
 def _bundle_missing() -> bool:
