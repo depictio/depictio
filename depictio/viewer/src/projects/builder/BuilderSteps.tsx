@@ -105,9 +105,9 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
     [step, blocking.length, state, remote, capabilities],
   );
   const baseEdits = useMemo(() => toBaseEdits(state), [state]);
-  // On a server, the review shows the project file, its locations on this
-  // root; the standalone builder writes a template, so it asks for none.
-  const projectRoot = mode === 'server' ? (rootSpec?.data_root ?? null) : null;
+  // The review shows the project file, its locations on this root (the one the
+  // standalone builder writes too); the template stays one click away.
+  const projectRoot = rootSpec?.data_root ?? null;
   const template = useBuilderTemplate(draftForTemplate, remote, baseEdits, projectRoot);
   const templateResult = template.status === 'ready' ? template.result : null;
   let templateBlocker: string | null = null;

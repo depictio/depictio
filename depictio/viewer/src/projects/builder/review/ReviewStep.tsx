@@ -236,7 +236,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
               width={18}
               color={`var(--mantine-color-${accent.secondary}-6)`}
             />
-            <Text fw={600}>{mode === 'standalone' ? 'Write the template' : 'Create the project'}</Text>
+            <Text fw={600}>{mode === 'standalone' ? 'Write the project file' : 'Create the project'}</Text>
           </Group>
           {createPanel}
         </Stack>

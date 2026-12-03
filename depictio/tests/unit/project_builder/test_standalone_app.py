@@ -8,16 +8,19 @@ never import the server stack (``depictio.api.main``, MongoDB, Celery).
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from depictio.project_builder import bundle  # noqa: E402
 from depictio.project_builder.routes import BUILDER_PREFIX  # noqa: E402
 from depictio.project_builder.standalone import MODE_META, create_app  # noqa: E402
 
@@ -94,17 +97,79 @@ def test_unknown_api_paths_are_404_not_the_spa(client: TestClient):
     assert client.get("/depictio/api/v1/projects/nope").status_code == 404
 
 
-def test_context_names_the_folder_and_the_bundle(client: TestClient, folder: Path, tmp_path):
+def test_context_names_the_folder_and_the_project_file(client: TestClient, folder: Path, tmp_path):
     context = client.get(f"{P}/context").json()
-    bundle = tmp_path / "bundle" / "template.yaml"
+    project_file = tmp_path / "bundle" / "project.yaml"
     assert context == {
         "mode": "standalone",
         "data_root": str(folder.resolve()),
         "out_dir": str(tmp_path / "bundle"),
         "writable": True,
-        "ingest_command": f"depictio ingest {folder.resolve()} --template {bundle}",
-        "watch_command": f"depictio watch {folder.resolve()} --template {bundle}",
+        "ingest_command": f"depictio ingest --project-config-path {project_file}",
+        "watch_command": f"depictio watch --project-config-path {project_file}",
     }
+
+
+def test_the_project_file_goes_in_the_folder_itself_by_default(folder: Path, viewer_dist: Path):
+    app = create_app(folder, viewer_dist=viewer_dist)
+    client = TestClient(app, base_url="http://127.0.0.1:8129")
+    context = client.get(f"{P}/context").json()
+    assert context["out_dir"] == str(folder.resolve())
+    assert context["writable"] is True
+    project_file = folder.resolve() / "project.yaml"
+    assert context["ingest_command"] == f"depictio ingest --project-config-path {project_file}"
+    assert context["watch_command"] == f"depictio watch --project-config-path {project_file}"
+
+    template = _template(client, SHEET, QUANT)
+    written = client.post(f"{P}/write", json={"template": template})
+    assert written.status_code == 200, written.text
+    assert written.json()["path"] == str(project_file)
+    text = project_file.read_text()
+    assert written.json()["yaml"] == text
+    assert "{DATA_ROOT}" not in text
+    assert f"{folder.resolve()}/samplesheet.csv" in text
+    assert "template" not in yaml.safe_load(text)
+    assert not (folder / ".depictio").exists()
+
+
+def test_a_read_only_folder_writes_under_the_home(
+    folder: Path, viewer_dist: Path, tmp_path: Path, monkeypatch
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    real = os.access
+    monkeypatch.setattr(
+        bundle.os,
+        "access",
+        lambda path, mode, *a, **k: (
+            False
+            if str(path) == str(folder.resolve()) and mode & os.W_OK
+            else real(path, mode, *a, **k)
+        ),
+    )
+    app = create_app(folder, viewer_dist=viewer_dist)
+    client = TestClient(app, base_url="http://127.0.0.1:8129")
+    context = client.get(f"{P}/context").json()
+    assert Path(context["out_dir"]).parent == home / ".depictio" / "builder"
+    written = client.post(f"{P}/write", json={"template": _template(client, SHEET)})
+    assert written.status_code == 200, written.text
+    assert Path(written.json()["path"]) == Path(context["out_dir"]) / "project.yaml"
+    assert not (folder / "project.yaml").exists()
+
+
+def test_a_manifest_goes_next_to_the_project_file_in_the_folder(folder: Path, viewer_dist: Path):
+    (folder / "tracks").mkdir()
+    (folder / "tracks" / "S1.bw").write_bytes(b"x")
+    client = TestClient(
+        create_app(folder, viewer_dist=viewer_dist), base_url="http://127.0.0.1:8129"
+    )
+    made = client.post(
+        f"{P}/tracks_manifest", json={"root": _spec(folder), "files": ["tracks/S1.bw"]}
+    ).json()
+    written = client.post(f"{P}/write_manifest", json={"name": "tracks", "tsv": made["tsv"]})
+    assert written.json() == {"path": "tracks.tsv"}
+    assert (folder / "tracks.tsv").read_text() == made["tsv"]
 
 
 def test_capabilities_cannot_know_the_server_s_realtime(client: TestClient):
@@ -130,7 +195,7 @@ def test_a_track_manifest_is_written_inside_the_folder(folder: Path, viewer_dist
     assert (again.status_code, again.json()["code"]) == (409, "manifest_exists")
 
 
-def test_a_template_folder_outside_the_served_one_holds_no_manifest(client: TestClient):
+def test_an_output_folder_outside_the_served_one_holds_no_manifest(client: TestClient):
     response = client.post(f"{P}/write_manifest", json={"name": "tracks", "tsv": "a\n"})
     assert (response.status_code, response.json()["code"]) == (409, "manifest_outside_root")
 
@@ -174,21 +239,37 @@ def test_plan_then_write_then_overwrite(client: TestClient, folder: Path, tmp_pa
 
     written = client.post(f"{P}/write", json={"template": template})
     assert written.status_code == 200
-    bundle = tmp_path / "bundle" / "template.yaml"
-    assert written.json()["path"] == str(bundle)
-    assert "{DATA_ROOT}/samplesheet.csv" in bundle.read_text()
+    project_file = tmp_path / "bundle" / "project.yaml"
+    assert written.json()["path"] == str(project_file)
+    assert f"{folder.resolve()}/samplesheet.csv" in project_file.read_text()
+    assert "{DATA_ROOT}" not in project_file.read_text()
     assert written.json()["ingest_command"] == (
-        f"depictio ingest {folder.resolve()} --template {bundle}"
+        f"depictio ingest --project-config-path {project_file}"
     )
     assert written.json()["watch_command"] == (
-        f"depictio watch {folder.resolve()} --template {bundle}"
+        f"depictio watch --project-config-path {project_file}"
     )
 
     again = client.post(f"{P}/write", json={"template": template})
     assert again.status_code == 409 and again.json()["code"] == "bundle_exists"
     replaced = client.post(f"{P}/write", json={"template": template, "overwrite": True})
     assert replaced.status_code == 200
-    assert (tmp_path / "bundle" / "template.yaml.bak").is_file()
+    assert (tmp_path / "bundle" / "project.yaml.bak").is_file()
+
+
+def test_the_template_can_still_be_written_on_request(
+    client: TestClient, folder: Path, tmp_path: Path
+):
+    template = _template(client, SHEET)
+    written = client.post(f"{P}/write", json={"template": template, "kind": "template"})
+    assert written.status_code == 200, written.text
+    bundle = tmp_path / "bundle" / "template.yaml"
+    assert written.json()["path"] == str(bundle)
+    assert "{DATA_ROOT}/samplesheet.csv" in bundle.read_text()
+    assert written.json()["ingest_command"] == (
+        f"depictio ingest {folder.resolve()} --template {bundle}"
+    )
+    assert not (tmp_path / "bundle" / "project.yaml").exists()
 
 
 def test_write_refuses_an_invalid_template(client: TestClient):

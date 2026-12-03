@@ -3,10 +3,11 @@
 For a folder no shipped template recognises, on a machine without a Depictio
 server (an HPC login node, a laptop): opens the Project Builder in the
 browser, served by a small local server that reads only that folder and needs
-no MongoDB, Redis or S3. It writes an ad-hoc template next to the data, which
-``depictio ingest <dir> --template <bundle>`` then runs against any server. With
-a server at hand (``depictio local up``, or a shared one) the same builder is
-under Projects → Create → Advanced project, and creates the project directly.
+no MongoDB, Redis or S3. It writes a project file, ``project.yaml``, next to the
+data (real locations), which ``depictio ingest --project-config-path <file>``
+then runs against any server. With a server at hand (``depictio local up``, or a
+shared one) the same builder is under Projects → Create → Advanced project, and
+creates the project directly.
 
 FastAPI and uvicorn come with ``depictio[builder]`` (or ``[server]``/``[local]``);
 nothing here imports them until the command runs.
@@ -104,7 +105,7 @@ def register_project_builder_command(app: typer.Typer) -> None:
             Path | None,
             typer.Option(
                 "--out",
-                help="Folder to write the template bundle to (default: <dir>/.depictio/template, "
+                help="Folder to write project.yaml to (default: <dir>, "
                 "or ~/.depictio/builder/... when <dir> is read-only)",
             ),
         ] = None,

@@ -4,8 +4,8 @@
  *
  * - Server mode: `from_run` with the inline template, dry run first, then
  *   for real; the page then shows `RunCreatedModal`.
- * - Standalone: `/plan`, then `/write` next to the data (an existing bundle
- *   is overwritten only once confirmed), then the `depictio ingest` command,
+ * - Standalone: `/plan`, then `/write` next to the data (an existing
+ *   project file is overwritten only once confirmed), then the `depictio ingest --project-config-path` command,
  *   and for a realtime project the `depictio watch` one that keeps it fed.
  *
  * The plan belongs to the template it was made with: once the draft
@@ -366,7 +366,7 @@ export const StandaloneCreatePanel: React.FC<{
       if (apiErrorCode(err) === 'bundle_exists' || isHttpStatus(err, 409)) {
         setConfirmOverwrite(true);
       } else {
-        setError((err as Error).message || 'The template could not be written.');
+        setError((err as Error).message || 'The project file could not be written.');
       }
     } finally {
       setWriting(false);
@@ -376,7 +376,7 @@ export const StandaloneCreatePanel: React.FC<{
   const writeReason =
     templateBlocker ??
     (!context.writable
-      ? `${context.out_dir} is not writable: download the template instead.`
+      ? `${context.out_dir} is not writable: download the file instead.`
       : planBlocker(plan, current));
   const writtenCurrent = written !== null && written.yaml === yaml;
   const watchCommand = written?.watch_command || context.watch_command || null;
@@ -399,7 +399,7 @@ export const StandaloneCreatePanel: React.FC<{
         )}
         <Group justify="space-between" align="flex-start" wrap="nowrap">
           <Text size="xs" c="dimmed" maw={420}>
-            Writes the template bundle to{' '}
+            Writes the project file (project.yaml) to{' '}
             <Text span ff="monospace" size="xs">
               {context.out_dir}
             </Text>
@@ -414,7 +414,7 @@ export const StandaloneCreatePanel: React.FC<{
               reason={writeReason}
               data-testid="builder-write"
             >
-              Write template
+              Write project file
             </GatedButton>
             <DisabledReason reason={writeReason} icon="mdi:information-outline" testId="builder-write-reason" />
           </Stack>
@@ -424,7 +424,7 @@ export const StandaloneCreatePanel: React.FC<{
             color={writtenCurrent ? accent.secondary : 'yellow'}
             variant="light"
             icon={<Icon icon={writtenCurrent ? 'mdi:check-circle' : 'mdi:alert'} width={18} />}
-            title={writtenCurrent ? 'Template written' : 'Written before the latest changes'}
+            title={writtenCurrent ? 'Project file written' : 'Written before the latest changes'}
             data-testid="builder-written"
           >
             <Stack gap="xs">
@@ -450,12 +450,12 @@ export const StandaloneCreatePanel: React.FC<{
       <Modal
         opened={confirmOverwrite}
         onClose={() => !writing && setConfirmOverwrite(false)}
-        title="Replace the existing template?"
+        title="Replace the existing project file?"
         centered
       >
         <Stack gap="md" data-testid="builder-overwrite-confirm">
           <Text size="sm">
-            A template bundle already exists in{' '}
+            A project file already exists in{' '}
             <Text span ff="monospace" size="sm">
               {context.out_dir}
             </Text>
