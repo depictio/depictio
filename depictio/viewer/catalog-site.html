@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Depictio — Catalog</title>
+    <!-- Relative (`./favicon.svg`, once built): a slot is served from a sub-path. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <!-- A slot URL without its final slash (`.../v1.22.0`) resolves `../assets/` and
          `data/` one level too high, so the bundle never loads: send it to `.../v1.22.0/`
          (query and hash kept) before anything else. Classic inline script on purpose:
