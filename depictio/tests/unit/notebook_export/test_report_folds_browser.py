@@ -189,3 +189,27 @@ def test_a_missing_font_falls_back_without_failing(tmp_path):
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert (tmp_path / "t.pdf").exists()
     assert "unknown font family" in (proc.stdout + proc.stderr).lower()
+
+
+def test_the_report_opens_light_on_a_dark_os_and_keeps_its_bar(page, report):
+    ctx = page.context.browser.new_context(
+        viewport={"width": 1400, "height": 900}, color_scheme="dark"
+    )
+    pg = ctx.new_page()
+    pg.goto(report.as_uri())
+    pg.wait_for_selector(".dpx-appbar")
+    # The OS prefers dark; the report still opens light.
+    assert not pg.evaluate("document.body.classList.contains('quarto-dark')")
+    # The bar is stuck to the top after a scroll, and carries the Code
+    # button's icon once the title (and its button) has scrolled away.
+    pg.evaluate("window.scrollTo(0, 2500)")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("document.querySelector('.dpx-appbar').getBoundingClientRect().top") == 0
+    assert pg.locator("[data-dpx-bar-action='Code']").is_visible()
+    pg.evaluate("window.scrollTo(0, 0)")
+    pg.wait_for_timeout(300)
+    assert not pg.locator("[data-dpx-bar-action='Code']").is_visible()
+    # The reader's toggle still goes dark.
+    pg.click("[data-dpx-scheme-toggle]")
+    assert pg.evaluate("document.body.classList.contains('quarto-dark')")
+    ctx.close()

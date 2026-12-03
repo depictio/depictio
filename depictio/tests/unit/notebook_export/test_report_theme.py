@@ -56,7 +56,7 @@ def _plan(tabs, **extra) -> ExportPlan:
 def test_each_scheme_brand_carries_its_rules_layer(ampliseq_tabs):
     front, _ = _split(generate_qmd(_plan(ampliseq_tabs)))
     html = front["format"]["html"]
-    assert html["respect-user-color-scheme"] is True
+    assert "respect-user-color-scheme" not in html
     light = front["brand"]["light"]["defaults"]["bootstrap"]
     dark = front["brand"]["dark"]["defaults"]["bootstrap"]
     assert "--gl-fg: #212529" in light["rules"] and "--gl-fg: #c9c9c9" in dark["rules"]
