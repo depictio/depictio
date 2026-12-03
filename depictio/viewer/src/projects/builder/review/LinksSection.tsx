@@ -58,6 +58,7 @@ import { DisabledReason } from '../../../components/settings/SettingsSections';
 import { BuilderDcTypeIcon, DC_TYPE_META } from '../collections/dcTypes';
 import { ColumnField } from '../collections/forms/shared';
 import { MONO } from '../styles';
+import { CompareColumns } from './CompareColumns';
 import { useLinksCheck } from './useLinksCheck';
 
 const RESOLVER_LABELS: Record<BuilderLinkResolver, string> = {
@@ -509,6 +510,9 @@ export const LinksSection: React.FC<{
           </Group>
         )}
         <SuggestedLinks suggestions={offered} state={state} onAdd={addSuggested} />
+        {!blocker && (
+          <CompareColumns state={state} root={root} remote={remote} capabilities={capabilities} onAdd={addSuggested} />
+        )}
         {state.links.map((link, index) => (
           <LinkRow
             // eslint-disable-next-line react/no-array-index-key

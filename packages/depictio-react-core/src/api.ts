@@ -7180,7 +7180,10 @@ export interface BuilderColumnInfo {
   /** Distinct values in the sample (at least this many when `capped`). */
   distinct: number;
   capped: boolean;
+  /** The first few distinct values, to show. */
   examples: string[];
+  /** The first hundred or so, to search in. */
+  values: string[];
   /** A scan wildcard: its values come from the file names. */
   from_file_name: boolean;
   matches: { tag: string; field: string; resolver: string; matched: number; total: number }[];

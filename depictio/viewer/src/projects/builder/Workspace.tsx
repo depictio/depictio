@@ -44,6 +44,7 @@ import { dcTypeUnavailableReason } from './collections/dcTypes';
 import type { DcFormState } from './collections/dcForm';
 import { matchResultOf, useBuilderMatch } from './collections/useBuilderMatch';
 import { FilePane } from './files/FilePane';
+import { useColumnProfile } from './files/useColumnProfile';
 import { FileTree } from './files/FileTree';
 import type { TreePickKind } from './files/FileTree';
 import { clampPanel, ResizeHandle } from './layout/ResizeHandle';
@@ -246,6 +247,17 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     { remote, refresh: matchRefresh, capabilities },
   );
   const matchResult = matchResultOf(match);
+  // The Columns view of the preview: what every matched file holds, per column.
+  const [previewView, setPreviewView] = useState<'table' | 'columns'>('table');
+  const editedFiles = matchResult?.files;
+  const edited = useMemo(
+    () =>
+      formDc && editedFiles && editedFiles.length > 0
+        ? { dc: formDc, originalTag: form?.originalTag ?? null, files: editedFiles }
+        : null,
+    [formDc, editedFiles, form?.originalTag],
+  );
+  const profile = useColumnProfile(root, remote, state, capabilities, edited, previewView === 'columns' && Boolean(form));
   // A template's collections, from its plan: their files carry their tag in
   // the tree, and the files of the one opened in the template panel are
   // highlighted, as an edited collection's are.
@@ -543,6 +555,9 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       activeFile={activeFile}
       store={activeIsStore}
       preview={preview}
+      view={form ? previewView : 'table'}
+      onViewChange={form ? setPreviewView : undefined}
+      profile={profile}
       leading={leadingColumns}
       allColumns={allColumns}
       onToggleAllColumns={() => setAllColumns((on) => !on)}

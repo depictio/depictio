@@ -49,6 +49,8 @@ MAX_VALUE_CHARS = 120
 # Examples shown per side, and per column of the columns view.
 EXAMPLES = 3
 EXAMPLE_VALUES = 5
+# Values per column sent for the columns view to search in.
+SEARCH_VALUES = 100
 # A link is worth suggesting when it reaches this many source values, at least
 # this share of them (a metadata table may list more samples than were run).
 MIN_MATCHED = 2
@@ -107,7 +109,7 @@ class ColumnValues:
                 continue
             if len(value) > MAX_VALUE_CHARS:
                 self.rejected = self.texts = True
-                if len(self.examples) < EXAMPLE_VALUES:
+                if len(self.examples) < SEARCH_VALUES:
                     self.examples.append(value[:MAX_VALUE_CHARS])
                 continue
             if _FLOAT.match(value):
@@ -120,7 +122,7 @@ class ColumnValues:
                 self.capped = True
                 continue
             self.values.add(value)
-            if len(self.examples) < EXAMPLE_VALUES:
+            if len(self.examples) < SEARCH_VALUES:
                 self.examples.append(value)
         self.rows += rows
 
@@ -571,8 +573,13 @@ def profile_columns(collected: dict[str, Collected], tag: str) -> list[dict[str,
         if column.values and not column.rejected:
             for other in others:
                 best = None
-                for field_name, resolver, overlap, _key in _candidates(column, other, at_least=1):
-                    rank = (overlap.matched, field_name.lower() == name.lower())
+                for field_name, resolver, overlap, is_key in _candidates(column, other, at_least=1):
+                    same_name = field_name.lower() == name.lower()
+                    # A shared count or a shared lineage is not a sample: the values of
+                    # a column that is not named alike must be one per row, and meet a key in two values at least.
+                    if not same_name and not (column.unique and is_key and overlap.matched >= 2):
+                        continue
+                    rank = (overlap.matched, same_name)
                     if best is None or rank > best[0]:
                         best = (rank, field_name, resolver, overlap)
                 if best is not None:
@@ -590,10 +597,12 @@ def profile_columns(collected: dict[str, Collected], tag: str) -> list[dict[str,
         out.append(
             {
                 "name": name,
-                "dtype": column.dtype,
+                # Ingestion writes a wildcard as text, whatever its values look like.
+                "dtype": "String" if name in focus.wildcards else column.dtype,
                 "distinct": len(column.values),
                 "capped": column.capped,
-                "examples": column.examples,
+                "examples": column.examples[:EXAMPLE_VALUES],
+                "values": column.examples,
                 "from_file_name": name in focus.wildcards,
                 "matches": matches,
             }

@@ -6,7 +6,7 @@
  * to start.
  */
 import React from 'react';
-import { Badge, Group, Loader, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
+import { Badge, Group, Loader, Paper, SegmentedControl, Stack, Text, ThemeIcon } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import { useBrandAccents } from 'depictio-react-core';
@@ -16,6 +16,8 @@ import { RunFilePreviewView } from '../../fromRun/FilePreview';
 import type { PreviewLeadingColumn, RunFilePreviewState } from '../../fromRun/FilePreview';
 import { BuilderDcTypeIcon, DC_TYPE_META } from '../collections/dcTypes';
 import { suggestedType } from '../collections/dcForm';
+import { ColumnsView } from './ColumnsView';
+import type { ColumnProfile } from './useColumnProfile';
 
 const STORE_FORMAT_LABEL: Record<BuilderStoreSummary['format'], string> = {
   'ome-zarr': 'OME-Zarr',
@@ -80,6 +82,10 @@ export const FilePane: React.FC<{
   /** The picked entry is a store: never previewed. */
   store: boolean;
   preview: RunFilePreviewState;
+  /** The Table | Columns switch is offered (a collection is open) and where it stands. */
+  view?: 'table' | 'columns';
+  onViewChange?: (view: 'table' | 'columns') => void;
+  profile?: ColumnProfile;
   /** Columns the table gets from the file name (the scan's wildcards). */
   leading?: PreviewLeadingColumn[];
   /** Every column of a wide table is shown, not the first 30. */
@@ -94,6 +100,9 @@ export const FilePane: React.FC<{
   activeFile,
   store,
   preview,
+  view = 'table',
+  onViewChange,
+  profile,
   leading,
   allColumns,
   onToggleAllColumns,
@@ -148,7 +157,7 @@ export const FilePane: React.FC<{
     );
   }
   const columns =
-    preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns.length + (leading?.length ?? 0) : null;
+    preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns_total + (leading?.length ?? 0) : null;
   return (
     <Paper withBorder radius="md" p="sm" data-testid="builder-file-pane" data-path={activeFile}>
       <Stack gap={6}>
@@ -188,7 +197,26 @@ export const FilePane: React.FC<{
         {store ? (
           <StoreSummary store={suggestion?.store} loading={suggesting} />
         ) : (
-          <RunFilePreviewView state={preview} leading={leading} allColumns={allColumns} onToggleAllColumns={onToggleAllColumns} />
+          <>
+            {onViewChange && columns !== null && (
+              <SegmentedControl
+                size="xs"
+                value={view}
+                onChange={(v) => onViewChange(v as 'table' | 'columns')}
+                data={[
+                  { value: 'table', label: 'Table' },
+                  { value: 'columns', label: 'Columns' },
+                ]}
+                style={{ alignSelf: 'flex-start' }}
+                data-testid="builder-preview-view"
+              />
+            )}
+            {view === 'columns' && onViewChange && profile ? (
+              <ColumnsView profile={profile} />
+            ) : (
+              <RunFilePreviewView state={preview} leading={leading} allColumns={allColumns} onToggleAllColumns={onToggleAllColumns} />
+            )}
+          </>
         )}
       </Stack>
     </Paper>

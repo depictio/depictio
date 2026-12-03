@@ -256,13 +256,36 @@ class TestColumnsView:
         assert columns[0]["dtype"] == "String"
         assert columns[0]["distinct"] == 3
         assert columns[0]["examples"] == SAMPLES
+        assert columns[0]["values"] == SAMPLES
         hints = {m["tag"]: (m["field"], m["matched"], m["total"]) for m in columns[0]["matches"]}
         assert hints["samplesheet"] == ("sample", 3, 3)
         assert hints["variants"] == ("SAMPLE", 3, 3)
         assert hints["multiqc"] == ("sample_name", 3, 3)
         seq = next(c for c in columns if c["name"] == "seqName")
         assert seq["from_file_name"] is False
+        assert len(seq["examples"]) <= 5
         assert seq["matches"] == []
+
+    def test_a_shared_count_or_repeated_value_is_not_a_match_hint(self):
+        data = {
+            "a": _table(
+                "a", {"id": ["S1", "S2", "S3"], "n": ["2", "2", "3"], "lineage": ["B", "B", "A"]}
+            ),
+            "b": _table(
+                "b",
+                {
+                    "sample": ["S1", "S2", "S3"],
+                    "reads": ["2", "3", "4"],
+                    "lineage": ["A", "B", "B"],
+                },
+            ),
+        }
+        by_name = {c["name"]: c["matches"] for c in lc.profile_columns(data, "a")}
+        # Unlike names meet only on a key column: id is one per row, so it reaches sample.
+        assert [(m["tag"], m["field"], m["matched"]) for m in by_name["id"]] == [("b", "sample", 3)]
+        # The same name is a hint whatever the values; a repeated count under another name is not.
+        assert [m["field"] for m in by_name["lineage"]] == ["lineage"]
+        assert by_name["n"] == []
 
     def test_the_columns_of_an_unknown_collection_are_none(self, tmp_path):
         root = LocalDataRoot(str(_run_folder(tmp_path)))

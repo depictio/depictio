@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { builderLinksCheck, normalizeDcDraft } from 'depictio-react-core';
 import type {
   BuilderCapabilities,
+  BuilderDcDraft,
   BuilderLinkCheck,
   BuilderLinkCheckRef,
   BuilderLinkSuggestion,
@@ -26,6 +27,21 @@ export interface LinksCheck {
   checks: Map<number, BuilderLinkCheck>;
 }
 
+/** The collections of the draft whose matched files are known, as the server takes
+ *  them. */
+export function draftCollections(
+  state: BuilderState,
+  remote: boolean,
+  capabilities: BuilderCapabilities,
+): { collection: BuilderDcDraft; files: string[] }[] {
+  return state.workflows.flatMap((w) =>
+    w.data_collections.flatMap((dc) => {
+      const files = state.claimed[dc.tag] ?? (dc.mode === 'single' && dc.path ? [dc.path] : []);
+      return files.length ? [{ collection: normalizeDcDraft(dc, { remote, capabilities }), files }] : [];
+    }),
+  );
+}
+
 const NONE: LinksCheck = { status: 'idle', suggestions: [], checks: new Map() };
 
 export function useLinksCheck(
@@ -38,12 +54,7 @@ export function useLinksCheck(
 
   // The question, as the server takes it; its JSON is the effect's key.
   const question = useMemo(() => {
-    const collections = state.workflows.flatMap((w) =>
-      w.data_collections.flatMap((dc) => {
-        const files = state.claimed[dc.tag] ?? (dc.mode === 'single' && dc.path ? [dc.path] : []);
-        return files.length ? [{ collection: normalizeDcDraft(dc, { remote, capabilities }), files }] : [];
-      }),
-    );
+    const collections = draftCollections(state, remote, capabilities);
     const indexes: number[] = [];
     const links: BuilderLinkCheckRef[] = [];
     state.links.forEach((link, index) => {
