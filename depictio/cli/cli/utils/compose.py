@@ -193,6 +193,10 @@ def find_regexes(output: CatalogOutput, *, strict: bool = False) -> list[str]:
     return []
 
 
+def _render_label(render) -> str:
+    return f"{render.component}:{render.kind}" if render.kind else str(render.component)
+
+
 def match_files(
     files: Sequence[str],
     entries: Iterable[CatalogEntry] | None = None,
@@ -204,30 +208,30 @@ def match_files(
 
     ``columns_of`` (file -> its columns, None when unknown) is for naming a file
     as it stands, not as a recipe will rewrite it: an output made by a recipe
-    then recognises the file only when the columns hold everything its renders
-    bind to, the rule the catalog endpoint applies to a collection declared by
-    hand (``via: "columns"``).
+    then recognises the file only when the columns feed some of its renders, the
+    rule the catalog endpoint applies to a collection declared by hand
+    (``via: "columns"``), and lists those renders.
     """
     matches: list[CatalogMatch] = []
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
             regexes = [re.compile(r) for r in find_regexes(output, strict=strict)]
-            renders = [
-                f"{r.component}:{r.kind}" if r.kind else str(r.component) for r in output.renders_as
-            ]
+            renders = [_render_label(r) for r in output.renders_as]
             for path in files:
                 if any(r.match(path) for r in regexes):
+                    shown = renders
                     if columns_of is not None and output.recipe:
                         columns = columns_of(path)
                         if columns is None or not output.covered_by(columns):
                             continue
+                        shown = [_render_label(r) for r in output.covered_renders(columns)]
                     matches.append(
                         CatalogMatch(
                             tool_id=entry.id,
                             output_id=output.id,
                             path=path,
                             mode=output.mode,
-                            renders=renders,
+                            renders=shown,
                         )
                     )
     return matches

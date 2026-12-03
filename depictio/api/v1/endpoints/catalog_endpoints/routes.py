@@ -101,15 +101,17 @@ def _match_dc_to_catalog(
 
     One more way in, for a table a user declared by hand (the Project Builder):
     it carries no recipe, but its file is the one a recipe output's ``find`` rules
-    describe and its ``columns`` hold everything that output's renders bind to.
-    Then the output is offered on it (``via: "columns"``); a table missing one of
-    those columns still is not, since the render would fail on it.
+    describe and its ``columns`` feed some of that output's renders. Then the
+    output is offered on it (``via: "columns"``), with those renders only: one
+    binding to a column the table lacks (the recipe renames and derives columns)
+    would fail on it.
     """
     matches = []
     for entry in entries:
         for output in entry.outputs:
             find = output.find
             via = None
+            renders = output.renders_as
             found = bool(
                 (basename and find.filename and fnmatch(basename, find.filename))
                 or (full_path and any(PurePosixPath(full_path).match(g) for g in find.path_globs()))
@@ -123,7 +125,7 @@ def _match_dc_to_catalog(
                 # Recipe lane: only the recipe that produced the DC binds it.
                 matched = True
             elif recipe is None and found and columns is not None and output.covered_by(columns):
-                matched, via = True, "columns"
+                matched, via, renders = True, "columns", output.covered_renders(columns)
             else:
                 matched = False
             if matched:
@@ -152,9 +154,7 @@ def _match_dc_to_catalog(
                         # Where this offer is declared, so the picker can link to
                         # the module definition rather than only describing it.
                         "source_url": github_blob_url(output._source_file),
-                        "renders_as": [
-                            _render_to_dict(r, output) for r in (output.renders_as or [])
-                        ],
+                        "renders_as": [_render_to_dict(r, output) for r in renders or []],
                     }
                 )
     return matches

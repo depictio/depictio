@@ -337,8 +337,17 @@ class TestColumnsLane:
         ]
         assert [m["via"] for m in matched] == ["columns"]
 
-    def test_a_missing_column_does_not(self, entries):
-        assert "nextclade_report" not in _ids(self._match(entries, ["clade", "coverage"]))
+    def test_a_table_feeding_no_render_is_not_recognised(self, entries):
+        assert "nextclade_report" not in _ids(self._match(entries, ["foo", "bar"]))
+
+    def test_only_the_renders_the_table_can_draw_are_offered(self, entries):
+        """The raw table has `qc.overallStatus`, the render binds `qc_overallStatus`."""
+        raw = ["clade", "coverage", "totalMissing", "qc.overallStatus"]
+        matched = [m for m in self._match(entries, raw) if m["output_id"] == "nextclade_report"]
+        assert len(matched) == 1
+        offered = matched[0]["renders_as"]
+        assert {r["component"] for r in offered} == {"card", "table"}
+        assert all("qc_overallStatus" not in str(r) for r in offered)
 
     def test_no_columns_known_does_not(self, entries):
         assert "nextclade_report" not in _ids(self._match(entries, None))

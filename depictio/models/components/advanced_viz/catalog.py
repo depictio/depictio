@@ -745,18 +745,21 @@ class CatalogOutput(BaseModel):
     # definition.
     _source_file: Path | None = PrivateAttr(default=None)
 
-    def render_columns(self) -> set[str]:
-        """Every column the output's renders bind to."""
-        cols: set[str] = set()
-        for render in self.renders_as:
-            cols |= render.bound_columns()
-        return cols
+    def covered_renders(self, columns: Iterable[str]) -> list[Render]:
+        """The renders ``columns`` can feed: those binding only to columns it has.
+
+        Empty when none of them binds to a column at all (nothing then says the
+        table is this output's), so a table is recognised on evidence, and offered
+        the renders that will draw.
+        """
+        have = set(columns)
+        kept = [r for r in self.renders_as if r.bound_columns() <= have]
+        return kept if any(r.bound_columns() for r in kept) else []
 
     def covered_by(self, columns: Iterable[str]) -> bool:
-        """Whether ``columns`` hold everything the renders bind to (and the renders
-        bind to something): a table that has them is this output's, whatever made it."""
-        needed = self.render_columns()
-        return bool(needed) and needed <= set(columns)
+        """Whether ``columns`` feed at least one of the output's renders (see
+        ``covered_renders``): a table that does is this output's, whatever made it."""
+        return bool(self.covered_renders(columns))
 
     def fixture_file(self) -> Path | None:
         """Resolved path of the co-located fixture, if any."""

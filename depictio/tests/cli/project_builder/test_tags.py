@@ -103,8 +103,8 @@ class TestRecognitionNeedsContext:
 
 
 class TestRecognitionNeedsColumns:
-    """An output a recipe makes recognises a raw table only when the table holds
-    the columns its renders bind to."""
+    """An output a recipe makes recognises a raw table only when its columns feed
+    some of the output's renders."""
 
     REL = "run_1/variants/ivar/consensus/bcftools/nextclade/SAMPLE1_PE.csv"
 
@@ -118,8 +118,18 @@ class TestRecognitionNeedsColumns:
             ["clade", "coverage", "qc_overallStatus", "totalMissing", "seqName"]
         )
 
-    def test_a_table_missing_a_bound_column_is_not_recognised(self):
-        assert "nextclade_report" not in self._outputs(["clade", "coverage"])
+    def test_a_table_feeding_no_render_is_not_recognised(self):
+        assert "nextclade_report" not in self._outputs(["foo", "bar"])
+
+    def test_a_table_feeding_some_renders_is_recognised_for_those(self):
+        found = [
+            m
+            for m in match_files(
+                [self.REL], strict=True, columns_of=lambda _p: ["clade", "coverage"]
+            )
+            if m.output_id == "nextclade_report"
+        ]
+        assert [m.renders for m in found] == [["card", "table", "card"]]
 
     def test_unknown_columns_recognise_no_recipe_output(self):
         assert "nextclade_report" not in self._outputs(None)
