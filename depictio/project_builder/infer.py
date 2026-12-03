@@ -12,7 +12,9 @@ first, then the run-relative path when the regex spells one).
 
 from __future__ import annotations
 
+import fnmatch
 import re
+from collections.abc import Iterable
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -264,25 +266,112 @@ def _tag_for_glob(glob: str, rel: str, *, runs: bool = False) -> str:
     return slug(suffix) if suffix else _tag_for(rel, runs=runs)
 
 
-def path_wildcard(glob: str) -> dict[str, Any] | None:
-    """The one varying segment of a generalised glob as a ``{sample}`` wildcard.
+# Values that read as sample ids: letters and digits together (SAMPLE1_PE, S1, SRR123),
+# or a long run of digits (001); a bare small number is a level, a replicate.
+_SAMPLE_VALUE = re.compile(
+    r"^(?:[A-Za-z][A-Za-z_\-]*\d[A-Za-z0-9_\-]*|\d{3,}[A-Za-z0-9_\-]*|(?:sample|srr|err|drr)[_\-]?\w*)$",
+    re.IGNORECASE,
+)
+# Where the file starts a name apart from the varying part, a word of the pattern names it.
+_NAME_WORD = re.compile(r"[A-Za-z]{2,}")
+# A name the file sits beside that is no sample: the aggregate over all of them.
+AGGREGATE_STEM = re.compile(
+    r"^(all[_\-]samples|all|combined|merged|aggregate[d]?|overall)", re.IGNORECASE
+)
+
+
+def _looks_like_sample(value: str, known: set[str]) -> bool:
+    return value in known or bool(_SAMPLE_VALUE.match(value))
+
+
+def wildcard_name(
+    values: list[str],
+    *,
+    prefix: str = "",
+    parent: str = "",
+    in_folder: bool = False,
+    known: set[str] = frozenset(),
+) -> str:
+    """What a ``{wildcard}`` is called, from what it captures.
+
+    Sample ids (known ones, or SAMPLE/SRR/ERR-like) are ``sample``. Else the
+    word of the pattern in front of it (``level-*.csv`` gives ``level``); else,
+    for a folder that varies (``genome``/``amplicon``), the folder it sits in
+    (``mosdepth``) or ``group``; else ``part``.
+    """
+    # An id carries no dot: what follows the first one is the shared name.
+    values = [v.split(".", 1)[0] for v in values if v]
+    if not values:
+        # Nothing to read it from: the name a sample-per-file layout has.
+        return "sample"
+    if all(_looks_like_sample(v, known) for v in values):
+        return "sample"
+    if any(v in known for v in values):
+        return "sample"
+    words = _NAME_WORD.findall(prefix)
+    if words:
+        return slug(words[-1])
+    if in_folder:
+        word = slug(parent) if parent and not _SAMPLE_VALUE.match(parent) else ""
+        return word if word and word != "x" else "group"
+    return "part"
+
+
+def path_wildcard(
+    glob: str,
+    *,
+    examples: list[str] | None = None,
+    known: Iterable[str] = (),
+    exclude: Iterable[str] = (),
+) -> dict[str, Any] | None:
+    """The one varying segment of a generalised glob as a wildcard.
 
     ``star/*/quant.tsv`` (examples differing in one folder) becomes the scan
     regex ``^star/{sample}/quant\\.tsv$`` with ``sample`` matching that folder,
-    so each file's rows carry the folder they came from. The wildcard takes the
-    whole varying part, shared start included (``S*.tsv`` gives ``S1``, not
-    ``1``), and stops before the shared end. None when the glob varies in more
-    than one place, or at mixed depths (``**``).
+    so each file's rows carry the folder they came from. None when the glob
+    varies in more than one place, or at mixed depths (``**``).
+
+    What stands before the ``*`` in its segment stays out of the captured value
+    when it ends a token (``all_alignments_*-consensus.tsv`` captures the
+    sample, ``all_alignments_`` stays literal); a start that is part of the
+    value (``S*.tsv``, ``S1``) is captured with it. The wildcard is named by
+    what it captures (``wildcard_name``), checked against the ``examples``
+    (paths as the glob sees them) and the ``known`` sample ids. ``exclude``:
+    names (the captured part) of files that match the glob and are no sample,
+    such as ``all_samples``: the wildcard refuses them.
     """
     parts = glob.split("/")
     varying = [i for i, part in enumerate(parts) if "*" in part]
     if "**" in parts or len(varying) != 1 or parts[varying[0]].count("*") != 1:
         return None
-    suffix = parts[varying[0]].split("*", 1)[1]
-    parts[varying[0]] = _WILDCARD_MARK + suffix
-    pattern = glob_regex("/".join(parts)).replace(_WILDCARD_MARK, "{sample}")
+    index = varying[0]
+    head, suffix = parts[index].split("*", 1)
+    kept = head if head and head[-1] in "_.-" else ""
+    parts[index] = kept + _WILDCARD_MARK + suffix
+    captured = []
+    for example in examples or []:
+        pieces = example.split("/")
+        if len(pieces) != len(parts):
+            continue
+        value = pieces[index]
+        if kept and value.startswith(kept):
+            value = value[len(kept) :]
+        if suffix and value.endswith(suffix):
+            value = value[: -len(suffix)]
+        captured.append(value)
+    name = wildcard_name(
+        captured,
+        prefix=head,
+        parent=parts[index - 1] if index > 0 else "",
+        in_folder=index < len(parts) - 1,
+        known=set(known),
+    )
+    pattern = glob_regex("/".join(parts)).replace(_WILDCARD_MARK, f"{{{name}}}")
     regex = "[^/]+?" if suffix else "[^/]+"
-    return {"pattern": pattern, "wildcards": [{"name": "sample", "regex": regex}]}
+    refused = [re.escape(stem) for stem in dict.fromkeys(exclude) if stem]
+    if refused:
+        regex = f"(?!(?:{'|'.join(refused)})(?:[./]|$)){regex}"
+    return {"pattern": pattern, "wildcards": [{"name": name, "regex": regex}]}
 
 
 def _entry(root: DataRoot, rel: str):
@@ -351,6 +440,18 @@ def _is_sample_folder(root: DataRoot, run: str, parts: tuple[str, ...], index: i
     return False
 
 
+def _names_the_sample(folder: str, name: str) -> bool:
+    """Whether the file name holds ``folder`` as a sample id of its own: a whole
+    token, and either id-like (it has a digit) or what the name starts with.
+
+    A fixed folder whose name merely appears in the file name stays fixed
+    (``mosdepth/genome/all_samples.mosdepth.coverage.tsv``,
+    ``snpeff/bcftools_stats/S1.snpeff.bcftools_stats.txt``)."""
+    if not re.search(rf"(?<![A-Za-z0-9]){re.escape(folder)}(?![A-Za-z0-9])", name):
+        return False
+    return any(ch.isdigit() for ch in folder) or name.startswith(folder)
+
+
 def _sample_glob(root: DataRoot, run: str, inside: str) -> str:
     """The glob for one file of a run, a sample's name read as the part that varies.
 
@@ -361,7 +462,11 @@ def _sample_glob(root: DataRoot, run: str, inside: str) -> str:
     path = PurePosixPath(inside)
     name = path.name
     for index, folder in enumerate(path.parts[:-1]):
-        if len(folder) >= 3 and folder in name and _is_sample_folder(root, run, path.parts, index):
+        if (
+            len(folder) >= 3
+            and _names_the_sample(folder, name)
+            and _is_sample_folder(root, run, path.parts, index)
+        ):
             parts = list(path.parts)
             parts[index] = "*"
             parts[-1] = name.replace(folder, "*")
@@ -409,6 +514,41 @@ def _siblings_of(root: DataRoot, rel: str, samples: list[str] | None = None) -> 
         return []
     group = siblings.sibling_group(name, names, samples or ())
     return [f"{parent}/{n}" if parent else n for n in group]
+
+
+def _non_samples(root: DataRoot, rel: str, glob: str) -> list[str]:
+    """What a ``*`` over the file name of ``glob`` would capture from files of
+    ``rel``'s folder that are no sample (a name of words alone: ``all_samples``)."""
+    last = PurePosixPath(glob).name
+    if "*" not in last or "**" in glob:
+        return []
+    head, suffix = last.split("*", 1)
+    kept = head if head and head[-1] in "_.-" else ""
+    parent = rel.rpartition("/")[0]
+    try:
+        names = [e.name for e in root.children(parent) if not e.is_dir]
+    except (OSError, ValueError):
+        return []
+    out = []
+    for name in names:
+        if not fnmatch.fnmatchcase(name, last):
+            continue
+        if any(ch.isdigit() for ch in siblings.split_name(name)[0]):
+            continue
+        value = name[len(kept) :] if kept and name.startswith(kept) else name
+        out.append(value[: -len(suffix)] if suffix and value.endswith(suffix) else value)
+    return out[:10]
+
+
+def _folder_alternatives(root: DataRoot, rel: str, runs_regex: str | None) -> list[str]:
+    """``rel`` and the files named like it in sibling folders, inside their run,
+    when those differ by a folder; ``[]`` when they are all the same path."""
+    inside = {
+        i
+        for other in [rel, *_same_name_elsewhere(root, rel)]
+        if (i := _under_run(other, runs_regex))
+    }
+    return sorted(inside) if len(inside) > 1 else []
 
 
 def _same_name_elsewhere(root: DataRoot, rel: str) -> list[str]:
@@ -614,6 +754,7 @@ def suggest(
             scan_others = [other for other in _siblings_of(root, rel, samples) if other != rel]
 
     name_varies = False
+    grouped_inside: list[str] = []
     if dc_type in ("indexed_file", "genomic_tracks") and not scan_others:
         # One file per sample is the norm: every file of that kind, anywhere.
         glob = "**/*" + name[len(name.split(".", 1)[0]) :]
@@ -626,11 +767,18 @@ def suggest(
             varying = _varying_name_glob(root, run, inside, runs_regex)
             if varying:
                 glob, name_varies = varying, True
+            elif (alternatives := _folder_alternatives(root, rel, runs_regex)) and "*" in (
+                unified := anti_unify(alternatives)
+            ):
+                # The same file in sibling folders of a run (mosdepth/genome,
+                # mosdepth/amplicon): one scan with the folder as a wildcard.
+                glob, scan_others = unified, alternatives
             else:
                 grouped = _siblings_of(root, rel, samples)
                 if grouped:
                     inside_names = [i for r in grouped if (i := _under_run(r, runs_regex))]
                     glob, name_varies = anti_unify(inside_names), True
+                    grouped_inside = inside_names
     else:
         glob = anti_unify([scan_rel, *scan_others])
     recursive = bool(scan_others) or inside is not None or dc_type in ("indexed_file", "multiqc")
@@ -658,7 +806,16 @@ def suggest(
         "multiqc": dc_type == "multiqc",
         "store": store,
         "tracks": tracks,
-        "path_wildcard": path_wildcard(glob) if scan_others or name_varies else None,
+        "path_wildcard": (
+            path_wildcard(
+                glob,
+                examples=[scan_rel, *scan_others, *grouped_inside],
+                known=samples or (),
+                exclude=_non_samples(root, rel, glob),
+            )
+            if scan_others or name_varies
+            else None
+        ),
         "in_run": in_run,
         "warnings": warnings,
         **_flags(rel, entry),

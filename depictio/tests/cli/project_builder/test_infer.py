@@ -415,7 +415,9 @@ class TestSuggestInRuns:
         )
         assert answer["mode"] == "recursive"
         assert answer["in_run"] is True
-        assert answer["glob"] == "**/labels.tsv"
+        # alpha and bravo hold the same file: the folder is a wildcard of the scan.
+        assert answer["glob"] == "*/info/labels.tsv"
+        assert [w["name"] for w in answer["path_wildcard"]["wildcards"]] == ["group"]
         assert answer["tag"] == "labels"
 
     def test_a_sample_named_in_the_file_becomes_a_wildcard(self, runs_root):
@@ -519,8 +521,9 @@ class TestSameFileElsewhere:
 
     def test_the_varying_folder_is_offered_as_a_wildcard(self, twins):
         answer = infer.suggest(twins, "b/x/report.csv")
-        assert answer["path_wildcard"]["wildcards"] == [{"name": "sample", "regex": "[^/]+"}]
-        assert answer["path_wildcard"]["pattern"] == r"^{sample}/x/report\.csv$"
+        # a, b, c are no sample ids: the wildcard says it is a group.
+        assert answer["path_wildcard"]["wildcards"] == [{"name": "group", "regex": "[^/]+"}]
+        assert answer["path_wildcard"]["pattern"] == r"^{group}/x/report\.csv$"
 
     def test_it_is_what_ticking_the_twins_gives(self, twins):
         ticked = infer.suggest(twins, "a/x/report.csv", ["b/x/report.csv", "c/x/report.csv"])
