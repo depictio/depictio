@@ -300,10 +300,17 @@ async function createFromDialog(page: Page): Promise<void> {
   await expect(byTestId(page, "run-created-modal")).toBeVisible({ timeout: 20_000 });
 }
 
-/** In the builder: the data collections step, then review, preview, Create. */
+/** On the builder's Workflow step: on to the Data collections step. */
+async function openCollections(page: Page): Promise<void> {
+  await byTestId(page, "builder-next").click();
+  await expect(byTestId(page, "builder-template-collections-step")).toBeVisible({ timeout: 20_000 });
+}
+
+/** In the builder: the workflow and data collections steps, then review, preview, Create. */
 async function createFromBuilder(page: Page): Promise<void> {
   await byTestId(page, "builder-next").click();
   await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+  await openCollections(page);
   await byTestId(page, "builder-next").click();
   const plan = byTestId(page, "builder-plan");
   await expect(plan).toBeEnabled({ timeout: 20_000 });
@@ -370,6 +377,9 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
 
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    // The workflow step says how many runs the template reads; the collections come next.
+    await expect(byTestId(page, "builder-workflow-runs")).toHaveText("1 run");
+    await openCollections(page);
     await expect(row(page, "multiqc_data")).not.toHaveAttribute("data-removed", "true");
     await expect(row(page, "alpha")).toHaveAttribute("data-removed", "true");
     await expect(row(page, "alpha_summary")).toHaveAttribute("data-removed", "true");
@@ -385,7 +395,6 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
     await expect(
       row(page, "alpha_summary").locator("[data-testid='builder-base-folder-status']"),
     ).toHaveAttribute("data-status", "empty");
-    await expect(byTestId(page, "builder-workflow-runs")).toHaveText("1 run");
 
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-plan")).toBeEnabled({ timeout: 20_000 });
@@ -436,8 +445,11 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
     await expect(byTestId(page, "builder-template-changes")).toContainText("Nothing changed yet.");
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await openCollections(page);
     await expect(byTestId(page, "builder-template-collections")).toContainText("3 of 3 kept");
     await expect(byTestId(page, "builder-template-scope-control")).toHaveAttribute("data-value", "whole");
+    // Back to the first step (two steps back), then through the builder again.
+    await byTestId(page, "builder-previous").click();
     await byTestId(page, "builder-previous").click();
     await createFromBuilder(page);
     const fromBuilder = creates(calls.fromRun.slice(before));
@@ -460,6 +472,7 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
     await adjustInBuilder(page, ROOT);
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await openCollections(page);
     await row(page, "multiqc_data").locator("[data-testid='builder-base-remove']").click();
     await expect(row(page, "multiqc_data")).toHaveAttribute("data-removed", "true");
     await expect
@@ -486,6 +499,7 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
     await expect(byTestId(page, "builder-template-changes")).toContainText("Nothing changed yet.");
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await openCollections(page);
     for (const tag of ["multiqc_data", "alpha", "alpha_summary"]) {
       await expect(row(page, tag)).not.toHaveAttribute("data-removed", "true");
     }
@@ -493,10 +507,12 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
 
     // Restore puts the saved draft back.
     await byTestId(page, "builder-previous").click();
+    await byTestId(page, "builder-previous").click();
     await byTestId(page, "builder-template-restore").click();
     await expect(byTestId(page, "builder-template-replaced")).toHaveCount(0);
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await openCollections(page);
     await expect(row(page, "multiqc_data")).toHaveAttribute("data-removed", "true");
   });
 
@@ -546,6 +562,7 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
     await expect(byTestId(page, "builder-workflow-runs").first()).toHaveText("2 runs");
+    await openCollections(page);
     // A collection of the reader's own cannot be read across runs yet.
     await expect(byTestId(page, "builder-template-add-dc")).toBeDisabled();
     // The folder status comes from the plan of both runs, so the same removals apply.
@@ -638,6 +655,7 @@ test.describe("New project dialog hands its choice to the Project Builder", () =
       page.locator("[data-testid='builder-template-variable'][data-name='GROUP_COL']"),
     ).toHaveValue("habitat");
 
+    await openCollections(page);
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-plan")).toBeEnabled({ timeout: 20_000 });
     await byTestId(page, "builder-plan").click();

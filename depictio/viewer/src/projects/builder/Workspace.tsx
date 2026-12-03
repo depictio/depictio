@@ -1,7 +1,14 @@
 /**
- * The "Data collections" step: the root's files on the left, the picked
- * file and the collection being edited in the middle (under the selected
- * workflow's settings), the workflows and their collections on the right.
+ * The workspace behind two steps of the builder, over one state so nothing is
+ * lost going from one to the other:
+ *
+ * - "Workflow" (`view='workflow'`): the selected workflow's settings in the
+ *   middle (name, engine, structure, the runs taken in), the workflows on the
+ *   right; no file tree.
+ * - "Data collections" (`view='collections'`): the root's files on the left,
+ *   in the middle what every run contains (Add / Add all) or the picked file
+ *   and the collection being edited, the workflows and their collections on
+ *   the right.
  *
  * Picking a file previews it and starts a collection from the server's
  * suggestion; ticking sibling files generalises the suggested pattern. A
@@ -15,10 +22,7 @@ import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
 import {
-  baseKept,
   builderSuggest,
-  DEFAULT_ENGINE,
-  DEFAULT_WORKFLOW_NAME,
   findBuilderDc,
   isStorePath,
   isTrackFilePath,
@@ -41,12 +45,13 @@ import { FileTree } from './files/FileTree';
 import type { TreePickKind } from './files/FileTree';
 import { clampPanel, ResizeHandle } from './layout/ResizeHandle';
 import { joinRoot } from './paths';
-import { GuideStrip, guideStage } from './workflows/GuideStrip';
-import type { GuideStage } from './workflows/GuideStrip';
+import { RunsPanel } from './workflows/RunsPanel';
 import { TemplateBasePanel } from './workflows/TemplateBasePanel';
 import { WorkflowEditor } from './workflows/WorkflowEditor';
 import { WorkflowTree } from './workflows/WorkflowTree';
 import { BORDER } from './styles';
+
+export type WorkspaceView = 'workflow' | 'collections';
 
 interface WorkspaceProps {
   root: BuilderRootSpec;
@@ -55,8 +60,11 @@ interface WorkspaceProps {
   dispatch: React.Dispatch<BuilderAction>;
   /** The root could not be listed (e.g. a private bucket's details). */
   onRootError?: (code: string | null) => void;
-  /** To the review step. */
-  onReview: () => void;
+  /** Which of the two steps is on show. */
+  view: WorkspaceView;
+  /** Something of the workflows panel was opened that lives in the
+   *  collections step: go there. */
+  onOpenCollections: () => void;
   /** Open this saved collection in the editor (from the review step). */
   editRequest?: { tag: string; nonce: number } | null;
 }
@@ -89,7 +97,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   state,
   dispatch,
   onRootError,
-  onReview,
+  view,
+  onOpenCollections,
   editRequest = null,
 }) => {
   const accent = useBrandAccents();
@@ -114,10 +123,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   const wildcardFor = useRef<string | null>(null);
   const [suggestNonce, setSuggestNonce] = useState(0);
   const [matchRefresh, setMatchRefresh] = useState(0);
-  /** The step of the guide the reader chose by clicking it. */
-  const [chosenStage, setChosenStage] = useState<GuideStage | null>(null);
-  /** Bumped to open the workflow editor and bring it into view. */
-  const [workflowFocus, setWorkflowFocus] = useState(0);
+  /** "Add a collection" of the template panel was pressed: show how to start one. */
+  const [pickRequested, setPickRequested] = useState(false);
   /** A template collection to open in the template panel. */
   const [baseFocus, setBaseFocus] = useState<{ tag: string; nonce: number } | null>(null);
   const treePanelRef = useRef<HTMLDivElement>(null);
@@ -389,10 +396,6 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     [dispatch],
   );
 
-  // The template's collections that stay count as the reader's do.
-  const totalDcs =
-    state.workflows.reduce((n, w) => n + w.data_collections.length, 0) + baseKept(state.base).length;
-
   const tree = (
     <div ref={treePanelRef} tabIndex={-1} style={{ outline: 'none' }} data-testid="builder-tree-panel">
       <FileTree
@@ -434,56 +437,13 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   );
 
   // A file picked (or a collection open) takes the whole centre: the form is
-  // a step of its own, not one more block under the workflow to scroll to.
+  // a step of its own, not one more block under the list to scroll to.
   const focused = Boolean(activeFile || form);
-  const workflowDescribed = Boolean(
-    activeWorkflow &&
-      (activeWorkflow.fromTemplate ||
-        activeWorkflow.name.trim() !== DEFAULT_WORKFLOW_NAME ||
-        activeWorkflow.engine !== DEFAULT_ENGINE ||
-        activeWorkflow.version?.trim() ||
-        activeWorkflow.engine_version?.trim() ||
-        activeWorkflow.repository_url?.trim() ||
-        activeWorkflow.catalog),
-    // The structure is left out: the builder may switch it to sequencing runs
-    // on its own, and the reader still has to name the workflow and its engine.
-  );
-
-  const selectStage = (stage: GuideStage) => {
-    if (stage === 'review') {
-      onReview();
-      return;
-    }
-    if (stage === 'define') return;
-    // Workflow or files: back to the overview, the collection form closed.
-    clearForm();
-    setChosenStage(stage);
-    if (stage === 'workflow') {
-      setWorkflowFocus((n) => n + 1);
-    } else {
-      treePanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      treePanelRef.current?.focus({ preventScroll: true });
-    }
+  const pickFile = () => {
+    setPickRequested(true);
+    treePanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    treePanelRef.current?.focus({ preventScroll: true });
   };
-  const stage = guideStage({
-    hasFile: Boolean(activeFile),
-    editing: Boolean(form),
-    collections: totalDcs,
-    chosen: chosenStage,
-    workflowDescribed,
-  });
-  const disabledStages: Partial<Record<GuideStage, string>> = {};
-  if (!focused) disabledStages.define = 'Click a file in the tree first.';
-  if (totalDcs === 0) disabledStages.review = 'Add a data collection first.';
-  const guide = (compact: boolean) => (
-    <GuideStrip
-      stage={stage}
-      workflowDescribed={workflowDescribed}
-      onSelect={selectStage}
-      disabled={disabledStages}
-      compact={compact}
-    />
-  );
 
   const editor = form && (
     <CollectionEditor
@@ -527,9 +487,38 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     />
   );
 
-  const center = focused ? (
+  // The workflow step: the selected workflow's settings, nothing else.
+  const workflowCenter = (
+    <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-workflow-step">
+      {activeWorkflow?.fromTemplate ? (
+        <TemplateBasePanel
+          part="workflow"
+          state={state}
+          workflow={activeWorkflow}
+          dispatch={dispatch}
+          onEditDc={editDc}
+          onRemoveDc={removeDc}
+          onPickFile={pickFile}
+          root={root}
+        />
+      ) : (
+        activeWorkflow && (
+          <WorkflowEditor
+            key={activeWorkflow.id}
+            state={state}
+            workflow={activeWorkflow}
+            root={root}
+            onChange={(patch) => dispatch({ type: 'workflow/patch', id: activeWorkflow.id, patch })}
+          />
+        )
+      )}
+    </Stack>
+  );
+
+  // The collections step: a file picked or a collection open takes the
+  // centre; otherwise what every run contains, or the template's collections.
+  const collectionsCenter = focused ? (
     <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-collection-step">
-      {guide(true)}
       <Group gap="sm" wrap="nowrap">
         <Button
           variant="default"
@@ -538,7 +527,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           onClick={clearForm}
           data-testid="builder-collection-back"
         >
-          Back to the workflow
+          Back to the collections
         </Button>
         <div style={{ minWidth: 0 }}>
           <Text size="sm" fw={600} truncate>
@@ -553,45 +542,40 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       {editor}
     </Stack>
   ) : (
-    <Stack gap="md" p="md" pt={0} maw={960} mx="auto">
-      {/* The steps stay in view while the page below them scrolls. */}
-      <Box
-        pt="md"
-        pb="xs"
-        style={{ position: 'sticky', top: 0, zIndex: 3, background: 'var(--mantine-color-body)' }}
-        data-testid="builder-guide-sticky"
-      >
-        {guide(false)}
-      </Box>
+    <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-collections-list">
       {activeWorkflow?.fromTemplate ? (
         <TemplateBasePanel
+          part="collections"
           state={state}
           workflow={activeWorkflow}
           dispatch={dispatch}
           focus={baseFocus}
           onEditDc={editDc}
           onRemoveDc={removeDc}
-          onPickFile={() => selectStage('pick')}
-          filePane={stage === 'pick' ? filePane : null}
+          onPickFile={pickFile}
+          filePane={pickRequested ? filePane : null}
           root={root}
           onTreeFiles={onTemplateTreeFiles}
         />
-      ) : activeWorkflow && (
-        <WorkflowEditor
-          key={activeWorkflow.id}
-          state={state}
-          workflow={activeWorkflow}
-          root={root}
-          focusRequest={workflowFocus}
-          runsActions={{ claimed, onAddShape: addShape, onAddAll: addAllShapes }}
-          onChange={(patch) => dispatch({ type: 'workflow/patch', id: activeWorkflow.id, patch })}
-        />
+      ) : (
+        <>
+          {activeWorkflow?.structure === 'sequencing-runs' && (
+            <RunsPanel
+              root={root}
+              regex={activeWorkflow.runs_regex ?? ''}
+              part="contents"
+              claimed={claimed}
+              onAddShape={addShape}
+              onAddAll={addAllShapes}
+            />
+          )}
+          {filePane}
+        </>
       )}
-      {/* The how-to for picking files comes once the workflows are described:
-          at the first step it only pulls the eye away from the form. */}
-      {stage !== 'workflow' && !activeWorkflow?.fromTemplate && filePane}
     </Stack>
   );
+  const center = view === 'workflow' ? workflowCenter : collectionsCenter;
+  const showTree = view === 'collections';
 
   const aside = (
     <>
@@ -607,13 +591,17 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
             editingTag={form?.originalTag ?? null}
             onSelect={(id) => dispatch({ type: 'workflow/select', id })}
             onRemove={(id) => dispatch({ type: 'workflow/remove', id })}
-            onEditDc={editDc}
+            onEditDc={(tag) => {
+              editDc(tag);
+              onOpenCollections();
+            }}
             onRemoveDc={removeDc}
             onMoveDc={(tag, workflowId) => dispatch({ type: 'dc/move', tag, workflowId })}
             onFocusBase={(workflowId, tag) => {
               clearForm();
               dispatch({ type: 'workflow/select', id: workflowId });
               setBaseFocus((f) => ({ tag, nonce: (f?.nonce ?? 0) + 1 }));
+              onOpenCollections();
             }}
           />
         </Box>
@@ -636,12 +624,14 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     return (
       <ScrollArea h="100%" type="auto">
         <Stack gap={0}>
-          <Box style={{ borderBottom: BORDER }}>
-            {treeHeader}
-            <ScrollArea h={280} scrollbars="xy" type="auto">
-              {tree}
-            </ScrollArea>
-          </Box>
+          {showTree && (
+            <Box style={{ borderBottom: BORDER }}>
+              {treeHeader}
+              <ScrollArea h={280} scrollbars="xy" type="auto">
+                {tree}
+              </ScrollArea>
+            </Box>
+          )}
           {center}
           <Box style={{ borderTop: BORDER, display: 'flex', flexDirection: 'column', minHeight: 320 }}>
             {aside}
@@ -659,7 +649,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           flexShrink: 0,
           position: 'relative',
           borderRight: BORDER,
-          display: 'flex',
+          display: showTree ? 'flex' : 'none',
           flexDirection: 'column',
           minHeight: 0,
         }}

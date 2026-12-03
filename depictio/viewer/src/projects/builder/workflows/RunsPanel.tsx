@@ -3,6 +3,10 @@
  * them: how many runs, the layout their files share (a `*` stands for a name
  * that belongs to one run, a sample), and the runs that depart from it. It
  * re-reads when the regex changes, so typing shows its effect.
+ *
+ * Two parts, for two steps of the builder: the `summary` (the workflow step:
+ * how many runs, which ones, which differ) and the `contents` (the collections
+ * step: what every run contains, with Add / Add all).
  */
 import React, { useEffect, useState } from 'react';
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Tooltip } from '@mantine/core';
@@ -102,6 +106,8 @@ const ADD_TIP = 'Opens the collection form for this file, in every run';
 interface RunsPanelProps {
   root: BuilderRootSpec;
   regex: string;
+  /** `summary`: the runs taken in; `contents`: what every run contains. */
+  part?: 'summary' | 'contents';
   /** File (relative to the root) → the tag of the collection that reads it. */
   claimed?: Map<string, string>;
   /** Open the collection form on this file. */
@@ -110,7 +116,15 @@ interface RunsPanelProps {
   onAddAll?: (shapes: RunsShapeToAdd[]) => Promise<void>;
 }
 
-export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAddShape, onAddAll }) => {
+export const RunsPanel: React.FC<RunsPanelProps> = ({
+  root,
+  regex,
+  part = 'summary',
+  claimed,
+  onAddShape,
+  onAddAll,
+}) => {
+  const summary = part === 'summary';
   const accent = useBrandAccents();
   const state = useRunsOverview(root, regex);
   const [showRuns, setShowRuns] = useState(false);
@@ -119,6 +133,8 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
 
   if (state.status === 'idle') return null;
   if (state.status === 'error') {
+    // The summary says it; the contents step has nothing to list.
+    if (!summary) return null;
     return (
       <Alert color="red" variant="light" p="xs" data-testid="builder-runs-error">
         <Text size="xs">{state.message}</Text>
@@ -127,6 +143,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
   }
   const overview = shownOverview(state);
   if (!overview) {
+    if (!summary) return null;
     return (
       <Group gap={6} data-testid="builder-runs-panel" data-state="loading">
         <Loader size={12} />
@@ -136,6 +153,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
       </Group>
     );
   }
+  if (!summary && overview.layout.length === 0) return null;
   const loading = state.status === 'loading';
   const none = overview.runs_total === 0;
   let layout: RunsLayout = 'mixed';
@@ -158,40 +176,42 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
       radius="md"
       p="sm"
       style={{ opacity: loading ? 0.6 : 1 }}
-      data-testid="builder-runs-panel"
+      data-testid={summary ? 'builder-runs-panel' : 'builder-runs-contents'}
       data-state={layout}
     >
       <Stack gap="xs">
-        <Group gap="xs" wrap="wrap">
-          <Icon icon="mdi:folder-multiple-outline" width={18} />
-          <Text size="sm" fw={600} data-testid="builder-runs-count">
-            {overview.runs_total} run{overview.runs_total === 1 ? '' : 's'} taken in
-          </Text>
-          {overview.skipped.length > 0 && (
-            <Text size="xs" c="dimmed">
-              {overview.skipped.length} other folder{overview.skipped.length === 1 ? '' : 's'} left out
+        {summary && (
+          <Group gap="xs" wrap="wrap">
+            <Icon icon="mdi:folder-multiple-outline" width={18} />
+            <Text size="sm" fw={600} data-testid="builder-runs-count">
+              {overview.runs_total} run{overview.runs_total === 1 ? '' : 's'} taken in
             </Text>
-          )}
-          {loading && <Loader size={12} />}
-          <StatusBadge ml="auto" color={badge.color} data-testid="builder-runs-status">
-            {layoutLabel(layout, overview)}
-          </StatusBadge>
-        </Group>
+            {overview.skipped.length > 0 && (
+              <Text size="xs" c="dimmed">
+                {overview.skipped.length} other folder{overview.skipped.length === 1 ? '' : 's'} left out
+              </Text>
+            )}
+            {loading && <Loader size={12} />}
+            <StatusBadge ml="auto" color={badge.color} data-testid="builder-runs-status">
+              {layoutLabel(layout, overview)}
+            </StatusBadge>
+          </Group>
+        )}
 
-        {none && (
+        {summary && none && (
           <Text size="xs" c="dimmed">
             The regex is read against the name of each folder directly under the data root. Press Detect to
             have it read from the folders.
           </Text>
         )}
 
-        {overview.layout.length > 0 && (
+        {!summary && overview.layout.length > 0 && (
           <Stack gap={4} data-testid="builder-runs-layout">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-              What each run contains
+              What every run contains
             </Text>
             <Text size="xs" c="dimmed">
-              Every file of the {total} runs read ({overview.files.toLocaleString()} in all), grouped by shape.
+              Every file of the {total} run{total === 1 ? '' : 's'} read ({overview.files.toLocaleString()} in all), grouped by shape.
               A <b>*</b> stands for a name that changes from one sample or run to the next. The count says in
               how many runs the shape is found: fewer than {total} means the other runs do not have it.
             </Text>
@@ -262,7 +282,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
           </Stack>
         )}
 
-        {overview.deviating.length > 0 && (
+        {summary && overview.deviating.length > 0 && (
           <>
             <Anchor
               size="xs"
@@ -306,7 +326,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
           </>
         )}
 
-        {overview.runs.length > 0 && (
+        {summary && overview.runs.length > 0 && (
           <>
             <Anchor
               size="xs"
@@ -334,7 +354,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({ root, regex, claimed, onAd
           </>
         )}
 
-        {overview.truncated && (
+        {summary && overview.truncated && (
           <Text size="xs" c="dimmed">
             Large data root: only part of it was read for this summary.
           </Text>

@@ -714,6 +714,15 @@ async function pickFile(page: Page, path: string): Promise<void> {
   await treeItem(page, path).locator("[data-testid='builder-tree-file']").click();
 }
 
+/** From the source step to the Data collections step, through the Workflow step
+ *  (its defaults are enough: a name and an engine are already there). */
+async function goToCollections(page: Page): Promise<void> {
+  await byTestId(page, "builder-next").click();
+  await expect(byTestId(page, "builder-workflow-editor")).toBeVisible();
+  await byTestId(page, "builder-next").click();
+  await expect(byTestId(page, "builder-tree-panel")).toBeVisible();
+}
+
 /** The live matches settled on `count` files. */
 async function expectMatches(page: Page, count: number): Promise<void> {
   await expect(byTestId(page, "builder-matches-count")).toHaveAttribute("data-count", String(count));
@@ -859,9 +868,11 @@ test.describe("Project Builder", () => {
     );
     expect(new Set(asked)).toEqual(new Set([AMPLISEQ_TEMPLATE_ID]));
 
-    // Data collections: the template's, read-only, each removable.
+    // Workflow: the template's settings; Data collections: its collections, each removable.
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await byTestId(page, "builder-next").click();
+    await expect(byTestId(page, "builder-template-collections-step")).toBeVisible();
     const row = (tag: string) =>
       page.locator(`[data-testid='builder-base-collection'][data-tag='${tag}']`);
     await expect(page.locator("[data-testid='builder-base-collection']")).toHaveCount(3);
@@ -888,13 +899,16 @@ test.describe("Project Builder", () => {
       "1 from the template (2 removed)",
     );
 
-    // Back on the first step the card says what was changed of the template.
+    // Back on the first step (two steps back) the card says what was changed of the template.
+    await byTestId(page, "builder-previous").click();
     await byTestId(page, "builder-previous").click();
     await expect(byTestId(page, "builder-template-changes")).toContainText(
       "Your changes: 2 collections removed.",
     );
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible();
+    await byTestId(page, "builder-next").click();
+    await expect(byTestId(page, "builder-template-collections-step")).toBeVisible();
 
     // Only the reader's own removal can be restored; the dependant follows.
     // Removed collections are folded away under "Removed (n)".
@@ -1046,7 +1060,7 @@ test.describe("Project Builder", () => {
     await chooseRoot(page, DATA_ROOT);
     expect(calls.tree[0]).toEqual({ root: { data_root: DATA_ROOT }, path: "" });
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await addTwoCollections(page, calls);
 
@@ -1110,7 +1124,7 @@ test.describe("Project Builder", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     // A tree is one file: the page does not offer to scan for it.
     await pickFile(page, "tree.nwk");
@@ -1276,7 +1290,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await pickFile(page, "samples.csv");
     await expect(byTestId(page, "builder-dc-tag")).toHaveValue("samples");
@@ -1314,7 +1328,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await pickFile(page, "runs/S1/counts.tsv");
     await expect(byTestId(page, "builder-dc-tag")).toHaveValue("runs_counts");
@@ -1378,7 +1392,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
     await addTwoCollections(page, calls);
 
     await byTestId(page, "builder-next").click();
@@ -1515,7 +1529,7 @@ test.describe("Project Builder, standalone", () => {
       "Takes effect only on a server with real-time events on",
     );
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await addTwoCollections(page, calls);
     await byTestId(page, "builder-next").click();

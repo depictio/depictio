@@ -1,11 +1,12 @@
 /**
- * The builder's three steps, shared by both modes: "Source & project",
- * "Data collections" (the workspace) and "Review & create". The mode hands
- * in its source step and its create panel; the draft, its rules and the
- * template live here.
+ * The builder's four steps, shared by both modes: "Source & project",
+ * "Workflow", "Data collections" (the last two are the workspace, seen two
+ * ways) and "Review & create". One stepper bar and one footer move between
+ * them. The mode hands in its source step and its create panel; the draft,
+ * its rules and the template live here.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Group, Modal, Stack, Stepper, Text } from '@mantine/core';
+import { Box, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import {
@@ -30,11 +31,34 @@ import { useBuilderCapabilities } from './BuilderCapabilitiesContext';
 import { useBuilderMode } from './BuilderModeContext';
 import { isRealtime, ReviewStep } from './review/ReviewStep';
 import { useBuilderTemplate } from './review/useBuilderTemplate';
+import { BuilderStepper } from './BuilderStepper';
+import type { BuilderStepInfo } from './BuilderStepper';
 import { Workspace } from './Workspace';
 import { BORDER } from './styles';
 
 /** The steps, as the stepper and the footer's buttons name them. */
-const STEP_NAMES = ['Source & project', 'Data collections', 'Review & create'] as const;
+const STEPS: readonly BuilderStepInfo[] = [
+  { name: 'Source & project', hint: 'Where the files are' },
+  { name: 'Workflow', hint: 'What produced them' },
+  { name: 'Data collections', hint: 'Group the files' },
+  { name: 'Review & create', hint: 'Check, then create' },
+];
+const STEP_NAMES = STEPS.map((s) => s.name);
+const SOURCE = 0;
+const WORKFLOW = 1;
+const COLLECTIONS = 2;
+const REVIEW = 3;
+
+/** Why the workflows cannot be left yet; null when each is named and has an
+ *  engine. A template's workflow is named by the template. */
+function workflowProblem(state: BuilderState): string | null {
+  for (const w of state.workflows) {
+    if (w.fromTemplate) continue;
+    if (!w.name.trim()) return 'Name the workflow first.';
+    if (!w.engine?.trim()) return 'Pick the workflow’s engine first.';
+  }
+  return null;
+}
 
 export interface CreatePanelArgs {
   template: BuilderTemplateResult | null;
@@ -55,7 +79,7 @@ interface BuilderStepsProps {
   onReset: () => void;
   /** The root could not be listed in the workspace. */
   onRootError?: (code: string | null) => void;
-  /** Leaving the source step for the workspace. */
+  /** Leaving the source step for the workflow. */
   onLeaveSource?: () => void;
   source: (remote: boolean) => React.ReactNode;
   create: (args: CreatePanelArgs) => React.ReactNode;
@@ -80,7 +104,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   /** The workspace stays mounted once opened, hidden on the other steps, so
    *  a collection being edited and the open folders survive a look at the
-   *  review. */
+   *  review or the source. */
   const [workspaceOpened, setWorkspaceOpened] = useState(false);
   const remote = rootSpec ? isS3Location(rootSpec.data_root) : false;
   // The template's collections that stay count too: an edit of a template
@@ -89,12 +113,13 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
 
   // The root changed under the later steps (edited, or no longer readable).
   useEffect(() => {
-    if (!rootSpec && step > 0) setStep(0);
+    if (!rootSpec && step > SOURCE) setStep(SOURCE);
   }, [rootSpec, step]);
 
+  const inWorkspace = step === WORKFLOW || step === COLLECTIONS;
   useEffect(() => {
-    if (step === 1) setWorkspaceOpened(true);
-  }, [step]);
+    if (inWorkspace) setWorkspaceOpened(true);
+  }, [inWorkspace]);
 
   const issues = useMemo(
     () => validateBuilderState(state, { remote, capabilities, mode }),
@@ -104,7 +129,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
   // The template is only asked for on the review step, and only for a draft
   // with no error the page already knows about.
   const draftForTemplate = useMemo(
-    () => (step === 2 && blocking.length === 0 ? toProjectDraft(state, { remote, capabilities }) : null),
+    () => (step === REVIEW && blocking.length === 0 ? toProjectDraft(state, { remote, capabilities }) : null),
     [step, blocking.length, state, remote, capabilities],
   );
   const baseEdits = useMemo(() => toBaseEdits(state), [state]);
@@ -122,54 +147,39 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
     templateBlocker = 'Building the template.';
   }
 
-  let nextReason: string | null = null;
-  if (step === 0) nextReason = notReadyReason;
-  else if (step === 1 && dcCount === 0) nextReason = 'Add a data collection first.';
+  const workflowReason = workflowProblem(state);
+
+  // Why a step cannot be opened yet, the first rule in the way: back is
+  // always open, forward goes through the source, the workflow and the
+  // collections. The stepper, its arrows and the footer all ask this.
+  const reasonFor = (target: number): string | null => {
+    if (target <= step) return null;
+    if (notReadyReason) return notReadyReason;
+    if (target > WORKFLOW && workflowReason) return workflowReason;
+    if (target > COLLECTIONS && dcCount === 0) return 'Add a data collection first.';
+    return null;
+  };
+  const nextReason = step < REVIEW ? reasonFor(step + 1) : null;
 
   const goTo = (target: number) => {
-    if (target > 0 && step === 0) onLeaveSource?.();
+    if (target === step || reasonFor(target)) return;
+    if (target > SOURCE && step === SOURCE) onLeaveSource?.();
     setStep(target);
-  };
-
-  // A step of the header is open when going there is allowed: back always,
-  // forward under the rules of the Next button.
-  const canReach = (target: number): boolean => {
-    if (target <= step) return true;
-    if (notReadyReason) return false;
-    if (target === 2) return dcCount > 0;
-    return true;
   };
 
   const editDc = (tag: string) => {
     setEditRequest((prev) => ({ tag, nonce: (prev?.nonce ?? 0) + 1 }));
-    setStep(1);
+    setStep(COLLECTIONS);
   };
 
   return (
     <Box style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }} data-testid="project-builder">
       <Box px="md" py="sm" style={{ borderBottom: BORDER }}>
-        <Stepper
-          active={step}
-          onStepClick={(s) => {
-            if (s !== step && canReach(s)) goTo(s);
-          }}
-          color={accent.secondary}
-          size="sm"
-          styles={{ content: { display: 'none' } }}
-          data-testid="builder-stepper"
-        >
-          <Stepper.Step label={STEP_NAMES[0]} description="Where the files are" />
-          <Stepper.Step
-            label={STEP_NAMES[1]}
-            description="Group files under workflows"
-            allowStepSelect={canReach(1)}
-          />
-          <Stepper.Step label={STEP_NAMES[2]} description="Check, then create" allowStepSelect={canReach(2)} />
-        </Stepper>
+        <BuilderStepper steps={STEPS} active={step} reasonFor={reasonFor} onSelect={goTo} />
       </Box>
 
-      {rootSpec && (workspaceOpened || step === 1) && (
-        <Box style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: step === 1 ? undefined : 'none' }}>
+      {rootSpec && (workspaceOpened || inWorkspace) && (
+        <Box style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: inWorkspace ? undefined : 'none' }}>
           <Workspace
             // Another root is another workspace: nothing picked carries over.
             key={rootSpec.data_root}
@@ -177,15 +187,16 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
             remote={remote}
             state={state}
             dispatch={dispatch}
+            view={step === WORKFLOW ? 'workflow' : 'collections'}
             onRootError={onRootError}
-            onReview={() => setStep(2)}
+            onOpenCollections={() => setStep(COLLECTIONS)}
             editRequest={editRequest}
           />
         </Box>
       )}
-      <Box style={{ flex: 1, minHeight: 0, overflow: 'auto', display: step === 1 ? 'none' : undefined }}>
-        {step === 0 && source(remote)}
-        {step === 2 && rootSpec && (
+      <Box style={{ flex: 1, minHeight: 0, overflow: 'auto', display: inWorkspace ? 'none' : undefined }}>
+        {step === SOURCE && source(remote)}
+        {step === REVIEW && rootSpec && (
           <ReviewStep
             state={state}
             dispatch={dispatch}
@@ -193,7 +204,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
             remote={remote}
             issues={issues}
             template={template}
-            onEditProject={() => setStep(0)}
+            onEditProject={() => setStep(SOURCE)}
             onEditDc={editDc}
             createPanel={create({
               template: templateResult,
@@ -213,12 +224,12 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
         style={{ borderTop: BORDER, display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 12 }}
       >
         <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-          {step > 0 && (
+          {step > SOURCE && (
             <Button
               size="md"
               variant="default"
               leftSection={<Icon icon="mdi:arrow-left" width={18} />}
-              onClick={() => setStep((s) => Math.max(0, s - 1))}
+              onClick={() => setStep((s) => Math.max(SOURCE, s - 1))}
               data-testid="builder-previous"
             >
               {STEP_NAMES[step - 1]}
@@ -242,7 +253,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
           </Button>
         </Group>
         <Group gap="sm" wrap="nowrap" justify="flex-end" style={{ minWidth: 0 }}>
-          {step < 2 && (
+          {step < REVIEW && (
             <>
               <DisabledReason reason={nextReason} icon="mdi:information-outline" testId="builder-next-reason" />
               <GatedButton
@@ -276,7 +287,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
                 onReset();
                 setConfirmReset(false);
                 // The draft is empty again: back to the first step.
-                setStep(0);
+                setStep(SOURCE);
               }}
               data-testid="builder-start-over-confirm"
             >

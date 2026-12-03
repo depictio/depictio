@@ -516,6 +516,10 @@ const WorkflowSettings: React.FC<{
 };
 
 interface TemplateBasePanelProps {
+  /** `workflow`: the template's workflow settings and variables (the
+   *  Workflow step); `collections`: its collections and the reader's own
+   *  (the Data collections step). */
+  part: 'workflow' | 'collections';
   state: BuilderState;
   workflow: BuilderWorkflowState;
   dispatch: React.Dispatch<BuilderAction>;
@@ -536,6 +540,7 @@ interface TemplateBasePanelProps {
 }
 
 export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
+  part,
   state,
   workflow,
   dispatch,
@@ -595,12 +600,13 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
         : new Map<string, string>(),
     [plan, treeRoot],
   );
+  const marksTree = part === 'collections';
   useEffect(() => {
-    if (!onTreeFiles) return;
+    if (!onTreeFiles || !marksTree) return;
     const openFiles = open ? [...treeClaims].filter(([, tag]) => tag === open).map(([f]) => f) : [];
     onTreeFiles(treeClaims, openFiles);
-  }, [onTreeFiles, treeClaims, open]);
-  useEffect(() => () => onTreeFiles?.(new Map(), []), [onTreeFiles]);
+  }, [onTreeFiles, marksTree, treeClaims, open]);
+  useEffect(() => () => (marksTree ? onTreeFiles?.(new Map(), []) : undefined), [onTreeFiles, marksTree]);
 
   // "Only the found", by the rule the New project dialog applies.
   const foundRemovals = useMemo(
@@ -689,50 +695,92 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
   const shownEngineVersion = wfEdit.engine_version?.trim() || shipped.engine_version;
   const shownCatalog = wfEdit.catalog_name !== undefined ? wfEdit.catalog_name || null : shipped.catalog?.name;
 
-  return (
-    <Stack gap="md" data-testid="builder-template-workflow">
-      <Paper withBorder radius="md" p="md">
-        <Stack gap="xs">
-          <Group gap="xs" wrap="nowrap">
-            <WorkflowLogo engine={workflow.engine} catalog={shownCatalog} size={22} />
-            <Text fw={700} size="lg" truncate data-testid="builder-template-workflow-name">
-              {shownName}
-            </Text>
-            {workflow.engine && (
-              <FactBadge
-                icon={<WorkflowLogo engine={workflow.engine} size={12} />}
-                data-testid="builder-template-engine"
+  if (part === 'workflow') {
+    return (
+      <Stack gap="md" data-testid="builder-template-workflow">
+        <Paper withBorder radius="md" p="md">
+          <Stack gap="xs">
+            <Group gap="xs" wrap="nowrap">
+              <WorkflowLogo engine={workflow.engine} catalog={shownCatalog} size={22} />
+              <Text fw={700} size="lg" truncate data-testid="builder-template-workflow-name">
+                {shownName}
+              </Text>
+              {workflow.engine && (
+                <FactBadge
+                  icon={<WorkflowLogo engine={workflow.engine} size={12} />}
+                  data-testid="builder-template-engine"
+                >
+                  {engineLabel(workflow.engine)}
+                  {shownEngineVersion ? ` ${shownEngineVersion}` : ''}
+                </FactBadge>
+              )}
+              {shownVersion && <FactBadge icon="mdi:tag-outline">v{shownVersion.replace(/^v/, '')}</FactBadge>}
+              {/* A template that refused the runs reads one: the badge says so. */}
+              <RunsBadge workflow={workflow} runs={plan?.status === 'error' ? null : runs} />
+            </Group>
+            {plan?.status === 'error' && (
+              <Alert
+                color="yellow"
+                variant="light"
+                icon={<Icon icon="mdi:folder-alert-outline" width={16} />}
+                data-testid="builder-template-folder-error"
               >
-                {engineLabel(workflow.engine)}
-                {shownEngineVersion ? ` ${shownEngineVersion}` : ''}
-              </FactBadge>
+                The data folder could not be checked against this template: {plan.error}
+              </Alert>
             )}
-            {shownVersion && <FactBadge icon="mdi:tag-outline">v{shownVersion.replace(/^v/, '')}</FactBadge>}
-            {/* A template that refused the runs reads one: the badge says so. */}
-            <RunsBadge workflow={workflow} runs={plan?.status === 'error' ? null : runs} />
-          </Group>
-          {plan?.status === 'error' && (
-            <Alert
-              color="yellow"
-              variant="light"
-              icon={<Icon icon="mdi:folder-alert-outline" width={16} />}
-              data-testid="builder-template-folder-error"
-            >
-              The data folder could not be checked against this template: {plan.error}
-            </Alert>
-          )}
-          <Text size="sm" c="dimmed">
-            From the template{' '}
-            <Text span fw={600} c="var(--mantine-color-text)">
-              {template.title ?? template.template_id}
+            <Text size="sm" c="dimmed">
+              From the template{' '}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {template.title ?? template.template_id}
+              </Text>
+              . Change any of its settings below. The next step lists its collections: remove what this project
+              does not need, change where a file is read from, or add your own. The template&apos;s recipes and
+              dashboards come along.
             </Text>
-            . Change any of its settings below, remove what this project does not need, change where a file
-            is read from, or add your own collections. The template&apos;s recipes and dashboards come along.
-          </Text>
-          <WorkflowSettings base={base} workflow={shipped} issues={issues} dispatch={dispatch} />
-        </Stack>
-      </Paper>
+            <WorkflowSettings base={base} workflow={shipped} issues={issues} dispatch={dispatch} />
+          </Stack>
+        </Paper>
 
+        {variables.length > 0 && (
+          <Paper withBorder radius="md" p="md" data-testid="builder-template-variables">
+            <UnstyledButton onClick={() => setShowVariables((v) => !v)} style={{ width: '100%' }}>
+              <Group justify="space-between" wrap="nowrap">
+                <SectionHead
+                  icon="mdi:variable"
+                  title="Template variables"
+                  hint="Values the template reads: left blank, its default is used"
+                />
+                <Icon icon={showVariables ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} />
+              </Group>
+            </UnstyledButton>
+            <Collapse in={showVariables}>
+              <Stack gap="xs" pt="sm">
+                {variables.map((v) => (
+                  <TextInput
+                    key={v.name}
+                    size="xs"
+                    label={v.name}
+                    description={v.description ?? undefined}
+                    withAsterisk={v.required}
+                    placeholder={v.default ?? (v.required ? 'Required' : '')}
+                    value={base.variables[v.name] ?? ''}
+                    onChange={(e) => dispatch({ type: 'base/variable', name: v.name, value: e.currentTarget.value })}
+                    styles={MONO}
+                    spellCheck={false}
+                    data-testid="builder-template-variable"
+                    data-name={v.name}
+                  />
+                ))}
+              </Stack>
+            </Collapse>
+          </Paper>
+        )}
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack gap="md" data-testid="builder-template-collections-step">
       <Paper withBorder radius="md" p="md" data-testid="builder-template-own">
         <Stack gap="sm">
           <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -786,41 +834,6 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
 
       {/* Where a new collection starts, right under the reader's own. */}
       {filePane}
-
-      {variables.length > 0 && (
-        <Paper withBorder radius="md" p="md" data-testid="builder-template-variables">
-          <UnstyledButton onClick={() => setShowVariables((v) => !v)} style={{ width: '100%' }}>
-            <Group justify="space-between" wrap="nowrap">
-              <SectionHead
-                icon="mdi:variable"
-                title="Template variables"
-                hint="Values the template reads: left blank, its default is used"
-              />
-              <Icon icon={showVariables ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} />
-            </Group>
-          </UnstyledButton>
-          <Collapse in={showVariables}>
-            <Stack gap="xs" pt="sm">
-              {variables.map((v) => (
-                <TextInput
-                  key={v.name}
-                  size="xs"
-                  label={v.name}
-                  description={v.description ?? undefined}
-                  withAsterisk={v.required}
-                  placeholder={v.default ?? (v.required ? 'Required' : '')}
-                  value={base.variables[v.name] ?? ''}
-                  onChange={(e) => dispatch({ type: 'base/variable', name: v.name, value: e.currentTarget.value })}
-                  styles={MONO}
-                  spellCheck={false}
-                  data-testid="builder-template-variable"
-                  data-name={v.name}
-                />
-              ))}
-            </Stack>
-          </Collapse>
-        </Paper>
-      )}
 
       <Paper withBorder radius="md" p="md" data-testid="builder-template-collections">
         <Stack gap="sm">
