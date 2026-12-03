@@ -103,8 +103,11 @@ def serve(monkeypatch):
 
 
 def _run(config: Path, *args: str):
+    # A wide terminal: Rich wraps paths and error panels at the runner's width.
     return runner.invoke(
-        app, ["export", DASH, "--server", str(config), "--poll-interval", "1", *args]
+        app,
+        ["export", DASH, "--server", str(config), "--poll-interval", "1", *args],
+        env={"COLUMNS": "200"},
     )
 
 
@@ -279,7 +282,8 @@ class TestRendered:
         assert download[3] == {"format": "html"}
         out_text = _flat(result)
         assert "rendering figures" in out_text  # the progress, printed per phase off a terminal
-        assert str(out.name) in out_text
+        # The module console wraps long paths at the terminal width, even mid-name.
+        assert out.name in "".join(result.output.split())
 
     def test_pdf_asks_for_the_pdf_and_downloads_it(self, config, serve, clock, tmp_path):
         server = serve(
