@@ -20,7 +20,7 @@ from depictio.cli.cli.utils.compose import TABULAR, glob_regex, match_files, slu
 from depictio.cli.cli.utils.data_root import DataRoot
 from depictio.cli.cli.utils.file_preview import sniff_table_separator
 from depictio.models.local_access import is_hidden_name, is_multiqc_output
-from depictio.project_builder import tree
+from depictio.project_builder import siblings, tree
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import confine_rel
@@ -144,6 +144,12 @@ NON_TABLE_SUFFIXES: dict[str, str] = {
     ".qzv": "qiime2 visualisation",
     ".tar": "archive",
     ".tgz": "archive",
+    ".tbi": "index",
+    ".csi": "index",
+    ".fai": "index",
+    ".tex": "latex",
+    ".stderr": "log",
+    ".stdout": "log",
 }
 # Suffixes that may be a table of either separator, or none: read, not trusted.
 _SNIFFED_NAMES = frozenset({".txt", ""})
@@ -213,6 +219,10 @@ def anti_unify(paths: list[str]) -> str:
     return f"**/{_wildcard_token([p[-1] for p in parts])}"
 
 
+# A folder that names a run (``run_1``, ``batch-07``, ``2020-01-05-a1``): it says nothing of the file.
+_RUN_LIKE = re.compile(r"^(run|batch|seqrun|flowcell|\d{4}-?\d{2})[_\-.\w]*\d", re.IGNORECASE)
+
+
 def _tag_for(rel: str, *, runs: bool = False) -> str:
     """A tag from a path: the file stem, prefixed by its top folder when it has one.
 
@@ -227,6 +237,8 @@ def _tag_for(rel: str, *, runs: bool = False) -> str:
             break
     stem = stem.split(".", 1)[0] if stem.count(".") else stem
     top = path.parts[0] if len(path.parts) > 1 and not runs else ""
+    if _RUN_LIKE.match(top):
+        top = ""
     if top and top.lower() not in stem.lower():
         return slug(f"{top}_{stem}")
     return slug(stem)
@@ -380,6 +392,25 @@ def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
     return catalog
 
 
+def _siblings_of(root: DataRoot, rel: str, samples: list[str] | None = None) -> list[str]:
+    """The per-sample siblings of the file ``rel``: files of its own folder with its
+    extension and the same kind of name (``S1_PE.csv`` with ``S2_PE.csv``), itself
+    included; ``[]`` when it is a file of its own. Ignored files are no sibling."""
+    parent, _sep, name = rel.rpartition("/")
+    try:
+        names = [
+            e.name
+            for e in root.children(parent)
+            if not e.is_dir
+            and not is_hidden_name(e.name)
+            and not ignored_reason(f"{parent}/{e.name}" if parent else e.name)
+        ]
+    except (OSError, ValueError):
+        return []
+    group = siblings.sibling_group(name, names, samples or ())
+    return [f"{parent}/{n}" if parent else n for n in group]
+
+
 def _same_name_elsewhere(root: DataRoot, rel: str) -> list[str]:
     """The other files named like ``rel`` at its depth, under any folders.
 
@@ -475,6 +506,7 @@ def suggest(
     *,
     runs: bool = False,
     runs_regex: str | None = None,
+    samples: list[str] | None = None,
 ) -> dict[str, Any]:
     """The builder's first guess for a data collection reading ``rel``.
 
@@ -488,6 +520,11 @@ def suggest(
     folder, which ``runs_regex`` takes when given) is suggested as a scan read
     inside each run, so its glob leaves the run out; the run is not part of what
     the collection is called. A file elsewhere (at the root) stays one file.
+
+    A file with per-sample siblings in its folder (``S1_PE.csv``, ``S2_PE.csv``)
+    is suggested as the scan over all of them (``*.csv``, a ``{sample}``
+    wildcard); ``samples``: sample ids known already (a samplesheet's), which
+    settle what counts as a sibling.
     """
     from depictio.project_builder.capabilities import available_types
     from depictio.project_builder.tracks import infer_index_uri, infer_track_format
@@ -573,6 +610,8 @@ def suggest(
         and dc_type in ("table", "multiqc", "phylogeny", "geojson")
     ):
         scan_others = _same_name_elsewhere(root, rel)
+        if not scan_others:
+            scan_others = [other for other in _siblings_of(root, rel, samples) if other != rel]
 
     name_varies = False
     if dc_type in ("indexed_file", "genomic_tracks") and not scan_others:
@@ -587,6 +626,11 @@ def suggest(
             varying = _varying_name_glob(root, run, inside, runs_regex)
             if varying:
                 glob, name_varies = varying, True
+            else:
+                grouped = _siblings_of(root, rel, samples)
+                if grouped:
+                    inside_names = [i for r in grouped if (i := _under_run(r, runs_regex))]
+                    glob, name_varies = anti_unify(inside_names), True
     else:
         glob = anti_unify([scan_rel, *scan_others])
     recursive = bool(scan_others) or inside is not None or dc_type in ("indexed_file", "multiqc")

@@ -68,6 +68,8 @@ class SuggestBody(BaseModel):
     # ``sequencing-runs``: the first folder of a path is a run, not a name.
     structure: Literal["flat", "sequencing-runs"] = "flat"
     runs_regex: str | None = Field(default=None, max_length=500)
+    # Sample ids the draft already knows (a samplesheet's), to tell per-sample siblings.
+    samples: list[str] = Field(default_factory=list, max_length=5000)
 
 
 class WorkflowShape(BaseModel):
@@ -259,6 +261,7 @@ def build_builder_router(
                 body.examples,
                 runs=body.structure == "sequencing-runs",
                 runs_regex=body.runs_regex,
+                samples=body.samples,
             )
 
         return await run_refusable(run)

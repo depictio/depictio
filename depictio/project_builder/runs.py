@@ -26,7 +26,7 @@ from typing import Any
 
 from depictio.cli.cli.utils.data_root import DataRoot
 from depictio.models.local_access import is_hidden_name
-from depictio.project_builder import tree
+from depictio.project_builder import siblings, tree
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import check_runs_regex
@@ -213,6 +213,46 @@ def _runs_in_the_root(root: DataRoot, runs_regex: str | None) -> tuple[list[str]
     return runs, [name for name in folders if name not in taken], truncated
 
 
+def group_siblings(
+    found: dict[str, dict[str, tuple[str, ...]]],
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The shapes of a run with per-sample files grouped: ``nextclade/S1_PE.csv``,
+    ``nextclade/S2_PE.csv`` become the one shape ``nextclade/*.csv``.
+
+    With one run there is nothing to compare names against, so every file is its
+    own shape; the names of one folder that are the same kind of file for
+    different samples (``siblings``) are what a ``*`` stands for.
+    """
+    from depictio.project_builder import infer
+
+    grouped: dict[str, dict[str, tuple[str, ...]]] = {}
+    for run, shapes in found.items():
+        by_folder: dict[str, list[str]] = defaultdict(list)
+        for shape in shapes:
+            folder, _sep, name = shape.rpartition("/")
+            by_folder[folder].append(name)
+        out: dict[str, tuple[str, ...]] = {}
+        for folder, names in by_folder.items():
+            groups = siblings.group_names(names)
+            member_of = {m: first for first, members in groups.items() for m in members}
+            emitted: set[str] = set()
+            for name in sorted(names):
+                key = f"{folder}/{name}" if folder else name
+                first = member_of.get(name)
+                if first is None:
+                    out.setdefault(key, shapes[key])
+                    continue
+                if first in emitted:
+                    continue
+                emitted.add(first)
+                wild = infer.anti_unify(groups[first])
+                shape = f"{folder}/{wild}" if folder else wild
+                source = f"{folder}/{first}" if folder else first
+                out.setdefault(shape, shapes[source])
+        grouped[run] = out
+    return grouped
+
+
 def shape_kind(shape: str) -> dict[str, Any]:
     """What a collection for the files of ``shape`` could be, by the shape's file name.
 
@@ -272,6 +312,8 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
         per_run[run] = parts
         files_total += len(parts)
     found_files = _shape_files({run: files for run, files in per_run.items() if files})
+    if len(read) <= 1:
+        found_files = group_siblings(found_files)
     shapes = {run: set(found) for run, found in found_files.items()}
     presence: Counter[str] = Counter()
     for found in shapes.values():
