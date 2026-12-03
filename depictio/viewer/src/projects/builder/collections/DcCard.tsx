@@ -65,7 +65,7 @@ export const DcCard: React.FC<{
           <Text size="sm" fw={600} truncate style={{ flex: '0 1 38%', minWidth: 0 }}>
             {dc.tag}
           </Text>
-          <Badge size="xs" variant="light" color={dc.mode === 'recursive' ? 'grape' : 'blue'} tt="none" style={{ flexShrink: 0 }}>
+          <Badge size="xs" variant="light" color={dc.mode === 'recursive' ? 'grape' : accent.secondary} tt="none" style={{ flexShrink: 0 }}>
             {dc.mode === 'recursive' ? `scan${files ? ` · ${files.length}` : ''}` : 'one file'}
           </Badge>
           {dc.optional && (
@@ -166,7 +166,7 @@ export const DcCard: React.FC<{
           </Group>
         </Group>
         <Group gap={4}>
-          <Badge size="xs" variant="light" color={dc.mode === 'recursive' ? 'grape' : 'blue'} tt="none">
+          <Badge size="xs" variant="light" color={dc.mode === 'recursive' ? 'grape' : accent.secondary} tt="none">
             {dc.mode === 'recursive' ? 'scan' : 'one file'}
           </Badge>
           {files && dc.mode === 'recursive' && (

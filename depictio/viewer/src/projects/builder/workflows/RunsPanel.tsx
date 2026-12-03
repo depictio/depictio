@@ -324,6 +324,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
             })}
             {overview.layout.length > SHAPES_PAGE && (
               <Anchor
+                c={accent.secondary}
                 size="xs"
                 component="button"
                 type="button"
@@ -342,6 +343,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
         {summary && overview.deviating.length > 0 && (
           <>
             <Anchor
+              c={accent.secondary}
               size="xs"
               component="button"
               type="button"
@@ -386,6 +388,7 @@ export const RunsPanel: React.FC<RunsPanelProps> = ({
         {summary && overview.runs.length > 0 && (
           <>
             <Anchor
+              c={accent.secondary}
               size="xs"
               component="button"
               type="button"

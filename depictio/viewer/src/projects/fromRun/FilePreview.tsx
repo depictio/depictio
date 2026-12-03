@@ -349,7 +349,8 @@ export const PreviewBody: React.FC<{
         {onToggleAllColumns && (preview.columns_total > preview.columns.length || allColumns) && (
           <Button
             size="compact-xs"
-            variant="light"
+            variant="subtle"
+            color="gray"
             onClick={onToggleAllColumns}
             data-testid="file-preview-all-columns"
           >
