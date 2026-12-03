@@ -464,15 +464,26 @@ const DirRow: React.FC<{
         {entry.name}
       </Text>
       {matchedCount > 0 && (
-        <Badge
-          size="xs"
-          variant="light"
-          color={accent}
-          style={{ flexShrink: 0 }}
-          data-testid="builder-tree-dir-matched"
+        // Light: a dot and a count; the full badge is for the matched file rows.
+        <Tooltip
+          label={`${matchedCount} matched file${matchedCount === 1 ? '' : 's'} below`}
+          withArrow
+          openDelay={300}
         >
-          {matchedCount} matched
-        </Badge>
+          <Group gap={3} wrap="nowrap" style={KEEP} data-testid="builder-tree-dir-matched">
+            <Box
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: `var(--mantine-color-${accent}-6)`,
+              }}
+            />
+            <Text size="xs" c="dimmed" style={KEEP}>
+              {matchedCount}
+            </Text>
+          </Group>
+        </Tooltip>
       )}
     </Group>
   </UnstyledButton>

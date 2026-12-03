@@ -399,16 +399,33 @@ export const SourceStep: React.FC<SourceStepProps> = ({
             summary={`${project.is_public ? 'Public' : 'Private'} · Realtime ${project.realtime ? 'on' : 'off'}`}
           >
             <Stack gap={4}>
+              {/* As the projects list shows visibility: earth on green, lock on grape. */}
               <SegmentedControl
                 size="xs"
                 w={220}
                 value={project.is_public ? 'public' : 'private'}
                 onChange={(v) => patch({ is_public: v === 'public' })}
+                color={project.is_public ? 'green' : 'grape'}
                 data={[
-                  { value: 'private', label: 'Private' },
-                  { value: 'public', label: 'Public' },
+                  {
+                    value: 'private',
+                    label: (
+                      <Group gap={4} justify="center" wrap="nowrap" component="span">
+                        <Icon icon="mdi:lock-outline" width={13} />
+                        <span>Private</span>
+                      </Group>
+                    ),
+                  },
+                  {
+                    value: 'public',
+                    label: (
+                      <Group gap={4} justify="center" wrap="nowrap" component="span">
+                        <Icon icon="mdi:earth" width={13} />
+                        <span>Public</span>
+                      </Group>
+                    ),
+                  },
                 ]}
-                color={accent.secondary}
                 data-testid="builder-project-public"
               />
               <Text size="xs" c="dimmed">
