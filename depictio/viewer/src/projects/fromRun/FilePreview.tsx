@@ -208,8 +208,16 @@ export const PreviewBody: React.FC<{
   return (
     <Stack gap={4}>
       {/* The scrollbars stay on screen: overlay ones hide, and a wide table
-          then looks cut off rather than scrollable. */}
-      <ScrollArea.Autosize mah={260} type="always" scrollbars="xy" offsetScrollbars data-testid="file-preview-scroll">
+          then looks cut off rather than scrollable. A plain ScrollArea, its
+          height capped on the viewport: `ScrollArea.Autosize` grows to the
+          width of the table inside it and never scrolls sideways. */}
+      <ScrollArea
+        type="always"
+        scrollbars="xy"
+        offsetScrollbars
+        viewportProps={{ style: { maxHeight: 260 } }}
+        data-testid="file-preview-scroll"
+      >
         <Table
           // Explicit: a table inside a fixed-layout table (the checks, the
           // plan) inherits its layout otherwise, and its columns overlap.
@@ -299,7 +307,7 @@ export const PreviewBody: React.FC<{
             ))}
           </Table.Tbody>
         </Table>
-      </ScrollArea.Autosize>
+      </ScrollArea>
       <Group gap={6} wrap="wrap">
         <Text size="xs" c="dimmed" data-testid="file-preview-footer">
           {tableFooter(preview)}
