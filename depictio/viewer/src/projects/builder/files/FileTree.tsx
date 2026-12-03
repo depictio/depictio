@@ -340,7 +340,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
     const folder = folders[path];
     if (!folder || folder.status === 'loading') {
       return (
-        <Group gap={6} py={2} style={{ paddingLeft: depth * 14 + 6 }} wrap="nowrap">
+        <Group gap={6} py={2} style={{ paddingLeft: depth * 10 + 6 }} wrap="nowrap">
           <Loader size={10} />
           <Text size="xs" c="dimmed">
             Reading...
@@ -350,7 +350,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
     }
     if (folder.status === 'error') {
       return (
-        <Group gap={6} py={2} style={{ paddingLeft: depth * 14 + 6 }} wrap="nowrap">
+        <Group gap={6} py={2} style={{ paddingLeft: depth * 10 + 6 }} wrap="nowrap">
           <Icon icon="mdi:alert-circle-outline" width={14} color="var(--mantine-color-red-6)" />
           <Text size="xs" c="red" style={NOWRAP}>
             {folder.error}
@@ -375,7 +375,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
     const hiddenCount = folder.listing.entries.length - entries.length;
     if (entries.length === 0 && hiddenCount === 0) {
       return (
-        <Text size="xs" c="dimmed" py={2} style={{ paddingLeft: depth * 14 + 6 }}>
+        <Text size="xs" c="dimmed" py={2} style={{ paddingLeft: depth * 10 + 6 }}>
           Empty folder
         </Text>
       );
@@ -417,14 +417,14 @@ export const FileTree: React.FC<FileTreeProps> = ({
             c="dimmed"
             fs="italic"
             py={2}
-            style={{ paddingLeft: depth * 14 + 6, ...NOWRAP }}
+            style={{ paddingLeft: depth * 10 + 6, ...NOWRAP }}
             data-testid="builder-tree-ignored-note"
           >
             {hiddenCount} ignored (pipeline_info, logs, reports...)
           </Text>
         )}
         {truncated && (
-          <Text size="xs" c="dimmed" fs="italic" py={2} style={{ paddingLeft: depth * 14 + 6 }}>
+          <Text size="xs" c="dimmed" fs="italic" py={2} style={{ paddingLeft: depth * 10 + 6 }}>
             More entries than the server lists.
           </Text>
         )}
@@ -450,7 +450,7 @@ const DirRow: React.FC<{
 }> = ({ entry, depth, open, matchedCount, accent, onToggle }) => (
   <UnstyledButton
     onClick={() => onToggle(entry.path)}
-    style={{ display: 'block', padding: '2px 0', paddingLeft: depth * 14, ...ROW }}
+    style={{ display: 'block', padding: '2px 0', paddingLeft: depth * 10, ...ROW }}
     title={entry.name}
     aria-expanded={open}
     data-testid="builder-tree-item"
@@ -514,7 +514,7 @@ const FileRow: React.FC<{
       wrap="nowrap"
       style={{
         ...ROW,
-        paddingLeft: depth * 14 + 4,
+        paddingLeft: depth * 10 + 4,
         paddingTop: 2,
         paddingBottom: 2,
         borderRadius: 4,
