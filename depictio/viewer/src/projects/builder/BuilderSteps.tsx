@@ -83,6 +83,8 @@ interface BuilderStepsProps {
   onLeaveSource?: () => void;
   source: (remote: boolean) => React.ReactNode;
   create: (args: CreatePanelArgs) => React.ReactNode;
+  /** Where the builder was started, to show the data root short (standalone). */
+  shownRoot?: { launchDir?: string | null; home?: string | null };
 }
 
 export const BuilderSteps: React.FC<BuilderStepsProps> = ({
@@ -95,6 +97,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
   onLeaveSource,
   source,
   create,
+  shownRoot,
 }) => {
   const accent = useBrandAccents();
   const mode = useBuilderMode();
@@ -207,6 +210,7 @@ export const BuilderSteps: React.FC<BuilderStepsProps> = ({
             template={template}
             onEditProject={() => setStep(SOURCE)}
             onEditDc={editDc}
+            shownRoot={shownRoot}
             createPanel={create({
               template: templateResult,
               templateBlocker,

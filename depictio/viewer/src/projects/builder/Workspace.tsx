@@ -414,6 +414,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       if (!located) return;
       const file = located.dc.path || stateRef.current.claimed[tag]?.[0] || null;
       dispatch({ type: 'workflow/select', id: located.workflowId });
+      wildcardFor.current = null;
+      setForceTable(null);
       setForm(dcFormFromExisting(located));
       setActiveFile(file);
       setPicked(new Set(file ? [file] : []));
@@ -590,6 +592,10 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     treePanelRef.current?.focus({ preventScroll: true });
   };
 
+  // Only the suggestion made for the file now open is shown: one still on its
+  // way from a file left a moment ago (an edit that switches collections) is not.
+  const shownSuggestion = suggestion && suggestion.path === activeFile ? suggestion : null;
+
   // A file no collection reads: the form says so and offers no Add.
   const notATable = Boolean(
     form &&
@@ -628,7 +634,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       onSave={save}
       onCancel={clearForm}
       activeFile={activeFile}
-      suggestion={suggestion}
+      suggestion={shownSuggestion}
       suggesting={suggesting}
       match={match}
       onRefreshMatch={remote ? () => setMatchRefresh((n) => n + 1) : undefined}
@@ -660,7 +666,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       leading={leadingColumns}
       allColumns={allColumns}
       onToggleAllColumns={() => setAllColumns((on) => !on)}
-      suggestion={suggestion}
+      suggestion={shownSuggestion}
       suggesting={suggesting}
       examples={picked.size}
       workflowName={activeWorkflow?.name || 'the workflow'}

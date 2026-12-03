@@ -385,6 +385,7 @@ const StandaloneFlow: React.FC = () => {
       state={draft.state}
       dispatch={draft.dispatch}
       onReset={draft.reset}
+      shownRoot={root.status === 'ready' ? { launchDir: root.context.launch_dir, home: root.context.home } : undefined}
       source={(remote) => (
         <SourceStep
           server={null}

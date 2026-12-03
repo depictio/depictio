@@ -34,6 +34,7 @@ import { DcTypeIcon } from '../../dcTypeIcon';
 import { DcCard } from '../collections/DcCard';
 import { downloadText } from '../download';
 import { templateFileName } from '../paths';
+import { ShownPath } from '../ShownPath';
 import { EngineBadge, WorkflowLogo } from '../workflows/WorkflowLogo';
 import { LinksSection } from './LinksSection';
 import type { TemplateState } from './useBuilderTemplate';
@@ -92,6 +93,8 @@ interface ReviewStepProps {
   onEditDc: (tag: string) => void;
   /** The mode's create panel. */
   createPanel: React.ReactNode;
+  /** Where the builder was started, to show the data root short. */
+  shownRoot?: { launchDir?: string | null; home?: string | null };
 }
 
 export const ReviewStep: React.FC<ReviewStepProps> = ({
@@ -104,6 +107,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
   onEditProject,
   onEditDc,
   createPanel,
+  shownRoot,
 }) => {
   const accent = useBrandAccents();
   const mode = useBuilderMode();
@@ -151,9 +155,13 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                     {project.data_management_platform_project_url.trim()}
                   </Text>
                 )}
-                <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: 'break-all' }}>
-                  {root.data_root}
-                </Text>
+                <ShownPath
+                  path={root.data_root}
+                  launchDir={shownRoot?.launchDir}
+                  home={shownRoot?.home}
+                  maxLength={64}
+                  testId="builder-review-root"
+                />
               </Stack>
               <Button
                 color={accent.secondary}
