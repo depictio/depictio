@@ -165,6 +165,8 @@ class TestAntiUnify:
 # ── suggest ──────────────────────────────────────────────────────────────────
 
 SUGGESTION_KEYS = {
+    "reader",
+    "hints",
     "path",
     "tag",
     "type",

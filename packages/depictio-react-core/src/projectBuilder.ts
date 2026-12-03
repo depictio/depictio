@@ -107,6 +107,11 @@ export interface BuilderReaderOptions {
   null_values?: string[];
   quote_char?: string;
   decimal_comma?: boolean;
+  /** Rows after the header that are not data (qiime2's `#q2:types`). */
+  skip_rows_after_header?: number;
+  /** Names for the columns: a header that is missing or one name short. */
+  new_columns?: string[];
+  truncate_ragged_lines?: boolean;
 }
 
 /** The table formats reader options apply to. */
@@ -1496,6 +1501,19 @@ export function normalizeReaderOptions(
   if (nulls.length && ok('null_values')) out.null_values = nulls;
   if (reader.quote_char && ok('quote_char')) out.quote_char = reader.quote_char;
   if (reader.decimal_comma === true && ok('decimal_comma')) out.decimal_comma = true;
+  if (
+    typeof reader.skip_rows_after_header === 'number' &&
+    Number.isInteger(reader.skip_rows_after_header) &&
+    reader.skip_rows_after_header > 0 &&
+    ok('skip_rows_after_header')
+  ) {
+    out.skip_rows_after_header = reader.skip_rows_after_header;
+  }
+  const names = nonBlankList(reader.new_columns);
+  if (names.length && ok('new_columns')) out.new_columns = names;
+  if (reader.truncate_ragged_lines === true && ok('truncate_ragged_lines')) {
+    out.truncate_ragged_lines = true;
+  }
   return Object.keys(out).length ? out : null;
 }
 

@@ -5,6 +5,7 @@
  */
 import {
   BUILDER_DC_TYPES,
+  READER_FORMATS,
   SINGLE_FILE_DC_TYPES,
   SPATIALDATA_FORMAT,
   bioimageFormatOf,
@@ -276,6 +277,10 @@ function suggestedProps(type: BuilderDcType, s: BuilderSuggestion, path: string 
       ...props,
       spatialdata: { table: s.store?.tables[0], image: s.store?.images[0] ?? null },
     };
+  }
+  // The options the file needs to be read, filled in for the reader to see and change.
+  if (props.kind === 'table' && s.reader && READER_FORMATS.has(props.format)) {
+    return { ...props, reader: s.reader };
   }
   return props;
 }

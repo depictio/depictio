@@ -22,7 +22,7 @@ from depictio.cli.cli.utils.compose import TABULAR, glob_regex, match_files, slu
 from depictio.cli.cli.utils.data_root import DataRoot
 from depictio.cli.cli.utils.file_preview import sniff_table_separator
 from depictio.models.local_access import is_hidden_name, is_multiqc_output
-from depictio.project_builder import siblings, tree
+from depictio.project_builder import reader_proposal, siblings, tree
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import confine_rel
@@ -714,6 +714,8 @@ def suggest(
                 "store": None,
                 "tracks": None,
                 "path_wildcard": None,
+                "reader": None,
+                "hints": [],
                 "in_run": inside is not None,
                 "warnings": [],
                 **_flags(rel, entry),
@@ -782,6 +784,9 @@ def suggest(
     else:
         glob = anti_unify([scan_rel, *scan_others])
     recursive = bool(scan_others) or inside is not None or dc_type in ("indexed_file", "multiqc")
+    proposal: dict[str, Any] = {"reader": None, "hints": []}
+    if dc_type == "table" and not entry.is_dir and fmt in ("csv", "tsv", "txt"):
+        proposal = reader_proposal.propose(root, rel, separator, fmt)
 
     catalog = _catalog_for(rel, entry.is_dir)
 
@@ -816,6 +821,8 @@ def suggest(
             if scan_others or name_varies
             else None
         ),
+        "reader": proposal["reader"],
+        "hints": proposal["hints"],
         "in_run": in_run,
         "warnings": warnings,
         **_flags(rel, entry),

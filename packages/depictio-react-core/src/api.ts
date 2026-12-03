@@ -35,6 +35,7 @@ import type {
   BuilderDcDraft,
   BuilderDcType,
   BuilderProjectDraft,
+  BuilderReaderOptions,
   BuilderRootSpec,
   BuilderScanMode,
   BuilderWildcard,
@@ -6735,6 +6736,11 @@ export interface BuilderSuggestion {
   /** The file is on the default ignore list (the rule), and/or over 50 MB. */
   ignored?: string | null;
   large?: boolean;
+  /** Reader options the file needs to be read (skipped lines, no header, a
+   *  types row, a header one name short); null when it reads as it is. */
+  reader?: BuilderReaderOptions | null;
+  /** Columns holding numbers written as text (`1,234`, `45%`): ingestion reads them as text. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
 }
 
 /** What `/suggest` reads of a store: its format, NGFF version and elements. */

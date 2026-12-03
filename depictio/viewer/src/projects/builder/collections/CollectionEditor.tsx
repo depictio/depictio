@@ -476,6 +476,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
             capabilities,
             mode,
             store: suggestion?.store ?? null,
+            hints: suggestion?.hints,
             manifest: {
               ...manifest,
               mode,
