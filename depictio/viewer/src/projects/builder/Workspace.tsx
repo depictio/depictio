@@ -16,7 +16,7 @@
  * collection's matches are asked for live and tinted in the tree.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionIcon, Badge, Box, Button, Group, ScrollArea, Stack, Switch, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Badge, Box, Button, Group, ScrollArea, Stack, Switch, Text, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
@@ -121,6 +121,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   const [form, setForm] = useState<DcFormState | null>(null);
   const [suggestion, setSuggestion] = useState<BuilderSuggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
+  /** The file the reader asked to read as a table although no collection reads it. */
+  const [forceTable, setForceTable] = useState<string | null>(null);
   const [treeRefresh, setTreeRefresh] = useState(0);
   /** The file whose collection takes the suggestion's `{sample}` wildcard as
    *  soon as it arrives (an "Add" of the runs panel); and a bump that asks
@@ -531,7 +533,36 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     treePanelRef.current?.focus({ preventScroll: true });
   };
 
-  const editor = form && (
+  // A file no collection reads: the form says so and offers no Add.
+  const notATable = Boolean(
+    form &&
+      form.originalTag === null &&
+      activeFile &&
+      suggestion &&
+      suggestion.path === activeFile &&
+      suggestion.type === null &&
+      forceTable !== activeFile,
+  );
+  const editor = form && (notATable ? (
+    <Alert
+      color="gray"
+      variant="light"
+      icon={<Icon icon="mdi:file-hidden" width={18} />}
+      title={suggestion?.reason ?? 'Not a table'}
+      data-testid="builder-not-a-table"
+    >
+      <Stack gap={6}>
+        <Text size="sm">
+          No data collection reads this file, so there is nothing to add from it. Pick another file in the tree.
+        </Text>
+        <Group gap="xs">
+          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setForceTable(activeFile)} data-testid="builder-read-as-table">
+            Read it as a table anyway
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
+  ) : (
     <CollectionEditor
       key={form.originalTag ?? 'new'}
       state={state}
@@ -559,7 +590,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         onFilesChanged: () => setTreeRefresh((n) => n + 1),
       }}
     />
-  );
+  ));
 
   const filePane = (
     <FilePane

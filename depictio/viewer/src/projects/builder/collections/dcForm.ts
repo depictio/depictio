@@ -252,7 +252,7 @@ export function withSuggestedPattern(form: DcFormState, s: BuilderSuggestion): D
  *  know reads as a table. */
 export function suggestedType(s: BuilderSuggestion): BuilderDcType {
   if (s.multiqc) return 'multiqc';
-  return BUILDER_DC_TYPES.includes(s.type) ? s.type : 'table';
+  return s.type && BUILDER_DC_TYPES.includes(s.type) ? s.type : 'table';
 }
 
 /** Properties for a suggested type, with what the suggestion read of the
@@ -289,6 +289,8 @@ export function applySuggestion(
   s: BuilderSuggestion,
   capabilities: BuilderCapabilities,
 ): DcFormState {
+  // A file no collection reads (a PDF, an archive): nothing to fill in.
+  if (s.type === null) return form;
   const dc: BuilderDcDraft = { ...form.dc };
   if (!form.touched.tag && s.tag) dc.tag = uniqueTag(state, s.tag, form.originalTag);
   const type = suggestedType(s);

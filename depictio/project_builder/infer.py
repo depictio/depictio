@@ -111,6 +111,56 @@ def guess_type(name: str) -> str:
     return "table"
 
 
+# Files that are no table, by their (inner) suffix: the label says what they are.
+NON_TABLE_SUFFIXES: dict[str, str] = {
+    ".json": "json",
+    ".html": "html",
+    ".htm": "html",
+    ".zip": "zip",
+    ".pdf": "pdf",
+    ".gff": "gff",
+    ".gff3": "gff",
+    ".gtf": "gtf",
+    ".yml": "yaml",
+    ".yaml": "yaml",
+    ".log": "log",
+    ".bai": "bai",
+    ".crai": "crai",
+    ".cram": "cram",
+    ".bam": "bam",
+    ".fastq": "fastq",
+    ".fq": "fastq",
+    ".fa": "fasta",
+    ".fasta": "fasta",
+    ".fna": "fasta",
+    ".png": "image",
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".svg": "image",
+    ".tif": "image",
+    ".tiff": "image",
+    ".qza": "qiime2 artifact",
+    ".qzv": "qiime2 visualisation",
+    ".tar": "archive",
+    ".tgz": "archive",
+}
+# Suffixes that may be a table of either separator, or none: read, not trusted.
+_SNIFFED_NAMES = frozenset({".txt", ""})
+
+
+def non_table_reason(name: str) -> str | None:
+    """``"not a table (pdf)"`` for a file no table collection reads, else None.
+
+    By its name only; a ``.txt`` or a name with no known suffix is sniffed
+    where the file can be read (``suggest``). The types that read such files
+    (``indexed_file``, ``genomic_tracks``, a phylogeny) are decided before
+    this is asked.
+    """
+    suffix, inner = _suffixes(name)
+    label = NON_TABLE_SUFFIXES.get(inner) or NON_TABLE_SUFFIXES.get(suffix)
+    return f"not a table ({label})" if label else None
+
+
 def _wildcard_token(names: list[str]) -> str:
     """Sibling path segments as one glob token: the literal name when they agree,
     else their common prefix, ``*`` and common suffix (``S1.tsv``/``S2.tsv`` → ``S*.tsv``)."""
@@ -306,6 +356,21 @@ def _sample_glob(root: DataRoot, run: str, inside: str) -> str:
     return f"**/{name}"
 
 
+def _catalog_for(rel: str, is_dir: bool) -> list[dict[str, Any]]:
+    """The catalog outputs that recognise the file ``rel``."""
+    catalog: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in match_files([] if is_dir else [rel]):
+        key = (match.tool_id, match.output_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        catalog.append(
+            {"tool_id": match.tool_id, "output_id": match.output_id, "renders": match.renders}
+        )
+    return catalog
+
+
 def _same_name_elsewhere(root: DataRoot, rel: str) -> list[str]:
     """The other files named like ``rel`` at its depth, under any folders.
 
@@ -434,11 +499,38 @@ def suggest(
     )
     dc_type = guess_type(name)
     fmt, separator = table_format(name)
-    if dc_type == "table" and fmt in _SEPARATOR_FORMAT.values() and not entry.is_dir:
-        # What the file says beats what its extension promises (a ';' .csv).
-        sniffed = sniff_table_separator(root, rel)
-        if sniffed and sniffed != separator:
-            separator, fmt = sniffed, _SEPARATOR_FORMAT.get(sniffed, fmt)
+    _suffix, inner = _suffixes(name)
+    sniffed: str | None = None
+    if dc_type == "table" and not entry.is_dir:
+        reason = non_table_reason(name)
+        if reason is None and fmt != "parquet":
+            # What the file says beats what its name promises (a ';' .csv); a
+            # name that does not say what the file is (.txt, none) leaves it to the file.
+            sniffed = sniff_table_separator(root, rel)
+            if sniffed is None and (inner == ".txt" or fmt is None):
+                reason = f"not a table ({inner.lstrip('.') or 'no extension'})"
+        if reason:
+            return {
+                "path": rel,
+                "tag": _tag_for(rel, runs=inside is not None),
+                "type": None,
+                "reason": reason,
+                "mode": "single",
+                "glob": None,
+                "regex": None,
+                "format": None,
+                "separator": None,
+                "catalog": _catalog_for(rel, False),
+                "multiqc": False,
+                "store": None,
+                "tracks": None,
+                "path_wildcard": None,
+                "in_run": inside is not None,
+                "warnings": [],
+            }
+    if sniffed and sniffed != separator:
+        separator = sniffed
+        fmt = _SEPARATOR_FORMAT.get(sniffed, fmt or "csv")
     warnings: list[str] = []
     store = None
     tracks = None
@@ -486,16 +578,7 @@ def suggest(
         glob = anti_unify([scan_rel, *scan_others])
     recursive = bool(scan_others) or inside is not None or dc_type in ("indexed_file", "multiqc")
 
-    catalog = []
-    seen: set[tuple[str, str]] = set()
-    for match in match_files([] if entry.is_dir else [rel]):
-        key = (match.tool_id, match.output_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        catalog.append(
-            {"tool_id": match.tool_id, "output_id": match.output_id, "renders": match.renders}
-        )
+    catalog = _catalog_for(rel, entry.is_dir)
 
     in_run = inside is not None
     glob_varies = bool(scan_others) or (in_run and "*" in PurePosixPath(glob).name)
@@ -508,6 +591,7 @@ def suggest(
         "path": rel,
         "tag": tag,
         "type": dc_type,
+        "reason": None,
         "mode": "recursive" if recursive else "single",
         "glob": glob,
         "regex": glob_regex(glob),

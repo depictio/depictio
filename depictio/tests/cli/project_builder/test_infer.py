@@ -168,6 +168,7 @@ SUGGESTION_KEYS = {
     "path",
     "tag",
     "type",
+    "reason",
     "mode",
     "glob",
     "regex",

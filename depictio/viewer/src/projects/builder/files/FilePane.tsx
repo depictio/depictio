@@ -170,7 +170,12 @@ export const FilePane: React.FC<{
           <Text fw={600} size="sm" ff="monospace" truncate style={{ minWidth: 0 }}>
             {activeFile}
           </Text>
-          {suggestion && (
+          {suggestion && suggestion.type === null && (
+            <Badge size="sm" variant="light" color="gray" tt="none" style={{ flexShrink: 0 }} data-testid="builder-suggestion-reason">
+              {suggestion.reason ?? 'not a table'}
+            </Badge>
+          )}
+          {suggestion && suggestion.type !== null && (
             <Badge
               size="sm"
               variant="light"

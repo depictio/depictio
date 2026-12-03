@@ -6704,7 +6704,11 @@ export interface BuilderSuggestion {
   in_run?: boolean;
   path: string;
   tag: string;
-  type: BuilderDcType;
+  /** null: the file is no table and no other kind of collection reads it
+   *  (`reason` says what it is, "not a table (pdf)"). */
+  type: BuilderDcType | null;
+  /** Why `type` is null. */
+  reason?: string | null;
   mode: BuilderScanMode;
   glob: string | null;
   regex: string | null;
