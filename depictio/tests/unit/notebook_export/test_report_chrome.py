@@ -25,6 +25,7 @@ from depictio.api.v1.services.notebook_export.report_chrome import (
     stepper_markdown,
     tab_tiles_markdown,
 )
+from depictio.api.v1.services.notebook_export.resources import asset
 from depictio.models.models.analysis_state import AnalysisState
 from depictio.models.models.report_layer import ReportLayer
 from depictio.notebook.typst import LANDSCAPE_TABLE_ROWS
@@ -448,14 +449,37 @@ def test_no_methods_without_anything_to_cite(penguins_tabs):
     assert "{#methods}" not in src and "references" not in _front(src)
 
 
-def test_the_report_follows_the_readers_colour_scheme(ampliseq_tabs):
+def test_the_report_opens_light_and_offers_the_dark_scheme(ampliseq_tabs):
     front = _front(generate_qmd(_plan(ampliseq_tabs)))
-    assert front["format"]["html"]["respect-user-color-scheme"] is True
+    # Quarto opens in the first scheme listed; the OS preference is not read
+    # (``respect-user-color-scheme`` made every dark-OS reader open it dark).
+    assert list(front["brand"]) == ["light", "dark"]
+    assert "respect-user-color-scheme" not in front["format"]["html"]
     assert front["brand"]["dark"]["color"]["background"] == "#1f1f1f"
     assert front["brand"]["light"]["color"]["background"] == "#ffffff"
     assert "body.quarto-dark" in _body(generate_qmd(_plan(ampliseq_tabs)))
     classic = _front(generate_qmd(_plan(ampliseq_tabs, theme="classic")))
     assert "brand" not in classic and "respect-user-color-scheme" not in classic["format"]["html"]
+
+
+def test_the_header_bar_stays_on_screen_and_prints_static():
+    css = asset("report.css")
+    bar = re.search(r"\.dpx-appbar \{[^}]*\}", css).group(0)
+    assert "position: sticky" in bar and "top: 0" in bar and "z-index: 1030" in bar
+    assert "scroll-padding-top" in css
+    # Print: static, and without the icon copies of the title's buttons.
+    printed = css[css.index("@media print") :]
+    assert (
+        "position: static" in printed and ".dpx-bar-action { display: none !important; }" in printed
+    )
+
+
+def test_the_bar_carries_the_title_buttons_once_the_title_scrolls_away():
+    js, css = asset("report_chrome.js"), asset("report.css")
+    assert ".dpx-open-dashboard" in js and "#quarto-code-tools-source" in js
+    assert "source.click()" in js and "dpx-bar-actions" in js
+    assert ".dpx-appbar.dpx-bar-actions .dpx-bar-action { display: inline-flex; }" in css
+    assert ".dpx-bar-action {\n  display: none;" in css
 
 
 def test_pdf_adds_a_typst_format(ampliseq_tabs):
