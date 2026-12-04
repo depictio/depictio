@@ -16,6 +16,7 @@ from depictio.api.v1.endpoints.catalog_endpoints.routes import (
     _dc_match_inputs,
     _keep_present_multiqc_sections,
     _match_dc_to_catalog,
+    _render_to_dict,
 )
 from depictio.catalog.payload import multiqc_module
 from depictio.models.components.advanced_viz.catalog import load_catalog_entries
@@ -317,3 +318,18 @@ class TestPreviewPayloadSerialisation:
             "n": 7,
             "nested": [{"z": [[1.0, None]]}],
         }
+
+
+def _pangolin_figure():
+    entry = next(e for e in load_catalog_entries() if e.id == "pangolin")
+    output = entry.outputs[0]
+    return output, next(r for r in output.renders_as if r.component == "figure")
+
+
+def test_a_histogram_over_a_category_is_offered_with_a_bar_label_and_the_same_figure():
+    output, render = _pangolin_figure()
+    spec = _render_to_dict(render, output)
+    # The label says what the figure looks like; what it is built from is untouched.
+    assert spec["display_kind"] == "bar (count)"
+    assert spec["visu_type"] == "histogram"
+    assert spec["dict_kwargs"] == render.dict_kwargs
