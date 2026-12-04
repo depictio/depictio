@@ -109,6 +109,15 @@ data:
   {{- end }}
   {{- end }}
 
+  # Offline exports (static dashboard file, notebook / report). Forwarded by
+  # prefix like branding: their settings models own the names. The worker
+  # builds public offline bundles and renders reports, so it gets them too.
+  {{- range $key, $value := .Values.backend.env }}
+  {{- if and (or (hasPrefix "DEPICTIO_STATIC_EXPORT_" $key) (hasPrefix "DEPICTIO_NOTEBOOK_EXPORT_" $key)) (ne (toString $value) "") }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+
   # Genome browser (jbrowse component + genomic_tracks collections). Forwarded
   # by prefix like branding: JBrowseConfig (env_prefix DEPICTIO_JBROWSE_) owns
   # the names. The remote-S3 secret key is a credential: pass it through a
@@ -292,6 +301,15 @@ data:
   # the stock palette and screenshots would not match the live dashboard.
   {{- range $key, $value := .Values.backend.env }}
   {{- if and (hasPrefix "DEPICTIO_BRANDING_" $key) $value }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+
+  # Offline exports (static dashboard file, notebook / report). Forwarded by
+  # prefix like branding: their settings models own the names. The worker
+  # builds public offline bundles and renders reports, so it gets them too.
+  {{- range $key, $value := .Values.backend.env }}
+  {{- if and (or (hasPrefix "DEPICTIO_STATIC_EXPORT_" $key) (hasPrefix "DEPICTIO_NOTEBOOK_EXPORT_" $key)) (ne (toString $value) "") }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   {{- end }}
