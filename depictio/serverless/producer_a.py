@@ -1783,6 +1783,27 @@ def celery_compute_request(
             "cluster_metric": config.get("cluster_metric") or "euclidean",
             "normalize": config.get("normalize") or "none",
             "colorscale": config.get("colorscale") or None,
+            # Sent only when set, as the live renderer does: the same payload
+            # shape means the same figure, and the pivot / per-axis clustering
+            # run in the one task both hosts dispatch.
+            **{
+                key: config[key]
+                for key in (
+                    "row_cluster_method",
+                    "row_cluster_metric",
+                    "col_cluster_method",
+                    "col_cluster_metric",
+                    "long_row_column",
+                    "long_col_column",
+                    "long_value_column",
+                )
+                if config.get(key)
+            },
+            **(
+                {"long_aggregation": config["long_aggregation"]}
+                if config.get("long_row_column") and config.get("long_aggregation")
+                else {}
+            ),
         }
 
     if kind in ("upset", "upset_plot"):

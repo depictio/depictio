@@ -1,0 +1,109 @@
+"""Long-format input of the clustered heatmap: one line per (row, column) pair.
+
+A spreadsheet export is rarely a matrix. Funding applications arrive as
+``funder, country, success_rate`` lines; the heatmap wants funders down the side
+and countries across the top. ``pivot_long_to_wide`` makes that matrix on the
+server (the same place the matrix itself is built), so a user never has to
+reshape the file by hand. It is deliberately the one reshape the heatmap offers:
+pick the row column, the column column and the value, and say how lines sharing a
+pair combine.
+"""
+
+from __future__ import annotations
+
+import polars as pl
+
+LONG_AGGREGATIONS: tuple[str, ...] = ("mean", "sum", "count", "first")
+
+_CELL_ROW = "__depictio_row__"
+_CELL_COL = "__depictio_col__"
+_CELL_VAL = "__depictio_cell__"
+
+
+def pivot_long_to_wide(
+    df: pl.DataFrame,
+    *,
+    row_column: str,
+    col_column: str,
+    value_column: str | None,
+    aggregation: str = "mean",
+    carry_columns: list[str] | None = None,
+) -> tuple[pl.DataFrame, list[str]]:
+    """Pivot a long table to a matrix frame, one row per ``row_column`` value.
+
+    Returns ``(frame, value_columns)``. The frame holds ``row_column`` first, then
+    one column per distinct ``col_column`` value (named by its text, in order of
+    first appearance), then ``carry_columns``: row-level columns (annotations)
+    reduced to the first value seen for each row. ``value_columns`` names the
+    pivoted columns, so the caller does not mistake a carried numeric annotation
+    for part of the matrix.
+
+    Lines sharing a (row, column) pair combine with ``aggregation``. A pair with
+    no line reads as 0 (a missing cell cannot be clustered). Rows keep their
+    order of first appearance.
+
+    Raises ``ValueError`` naming the missing column or the unusable value.
+    """
+    if aggregation not in LONG_AGGREGATIONS:
+        raise ValueError(
+            f"long_aggregation {aggregation!r} is not one of {', '.join(LONG_AGGREGATIONS)}"
+        )
+    carry = [c for c in (carry_columns or []) if c not in (row_column, col_column, value_column)]
+    needed = [row_column, col_column, *([value_column] if value_column else []), *carry]
+    missing = [c for c in needed if c not in df.columns]
+    if missing:
+        raise ValueError(
+            f"long-format heatmap: column(s) {missing} not in the data collection "
+            f"(columns: {df.columns[:20]})"
+        )
+    if value_column is None and aggregation != "count":
+        raise ValueError(f"long-format heatmap: aggregation {aggregation!r} needs a value column")
+    if value_column is not None and aggregation != "count":
+        dtype = df.schema[value_column]
+        if not dtype.is_numeric():
+            raise ValueError(
+                f"long-format heatmap: value column {value_column!r} is {dtype}, not numeric"
+            )
+
+    # A cell has no meaning without both labels: a blank row or column name
+    # would become a "null" series that nothing can label.
+    lines = df.filter(pl.col(row_column).is_not_null() & pl.col(col_column).is_not_null())
+    # Private names for the two keys: a column value may equal the row column's
+    # own name ("sample" as a funder), which a pivot cannot hold side by side.
+    lines = lines.with_columns(
+        pl.col(row_column).cast(pl.Utf8).alias(_CELL_ROW),
+        pl.col(col_column).cast(pl.Utf8).alias(_CELL_COL),
+    )
+    if aggregation == "count" or value_column is None:
+        cell = pl.len()
+    else:
+        cell = getattr(pl.col(value_column), aggregation)()
+    cells = lines.group_by([_CELL_ROW, _CELL_COL], maintain_order=True).agg(
+        cell.cast(pl.Float64).alias(_CELL_VAL)
+    )
+    wide = cells.pivot(
+        on=_CELL_COL,
+        index=_CELL_ROW,
+        values=_CELL_VAL,
+        aggregate_function="first",
+        maintain_order=True,
+    )
+    # A frame cannot hold two columns of one name: a column value that reads like
+    # the row column (or a carried one) keeps its place with a marker.
+    taken = {row_column, *carry}
+    renames = {c: f"{c} (column)" for c in wide.columns if c != _CELL_ROW and c in taken}
+    if renames:
+        wide = wide.rename(renames)
+    value_columns = [c for c in wide.columns if c != _CELL_ROW]
+    if not value_columns:
+        raise ValueError("long-format heatmap: no (row, column) pair left to draw")
+    wide = wide.with_columns(
+        [pl.col(c).fill_nan(0.0).fill_null(0.0).cast(pl.Float64) for c in value_columns]
+    )
+    if carry:
+        extras = lines.group_by(_CELL_ROW, maintain_order=True).agg(
+            [pl.col(c).drop_nulls().first().alias(c) for c in carry]
+        )
+        wide = wide.join(extras, on=_CELL_ROW, how="left", maintain_order="left")
+    wide = wide.select([pl.col(_CELL_ROW).alias(row_column), *value_columns, *carry])
+    return wide, value_columns

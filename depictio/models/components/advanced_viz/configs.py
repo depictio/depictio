@@ -1063,6 +1063,59 @@ class ComplexHeatmapConfig(_BaseVizConfig):
     cluster_cols: bool = Field(default=True)
     cluster_method: Literal["ward", "single", "complete", "average"] = Field(default="ward")
     cluster_metric: Literal["euclidean", "correlation", "cosine"] = Field(default="euclidean")
+    row_cluster_method: Literal["ward", "single", "complete", "average"] | None = Field(
+        default=None,
+        description=(
+            "Linkage for the ROW dendrogram. Null keeps ``cluster_method``, so a "
+            "heatmap saved before the per-axis choice clusters exactly as it did."
+        ),
+    )
+    row_cluster_metric: Literal["euclidean", "correlation", "cosine"] | None = Field(
+        default=None,
+        description="Distance for the ROW dendrogram. Null keeps ``cluster_metric``.",
+    )
+    col_cluster_method: Literal["ward", "single", "complete", "average"] | None = Field(
+        default=None,
+        description="Linkage for the COLUMN dendrogram. Null keeps ``cluster_method``.",
+    )
+    col_cluster_metric: Literal["euclidean", "correlation", "cosine"] | None = Field(
+        default=None,
+        description="Distance for the COLUMN dendrogram. Null keeps ``cluster_metric``.",
+    )
+    long_row_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the column whose values become the heatmap ROWS. "
+            "Set together with ``long_col_column`` to read a tidy table (one line per "
+            "row/column pair, e.g. funder, country, success rate) and pivot it to a "
+            "matrix on the server before drawing. Overrides ``index_column``. Null "
+            "means the table already is a matrix (one column per heatmap column)."
+        ),
+    )
+    long_col_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the column whose distinct values become the heatmap "
+            "COLUMNS, in order of first appearance."
+        ),
+    )
+    long_value_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the numeric column that fills the cells. Optional "
+            "with ``long_aggregation='count'`` (the cell is the number of lines)."
+        ),
+    )
+    long_aggregation: Literal["mean", "sum", "count", "first"] = Field(
+        default="mean",
+        description=(
+            "Long-format input: how lines sharing a (row, column) pair combine into "
+            "one cell. A pair with no line reads as 0."
+        ),
+    )
     normalize: Literal["none", "row_z", "col_z", "log1p"] = Field(default="none")
     colorscale: str | None = Field(default=None, description="Plotly colorscale name override")
     min_cell_px: int | None = Field(
@@ -1100,6 +1153,35 @@ class ComplexHeatmapConfig(_BaseVizConfig):
             raise ValueError(
                 "value_columns and value_columns_pattern are mutually exclusive: list the "
                 "columns or name them by pattern, not both"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _long_format_is_complete(self) -> ComplexHeatmapConfig:
+        """Long-format input names a row column and a column column, and a value to fill."""
+        named = {
+            "long_row_column": self.long_row_column,
+            "long_col_column": self.long_col_column,
+            "long_value_column": self.long_value_column,
+        }
+        if not any(named.values()):
+            # Not in long mode: an aggregation on its own is a default left behind.
+            return self
+        if not (self.long_row_column and self.long_col_column):
+            raise ValueError(
+                "long-format input needs both long_row_column and long_col_column "
+                "(the columns that become the heatmap's rows and columns)"
+            )
+        if self.long_value_column is None and self.long_aggregation != "count":
+            raise ValueError(
+                f"long_aggregation={self.long_aggregation!r} needs long_value_column; "
+                "only 'count' can fill the cells without one"
+            )
+        picked = [c for c in named.values() if c]
+        if len(set(picked)) != len(picked):
+            raise ValueError(
+                "long_row_column, long_col_column and long_value_column must be three "
+                "different columns"
             )
         return self
 
