@@ -165,7 +165,7 @@ _ORDERED_PLOT_TYPES = frozenset({"line", "area"})
 # ``*_spacing`` params — none of them name a column.
 _PX_COLUMN_PARAMS: frozenset[str] = frozenset(
     {
-        "x", "y", "z", "color", "size", "symbol", "line_dash", "line_group",
+        "x", "y", "y2", "z", "color", "size", "symbol", "line_dash", "line_group",
         "pattern_shape", "hover_name", "text", "names", "values", "ids", "parents",
         "facet_col", "facet_row", "animation_frame", "animation_group", "base",
         "r", "theta", "a", "b", "c", "x_start", "x_end", "lat", "lon", "locations",
@@ -219,9 +219,11 @@ def referenced_columns(visu_type: str, dict_kwargs: dict) -> set[str] | None:
             continue
         if key in _PX_COLUMN_PARAMS:
             # error_x/y/z may be a dict config carrying no column — only a bare
-            # string names a column.
+            # string names a column. ``y`` may list several (px's wide form).
             if isinstance(value, str):
                 cols.add(value)
+            elif isinstance(value, (list, tuple)):
+                cols.update(v for v in value if isinstance(v, str))
         elif key in _PX_COLUMN_LIST_PARAMS:
             parsed = value
             if isinstance(parsed, str):
@@ -601,6 +603,282 @@ def _prepare_trendline(plot_df: Any, kwargs: dict[str, Any]) -> Any:
     return plot_df
 
 
+def normalize_series_kwargs(dict_kwargs: dict) -> dict:
+    """``y`` as the figure draws it (#1522).
+
+    A one-column list is that column: the figure is the single-series one it
+    always was, and the aggregation fast path and the serverless binder keep
+    treating it as such. With several columns px draws one series per column
+    (wide form) and colours them by column; a ``color`` column on top would
+    pour every column into each colour's trace and join unrelated values into
+    one line, so it is left out. Everything that reads the series (the figure,
+    the aggregate, the binder) goes through here so they agree.
+    """
+    if not isinstance(dict_kwargs, dict):
+        return dict_kwargs
+    y = dict_kwargs.get("y")
+    if not isinstance(y, (list, tuple)):
+        return dict_kwargs
+    columns = [c for c in y if isinstance(c, str) and c]
+    out = dict(dict_kwargs)
+    if len(columns) == 1:
+        out["y"] = columns[0]
+    elif columns:
+        out["y"] = columns
+        if out.pop("color", None):
+            logger.info("Several Y columns: each is its own series, so 'color' is not used")
+    else:
+        out.pop("y", None)
+    return out
+
+
+def label_wide_series(fig: go.Figure, kwargs: dict[str, Any]) -> None:
+    """Name px's wide-form series and axis the way the author labels columns.
+
+    px names each series by its column and titles the shared axis "value"
+    and the legend "variable". A column with a ``labels`` entry shows that
+    label in the legend; an unlabelled "value" axis takes the series' names
+    (a few of them) and the "variable" legend title goes. The trace keeps the
+    column as its ``legendgroup``, which is what the serverless binder reads.
+    """
+    y = kwargs.get("y")
+    if not isinstance(y, list):
+        return
+    labels = kwargs.get("labels") if isinstance(kwargs.get("labels"), dict) else {}
+    for trace in fig.data:
+        if isinstance(trace.name, str) and trace.name in y and labels.get(trace.name):
+            trace.name = str(labels[trace.name])
+    if "variable" not in labels:
+        fig.update_layout(legend_title_text="")
+    if "value" not in labels:
+        title = ", ".join(str(labels.get(c) or c) for c in y) if len(y) <= 3 else ""
+        fig.for_each_yaxis(
+            lambda axis: axis.update(title_text=title) if axis.title.text == "value" else None
+        )
+
+
+def pop_secondary_axis(kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """Take the secondary-axis keys out of px's kwargs; their spec, if usable.
+
+    ``y2``/``y2_type``/``y2_agg`` are not px parameters, so they always leave
+    ``kwargs``. Returns ``{"column", "type", "agg"}`` when ``y2`` names a
+    column, else ``None``. An unknown type falls back to a line and an unknown
+    aggregation to none, rather than failing a figure over a styling key.
+    """
+    from depictio.models.components.constants import (
+        SECONDARY_AXIS_AGGREGATIONS,
+        SECONDARY_AXIS_TYPES,
+    )
+
+    column = kwargs.pop("y2", None)
+    kind = kwargs.pop("y2_type", None)
+    agg = kwargs.pop("y2_agg", None)
+    if not isinstance(column, str) or not column:
+        return None
+    return {
+        "column": column,
+        "type": kind if kind in SECONDARY_AXIS_TYPES else "line",
+        "agg": agg if agg in SECONDARY_AXIS_AGGREGATIONS else None,
+    }
+
+
+def _secondary_axis_frame(plot_df: Any, x: str, column: str, agg: str | None) -> Any:
+    """The (x, value) rows the secondary series draws: raw, or one per x.
+
+    ``plot_df`` may be a LazyFrame (the aggregation fast path reduces on the
+    scan); a reduced frame always comes back collected.
+    """
+    import polars as pl
+
+    from depictio.recipes.lib.contigs import sort_by_axis
+
+    frame = plot_df.select([x, column])
+    if not agg:
+        return frame
+    value = pl.col(column)
+    expr = {
+        "sum": value.sum(),
+        "mean": value.mean(),
+        "median": value.median(),
+        "min": value.min(),
+        "max": value.max(),
+        "count": value.count(),
+    }[agg]
+    frame = frame.group_by(x, maintain_order=True).agg(expr.alias(column))
+    if isinstance(frame, pl.LazyFrame):
+        frame = frame.collect()
+    return sort_by_axis(frame, x)
+
+
+def secondary_axis_reduction(spec: dict[str, Any]) -> str | None:
+    """How the secondary series reduces each x's rows: its ``agg``, else a
+    bar's sum (what a px bar of the column shows), else none (raw rows)."""
+    return spec.get("agg") or ("sum" if spec.get("type") == "bar" else None)
+
+
+def add_secondary_axis(
+    fig: go.Figure,
+    plot_df: Any,
+    visu_type: str,
+    kwargs: dict[str, Any],
+    spec: dict[str, Any],
+    *,
+    reduced: bool = False,
+) -> bool:
+    """Draw ``spec``'s column against a right-hand y axis over the px figure.
+
+    The series reads the frame the px call read (same filters, same sampling)
+    and shares its x. Rows are drawn as they are unless ``agg`` reduces the
+    rows of each x value; a bar with no ``agg`` is summed per x, which is what
+    a px bar of the same column shows (``secondary_axis_reduction``).
+    ``reduced`` says ``plot_df`` already holds that reduction (the
+    aggregation fast path computes it on the scan). Skipped (and logged) where
+    a second axis has no single place to go: no x column, a horizontal chart,
+    facets. Returns whether the series was added.
+    """
+    from depictio.models.components.constants import SECONDARY_AXIS_VISU_TYPES
+
+    column = spec["column"]
+    x = kwargs.get("x")
+    reason = None
+    if visu_type not in SECONDARY_AXIS_VISU_TYPES:
+        reason = f"{visu_type} draws no secondary axis"
+    elif not isinstance(x, str) or x not in plot_df.columns:
+        reason = "it needs an X column"
+    elif column not in plot_df.columns or column == x:
+        reason = f"'{column}' is not a column it can plot"
+    elif kwargs.get("orientation") == "h":
+        reason = "a horizontal chart has no right-hand y axis"
+    elif kwargs.get("facet_row") or kwargs.get("facet_col"):
+        reason = "a faceted chart has one y axis per panel"
+    if reason:
+        logger.info(f"Secondary y axis not drawn: {reason}")
+        return False
+
+    kind = spec.get("type") or "line"
+    frame = (
+        plot_df.select([x, column])
+        if reduced
+        else _secondary_axis_frame(plot_df, x, column, secondary_axis_reduction(spec))
+    )
+
+    labels = kwargs.get("labels") if isinstance(kwargs.get("labels"), dict) else {}
+    label = str(labels.get(column) or column)
+    x_label = str(labels.get(x) or x)
+
+    main = fig.data[0] if fig.data else None
+    x_ref = (getattr(main, "xaxis", None) or "x") if main is not None else "x"
+    y_ref = (getattr(main, "yaxis", None) or "y") if main is not None else "y"
+    taken = [
+        int(key[5:] or 1)
+        for key in fig.layout.to_plotly_json()
+        if key.startswith("yaxis") and (key[5:] == "" or key[5:].isdigit())
+    ]
+    axis_number = max([1, *taken]) + 1
+
+    # The series takes the next colour of the figure's own sequence when one
+    # is set (a brand colorway, a palette pick); otherwise the template's
+    # colorway colours it by trace index, as it does every other trace.
+    sequence = kwargs.get("color_discrete_sequence")
+    colour = (
+        sequence[len(fig.data) % len(sequence)]
+        if isinstance(sequence, list) and sequence and isinstance(sequence[0], str)
+        else None
+    )
+
+    common: dict[str, Any] = {
+        "x": frame[x].to_list(),
+        "y": frame[column].to_list(),
+        "name": label,
+        "legendgroup": f"y{axis_number}",
+        "xaxis": x_ref,
+        "yaxis": f"y{axis_number}",
+        "hovertemplate": f"{x_label}=%{{x}}<br>{label}=%{{y}}<extra></extra>",
+    }
+    if kind == "bar":
+        trace: Any = go.Bar(**common, marker={"color": colour} if colour else None)
+    else:
+        trace = go.Scatter(
+            **common,
+            mode="lines" if kind == "line" else "markers",
+            line={"color": colour} if colour and kind == "line" else None,
+            marker={"color": colour} if colour else None,
+        )
+
+    # A single px series carries no name and no legend entry; with a second
+    # series beside it the legend has to say which is which.
+    primary = list(fig.data)
+    if len(primary) == 1 and not primary[0].name:
+        y = kwargs.get("y")
+        primary[0].name = str(labels.get(y) or y) if isinstance(y, str) else "y"
+        primary[0].showlegend = True
+
+    fig.add_trace(trace)
+    fig.update_layout(
+        {
+            f"yaxis{axis_number}": {
+                "title": {"text": label},
+                "overlaying": y_ref,
+                "side": "right",
+                "anchor": x_ref,
+                "showgrid": False,
+            }
+        }
+    )
+    # The default legend sits just right of the plot, where the right-hand
+    # axis now draws its ticks; laid out in a row under the plot instead,
+    # unless the author placed it.
+    if fig.layout.legend.orientation is None and fig.layout.legend.y is None:
+        fig.update_layout(
+            legend={
+                "orientation": "h",
+                "x": 0.5,
+                "xanchor": "center",
+                "y": -0.15,
+                "yanchor": "top",
+                "title": {"text": ""},
+            }
+        )
+    return True
+
+
+#: Shown in place of a missing level value, so a row whose country is unknown
+#: still counts under its continent rather than failing the whole chart.
+HIERARCHY_MISSING_LABEL = "(missing)"
+
+
+def _prepare_hierarchy(plot_df: Any, kwargs: dict[str, Any]) -> Any:
+    """A frame px can build a ``path`` hierarchy from; returns the frame to plot.
+
+    px refuses a null level under a non-null one ("None entries cannot have
+    not-None children"), so a missing value becomes ``(missing)``. ``path``
+    excludes ``names``/``parents``/``ids`` in px, and a builder left with one
+    of them from an older parameter set would fail, so they go. A null size
+    adds nothing to its segment's sum, so it counts as 0.
+    """
+    import polars as pl
+
+    path = kwargs.get("path")
+    if not isinstance(path, list) or not path:
+        return plot_df
+    for key in ("names", "parents", "ids"):
+        kwargs.pop(key, None)
+    fills = [
+        pl.col(c).cast(pl.Utf8).fill_null(HIERARCHY_MISSING_LABEL)
+        for c in path
+        if isinstance(c, str) and c in plot_df.columns and plot_df[c].null_count()
+    ]
+    values = kwargs.get("values")
+    if (
+        isinstance(values, str)
+        and values in plot_df.columns
+        and plot_df[values].dtype.is_numeric()
+        and plot_df[values].null_count()
+    ):
+        fills.append(pl.col(values).fill_null(0))
+    return plot_df.with_columns(fills) if fills else plot_df
+
+
 def create_figure_from_data(
     df: Any,
     visu_type: str,
@@ -657,7 +935,8 @@ def create_figure_from_data(
 
         template = get_theme_template(theme)
 
-        cleaned_kwargs = clean_px_kwargs(dict_kwargs)
+        cleaned_kwargs = normalize_series_kwargs(clean_px_kwargs(dict_kwargs))
+        secondary_axis = pop_secondary_axis(cleaned_kwargs)
 
         # An explicit template choice (component picker or dashboard brand theme)
         # wins; otherwise follow the UI theme (see resolve_template_override).
@@ -758,6 +1037,7 @@ def create_figure_from_data(
                 )
 
         plot_df = _prepare_trendline(plot_df, cleaned_kwargs)
+        plot_df = _prepare_hierarchy(plot_df, cleaned_kwargs)
 
         # Downsample very large mark-per-row plots and prefer WebGL so the
         # serialised figure stays small and the browser stays responsive.
@@ -832,6 +1112,9 @@ def create_figure_from_data(
 
         fig = plot_func(plot_df, **cleaned_kwargs)
         _value_axis_title_from_labels(fig, visu_type, cleaned_kwargs)
+        label_wide_series(fig, cleaned_kwargs)
+        if secondary_axis:
+            add_secondary_axis(fig, plot_df, visu_type, cleaned_kwargs, secondary_axis)
 
         layout_updates: dict[str, Any] = {
             "paper_bgcolor": "rgba(0,0,0,0)",

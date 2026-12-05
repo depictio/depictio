@@ -40,7 +40,8 @@ the caller freezes with ``binding_miss``:
 * a row-length array in a trace whose source column is undeterminable, or
   determinable in more than one way;
 * a whole-frame visualisation (heatmap, scatter_matrix, parallel_*, imshow,
-  scatter_geo, choropleth — ``_WHOLE_FRAME_VISU``);
+  scatter_geo, choropleth — ``_WHOLE_FRAME_VISU`` — and the sunburst / treemap
+  hierarchies, whose nodes sum every row of their branch);
 * every grouping value null, so px would plot nothing at all;
 * a ``trendline`` the runtime has no exact port of (see
   :func:`trendline_refit_miss`: ``ols``/``lowess``/``rolling``/``expanding``/
@@ -355,9 +356,14 @@ def planned_figure_miss(component_meta: dict[str, Any]) -> BindingMiss | None:
     frame, or the figure the server pipeline produces from it.
     """
     from depictio.api.v1.services.figure.figure_builder import _WHOLE_FRAME_VISU
+    from depictio.models.components.constants import HIERARCHY_VISU_TYPES
 
     visu_type = component_meta.get("visu_type") or "scatter"
-    if str(visu_type).lower() in _WHOLE_FRAME_VISU:
+    # A sunburst / treemap sums the rows of every branch into one trace of
+    # nodes: no array is per row, so it is computed over the whole table too.
+    # Kept out of `_WHOLE_FRAME_VISU` itself, which also turns off the scan's
+    # column projection — its `path` names every column it reads.
+    if str(visu_type).lower() in _WHOLE_FRAME_VISU | HIERARCHY_VISU_TYPES:
         return BindingMiss.WHOLE_FRAME_VISU
 
     # ``figure_params`` is the lite spec's key for the px kwargs, ``dict_kwargs``
@@ -780,6 +786,38 @@ def _combinations(
     return out
 
 
+def _series_column(
+    trace_json: dict[str, Any],
+    dict_kwargs: dict[str, Any],
+    layout_json: dict[str, Any],
+    df: pl.DataFrame,
+) -> str | None:
+    """The column a trace's ``y`` draws when ``y`` alone does not say (#1522).
+
+    * A trace on an axis that overlays another is the secondary-axis series:
+      its ``y`` is ``y2``. Drawn raw, it binds like any trace; reduced per x
+      (``y2_agg``, a bar) its arrays reproduce no group and the figure freezes.
+    * With several ``y`` columns px draws one trace per column, grouped under it.
+
+    ``None`` keeps the kwargs' own hypothesis.
+    """
+    yaxis = trace_json.get("yaxis")
+    if isinstance(yaxis, str) and yaxis not in ("", "y"):
+        axis = layout_json.get("yaxis" + yaxis[1:]) or {}
+        y2 = dict_kwargs.get("y2")
+        if axis.get("overlaying") and isinstance(y2, str) and y2 in df.columns:
+            return y2
+    y = dict_kwargs.get("y")
+    if isinstance(y, list):
+        # px names the series by its column in both; the figure builder may
+        # relabel the name (`label_wide_series`), never the legendgroup.
+        for key in ("legendgroup", "name"):
+            column = trace_json.get(key)
+            if isinstance(column, str) and column in y and column in df.columns:
+                return column
+    return None
+
+
 # ---------------------------------------------------------------------------
 # entry point
 # ---------------------------------------------------------------------------
@@ -817,6 +855,7 @@ def build_binding_with_reason(
     """
     from depictio.api.v1.services.figure.figure_builder import (
         create_figure_from_data,
+        normalize_series_kwargs,
         referenced_columns,
     )
 
@@ -824,6 +863,9 @@ def build_binding_with_reason(
     dict_kwargs = component_meta.get("figure_params") or component_meta.get("dict_kwargs") or {}
     if not isinstance(dict_kwargs, dict) or not isinstance(df, pl.DataFrame) or df.height == 0:
         return None, BindingMiss.NO_DATA
+    # The series as the figure builder reads them: a one-column `y` list is that
+    # column, several leave `color` out (so it is not a grouping column here).
+    dict_kwargs = normalize_series_kwargs(dict_kwargs)
     # The bail-outs that need no data (whole-frame visu, unportable trendline).
     # They live in :func:`planned_figure_miss` so the preflight classifiers can
     # reach them too — same order, same verdicts.
@@ -887,12 +929,18 @@ def build_binding_with_reason(
     trace_bindings: list[TraceBinding] = []
     trendlines: list[TrendlineBinding] = []
     trendline_indexes: list[int] = []
-    claimed: set[tuple[int, str, str]] = set()
+    claimed: set[tuple[int, str, str, str]] = set()
     matched_combos: set[int] = set()
     strip: dict[int, list[str]] = {}
     identity: dict[int, tuple[str, str, str, str]] = {}
+    layout_json = scaffold.get("layout") or {}
 
     for index, trace_json in enumerate(traces_json):
+        # Which column feeds this trace's y: the one ``y`` names, unless the
+        # trace is one series of several (#1522) — a wide-form ``y`` column,
+        # named by the trace, or the secondary-axis series.
+        series = _series_column(trace_json, dict_kwargs, layout_json, df)
+        trace_hypothesis = {**hypothesis, "y": series} if series else hypothesis
         hovertemplate = trace_json.get("hovertemplate")
         axes = _axes_of(trace_json)
         identity[index] = (
@@ -915,7 +963,7 @@ def build_binding_with_reason(
         # 1. Anchor the trace on the fields whose source column the kwargs name.
         anchors: list[tuple[str, list[Any]]] = []
         for path, values in arrays:
-            if path not in hypothesis:
+            if path not in trace_hypothesis:
                 continue
             if values is None:
                 return None, BindingMiss.NO_ANCHOR
@@ -928,14 +976,15 @@ def build_binding_with_reason(
             (combo_index, identity_order)
             for combo_index, (_, rows) in enumerate(combos)
             if all(
-                _equal(values, columns.project(hypothesis[path], rows)) for path, values in anchors
+                _equal(values, columns.project(trace_hypothesis[path], rows))
+                for path, values in anchors
             )
         ]
         if len(matches) != 1 and _order_free_trace(visu_type, trace_json):
             # Same rows, different order (see _permutation) — still this group.
             matches = []
             for combo_index, (_, rows) in enumerate(combos):
-                order = _permutation(anchors, hypothesis, columns, rows)
+                order = _permutation(anchors, trace_hypothesis, columns, rows)
                 if order is not None:
                     matches.append((combo_index, order))
         if len(matches) != 1:
@@ -944,7 +993,14 @@ def build_binding_with_reason(
         combo_index, order = matches[0]
         group_values, combo_rows = combos[combo_index]
         rows = [combo_rows[position] for position in order]
-        key = (combo_index, axes.get("xaxis", ""), axes.get("yaxis", ""))
+        # The series column too: each wide-form series covers the same rows on
+        # the same axes, and is a distinct trace for it.
+        key = (
+            combo_index,
+            axes.get("xaxis", ""),
+            axes.get("yaxis", ""),
+            trace_hypothesis.get("y", ""),
+        )
         if key in claimed:
             return None, BindingMiss.TRACE_COLLISION
         claimed.add(key)
@@ -974,7 +1030,7 @@ def build_binding_with_reason(
                 continue
             if len(values) != len(rows):
                 continue  # not row-bound (e.g. a 2-colour list); leave in scaffold
-            guess = hypothesis.get(path)
+            guess = trace_hypothesis.get(path)
             if guess is not None and _equal(values, columns.project(guess, rows)):
                 fields[path] = guess
                 continue
