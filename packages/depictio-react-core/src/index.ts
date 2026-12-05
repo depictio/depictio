@@ -1490,6 +1490,8 @@ export type {
   // Advanced viz types
   AdvancedVizKind,
   AdvancedVizKindDescriptor,
+  KindExampleTable,
+  KindExpectedShape,
   AdvancedVizDataResponse,
 } from './api';
 

@@ -2392,6 +2392,28 @@ export interface AdvancedVizKindDescriptor {
    *  an older backend's descriptor does not carry the flag, and an absent flag
    *  means "not legacy". */
   legacy?: boolean;
+  /** What a table must look like for this kind, with example rows the builder
+   *  offers as a downloadable CSV. Present only for the kinds whose input is not
+   *  obvious from a column role (sankey, complex_heatmap); null or absent
+   *  otherwise, and absent on an older backend. */
+  expected_shape?: KindExpectedShape | null;
+}
+
+/** One example table of a kind's expected input. The CSV is generated client
+ *  side from `header` and `rows`, so the file always matches what is shown. */
+export interface KindExampleTable {
+  id: string;
+  label: string;
+  description: string;
+  /** Suggested download name, e.g. `sankey_example.csv`. */
+  filename: string;
+  header: string[];
+  rows: (string | number)[][];
+}
+
+export interface KindExpectedShape {
+  summary: string;
+  examples: KindExampleTable[];
 }
 
 /** Metadata used by the builder's viz-kind picker. Cached on first load. */
@@ -2644,6 +2666,18 @@ export interface ComplexHeatmapPayload {
   cluster_cols?: boolean;
   cluster_method?: string;
   cluster_metric?: string;
+  /** Per-axis overrides of the shared pair. Sent only when set, so a heatmap
+   *  that never chose them keeps the cache entry it had. */
+  row_cluster_method?: string;
+  row_cluster_metric?: string;
+  col_cluster_method?: string;
+  col_cluster_metric?: string;
+  /** Long-format input: the table is one line per (row, column) pair and the
+   *  worker pivots it to the matrix before drawing. */
+  long_row_column?: string;
+  long_col_column?: string;
+  long_value_column?: string;
+  long_aggregation?: string;
   normalize?: string;
   colorscale?: string | null;
   filter_metadata: InteractiveFilter[];

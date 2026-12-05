@@ -56,6 +56,7 @@ import {
   buildAdvancedVizConfigBlob,
   mergedPresetConfig,
   panelColumnOfRole,
+  bindingKey,
   patchOverrides,
   rolesFromConfigBlob,
 } from './configBlob';
@@ -66,6 +67,7 @@ import {
   partitionKinds,
   suggestionContextFor,
   suggestionTooltip,
+  whyNotLines,
 } from './kindPicker';
 import {
   PhyloMetadataSection,
@@ -75,6 +77,7 @@ import {
   usePhyloPrefill,
   usePhyloProjectDcs,
 } from './PhylogeneticSections';
+import ExpectedShapeHelp from './ExpectedShapeHelp';
 import RecordCardLinkSettings from './RecordCardLinkSettings';
 import ProteinBindingSettings, { isProteinKind } from './ProteinBindingSettings';
 import SpatialCellsSettings from './SpatialCellsSettings';
@@ -94,6 +97,12 @@ const NUMERIC_INT = [
 ];
 const NUMERIC_ANY = [...NUMERIC_INT, ...NUMERIC_FLOAT];
 const STRING_LIKE = ['String', 'Utf8'];
+
+/** Optional bindings whose key a saved component carries in its own config, so
+ *  clearing the role must clear that key too (see `setRole`). */
+const isSavedOptionalBinding = (vizKind: string | null | undefined, role: string): boolean =>
+  (vizKind === 'sankey' && role === 'value') ||
+  (vizKind === 'complex_heatmap' && role.startsWith('long_'));
 
 /** A titled block that starts collapsed.
  *
@@ -214,6 +223,8 @@ function detectEmbeddingMode(
 /** What a role is called in the builder where its key says little: a tree's
  *  `taxon` is the column naming its tips. Absent kinds and roles show the key. */
 const ROLE_DISPLAY_NAMES: Record<string, Record<string, string>> = {
+  // Sankey's optional numeric weight; without it every line counts as 1.
+  sankey: { value: 'Flow weight column' },
   phylogenetic: { taxon: 'Tip name column', color: 'Colour by', label: 'Label by' },
   // A profile HMM's long table: one row per match state and letter. The last
   // four are the alignment mode's roles (`profile_source: msa`).
@@ -569,7 +580,7 @@ const AdvancedVizBuilder: React.FC = () => {
   // kindModes.ts.
   const roleMode = roleModeOf(selectedKind, mergedPreset);
   const msaDescriptor = kindMap.get('msa') ?? null;
-  const { required: requiredRoles, optional: optionalRoles } = useMemo(
+  const { required: kindRequiredRoles, optional: optionalRoles } = useMemo(
     () => splitRoles(descriptor, roleMode, msaDescriptor),
     [descriptor, roleMode, msaDescriptor],
   );
@@ -577,6 +588,17 @@ const AdvancedVizBuilder: React.FC = () => {
   const columnMapping = useMemo(
     () => (config.column_mapping || {}) as Record<string, string | string[]>,
     [config.column_mapping],
+  );
+
+  // A heatmap reads either a matrix (one column per sample, with a row-id
+  // column) or a long list with one line per row/column pair, which the worker
+  // pivots. The mode is whether the long row column is bound; in it the row-id
+  // role has nothing to bind, so it stops being required.
+  const longHeatmap = selectedKind === 'complex_heatmap' && Boolean(columnMapping.long_row);
+  const requiredRoles = useMemo(
+    () =>
+      longHeatmap ? kindRequiredRoles.filter(([role]) => role !== 'index') : kindRequiredRoles,
+    [longHeatmap, kindRequiredRoles],
   );
 
   // What Save will write: the bindings, the saved or catalog blob and the
@@ -661,9 +683,15 @@ const AdvancedVizBuilder: React.FC = () => {
     };
     const liveEmbeddingSuggest =
       selectedKind === 'embedding' && embeddingMode === 'live';
+    // A table the engine reads as a long list (two categorical columns and a
+    // number, too few floats for a matrix) starts in the heatmap's long mode.
+    const longDefault =
+      selectedKind === 'complex_heatmap' && (candidates.long_row?.length ?? 0) > 0;
     const rolesToSuggest = liveEmbeddingSuggest
       ? requiredRoles.filter(([role]) => role === 'sample_id')
-      : requiredRoles;
+      : longDefault
+        ? requiredRoles.filter(([role]) => role !== 'index')
+        : requiredRoles;
 
     // Each role takes its best candidate not already taken, so an x/y pair
     // never pre-fills with the same column twice.
@@ -680,6 +708,12 @@ const AdvancedVizBuilder: React.FC = () => {
     if (liveEmbeddingSuggest) {
       // Default the compute method to PCA; user can change in the dropdown.
       suggest.compute_method = 'pca';
+    }
+    if (longDefault) {
+      for (const role of ['long_row', 'long_col', 'long_value']) {
+        const best = candidates[role]?.[0];
+        if (best) suggest[role] = best;
+      }
     }
     if (Object.keys(suggest).length > 0) {
       patchConfig({ column_mapping: { ...columnMapping, ...suggest } });
@@ -714,12 +748,57 @@ const AdvancedVizBuilder: React.FC = () => {
       return;
     }
     const next: Record<string, string | string[]> = { ...columnMapping };
-    if (value == null || (Array.isArray(value) && value.length === 0)) {
+    const cleared = value == null || (Array.isArray(value) && value.length === 0);
+    if (cleared) {
       delete next[role];
     } else {
       next[role] = value;
     }
     patchConfig({ column_mapping: next });
+    // A saved component carries these keys in its own config, and the save path
+    // fills a key the mapping no longer produces back in from there: without
+    // this the cleared column would come back on the next save.
+    if (cleared && isSavedOptionalBinding(selectedKind, role)) {
+      setOverrideFields({ [bindingKey(selectedKind ?? undefined, role)]: undefined });
+    }
+  };
+
+  // The heatmap's "Table shape" switch. Moving to the long list re-uses the row
+  // column already bound (the row-id) and starts the other two from the
+  // suggestion engine's candidates; moving back hands the row column to the
+  // row-id role and unbinds the long-format ones, saved keys included.
+  const setHeatmapShape = (shape: 'matrix' | 'long') => {
+    const next: Record<string, string | string[]> = { ...columnMapping };
+    const longRoles = ['long_row', 'long_col', 'long_value'];
+    const candidates = scoreMap.get('complex_heatmap')?.role_candidates ?? {};
+    if (shape === 'long') {
+      const row = (columnMapping.index as string | undefined) ?? candidates.long_row?.[0];
+      delete next.index;
+      delete next.value_columns;
+      const strings = Object.entries(schema ?? {})
+        .filter(([, dtype]) => STRING_LIKE.includes(dtype))
+        .map(([name]) => name);
+      const numbers = Object.entries(schema ?? {})
+        .filter(([, dtype]) => NUMERIC_ANY.includes(dtype))
+        .map(([name]) => name);
+      const col = (candidates.long_col ?? strings).find((c) => c !== row);
+      const value = candidates.long_value?.[0] ?? numbers[0];
+      if (row) next.long_row = row;
+      if (col) next.long_col = col;
+      if (value) next.long_value = value;
+    } else {
+      const row = columnMapping.long_row as string | undefined;
+      for (const role of longRoles) delete next[role];
+      if (row && !next.index) next.index = row;
+    }
+    patchConfig({ column_mapping: next });
+    setOverrideFields({
+      long_row_column: undefined,
+      long_col_column: undefined,
+      long_value_column: undefined,
+      // Not nullable: the default stands in for "unset".
+      long_aggregation: 'mean',
+    });
   };
 
   // Several roles in one write, read through getState() like setVizOverride:
@@ -821,6 +900,24 @@ const AdvancedVizBuilder: React.FC = () => {
         errors.push('Sankey needs at least 2 step columns');
       }
     }
+    // Heatmap long list: both axes, and a numeric value unless it counts lines.
+    if (longHeatmap) {
+      const counting = effectiveConfig.long_aggregation === 'count';
+      for (const [role, what] of [
+        ['long_row', 'row'],
+        ['long_col', 'column'],
+      ] as const) {
+        const col = columnMapping[role];
+        if (!col) errors.push(`Pick the ${what} column (the long list needs both axes)`);
+        else if (typeof col === 'string' && !schema[col]) {
+          errors.push(`Column "${col}" (the ${what} column) is not in the DC`);
+        }
+      }
+      if (columnMapping.long_row && columnMapping.long_row === columnMapping.long_col) {
+        errors.push('The row column and the column column must be different columns');
+      }
+      checkBinding('long_value', NUMERIC_ANY, counting);
+    }
     for (const [role, accepted] of optionalRoles) {
       checkBinding(role, accepted, true);
     }
@@ -828,7 +925,18 @@ const AdvancedVizBuilder: React.FC = () => {
       errors.push('Pick a compute method (PCA / UMAP / t-SNE / PCoA)');
     }
     return { errors, warnings, ok: errors.length === 0 };
-  }, [selectedKind, schema, nothingToBind, columnMapping, roleValue, liveEmbedding, requiredRoles, optionalRoles]);
+  }, [
+    selectedKind,
+    schema,
+    nothingToBind,
+    columnMapping,
+    roleValue,
+    liveEmbedding,
+    requiredRoles,
+    optionalRoles,
+    longHeatmap,
+    effectiveConfig,
+  ]);
 
   const setSaveError = useBuilderStore((s) => s.setSaveError);
   useEffect(() => {
@@ -926,6 +1034,7 @@ const AdvancedVizBuilder: React.FC = () => {
             const isSelected = selectedKind === k.viz_kind;
             const badge = matchBadge(suggestion);
             const tooltipLines = suggestionTooltip(suggestion);
+            const whyNot = whyNotLines(suggestion);
             const tooltip = tooltipLines.length ? (
               <Stack gap={2}>
                 {tooltipLines.map((line) => (
@@ -967,6 +1076,13 @@ const AdvancedVizBuilder: React.FC = () => {
                     ) : null}
                   </Group>
                   <Text size="xs" c="dimmed" lineClamp={3}>{k.description}</Text>
+                  {/* Why this table does not fit, in the open: a tooltip is
+                      invisible to touch and to anyone who does not hover. */}
+                  {whyNot.length > 0 ? (
+                    <Text size="xs" c="orange" lineClamp={2} data-testid="kind-why-not">
+                      {whyNot.join(' · ')}
+                    </Text>
+                  ) : null}
                   {isSelected ? <Badge size="xs" color="pink">selected</Badge> : null}
                 </Stack>
               </Paper>
@@ -1045,6 +1161,92 @@ const AdvancedVizBuilder: React.FC = () => {
           and which categorical columns annotate the rows. */}
       {selectedKind === 'complex_heatmap' ? (
         <>
+          <Stack gap={4}>
+            <Text size="xs" fw={500}>
+              Table shape
+            </Text>
+            <SegmentedControl
+              size="xs"
+              fullWidth
+              value={longHeatmap ? 'long' : 'matrix'}
+              onChange={(v) => setHeatmapShape(v as 'matrix' | 'long')}
+              data={[
+                { value: 'matrix', label: 'Matrix (one column per sample)' },
+                { value: 'long', label: 'Long list (row, column, value)' },
+              ]}
+              data-testid="heatmap-table-shape"
+            />
+            {longHeatmap ? (
+              <Text size="xs" c="dimmed">
+                One line per row/column pair, e.g. funder, country, success rate. The table
+                is pivoted to a matrix before clustering; a pair with no line reads as 0.
+              </Text>
+            ) : null}
+          </Stack>
+          {longHeatmap ? (
+            <>
+              <Select
+                label={roleBindingLabel(
+                  'row column',
+                  [],
+                  'Its values become the heatmap rows (e.g. funder).',
+                  true,
+                )}
+                placeholder="Pick the row column"
+                value={typeof columnMapping.long_row === 'string' ? columnMapping.long_row : null}
+                onChange={(v) => v && setRole('long_row', v)}
+                data={allColumnOptions()}
+                allowDeselect={false}
+                searchable
+              />
+              <Select
+                label={roleBindingLabel(
+                  'column column',
+                  [],
+                  'Its distinct values become the heatmap columns (e.g. country).',
+                  true,
+                )}
+                placeholder="Pick the column column"
+                value={typeof columnMapping.long_col === 'string' ? columnMapping.long_col : null}
+                onChange={(v) => setRole('long_col', v)}
+                data={allColumnOptions()}
+                searchable
+                clearable
+              />
+              <Select
+                label={roleBindingLabel(
+                  'value column',
+                  NUMERIC_ANY,
+                  'Numeric column that fills the cells (e.g. success rate). Optional when counting lines.',
+                  effectiveConfig.long_aggregation !== 'count',
+                )}
+                placeholder="Pick the value column"
+                value={
+                  typeof columnMapping.long_value === 'string' ? columnMapping.long_value : null
+                }
+                onChange={(v) => setRole('long_value', v)}
+                data={columnOptions(NUMERIC_ANY)}
+                searchable
+                clearable
+              />
+              <Select
+                label="Lines sharing a row and column"
+                value={
+                  typeof effectiveConfig.long_aggregation === 'string'
+                    ? effectiveConfig.long_aggregation
+                    : 'mean'
+                }
+                onChange={(v) => v && setOverrideFields({ long_aggregation: v })}
+                data={[
+                  { value: 'mean', label: 'Average the values' },
+                  { value: 'sum', label: 'Add the values' },
+                  { value: 'count', label: 'Count the lines' },
+                  { value: 'first', label: 'Keep the first value' },
+                ]}
+                allowDeselect={false}
+              />
+            </>
+          ) : (
           <MultiSelect
             label={roleBindingLabel(
               'value columns',
@@ -1063,6 +1265,7 @@ const AdvancedVizBuilder: React.FC = () => {
             searchable
             clearable
           />
+          )}
           <MultiSelect
             label={roleBindingLabel(
               'row annotation columns',
@@ -1287,6 +1490,16 @@ const AdvancedVizBuilder: React.FC = () => {
             ) : (
               kindPicker
             )}
+
+            {/* The shape this kind reads, with a downloadable example, for the
+                kinds whose input a spreadsheet user cannot guess. */}
+            {descriptor?.expected_shape ? (
+              <ExpectedShapeHelp
+                label={descriptor.label}
+                shape={descriptor.expected_shape}
+                whyNot={whyNotLines(scoreMap.get(descriptor.viz_kind))}
+              />
+            ) : null}
           </Stack>
         </BuilderSection>
       </BuilderSections>

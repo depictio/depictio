@@ -6,6 +6,7 @@
  */
 import type {
   AdvancedVizKindDescriptor,
+  KindExampleTable,
   StoredMetadata,
   VizKindSuggestion,
   VizSuggestionContext,
@@ -45,6 +46,31 @@ export function suggestionTooltip(suggestion: VizKindSuggestion | undefined): st
   const lines = [...(suggestion.reasons ?? [])];
   if (suggestion.unmet_roles.length) lines.push(`missing: ${suggestion.unmet_roles.join(', ')}`);
   return lines;
+}
+
+/** Why a kind does not fit the bound table, in words, for display on the tile
+ *  itself rather than only behind a tooltip. Empty when the kind fits (it is
+ *  recommended), when the API sent no suggestion for it, or when it has nothing
+ *  to say. The reasons come first, then the roles no column can fill. */
+export function whyNotLines(suggestion: VizKindSuggestion | undefined): string[] {
+  if (!suggestion || suggestion.score >= RECOMMENDED_SCORE) return [];
+  const lines = [...(suggestion.reasons ?? [])];
+  if (suggestion.unmet_roles.length) lines.push(`missing: ${suggestion.unmet_roles.join(', ')}`);
+  return lines;
+}
+
+/** One CSV cell, quoted when it holds a comma, a quote or a line break. */
+function csvCell(value: string | number): string {
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** An example table as CSV text (header first, `\n` line ends, trailing newline).
+ *  Generated from the descriptor's rows, so the file always matches what the
+ *  builder shows next to it. */
+export function exampleCsv(example: Pick<KindExampleTable, 'header' | 'rows'>): string {
+  const lines = [example.header, ...example.rows].map((row) => row.map(csvCell).join(','));
+  return `${lines.join('\n')}\n`;
 }
 
 /**
