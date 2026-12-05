@@ -580,6 +580,9 @@ function buildMap(
     map_type?: string;
     lat_column?: string;
     lon_column?: string;
+    locations_column?: string;
+    location_mode?: string;
+    choropleth_aggregation?: string;
     color_column?: string;
     size_column?: string;
     hover_columns?: string[];
@@ -599,6 +602,16 @@ function buildMap(
     lon_column: c.lon_column,
     color_column: c.color_column,
     size_column: c.size_column,
+    // Country map (`choropleth_country`): a column of codes or names. Written
+    // only for it, so a point map's saved metadata is unchanged (and a GeoJSON
+    // choropleth's own fields, carried by `existing`, are not overwritten).
+    ...(c.map_type === 'choropleth_country'
+      ? {
+          locations_column: c.locations_column,
+          location_mode: c.location_mode ?? 'iso3',
+          choropleth_aggregation: c.choropleth_aggregation,
+        }
+      : {}),
     hover_columns: c.hover_columns ?? [],
     map_style: c.map_style ?? 'carto-positron',
     opacity: typeof c.opacity === 'number' ? c.opacity : 1.0,

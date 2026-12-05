@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Badge,
   Box,
   Button,
   Group,
   NumberInput,
   Paper,
+  Popover,
   Select,
   Slider,
   Text,
@@ -32,6 +34,7 @@ import { useReportLoadStatus } from './DashboardLoadingProvider';
 import GroupStatusBadge from './GroupStatusBadge';
 import type { GroupRenderState } from '../selectionGroups';
 import { collapseMapAttribution } from './map/collapseMapAttribution';
+import { ensureGeoTopojson, hasGeoSubplot } from './map/geoAssets';
 import MapSplit from './map/MapSplit';
 import type { MapPanelShared } from './map/MapSplit';
 import { figureSignature, mapGroupBadgeReasons, mapGroupPlan } from './map/split';
@@ -137,6 +140,8 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   const plotRef = useRef<HTMLDivElement | null>(null);
   const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
   const [fitSpec, setFitSpec] = useState<MapFitSpec | null>(null);
+  // Country map only: the location values that matched no country.
+  const [unmatched, setUnmatched] = useState<{ values: string[]; total: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { colorScheme } = useMantineColorScheme();
@@ -188,13 +193,17 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     setLoading(true);
     setError(null);
     renderMap(dashboardId, metadata.index, filtersForFetch, theme, versionBody)
-      .then((res) => {
+      .then(async (res) => {
+        // A country map draws on a geo subplot whose outline must be in place
+        // before Plotly asks for it (see `geoAssets.ts`).
+        await ensureGeoTopojson(res.figure);
         if (cancelled) return;
         // Keep the previous map mounted while the next response is in
         // flight; Plotly diffs props so swapping data/layout in place
         // avoids the full tile-layer teardown the old loader pattern caused.
         setFigure(res.figure);
         setFitSpec(parseMapFit(res.metadata));
+        setUnmatched(parseUnmatched(res.metadata));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -395,7 +404,10 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     // covered too; both carry the same marker / radius properties.
     const point = traces.find((t) => typeOf(t).startsWith('scattermap'));
     const density = traces.find((t) => typeOf(t).startsWith('densitymap'));
-    const region = traces.find((t) => typeOf(t).startsWith('choroplethmap'));
+    // `choropleth` (no `map`) is the geo-subplot trace of a country map.
+    const region = traces.find(
+      (t) => typeOf(t).startsWith('choroplethmap') || typeOf(t) === 'choropleth',
+    );
     const rawSize = point?.marker?.size;
     const mapLayout =
       ((figure?.layout?.map || figure?.layout?.mapbox) as Record<string, unknown>) || {};
@@ -438,7 +450,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         };
       }
       const isPoint = type.startsWith('scattermap');
-      if (!isPoint && !type.startsWith('choroplethmap')) return trace;
+      if (!isPoint && !type.startsWith('choroplethmap') && type !== 'choropleth') return trace;
       const marker: Record<string, unknown> = {};
       if (opacityOverride != null) marker.opacity = opacityOverride;
       if (isPoint && sizeOverride != null) {
@@ -458,6 +470,8 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     [sizeOverride, opacityOverride, shown],
   );
 
+  const isGeo = useMemo(() => hasGeoSubplot(figure), [figure]);
+
   const settingsControls = useMemo<React.ReactNode>(() => {
     // Nothing to restyle before the first figure lands, and a choropleth has
     // neither points nor a density layer to size.
@@ -466,14 +480,17 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     const touched = sizeOverride != null || opacityOverride != null || styleOverride != null;
     return (
       <Stack gap="xs">
-        <Select
-          size="xs"
-          label="Basemap"
-          value={styleOverride ?? shown.style}
-          onChange={(v) => v && setStyleOverride(v)}
-          data={MAP_STYLE_OPTIONS}
-          allowDeselect={false}
-        />
+        {/* A country map has no basemap: its outlines are the map. */}
+        {!isGeo && (
+          <Select
+            size="xs"
+            label="Basemap"
+            value={styleOverride ?? shown.style}
+            onChange={(v) => v && setStyleOverride(v)}
+            data={MAP_STYLE_OPTIONS}
+            allowDeselect={false}
+          />
+        )}
         {canSize && (
           <NumberInput
             size="xs"
@@ -518,7 +535,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         </Text>
       </Stack>
     );
-  }, [figure, shown, sizeOverride, opacityOverride, styleOverride]);
+  }, [figure, isGeo, shown, sizeOverride, opacityOverride, styleOverride]);
 
   // Keyed because the host flattens `extraActions` through
   // `React.Children.toArray`, which keys an unkeyed child by position: the
@@ -804,6 +821,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
           {groupBadge}
         </Group>
       )}
+      {unmatched && unmatched.total > 0 && <UnmatchedLocations {...unmatched} bare={bare} />}
       {showInitialLoader && <ComponentSkeleton variant="block" />}
       {error && isInitialLoad && (
         <Stack style={{ flex: 1 }} justify="center" align="center">
@@ -852,6 +870,55 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     </Shell>
   );
 };
+
+/** `metadata.unmatched_*` of a country map's response, null when it has none. */
+function parseUnmatched(metadata: unknown): { values: string[]; total: number } | null {
+  const raw = metadata as { unmatched_locations?: unknown; unmatched_total?: unknown } | undefined;
+  if (!raw || !Array.isArray(raw.unmatched_locations)) return null;
+  const values = raw.unmatched_locations.map(String);
+  const total = typeof raw.unmatched_total === 'number' ? raw.unmatched_total : values.length;
+  return total > 0 ? { values, total } : null;
+}
+
+/** What a country map left out: the distinct location values no country
+ *  matched, so a typo or the wrong location mode shows up instead of a map
+ *  that quietly has fewer countries than the data. */
+const UnmatchedLocations: React.FC<{ values: string[]; total: number; bare: boolean }> = ({
+  values,
+  total,
+  bare,
+}) => (
+  <Group gap={4} mb={bare ? 4 : 'xs'} className="map-unmatched-locations">
+    <Popover width={280} position="bottom-start" withArrow shadow="md">
+      <Popover.Target>
+        <Badge
+          size="sm"
+          variant="light"
+          color="yellow"
+          style={{ cursor: 'pointer' }}
+          data-testid="map-unmatched-badge"
+        >
+          {total} {total === 1 ? 'location' : 'locations'} not matched
+        </Badge>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <Stack gap={4}>
+          <Text size="xs" fw={600}>
+            Not matched to a country
+          </Text>
+          <Text size="xs" c="dimmed">
+            These values are left off the map. Check the spelling, or the location mode (ISO
+            codes or country names) in the map's settings.
+          </Text>
+          <Text size="xs" data-testid="map-unmatched-list" style={{ wordBreak: 'break-word' }}>
+            {values.join(', ')}
+            {total > values.length ? ` and ${total - values.length} more` : ''}
+          </Text>
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  </Group>
+);
 
 /**
  * The map tile: whole, or one small map per group when the dashboard's Analysis

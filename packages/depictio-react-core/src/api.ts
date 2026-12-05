@@ -2220,6 +2220,10 @@ export interface FigureResponse {
      *  categorical visu types (bar, box, violin) and absent everywhere else;
      *  acted on only when the component's `fit` is `auto`. */
     content_demand?: { rows: number };
+    /** Country map only (`map_type: choropleth_country`): the distinct location
+     *  values that matched no country (capped) and how many there are. */
+    unmatched_locations?: string[];
+    unmatched_total?: number;
   };
 }
 
