@@ -1896,6 +1896,66 @@ async def set_public_offline_download(
     return {"success": True, "public_offline_download": request.enabled, "queued": queued}
 
 
+class InternalAnonymousReadRequest(BaseModel):
+    """Open a project to token-less readers on the internal networks, or close it."""
+
+    enabled: bool
+    #: The owner read what it means (anyone on those networks reads the
+    #: project's dashboards and data without signing in). Required to enable,
+    #: ignored to disable.
+    acknowledged: bool = False
+
+
+@projects_endpoint_router.put("/{project_id}/internal_anonymous_read")
+async def set_internal_anonymous_read(
+    project_id: str,
+    request: InternalAnonymousReadRequest,
+    current_user=Depends(get_current_user),
+):
+    """Let token-less visitors from the internal networks read this project (#1526).
+
+    Owner-gated like visibility (`/toggle_public_private`): a sysadmin may change
+    it on a published project, anyone else meets the lock. 404 while the instance
+    does not offer internal read-only access (``DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*``),
+    so the flag cannot be set ahead of an operator's decision. Enabling needs the
+    owner's acknowledgement (422). Disabling always works, also with the feature
+    off, so an owner can close a project the instance once opened.
+    """
+    from depictio.api.v1 import internal_access
+
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    if request.enabled and not internal_access.internal_access_active():
+        raise HTTPException(
+            status_code=404, detail="Internal read-only access is not enabled on this instance."
+        )
+    project = _async_get_project_from_id(PyObjectId(project_id), current_user, projects_collection)
+    if not _can_manage_project_sharing(project, current_user):
+        raise HTTPException(
+            status_code=403, detail="User does not have permission to update this project."
+        )
+    if not getattr(current_user, "is_admin", False):
+        assert_project_unlocked(project_id)
+    if request.enabled and not request.acknowledged:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Confirm that anyone on the internal network may read this project "
+                "without signing in before turning it on."
+            ),
+        )
+
+    projects_collection.update_one(
+        {"_id": ObjectId(project_id)},
+        {"$set": {"internal_anonymous_read": request.enabled, "last_modified": utc_now_str()}},
+    )
+    logger.info(
+        f"Internal read-only access {'on' if request.enabled else 'off'} for project "
+        f"{project_id} (by user {current_user.id})"
+    )
+    return {"success": True, "internal_anonymous_read": request.enabled}
+
+
 # Routes whose handlers live in their own module (they import helpers from this
 # one inside the handler, so they are registered here, after it is loaded).
 from depictio.api.v1.endpoints.projects_endpoints.attach_run import (  # noqa: E402
