@@ -61,6 +61,16 @@ data:
   DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN: {{ if kindIs "invalid" $adminSignIn }}"true"{{ else }}{{ $adminSignIn | toString | quote }}{{ end }}
   DEPICTIO_AUTH_ANONYMOUS_USER_EMAIL: {{ .Values.backend.env.DEPICTIO_AUTH_ANONYMOUS_USER_EMAIL | default "anonymous@example.com" | quote }}
   DEPICTIO_AUTH_TEMPORARY_USER_EXPIRY_HOURS: {{ .Values.backend.env.DEPICTIO_AUTH_TEMPORARY_USER_EXPIRY_HOURS | default "24" | quote }}
+  # Internal read-only access (#1526): anonymous visitors from the allowed
+  # networks read the projects their owners opened to them. Off unless set;
+  # networks, proxies and hosts take a comma-separated string or a YAML list.
+  DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED | default "false" | quote }}
+  DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED | default "false" | quote }}
+  {{- range $name := list "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS" }}
+  {{- with index $.Values.backend.env $name }}
+  {{ $name }}: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}
+  {{- end }}
+  {{- end }}
 
   # Backup schedule defaults (values: backups.schedule)
   {{- $bk := .Values.backups | default dict }}
