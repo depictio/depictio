@@ -52,6 +52,9 @@ const COL_DENDROGRAM_PX = 70;
 /** One column-annotation strip. */
 const ANNOTATION_BAND_PX = 22;
 
+type ClusterMethod = 'ward' | 'single' | 'complete' | 'average';
+type ClusterMetric = 'euclidean' | 'correlation' | 'cosine';
+
 interface ComplexHeatmapConfig {
   /** Deprecated/unused: data comes from the component's resolved dc_id
    *  (metadata.dc_id), not these fields. Optional for back-compat. */
@@ -85,6 +88,19 @@ interface ComplexHeatmapConfig {
   cluster_cols?: boolean;
   cluster_method?: 'ward' | 'single' | 'complete' | 'average';
   cluster_metric?: 'euclidean' | 'correlation' | 'cosine';
+  /** Per-axis overrides of the shared method / distance. Null or absent keeps
+   *  the shared value, so a heatmap saved before them clusters as it did. */
+  row_cluster_method?: ClusterMethod | null;
+  row_cluster_metric?: ClusterMetric | null;
+  col_cluster_method?: ClusterMethod | null;
+  col_cluster_metric?: ClusterMetric | null;
+  /** Long-format input: the table holds one line per (row, column) pair and
+   *  the worker pivots it to a matrix before clustering. Needs the row and
+   *  column columns; the value column is optional with `count`. */
+  long_row_column?: string | null;
+  long_col_column?: string | null;
+  long_value_column?: string | null;
+  long_aggregation?: 'mean' | 'sum' | 'count' | 'first';
   normalize?: 'none' | 'row_z' | 'col_z' | 'log1p';
   colorscale?: string | null;
   /** Shortest a row may be drawn (px) when the tile asks the grid for height.
@@ -107,6 +123,24 @@ interface Props {
  *  would cluster each cut on its own, so the groups annotate the columns
  *  instead, in the groups' colours. */
 const GROUP_STRIP = 'Group';
+
+const CLUSTER_METHODS: { value: ClusterMethod; label: string }[] = [
+  { value: 'ward', label: 'Ward' },
+  { value: 'single', label: 'Single' },
+  { value: 'complete', label: 'Complete' },
+  { value: 'average', label: 'Average' },
+];
+const CLUSTER_METRICS: { value: ClusterMetric; label: string }[] = [
+  { value: 'euclidean', label: 'Euclidean' },
+  { value: 'correlation', label: 'Correlation' },
+  { value: 'cosine', label: 'Cosine' },
+];
+
+/** The select value standing for "no override: use the shared choice". */
+const SAME_AS_SHARED = 'shared';
+/** A per-axis select's value as the config stores it: null for the shared one. */
+const axisChoice = <T extends string>(v: string | null): T | null =>
+  v && v !== SAME_AS_SHARED ? (v as T) : null;
 
 /** Index prefix of the constraints a split panel adds to the dashboard's
  *  filters (see `valueConstraint` in splitPanels.ts). */
@@ -161,6 +195,30 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   const [clusterMethod, setClusterMethod] = usePersistedVizControl<
     NonNullable<ComplexHeatmapConfig['cluster_method']>
   >(metadata, 'cluster_method', 'ward');
+  const [clusterMetric, setClusterMetric] = usePersistedVizControl<
+    NonNullable<ComplexHeatmapConfig['cluster_metric']>
+  >(metadata, 'cluster_metric', 'euclidean');
+  // Per-axis choices: null means "same as the shared one" (the default).
+  const [rowClusterMethod, setRowClusterMethod] = usePersistedVizControl<ClusterMethod | null>(
+    metadata,
+    'row_cluster_method',
+    null,
+  );
+  const [rowClusterMetric, setRowClusterMetric] = usePersistedVizControl<ClusterMetric | null>(
+    metadata,
+    'row_cluster_metric',
+    null,
+  );
+  const [colClusterMethod, setColClusterMethod] = usePersistedVizControl<ClusterMethod | null>(
+    metadata,
+    'col_cluster_method',
+    null,
+  );
+  const [colClusterMetric, setColClusterMetric] = usePersistedVizControl<ClusterMetric | null>(
+    metadata,
+    'col_cluster_metric',
+    null,
+  );
   // Editable in the popover but deliberately not persisted through the Tier-2
   // channel: this is a column binding, and bindings are owned by the builder's
   // mapping. Routed through the override channel it would be stripped as
@@ -252,7 +310,22 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
       cluster_rows: clusterRows,
       cluster_cols: clusterCols,
       cluster_method: clusterMethod,
-      cluster_metric: config.cluster_metric ?? 'euclidean',
+      cluster_metric: clusterMetric,
+      // Per-axis overrides and the long-format mapping ride along only when
+      // set: the cache key hashes the whole payload, so an always-present null
+      // would recompute every heatmap cached before these existed.
+      ...(rowClusterMethod ? { row_cluster_method: rowClusterMethod } : {}),
+      ...(rowClusterMetric ? { row_cluster_metric: rowClusterMetric } : {}),
+      ...(colClusterMethod ? { col_cluster_method: colClusterMethod } : {}),
+      ...(colClusterMetric ? { col_cluster_metric: colClusterMetric } : {}),
+      ...(config.long_row_column && config.long_col_column
+        ? {
+            long_row_column: config.long_row_column,
+            long_col_column: config.long_col_column,
+            ...(config.long_value_column ? { long_value_column: config.long_value_column } : {}),
+            long_aggregation: config.long_aggregation ?? 'mean',
+          }
+        : {}),
       normalize,
       colorscale: config.colorscale ?? null,
       filter_metadata: filters,
@@ -326,6 +399,15 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
     clusterCols,
     normalize,
     clusterMethod,
+    clusterMetric,
+    rowClusterMethod,
+    rowClusterMetric,
+    colClusterMethod,
+    colClusterMetric,
+    config.long_row_column,
+    config.long_col_column,
+    config.long_value_column,
+    config.long_aggregation,
     config.index_column,
     JSON.stringify(config.value_columns),
     config.value_columns_pattern,
@@ -512,12 +594,13 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
             label="Clustering method"
             value={clusterMethod}
             onChange={(v) => v && setClusterMethod(v as typeof clusterMethod)}
-            data={[
-              { value: 'ward', label: 'Ward' },
-              { value: 'single', label: 'Single' },
-              { value: 'complete', label: 'Complete' },
-              { value: 'average', label: 'Average' },
-            ]}
+            data={CLUSTER_METHODS}
+          />
+          <VizSelect
+            label="Distance"
+            value={clusterMetric}
+            onChange={(v) => v && setClusterMetric(v as typeof clusterMetric)}
+            data={CLUSTER_METRICS}
           />
           <VizSwitch
             checked={clusterRows}
@@ -530,9 +613,49 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
             label="Cluster columns"
           />
         </VizControlGroup>
+        <VizControlGroup title="Per-axis clustering">
+          <VizSelect
+            label="Row method"
+            value={rowClusterMethod ?? SAME_AS_SHARED}
+            onChange={(v) => setRowClusterMethod(axisChoice<ClusterMethod>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METHODS]}
+            disabled={!clusterRows}
+          />
+          <VizSelect
+            label="Row distance"
+            value={rowClusterMetric ?? SAME_AS_SHARED}
+            onChange={(v) => setRowClusterMetric(axisChoice<ClusterMetric>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METRICS]}
+            disabled={!clusterRows}
+          />
+          <VizSelect
+            label="Column method"
+            value={colClusterMethod ?? SAME_AS_SHARED}
+            onChange={(v) => setColClusterMethod(axisChoice<ClusterMethod>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METHODS]}
+            disabled={!clusterCols}
+          />
+          <VizSelect
+            label="Column distance"
+            value={colClusterMetric ?? SAME_AS_SHARED}
+            onChange={(v) => setColClusterMetric(axisChoice<ClusterMetric>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METRICS]}
+            disabled={!clusterCols}
+          />
+        </VizControlGroup>
       </>
     ),
-    [normalize, clusterMethod, clusterRows, clusterCols],
+    [
+      normalize,
+      clusterMethod,
+      clusterMetric,
+      rowClusterMethod,
+      rowClusterMetric,
+      colClusterMethod,
+      colClusterMetric,
+      clusterRows,
+      clusterCols,
+    ],
   );
 
   const controls = useMemo(
