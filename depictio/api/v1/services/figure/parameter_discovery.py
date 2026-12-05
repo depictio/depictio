@@ -21,6 +21,12 @@ from depictio.api.v1.services.figure.models import (
     VisualizationDefinition,
     VisualizationGroup,
 )
+from depictio.models.components.constants import (
+    MULTI_Y_VISU_TYPES,
+    SECONDARY_AXIS_AGGREGATIONS,
+    SECONDARY_AXIS_TYPES,
+    SECONDARY_AXIS_VISU_TYPES,
+)
 
 # A parameter entry in a Plotly Express docstring: `name: type`, flush left.
 _DOC_PARAM_RE = re.compile(r"^(\w+):")
@@ -795,117 +801,64 @@ class ParameterInspector:
         ]
 
     def _create_sunburst_parameters(self) -> List[ParameterDefinition]:
-        """Create proper parameters for sunburst charts."""
-        return [
-            # Core parameters
-            ParameterDefinition(
-                name="values",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Values",
-                description="Values for each segment size",
-                required=True,
-            ),
-            ParameterDefinition(
-                name="parents",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Parents",
-                description="Parent categories for hierarchy (leave empty for root-level charts)",
-                required=False,
-            ),
-            ParameterDefinition(
-                name="names",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Names",
-                description="Names for each segment",
-                required=False,
-            ),
-            ParameterDefinition(
-                name="ids",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="IDs",
-                description="Unique identifiers for segments",
-                required=False,
-            ),
-            ParameterDefinition(
-                name="color",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Color",
-                description="Column for color encoding",
-                required=False,
-            ),
-            # Common parameters
-            *self._get_common_plot_parameters(),
-            # Specific sunburst parameters
-            ParameterDefinition(
-                name="maxdepth",
-                type=ParameterType.INTEGER,
-                category=ParameterCategory.SPECIFIC,
-                label="Max Depth",
-                description="Maximum depth of hierarchy to show",
-                min_value=1,
-                max_value=10,
-                required=False,
-            ),
-        ]
+        """Parameters for sunburst charts: rings from an ordered ``path``."""
+        return self._create_hierarchy_parameters("ring")
 
     def _create_treemap_parameters(self) -> List[ParameterDefinition]:
-        """Create proper parameters for treemap charts."""
+        """Parameters for treemaps: nested rectangles from an ordered ``path``."""
+        return self._create_hierarchy_parameters("rectangle")
+
+    def _create_hierarchy_parameters(self, mark: str) -> List[ParameterDefinition]:
+        """The hierarchy built from a table as it stands (#1522).
+
+        px's ``path`` takes the levels as columns, outermost first, and builds
+        ids/parents itself, so a plain table (one row per application, say)
+        becomes a two-level ring without a pre-aggregated ``names``/``parents``
+        frame. ``values`` sizes the segments by a column's sum; unset, each
+        segment counts its rows.
+        """
         return [
-            # Core parameters
+            ParameterDefinition(
+                name="path",
+                type=ParameterType.MULTI_SELECT,
+                category=ParameterCategory.CORE,
+                label="Levels*",
+                description=(
+                    f"Columns that make the hierarchy, outermost {mark} first "
+                    "(e.g. continent, then country). Pick them in order."
+                ),
+                required=True,
+                options=[],
+            ),
             ParameterDefinition(
                 name="values",
                 type=ParameterType.COLUMN,
                 category=ParameterCategory.CORE,
-                label="Values",
-                description="Values for each rectangle size",
-                required=True,
-            ),
-            ParameterDefinition(
-                name="parents",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Parents",
-                description="Parent categories for hierarchy (leave empty for root-level charts)",
-                required=False,
-            ),
-            ParameterDefinition(
-                name="names",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="Names",
-                description="Names for each rectangle",
-                required=False,
-            ),
-            ParameterDefinition(
-                name="ids",
-                type=ParameterType.COLUMN,
-                category=ParameterCategory.CORE,
-                label="IDs",
-                description="Unique identifiers for rectangles",
+                label="Size by",
+                description=(
+                    f"Numeric column summed into each {mark}'s size. "
+                    "Leave empty to size by row count."
+                ),
                 required=False,
             ),
             ParameterDefinition(
                 name="color",
                 type=ParameterType.COLUMN,
                 category=ParameterCategory.CORE,
-                label="Color",
-                description="Column for color encoding",
+                label="Color by",
+                description=(
+                    "Column whose values colour the segments: a level of the path keeps "
+                    "each branch in one colour, a numeric column shades by its average."
+                ),
                 required=False,
             ),
-            # Common parameters
             *self._get_common_plot_parameters(),
-            # Specific treemap parameters
             ParameterDefinition(
                 name="maxdepth",
                 type=ParameterType.INTEGER,
                 category=ParameterCategory.SPECIFIC,
-                label="Max Depth",
-                description="Maximum depth of hierarchy to show",
+                label="Max depth",
+                description="Levels shown at once; click a segment to go deeper.",
                 min_value=1,
                 max_value=10,
                 required=False,
@@ -1031,6 +984,79 @@ class ParameterInspector:
             ),
         ]
 
+    def _with_series_parameters(
+        self, func_name: str, parameters: List[ParameterDefinition]
+    ) -> List[ParameterDefinition]:
+        """Several Y columns and a secondary axis, where the chart takes them (#1522).
+
+        ``y`` becomes a column list on ``MULTI_Y_VISU_TYPES`` (px's wide form:
+        one series per column; one column stays a plain name, so a single-series
+        figure is stored exactly as before). ``y2``/``y2_type``/``y2_agg``
+        follow ``y`` on ``SECONDARY_AXIS_VISU_TYPES``: not px parameters, the
+        figure builder draws that series itself.
+        """
+        if func_name not in MULTI_Y_VISU_TYPES and func_name not in SECONDARY_AXIS_VISU_TYPES:
+            return parameters
+        out: List[ParameterDefinition] = []
+        for param in parameters:
+            if param.name == "y" and func_name in MULTI_Y_VISU_TYPES:
+                param = param.model_copy(
+                    update={
+                        "type": ParameterType.MULTI_SELECT,
+                        "options": [],
+                        "description": (
+                            "Column(s) whose values map to the vertical axis. Pick several to "
+                            "draw one series per column, each in its own colour (Color by "
+                            "is then not used). "
+                            "At least one of X / Y is required."
+                        ),
+                    }
+                )
+            out.append(param)
+            if param.name == "y" and func_name in SECONDARY_AXIS_VISU_TYPES:
+                out.extend(self._secondary_axis_parameters())
+        return out
+
+    @staticmethod
+    def _secondary_axis_parameters() -> List[ParameterDefinition]:
+        return [
+            ParameterDefinition(
+                name="y2",
+                type=ParameterType.COLUMN,
+                category=ParameterCategory.CORE,
+                label="Secondary Y axis",
+                description=(
+                    "Column drawn against a second vertical axis on the right, e.g. a "
+                    "success rate over application counts. Uses the same X and filters."
+                ),
+                required=False,
+            ),
+            ParameterDefinition(
+                name="y2_type",
+                type=ParameterType.SELECT,
+                category=ParameterCategory.CORE,
+                label="Secondary Y as",
+                description="How the secondary series is drawn: a line (default), dots or bars.",
+                options=list(SECONDARY_AXIS_TYPES),
+                default="line",
+                required=False,
+                depends_on=["y2"],
+            ),
+            ParameterDefinition(
+                name="y2_agg",
+                type=ParameterType.SELECT,
+                category=ParameterCategory.CORE,
+                label="Secondary Y per X",
+                description=(
+                    "How rows sharing an X value combine into one point. Empty draws every "
+                    "row as it is (bars are summed, as a bar chart does)."
+                ),
+                options=list(SECONDARY_AXIS_AGGREGATIONS),
+                required=False,
+                depends_on=["y2"],
+            ),
+        ]
+
     def discover_parameters(self, func_name: str) -> List[ParameterDefinition]:
         """Discover parameters for a Plotly Express function.
 
@@ -1103,6 +1129,8 @@ class ParameterInspector:
             )
 
             parameters.append(param_def)
+
+        parameters = self._with_series_parameters(func_name, parameters)
 
         # Cache the result
         self._parameter_cache[func_name] = parameters
@@ -1256,9 +1284,7 @@ _DISABLED_VISUALIZATIONS: set[str] = {
     "parallel_coordinates",
     "umap",
     "pie",
-    "sunburst",
     "timeline",
-    "treemap",
 }
 
 

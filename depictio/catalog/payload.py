@@ -174,8 +174,20 @@ def _figure_payload(df, render, theme: str = "light") -> dict[str, Any]:
         fn = getattr(px, render.visu_type or "", None)
         if fn is None:
             raise CatalogPayloadError(f"unknown plotly-express visu_type {render.visu_type!r}")
+        from depictio.api.v1.services.figure.figure_builder import (
+            add_secondary_axis,
+            normalize_series_kwargs,
+            pop_secondary_axis,
+        )
+
+        # Several y columns and a secondary axis read as the dashboard reads
+        # them: the y2 keys are not px's, the builder adds that series itself.
+        kwargs = normalize_series_kwargs(dict(render.dict_kwargs))
+        secondary = pop_secondary_axis(kwargs)
         with _palette_defaults(theme):
-            fig = _aggregated_figure(df, render, theme) or fn(df.to_pandas(), **render.dict_kwargs)
+            fig = _aggregated_figure(df, render, theme) or fn(df.to_pandas(), **kwargs)
+            if secondary:
+                add_secondary_axis(fig, df, render.visu_type or "", kwargs, secondary)
         if render.reference_lines:
             # The server builder's own helpers: a `stat` line is placed on the
             # whole fixture, the preview's rows on show, and named as such.

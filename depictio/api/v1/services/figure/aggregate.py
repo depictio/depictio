@@ -89,6 +89,10 @@ _UNSUPPORTED_KWARGS = frozenset(
         # leaving them in the passthrough list meant a box that asked for them
         # got a plain box back and nothing said so.
         "points", "notched",
+        # A secondary-axis series (#1522) is a trace `figure_builder` adds after
+        # the px call. A bar plan takes it off first and reduces it on the scan
+        # (`_secondary_frame`); on every other type it leaves the fast path.
+        "y2", "y2_type", "y2_agg",
     }
 )  # fmt: skip
 
@@ -142,10 +146,16 @@ class AggPlan:
     mode: str
     x: str | None = None
     y: str | None = None
+    #: Several value columns (``bar`` only: px's wide form, #1522). Each is
+    #: summed per group and px draws one series per column; ``y`` is unset then.
+    y_columns: list[str] = field(default_factory=list)
     color: str | None = None
     facet_row: str | None = None
     facet_col: str | None = None
     style: dict[str, Any] = field(default_factory=dict)
+    #: A secondary-axis series over the bars (``bar`` only, #1522): the spec
+    #: ``figure_builder.pop_secondary_axis`` returns. Reduced on the scan too.
+    secondary: dict[str, Any] | None = None
     #: ``light`` / ``dark``: picks the variant of the default palette when the
     #: figure sets no colours of its own (set by ``build_aggregated_figure``).
     theme: str = "light"
@@ -162,7 +172,8 @@ class AggPlan:
 
     @property
     def needed_columns(self) -> list[str]:
-        cols = self.group_keys + [c for c in (self.y, self.x) if c]
+        y2 = self.secondary["column"] if self.secondary else None
+        cols = self.group_keys + [c for c in (self.y, *self.y_columns, self.x, y2) if c]
         seen: list[str] = []
         for c in cols:
             if c not in seen:
@@ -186,14 +197,39 @@ def plan_aggregation(visu_type: str, dict_kwargs: dict) -> AggPlan | None:
 
     mode = _MODE_BY_VISU[visu]
 
+    from depictio.api.v1.services.figure.figure_builder import (
+        normalize_series_kwargs,
+        pop_secondary_axis,
+    )
+
+    # Same reading of a list `y` as the px path: one column is that column,
+    # several drop `color` (see `normalize_series_kwargs`).
+    dict_kwargs = normalize_series_kwargs(dict_kwargs)
+    # A bar's secondary series reduces on the scan like the bars do (one row
+    # per x for a summed or averaged line); every other type keeps the keys,
+    # which `_UNSUPPORTED_KWARGS` then refuses.
+    secondary = None
+    if visu == "bar":
+        dict_kwargs = dict(dict_kwargs)
+        secondary = pop_secondary_axis(dict_kwargs)
+
     style: dict[str, Any] = {}
     roles: dict[str, str | None] = {}
+    y_columns: list[str] = []
     for key, value in dict_kwargs.items():
         if value is None or value == "" or value == []:
             continue
         if key in _UNSUPPORTED_KWARGS:
             logger.debug(f"plan_aggregation: {visu} not planned — unsupported kwarg {key!r}")
             return None
+        if key == "y" and isinstance(value, list):
+            # Several value columns: a bar sums each per group, exactly as px
+            # stacks each column's rows. The other reductions take one column.
+            if visu != "bar" or not all(isinstance(c, str) for c in value):
+                logger.debug(f"plan_aggregation: {visu} not planned — several y columns")
+                return None
+            y_columns = list(value)
+            continue
         if key in _ROLE_KWARGS:
             if not isinstance(value, str):
                 logger.debug(f"plan_aggregation: {visu} not planned — {key!r} is not a column name")
@@ -211,6 +247,8 @@ def plan_aggregation(visu_type: str, dict_kwargs: dict) -> AggPlan | None:
         mode=mode,
         x=roles.get("x"),
         y=roles.get("y"),
+        y_columns=y_columns,
+        secondary=secondary,
         color=roles.get("color"),
         facet_row=roles.get("facet_row"),
         facet_col=roles.get("facet_col"),
@@ -857,11 +895,17 @@ def _build_groupby(
     keys = plan.group_keys
     if not keys:
         return None
-    if plan.y and plan.y in keys:
+    if (plan.y and plan.y in keys) or set(plan.y_columns) & set(keys):
         # Bars coloured by their own value (``color=y``): there is no sum to take
         # over a key, so px draws the rows as they are.
         return None
-    agg = pl.col(plan.y).sum().alias(plan.y) if plan.y else pl.len().alias("count")
+    if plan.y_columns:
+        # Wide form: each column summed per group, one series per column.
+        agg: Any = [pl.col(c).sum().alias(c) for c in plan.y_columns]
+    elif plan.y:
+        agg = pl.col(plan.y).sum().alias(plan.y)
+    else:
+        agg = pl.len().alias("count")
     # In first-seen order, as px orders the raw rows: a hash group-by hands the
     # groups back in a different order on every run, and with them the traces.
     frame = scan.group_by(keys, maintain_order=True).agg(agg).collect()
@@ -875,13 +919,52 @@ def _build_groupby(
     if plan.x:
         frame = sort_by_axis(frame, plan.x)
 
+    from depictio.api.v1.services.figure.figure_builder import (
+        add_secondary_axis,
+        label_wide_series,
+    )
+
     kwargs = _px_kwargs(plan, template)
-    kwargs["y"] = plan.y or "count"
+    kwargs["y"] = list(plan.y_columns) or plan.y or "count"
     fig = getattr(px, plan.visu_type)(frame, **kwargs)
+    label_wide_series(fig, kwargs)
+    if plan.secondary:
+        secondary = _secondary_frame(scan, plan)
+        if secondary is None:
+            return None
+        add_secondary_axis(fig, secondary, plan.visu_type, kwargs, plan.secondary, reduced=True)
     if render_stats is not None:
         render_stats["rows_displayed"] = frame.height
         render_stats["sampled"] = False
     return fig
+
+
+def _secondary_frame(scan: pl.LazyFrame, plan: AggPlan) -> pl.DataFrame | None:
+    """The secondary series' (x, value) rows, reduced on the scan when it reduces.
+
+    The same reduction ``figure_builder`` applies to the frame it plots
+    (``secondary_axis_reduction``), so the fast path and the px path draw the
+    same series. A raw-row series (a line of every row) is collected only up
+    to ``_MAX_GROUPS`` rows; above that the figure goes back to the px path.
+    """
+    from depictio.api.v1.services.figure.figure_builder import (
+        _secondary_axis_frame,
+        secondary_axis_reduction,
+    )
+
+    assert plan.secondary is not None and plan.x  # guaranteed by plan_aggregation
+    column = plan.secondary["column"]
+    if column == plan.x:
+        return scan.select(plan.x).head(0).collect()  # add_secondary_axis skips it
+    reduction = secondary_axis_reduction(plan.secondary)
+    projected = scan.select([plan.x, column])
+    if reduction is None:
+        if int(projected.select(pl.len()).collect().item()) > _MAX_GROUPS:
+            logger.info("_secondary_frame: raw secondary series too long — falling back")
+            return None
+        return projected.collect()
+    frame = _secondary_axis_frame(projected, plan.x, column, reduction)
+    return frame if frame.height <= _MAX_GROUPS else None
 
 
 # --------------------------------------------------------------------------- #
