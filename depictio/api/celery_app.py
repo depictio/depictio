@@ -1198,9 +1198,14 @@ def render_notebook_report(
     preview: bool = False,
     preview_cache: str | None = None,
     preview_force: bool = False,
+    run_as: str | None = None,
     **_legacy: Any,
 ) -> dict:
     """Execute an exported notebook and keep the report Quarto renders from it.
+
+    ``run_as`` (an internal reader's report, #1526) mints the render's token for
+    that user (the project's owner) instead of ``user_id``, who is never stored;
+    the job and its files stay ``user_id``'s.
 
     The notebook itself is staged in S3 by the endpoint rather than sent here:
     an export runs to ~10 MB, which is not what a broker message is for.
@@ -1296,7 +1301,9 @@ def render_notebook_report(
     try:
         token = asyncio.run(
             _with_beanie(
-                lambda: mint_task_token(user_id, f"notebook-report-{job_id}", limit_s + 300)
+                lambda: mint_task_token(
+                    run_as or user_id, f"notebook-report-{job_id}", limit_s + 300
+                )
             )
         )
         if combined and not runtime:
