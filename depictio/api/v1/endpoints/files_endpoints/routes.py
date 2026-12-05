@@ -21,6 +21,7 @@ from depictio.api.v1.endpoints.user_endpoints.routes import (
     oauth2_scheme_optional,
 )
 from depictio.api.v1.permissions import (
+    INTERNAL_READ_FLAG,
     build_access_query,
     get_user_group_ids,
     has_permission,
@@ -428,7 +429,9 @@ def _image_dc_project_candidates() -> list[tuple[list[tuple[str, str]], dict]]:
                 "$exists": True
             }
         },
-        {"is_public": 1, "permissions": 1, "workflows": 1},
+        # Every field the permission helper reads: without the internal
+        # read-only flag (#1526) an internal reader is refused every image.
+        {"is_public": 1, "permissions": 1, "workflows": 1, INTERNAL_READ_FLAG: 1},
     ):
         prefixes: list[tuple[str, str]] = []
         for wf in project.get("workflows") or []:

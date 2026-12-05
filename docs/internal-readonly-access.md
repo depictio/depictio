@@ -57,6 +57,12 @@ The API decides **by address**, so it must see the visitor's real address.
 
 - When the TCP peer is **not** a trusted proxy, its own address is used, and any
   `X-Forwarded-For` or `X-Real-IP` header is ignored. A client cannot claim an address.
+- A peer that is **not** a trusted proxy but sends `X-Forwarded-For`, `X-Real-IP` or
+  `Forwarded` is a proxy nobody vouches for: the request is refused, rather than judged
+  by the proxy's own address. A browser never sends these headers. So a forgotten
+  `..._TRUSTED_PROXIES` fails closed: with the bundled image every request reaches the
+  API from the viewer's nginx, and nobody is admitted until that nginx is listed. A
+  corporate forward proxy that adds `X-Forwarded-For` must be listed too.
 - When the peer **is** a trusted proxy, `X-Forwarded-For` is walked from the right.
   Proxies append the address they saw, so the first hop that is not itself a trusted
   proxy is the visitor. Anything further left could have been written by the client.
@@ -122,7 +128,9 @@ never set it. On a published (locked) project, only an administrator may change 
 ## Threat model
 
 **What is protected.** The data and dashboards of every project that was not opened.
-Every write. The other users' identities, tokens and settings.
+Every write. The other users' tokens and settings. An opened project is read as a public
+project is: its members (owners, editors, viewers) are listed with their email
+addresses, as they are on its Permissions page.
 
 **Who is trusted.** Anyone whose request reaches the API from an allowed network,
 through the listed proxies. Nothing else about them is known. There is no account, so
@@ -133,14 +141,22 @@ the door, close the project or turn the feature off.
 | --- | --- |
 | A client outside forges `X-Forwarded-For` / `X-Real-IP` | Headers are read only from trusted proxies, rightmost untrusted hop first. Left-hand entries are the client's own word and are skipped. |
 | Infrastructure rewrites source addresses into an allowed range | Documented above. A trusted proxy's own address is never admitted. Allowed networks must exclude node, pod and load-balancer ranges. |
+| A proxy missing from `..._TRUSTED_PROXIES` relays everyone from its own (internal) address | A peer that is not trusted and sends a forwarding header is refused, so the bundled nginx left out of the list admits nobody. Only a relay that adds no header at all (an L4 load balancer with SNAT) is judged by its address: see above. |
 | A misconfiguration opens everything | `/0` and malformed networks stop the server. An empty network list keeps the feature off. It is ignored in public and single-user mode. |
 | The reader reads more than intended | Permissions recognise the reader by its id. It gets the opened projects at viewer level only: never `is_public`, `"*"` or role lists. Code paths that skip the central helpers apply the same rule: dashboard listing, genome browser tracks, signed image URLs. |
 | A new route lets the reader in by accident | Routes are default-deny. The reader exists only on routes listed in `depictio/api/v1/internal_access.py`. A test checks that each listed route exists and that none changes project content. |
 | A stale or forged token is downgraded to the reader | A request carrying any token never becomes the reader: an invalid token is a 401. No token can resolve to a reader id. |
-| A foreign web page reads the instance through an internal browser (DNS rebinding) | Set `..._ALLOWED_HOSTS`, or route by host name only (Ingress host rules). A rebound name then gets nothing. Cross-origin reads are already blocked by CORS. |
+| A foreign web page reads the instance through an internal browser (DNS rebinding) | Set `..._ALLOWED_HOSTS`, or route by host name only (Ingress host rules). A rebound name then gets nothing. |
+| A foreign web page reads the instance through an internal browser (cross-origin) | The reader needs no credential, so a relaxed CORS policy (`DEPICTIO_FASTAPI_CORS_ALLOWED_ORIGINS=*` with credentials off) would let any page read it. A request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` therefore never becomes the reader, whatever CORS allows. |
 | A foreign web page triggers exports through an internal browser (CSRF) | Exports need the `X-Depictio-Internal-Session` header. A cross-origin request with that header needs a CORS preflight, which the API refuses. |
 | Exports exhaust the workers, or one visitor sees another's export | Exports are limited per resolved address, not per header, and fail closed. Jobs belong to the visitor's address plus a random session id from their browser. Another session or address gets a 404. |
 | Several people share one address (NAT, VPN) | They share the per-address limits. Their jobs stay separate (session id). The data they can see is the same for all of them by design. |
+
+**Known limitation.** A filter that reaches another data collection through a link
+(other than a region link) is resolved by the API on the caller's behalf with the
+caller's token. An internal reader has none, so such a link does not narrow the linked
+components for it: they show every row. Filters on a component's own collection, and
+region links, apply as usual.
 
 **Residual risks.** Anyone on an allowed network can read an opened project. Treat
 opening a project like posting its dashboards on the intranet. Address-based trust is

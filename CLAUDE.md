@@ -493,7 +493,9 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   the owner's `internal_anonymous_read` (server-owned, `PUT /projects/{id}/internal_anonymous_read`),
   never `is_public`/`"*"`. Default-deny: it exists only on routes in `READ_ROUTES` (+ `EXPORT_ROUTES`
   with `..._EXPORTS_ENABLED`). A helper that skips `permissions.py` must call
-  `is_internal_reader[_id]` too. **Detail**: `docs/internal-readonly-access.md`
+  `is_internal_reader[_id]` too, and a projection feeding `has_permission` must keep the flag.
+  Refused: an untrusted peer sending a forwarding header, `Sec-Fetch-Site` cross/same-site.
+  **Detail**: `docs/internal-readonly-access.md`
 - S3-compatible storage (bundled SeaweedFS `weed mini` locally, compose service `s3` with a
   `minio` network alias; any S3 endpoint in prod), Delta Lake format. Config prefix
   `DEPICTIO_S3_*` (`settings.s3`); legacy `DEPICTIO_MINIO_*` / `settings.minio` still accepted.

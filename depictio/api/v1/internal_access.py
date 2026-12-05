@@ -10,10 +10,14 @@ request to get in, and each one fails closed:
 2. **The request comes from an allowed network**: the client address is the
    TCP peer, unless that peer is a trusted proxy (``..._TRUSTED_PROXIES``), whose
    ``X-Forwarded-For`` (walked from the right, skipping trusted hops) or
-   ``X-Real-IP`` names the client. A forwarded header from any other peer is
-   ignored; a malformed one refuses the request, and so does an address that
-   is itself a trusted proxy. With ``..._ALLOWED_HOSTS`` set, the request must
-   also name the instance by one of those hosts (DNS rebinding).
+   ``X-Real-IP`` names the client. Any other peer is judged by its own
+   address, and refused when it carries a forwarding header (it is a proxy
+   nobody vouches for: the bundled nginx when the trusted proxies were left
+   out). A malformed header refuses the request, and so does an address that
+   is itself a trusted proxy. A request the browser marks as made by a page on
+   another site (``Sec-Fetch-Site``) is refused whatever CORS allows. With
+   ``..._ALLOWED_HOSTS`` set, the request must also name the instance by one
+   of those hosts (DNS rebinding).
 3. **The route is a read listed here** (``READ_ROUTES``, plus ``EXPORT_ROUTES``
    when ``..._EXPORTS_ENABLED``). Every other route keeps answering a
    token-less request with 401, so a route added later never lets the reader
@@ -65,12 +69,14 @@ __all__ = [
     "InternalReader",
     "client_ip_if_internal",
     "exports_enabled",
+    "foreign_browser_request",
     "internal_access_active",
     "is_internal_reader",
     "is_internal_reader_id",
     "reader_for_request",
     "reader_id",
     "reader_rate_scope",
+    "relayed_by_untrusted_proxy",
     "resolve_client_ip",
 ]
 
@@ -344,11 +350,53 @@ def host_allowed(request: Request) -> bool:
     return host is not None and host in {str(h).lower() for h in allowed}
 
 
+#: Headers a proxy adds to say whom it relays. A browser never sends them.
+_FORWARDING_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+#: What a browser's ``Sec-Fetch-Site`` says of a request a page on another
+#: origin made. The reader needs no credential, so CORS is all that would keep
+#: such a page from reading its answer, and an operator may relax CORS.
+_FOREIGN_FETCH_SITES = frozenset({"cross-site", "same-site"})
+
+
+def relayed_by_untrusted_proxy(request: Request) -> bool:
+    """Whether a peer outside ``..._TRUSTED_PROXIES`` relayed someone else.
+
+    Its forwarding headers say it is a proxy, and nobody vouches for whom it
+    relays: judging the request by the proxy's own address would admit every
+    visitor behind it. That is the bundled nginx (whose container or pod
+    address may well fall inside an internal range) when the trusted proxies
+    were left out, and it is refused rather than guessed at.
+    """
+    client = getattr(request, "client", None)
+    peer = _parse_ip(getattr(client, "host", None))
+    trusted = _configured_networks("internal_anonymous_trusted_proxies") or ()
+    if peer is not None and trusted and _in_networks(peer, trusted):
+        return False
+    return any(request.headers.get(name) is not None for name in _FORWARDING_HEADERS)
+
+
+def foreign_browser_request(request: Request) -> bool:
+    """Whether the browser says a page on another origin made this request."""
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    return site in _FOREIGN_FETCH_SITES
+
+
 def client_ip_if_internal(request: Request | None) -> str | None:
     """The client address when the feature is on and it is allowed, else ``None``."""
     if request is None or not internal_access_active():
         return None
     if not host_allowed(request):
+        return None
+    if foreign_browser_request(request):
+        # A page elsewhere, opened by a browser on the internal network, must
+        # not read through it whatever CORS allows (``"*"`` needs no credential).
+        return None
+    if relayed_by_untrusted_proxy(request):
+        logger.debug(
+            "Internal read-only access: a peer outside the trusted proxies relayed this "
+            "request; refusing."
+        )
         return None
     ip = resolve_client_ip(request)
     address = _parse_ip(ip)

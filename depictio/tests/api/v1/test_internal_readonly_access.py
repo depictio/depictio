@@ -176,9 +176,52 @@ class TestClientAddress:
     def test_spoofed_headers_from_an_internal_untrusted_peer_cannot_borrow_an_address(
         self, feature
     ):
-        # An internal client forging another address still is itself.
+        # An internal client forging another address still is itself, and a
+        # forwarding header from a peer nobody trusts admits nobody.
         request = _request(INSIDE, {"X-Forwarded-For": OUTSIDE, "X-Real-IP": OUTSIDE})
         assert internal_access.resolve_client_ip(request) == INSIDE
+        assert internal_access.client_ip_if_internal(request) is None
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"X-Forwarded-For": OUTSIDE},
+            {"X-Real-IP": OUTSIDE},
+            {"Forwarded": f"for={OUTSIDE}"},
+            {"X-Forwarded-For": OUTSIDE, "X-Real-IP": OUTSIDE},
+        ],
+    )
+    def test_an_untrusted_relay_inside_the_allowed_range_admits_nobody(
+        self, feature, monkeypatch, headers
+    ):
+        # The bundled nginx (a pod address inside 10.0.0.0/8) in front of the
+        # API, with the trusted proxies left out: every visitor from the
+        # internet reaches the API from that pod. Judged by the pod's address
+        # they would all be internal readers.
+        monkeypatch.setattr(feature, "internal_anonymous_trusted_proxies", [])
+        nginx_pod = "10.244.1.5"
+        request = _request(nginx_pod, headers)
+        assert internal_access.resolve_client_ip(request) == nginx_pod
+        assert internal_access.client_ip_if_internal(request) is None
+        # Without a forwarding header, the peer is the visitor, as before.
+        assert internal_access.client_ip_if_internal(_request(nginx_pod)) == nginx_pod
+        # Listed as a trusted proxy, it names the visitor, who is judged.
+        monkeypatch.setattr(feature, "internal_anonymous_trusted_proxies", ["10.244.0.0/16"])
+        assert internal_access.client_ip_if_internal(request) is None  # OUTSIDE
+        relayed = _request(nginx_pod, {"X-Forwarded-For": INSIDE})
+        assert internal_access.client_ip_if_internal(relayed) == INSIDE
+
+    @pytest.mark.parametrize(
+        "site, admitted",
+        [("same-origin", True), ("none", True), (None, True), ("cross-site", False)]
+        + [("same-site", False), ("CROSS-SITE", False)],
+    )
+    def test_a_page_on_another_site_never_reads_through_the_browser(self, feature, site, admitted):
+        # The reader needs no credential: under a relaxed CORS policy
+        # (``*``, credentials off) any page an internal browser opens could
+        # read it. The browser says who made the request.
+        request = _request(INSIDE, {"Sec-Fetch-Site": site} if site else {})
+        assert (internal_access.client_ip_if_internal(request) == INSIDE) is admitted
 
     def test_trusted_proxy_forwards_the_client(self, feature):
         request = _request(PROXY, {"X-Forwarded-For": INSIDE})
@@ -657,6 +700,42 @@ class TestReads:
         assert resp.status_code == 404
         assert "not part of this dashboard's project" in resp.json()["detail"]
 
+    def test_images_of_the_flagged_project_are_signed_and_no_others(self, app_db):
+        # An image collection names a base folder; the signer finds the project
+        # by prefix and asks the permission helper about it. It once fetched
+        # the projects without the flag, so a reader got no image at all.
+        bucket = settings.s3.bucket
+        for project, folder in ((P_FLAG, "flag"), (P_PUBLIC, "public"), (P_STAR, "star")):
+            app_db.projects.update_one(
+                {"_id": project},
+                {
+                    "$push": {
+                        "workflows": {
+                            "_id": ObjectId(),
+                            "name": f"images-{folder}",
+                            "data_collections": [
+                                {
+                                    "_id": ObjectId(),
+                                    "data_collection_tag": f"images-{folder}",
+                                    "config": {
+                                        "type": "image",
+                                        "dc_specific_properties": {
+                                            "s3_base_folder": f"s3://{bucket}/{folder}/"
+                                        },
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                },
+            )
+        paths = {name: f"s3://{bucket}/{name}/cell.png" for name in ("flag", "public", "star")}
+        resp = _client().post(
+            f"{API}/files/serve/image/sign", json={"s3_paths": list(paths.values())}
+        )
+        assert resp.status_code == 200, resp.text
+        assert set(resp.json()["urls"]) == {paths["flag"]}
+
 
 class TestNetworkGate:
     @pytest.mark.parametrize(
@@ -683,6 +762,19 @@ class TestNetworkGate:
             .status_code
             == 401
         )
+
+    def test_an_untrusted_relay_gets_401(self, app_db, monkeypatch):
+        monkeypatch.setattr(settings.auth, "internal_anonymous_trusted_proxies", [])
+        relay = _client("10.244.1.5", X_Forwarded_For=OUTSIDE, X_Real_IP=OUTSIDE)
+        assert relay.get(f"{API}/projects/get/all").status_code == 401
+        offer = relay.get(f"{API}/auth/me/optional").json()["internal_readonly"]
+        assert offer == {"available": False, "exports": False}
+
+    def test_a_cross_site_page_gets_401(self, app_db):
+        foreign = _client(Sec_Fetch_Site="cross-site", Origin="https://elsewhere.example")
+        assert foreign.get(f"{API}/projects/get/all").status_code == 401
+        same = _client(Sec_Fetch_Site="same-origin")
+        assert same.get(f"{API}/projects/get/all").status_code == 200
 
     def test_feature_off_gets_401(self, app_db, monkeypatch):
         monkeypatch.setattr(settings.auth, "internal_anonymous_enabled", False)
@@ -971,15 +1063,24 @@ class TestExports:
 
     def test_a_forged_x_real_ip_does_not_open_a_new_bucket(self, exports):
         # rate_limit._client_ip trusts X-Real-IP from private peers; the reader
-        # is counted by the address it was admitted from instead.
+        # is counted by the address it was admitted from instead (here the
+        # trusted proxy's X-Forwarded-For, which outranks X-Real-IP).
         url = f"{API}/serverless/export-static/{D_FLAG}"
         statuses = [
-            _client(X_Depictio_Internal_Session=SESSION, X_Real_IP=f"10.0.0.{i}")
+            _client(
+                PROXY,
+                X_Depictio_Internal_Session=SESSION,
+                X_Forwarded_For=INSIDE,
+                X_Real_IP=f"10.0.0.{i}",
+            )
             .post(url)
             .status_code
             for i in range(3)
         ]
         assert statuses == [200, 200, 429]
+        # Straight from the client, the forged header is a relay nobody trusts.
+        forged = _client(X_Depictio_Internal_Session=SESSION_2, X_Real_IP="10.0.0.9")
+        assert forged.post(url).status_code == 401
 
     def test_notebook_render_needs_the_exports_switch(self, app_db, monkeypatch):
         monkeypatch.setattr(settings.notebook_export, "enabled", True)
