@@ -23,10 +23,12 @@ import { useFolderDropzone } from '../../hooks/useFolderDropzone';
 import { DcTypeIcon, GEO_COLOR, GEO_ICON } from '../dcTypeIcon';
 import { FoundCard, SourceValue } from '../detail/FoundCard';
 import { ACCEPTED_EXTENSIONS, identifyFile, kindsText } from './fileKinds';
+import { collectionStem, fileLabel, isWorkbook, sheetOf, useWorkbooks, WorkbookRow, workbookOf } from './excelSheets';
+import type { Workbooks } from './excelSheets';
 import type { FileGuess, FileKind } from './fileKinds';
 import { plural } from '../fromRun/plural';
 import { SourceSection } from './SourceSection';
-import { baseName, columnsText, readColumns, stemOf } from './tableFiles';
+import { baseName, columnsText, readColumns } from './tableFiles';
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -42,13 +44,13 @@ export function sortFilesByName(files: File[]): File[] {
   );
 }
 
-/** A collection name per file: the file's stem, made unique (also against
- *  `taken`, the names already in the project). */
+/** A collection name per file: the file's stem (the sheet's name, for a sheet of
+ *  a workbook), made unique (also against `taken`, the names already in the project). */
 export function collectionNames(files: File[], taken: string[] = []): string[] {
   const used = new Set(taken.map((t) => t.toLowerCase()));
   const seen = new Map<string, number>();
   return files.map((f) => {
-    const stem = stemOf(f.name) || 'table';
+    const stem = collectionStem(f) || 'table';
     let n = seen.get(stem) ?? 0;
     let candidate: string;
     do {
@@ -138,6 +140,7 @@ export async function uploadFiles(
           compression: table.compression,
           hasHeader: true,
           file,
+          sheetName: sheetOf(file),
         });
         dataCollectionId = made.data_collection_id ?? null;
         // Marked through the route that checks the values: a refusal keeps the
@@ -168,8 +171,13 @@ type FolderDropzone = ReturnType<typeof useFolderDropzone>;
 export interface DataDrop {
   dropzone: FolderDropzone;
   files: File[];
+  /** Every dropped file that can be added, as dropped: a workbook is one entry
+   *  here and, in `files`, one entry per sheet picked. */
+  listed: File[];
   rejected: File[];
   guesses: Map<File, FileGuess>;
+  /** The sheets of the dropped Excel workbooks, and which are picked. */
+  workbooks: Workbooks;
   /** Tables whose detected map coordinates the user unticked. */
   skipCoordinates: ReadonlySet<File>;
   toggleCoordinates: (file: File, use: boolean) => void;
@@ -200,10 +208,26 @@ export function useDataDropzone(): DataDrop {
     };
   }, [sorted, guesses]);
 
-  const files = useMemo(
+  const listed = useMemo(
     () => sorted.filter((f) => guesses.has(f) && guesses.get(f)?.kind !== 'unknown'),
     [sorted, guesses],
   );
+  const dropped = useMemo(() => listed.filter(isWorkbook), [listed]);
+  const workbooks = useWorkbooks(dropped);
+  // A workbook stands for the sheets picked in it, one table each.
+  const files = useMemo(
+    () => listed.flatMap((f) => (isWorkbook(f) ? workbooks.sheetFiles(f) : [f])),
+    [listed, workbooks],
+  );
+  const known = useMemo(() => {
+    const all = new Map(guesses);
+    for (const f of files) {
+      const workbook = workbookOf(f);
+      const guess = workbook && guesses.get(workbook);
+      if (guess) all.set(f, guess);
+    }
+    return all;
+  }, [guesses, files]);
   const rejected = useMemo(() => sorted.filter((f) => guesses.get(f)?.kind === 'unknown'), [sorted, guesses]);
   const [skipCoordinates, setSkipCoordinates] = useState<Set<File>>(new Set());
   const toggleCoordinates = (file: File, use: boolean) =>
@@ -213,7 +237,7 @@ export function useDataDropzone(): DataDrop {
       else next.add(file);
       return next;
     });
-  return { dropzone, files, rejected, guesses, skipCoordinates, toggleCoordinates };
+  return { dropzone, files, listed, rejected, guesses: known, workbooks, skipCoordinates, toggleCoordinates };
 }
 
 /** The icon heading the drop zone and the folder box, in the project colour. */
@@ -285,7 +309,7 @@ const FileRow: React.FC<{
 
 /** The drop zone, its warnings and the list of dropped files. */
 export const FilesDropArea: React.FC<{ drop: DataDrop; submitting: boolean }> = ({ drop, submitting }) => {
-  const { dropzone, files, rejected, guesses } = drop;
+  const { dropzone, files, listed, rejected, guesses, workbooks } = drop;
   const count = (kind: FileKind) => files.filter((f) => guesses.get(f)?.kind === kind).length;
   return (
     <Stack gap="md">
@@ -301,8 +325,8 @@ export const FilesDropArea: React.FC<{ drop: DataDrop; submitting: boolean }> = 
             <SourceBoxIcon icon="mdi:tray-arrow-up" />
             <Text fw={500}>Drop files or folders here</Text>
             <Text size="xs" c="dimmed" ta="center">
-              Tables, MultiQC reports, phylogenetic trees, GeoJSON maps and images, recognised
-              automatically
+              Tables (Excel workbooks too, one table per sheet), MultiQC reports, phylogenetic trees,
+              GeoJSON maps and images, recognised automatically
             </Text>
             <Text size="xs" c="dimmed">
               or click to browse · max 50 MB each
@@ -324,21 +348,33 @@ export const FilesDropArea: React.FC<{ drop: DataDrop; submitting: boolean }> = 
           {dropzone.error}
         </Alert>
       )}
-      {files.length > 0 && (
+      {listed.length > 0 && (
         <ScrollArea.Autosize mah={320} type="auto" offsetScrollbars>
           <Stack gap="xs">
-            {files.map((f, i) => (
-              <FileRow
-                key={`${f.name}-${i}`}
-                file={f}
-                guess={guesses.get(f)}
-                index={i}
-                submitting={submitting}
-                onRemove={() => dropzone.removeFile(f)}
-                useCoordinates={!drop.skipCoordinates.has(f)}
-                onToggleCoordinates={(use) => drop.toggleCoordinates(f, use)}
-              />
-            ))}
+            {listed.map((f, i) =>
+              isWorkbook(f) ? (
+                <WorkbookRow
+                  key={`${f.name}-${i}`}
+                  file={f}
+                  index={i}
+                  read={workbooks.state.get(f)}
+                  submitting={submitting}
+                  onToggle={(sheet, on) => workbooks.toggle(f, sheet, on)}
+                  onRemove={() => dropzone.removeFile(f)}
+                />
+              ) : (
+                <FileRow
+                  key={`${f.name}-${i}`}
+                  file={f}
+                  guess={guesses.get(f)}
+                  index={i}
+                  submitting={submitting}
+                  onRemove={() => dropzone.removeFile(f)}
+                  useCoordinates={!drop.skipCoordinates.has(f)}
+                  onToggleCoordinates={(use) => drop.toggleCoordinates(f, use)}
+                />
+              ),
+            )}
           </Stack>
         </ScrollArea.Autosize>
       )}
@@ -544,7 +580,7 @@ export const FileUploadResults: React.FC<{
           )}
           <Stack gap={0} style={{ minWidth: 0 }}>
             <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
-              {baseName(f.name)}
+              {fileLabel(f)}
             </Text>
             {outcome?.error && (
               <Text size="xs" c="red">
@@ -614,7 +650,7 @@ export const FilesFoundCard: React.FC<{ drop: DataDrop; defaultOpen?: boolean }>
                     <Group gap={6} wrap="nowrap" key={`${f.name}-${i}`}>
                       <DcTypeIcon type={guess?.kind} size={14} withTooltip={false} />
                       <Text size="sm" c="dimmed" data-testid={`files-found-${i}`}>
-                        {baseName(f.name)} ({cols ? columnsText(cols.length) : guess?.label})
+                        {fileLabel(f)} ({cols ? columnsText(cols.length) : guess?.label})
                       </Text>
                     </Group>
                   );

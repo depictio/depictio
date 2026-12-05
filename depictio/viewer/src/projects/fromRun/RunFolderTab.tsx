@@ -72,6 +72,7 @@ import type { TableResultRow } from '../create/TableResults';
 import { baseName, classifyTableName, stemOf } from '../create/tableFiles';
 import { plural } from './plural';
 import { SourceSection } from '../create/SourceSection';
+import { fileLabel } from '../create/excelSheets';
 import { DataSourceFields, FilesFoundCard, uploadFiles, useDataDropzone } from '../create/FilesDropArea';
 import type { LocationMode, TableUploadOutcome } from '../create/FilesDropArea';
 import { useUrlTable } from '../detail/addData/useUrlTable';
@@ -888,7 +889,7 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
       ...folderTables.map((n) => ({ key: n, label: n, status: 'pending' as const })),
       ...localFiles.map((f, i) => ({
         key: `file-${i}`,
-        label: baseName(f.name),
+        label: fileLabel(f),
         status: 'pending' as const,
       })),
       ...(urlFile ? [{ key: 'url', label: urlTable.name, status: 'pending' as const }] : []),
@@ -938,7 +939,7 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
 
       const toRow = (o: TableUploadOutcome, i: number): TableResultRow => ({
         key: `file-${i}`,
-        label: baseName(o.file.name),
+        label: fileLabel(o.file),
         status: o.error ? 'failed' : 'created',
         error: o.error,
       });

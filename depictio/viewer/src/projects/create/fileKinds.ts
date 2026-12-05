@@ -42,7 +42,7 @@ const TREE_EXTENSIONS = new Set(['nwk', 'newick', 'tree', 'treefile', 'tre', 'ne
 
 /** Every extension the picker offers; a dropped file may have any other. */
 export const ACCEPTED_EXTENSIONS = [
-  'csv', 'tsv', 'tab', 'txt', 'gz', 'parquet', 'pq', 'feather', 'arrow',
+  'csv', 'tsv', 'tab', 'txt', 'gz', 'parquet', 'pq', 'feather', 'arrow', 'xlsx', 'xls',
   'geojson', 'json', ...TREE_EXTENSIONS, ...IMAGE_EXTENSIONS,
 ];
 
@@ -100,6 +100,15 @@ async function identify(file: File): Promise<FileGuess> {
       kind: 'table',
       label: 'Table, Feather',
       table: { fileFormat: 'feather', separator: ',', compression: 'none' },
+    };
+  }
+  if (ext === 'xlsx' || ext === 'xls') {
+    // A workbook holds one table per sheet: the sheets are listed by the
+    // server (`previewExcelSheets`), the file itself is never read here.
+    return {
+      kind: 'table',
+      label: 'Table, Excel workbook',
+      table: { fileFormat: ext, separator: ',', compression: 'none' },
     };
   }
   if (ext === 'gz') {
