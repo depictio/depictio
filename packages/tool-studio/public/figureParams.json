@@ -25,14 +25,14 @@
           "category": "core",
           "default": null,
           "depends_on": null,
-          "description": "Column whose values map to the vertical axis. At least one of X / Y is required.",
+          "description": "Column(s) whose values map to the vertical axis. Pick several to draw one series per column, each in its own colour (Color by is then not used). At least one of X / Y is required.",
           "label": "Y axis*",
           "max_value": null,
           "min_value": null,
           "name": "y",
-          "options": null,
+          "options": [],
           "required": false,
-          "type": "column"
+          "type": "multi_select"
         },
         {
           "category": "specific",
@@ -534,14 +534,68 @@
           "category": "core",
           "default": null,
           "depends_on": null,
-          "description": "Column whose values map to the vertical axis. At least one of X / Y is required.",
+          "description": "Column(s) whose values map to the vertical axis. Pick several to draw one series per column, each in its own colour (Color by is then not used). At least one of X / Y is required.",
           "label": "Y axis*",
           "max_value": null,
           "min_value": null,
           "name": "y",
+          "options": [],
+          "required": false,
+          "type": "multi_select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Column drawn against a second vertical axis on the right, e.g. a success rate over application counts. Uses the same X and filters.",
+          "label": "Secondary Y axis",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2",
           "options": null,
           "required": false,
           "type": "column"
+        },
+        {
+          "category": "core",
+          "default": "line",
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How the secondary series is drawn: a line (default), dots or bars.",
+          "label": "Secondary Y as",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_type",
+          "options": [
+            "line",
+            "scatter",
+            "bar"
+          ],
+          "required": false,
+          "type": "select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How rows sharing an X value combine into one point. Empty draws every row as it is (bars are summed, as a bar chart does).",
+          "label": "Secondary Y per X",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_agg",
+          "options": [
+            "sum",
+            "mean",
+            "median",
+            "min",
+            "max",
+            "count"
+          ],
+          "required": false,
+          "type": "select"
         },
         {
           "category": "core",
@@ -3973,14 +4027,68 @@
           "category": "core",
           "default": null,
           "depends_on": null,
-          "description": "Column whose values map to the vertical axis. At least one of X / Y is required.",
+          "description": "Column(s) whose values map to the vertical axis. Pick several to draw one series per column, each in its own colour (Color by is then not used). At least one of X / Y is required.",
           "label": "Y axis*",
           "max_value": null,
           "min_value": null,
           "name": "y",
+          "options": [],
+          "required": false,
+          "type": "multi_select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Column drawn against a second vertical axis on the right, e.g. a success rate over application counts. Uses the same X and filters.",
+          "label": "Secondary Y axis",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2",
           "options": null,
           "required": false,
           "type": "column"
+        },
+        {
+          "category": "core",
+          "default": "line",
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How the secondary series is drawn: a line (default), dots or bars.",
+          "label": "Secondary Y as",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_type",
+          "options": [
+            "line",
+            "scatter",
+            "bar"
+          ],
+          "required": false,
+          "type": "select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How rows sharing an X value combine into one point. Empty draws every row as it is (bars are summed, as a bar chart does).",
+          "label": "Secondary Y per X",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_agg",
+          "options": [
+            "sum",
+            "mean",
+            "median",
+            "min",
+            "max",
+            "count"
+          ],
+          "required": false,
+          "type": "select"
         },
         {
           "category": "specific",
@@ -4534,14 +4642,68 @@
           "category": "core",
           "default": null,
           "depends_on": null,
-          "description": "Column whose values map to the vertical axis. At least one of X / Y is required.",
+          "description": "Column(s) whose values map to the vertical axis. Pick several to draw one series per column, each in its own colour (Color by is then not used). At least one of X / Y is required.",
           "label": "Y axis*",
           "max_value": null,
           "min_value": null,
           "name": "y",
+          "options": [],
+          "required": false,
+          "type": "multi_select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Column drawn against a second vertical axis on the right, e.g. a success rate over application counts. Uses the same X and filters.",
+          "label": "Secondary Y axis",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2",
           "options": null,
           "required": false,
           "type": "column"
+        },
+        {
+          "category": "core",
+          "default": "line",
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How the secondary series is drawn: a line (default), dots or bars.",
+          "label": "Secondary Y as",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_type",
+          "options": [
+            "line",
+            "scatter",
+            "bar"
+          ],
+          "required": false,
+          "type": "select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": [
+            "y2"
+          ],
+          "description": "How rows sharing an X value combine into one point. Empty draws every row as it is (bars are summed, as a bar chart does).",
+          "label": "Secondary Y per X",
+          "max_value": null,
+          "min_value": null,
+          "name": "y2_agg",
+          "options": [
+            "sum",
+            "mean",
+            "median",
+            "min",
+            "max",
+            "count"
+          ],
+          "required": false,
+          "type": "select"
         },
         {
           "category": "core",
@@ -5544,6 +5706,208 @@
         }
       ]
     },
+    "sunburst": {
+      "description": "Nested rings \u2014 each level of a hierarchy (continent, then country) splits the one inside it.",
+      "function_name": "sunburst",
+      "group": "advanced",
+      "icon": "mdi:chart-donut",
+      "label": "Sunburst",
+      "name": "sunburst",
+      "parameters": [
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Columns that make the hierarchy, outermost ring first (e.g. continent, then country). Pick them in order.",
+          "label": "Levels*",
+          "max_value": null,
+          "min_value": null,
+          "name": "path",
+          "options": [],
+          "required": true,
+          "type": "multi_select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Numeric column summed into each ring's size. Leave empty to size by row count.",
+          "label": "Size by",
+          "max_value": null,
+          "min_value": null,
+          "name": "values",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Column whose values colour the segments: a level of the path keeps each branch in one colour, a numeric column shades by its average.",
+          "label": "Color by",
+          "max_value": null,
+          "min_value": null,
+          "name": "color",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Headline shown above the figure.",
+          "label": "Title",
+          "max_value": null,
+          "min_value": null,
+          "name": "title",
+          "options": null,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Column whose values appear bolded as the tooltip title on hover.",
+          "label": "Hover title",
+          "max_value": null,
+          "min_value": null,
+          "name": "hover_name",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Extra columns to surface in the hover tooltip alongside the default x/y values.",
+          "label": "Hover fields",
+          "max_value": null,
+          "min_value": null,
+          "name": "hover_data",
+          "options": [],
+          "required": false,
+          "type": "multi_select"
+        },
+        {
+          "category": "specific",
+          "default": null,
+          "depends_on": null,
+          "description": "Levels shown at once; click a segment to go deeper.",
+          "label": "Max depth",
+          "max_value": 10,
+          "min_value": 1,
+          "name": "maxdepth",
+          "options": null,
+          "required": false,
+          "type": "integer"
+        }
+      ]
+    },
+    "treemap": {
+      "description": "Nested rectangles \u2014 a hierarchy's levels as areas, sized by a value or by row count.",
+      "function_name": "treemap",
+      "group": "advanced",
+      "icon": "mdi:view-grid",
+      "label": "Treemap",
+      "name": "treemap",
+      "parameters": [
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Columns that make the hierarchy, outermost rectangle first (e.g. continent, then country). Pick them in order.",
+          "label": "Levels*",
+          "max_value": null,
+          "min_value": null,
+          "name": "path",
+          "options": [],
+          "required": true,
+          "type": "multi_select"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Numeric column summed into each rectangle's size. Leave empty to size by row count.",
+          "label": "Size by",
+          "max_value": null,
+          "min_value": null,
+          "name": "values",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "core",
+          "default": null,
+          "depends_on": null,
+          "description": "Column whose values colour the segments: a level of the path keeps each branch in one colour, a numeric column shades by its average.",
+          "label": "Color by",
+          "max_value": null,
+          "min_value": null,
+          "name": "color",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Headline shown above the figure.",
+          "label": "Title",
+          "max_value": null,
+          "min_value": null,
+          "name": "title",
+          "options": null,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Column whose values appear bolded as the tooltip title on hover.",
+          "label": "Hover title",
+          "max_value": null,
+          "min_value": null,
+          "name": "hover_name",
+          "options": null,
+          "required": false,
+          "type": "column"
+        },
+        {
+          "category": "common",
+          "default": null,
+          "depends_on": null,
+          "description": "Extra columns to surface in the hover tooltip alongside the default x/y values.",
+          "label": "Hover fields",
+          "max_value": null,
+          "min_value": null,
+          "name": "hover_data",
+          "options": [],
+          "required": false,
+          "type": "multi_select"
+        },
+        {
+          "category": "specific",
+          "default": null,
+          "depends_on": null,
+          "description": "Levels shown at once; click a segment to go deeper.",
+          "label": "Max depth",
+          "max_value": 10,
+          "min_value": 1,
+          "name": "maxdepth",
+          "options": null,
+          "required": false,
+          "type": "integer"
+        }
+      ]
+    },
     "violin": {
       "description": "Distribution shape with kernel density \u2014 use when you need more detail than a box plot.",
       "function_name": "violin",
@@ -5773,6 +6137,20 @@
       "icon": "mdi:chart-scatter-plot",
       "label": "Strip Plot",
       "name": "strip"
+    },
+    {
+      "description": "Nested rings \u2014 each level of a hierarchy (continent, then country) splits the one inside it.",
+      "group": "advanced",
+      "icon": "mdi:chart-donut",
+      "label": "Sunburst",
+      "name": "sunburst"
+    },
+    {
+      "description": "Nested rectangles \u2014 a hierarchy's levels as areas, sized by a value or by row count.",
+      "group": "advanced",
+      "icon": "mdi:view-grid",
+      "label": "Treemap",
+      "name": "treemap"
     },
     {
       "description": "Distribution shape with kernel density \u2014 use when you need more detail than a box plot.",

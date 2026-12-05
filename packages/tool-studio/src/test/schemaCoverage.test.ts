@@ -29,7 +29,7 @@ describe('figure types', () => {
   // seedStore pulls in plotly (no URL.createObjectURL in jsdom), so check the
   // generated list it is now built from instead.
   it('generates every catalog visu_type', () => {
-    expect(VISU_TYPES.length).toBe(13);
+    expect(VISU_TYPES.length).toBe(15);
   });
   const xy: Record<string, string> = { x: 'sample', y: 'lfc' };
   for (const visu_type of ['violin', 'strip', 'area', 'ecdf', 'funnel', 'density_heatmap', 'density_contour'] as FigureVisuType[]) {
