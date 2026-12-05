@@ -3,6 +3,7 @@
     {
       "category": "plot",
       "description": "Sample by locus grid of diploid genotypes: each cell split into its two haplotypes, coloured by allele group, homozygous loci merged. Click an allele to filter the dashboard to it (HLA typing).",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:layout-columns",
       "label": "Allele grid",
@@ -154,6 +155,7 @@
     {
       "category": "plot",
       "description": "Log2 ratio per bin along the genome with the called segments over it and, when bound, the B-allele frequency underneath.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-dots-3",
       "label": "Copy-number profile",
@@ -319,6 +321,148 @@
     {
       "category": "plot",
       "description": "Clustered heatmap with dendrograms + annotation tracks. Server-side clustering via plotly-complexheatmap, dispatched as a Celery task.",
+      "expected_shape": {
+        "examples": [
+          {
+            "description": "One line per funder and country: two categorical columns and a numeric one. A pair with no line reads as 0.",
+            "filename": "complex_heatmap_long_example.csv",
+            "header": [
+              "funder",
+              "country",
+              "success_rate"
+            ],
+            "id": "long",
+            "label": "A long list (pivoted for you)",
+            "rows": [
+              [
+                "Research Council",
+                "France",
+                0.31
+              ],
+              [
+                "Research Council",
+                "Germany",
+                0.27
+              ],
+              [
+                "Research Council",
+                "Spain",
+                0.18
+              ],
+              [
+                "Foundation",
+                "France",
+                0.12
+              ],
+              [
+                "Foundation",
+                "Germany",
+                0.22
+              ],
+              [
+                "Foundation",
+                "Spain",
+                0.09
+              ],
+              [
+                "Industry",
+                "France",
+                0.41
+              ],
+              [
+                "Industry",
+                "Germany",
+                0.35
+              ],
+              [
+                "Charity",
+                "Spain",
+                0.15
+              ],
+              [
+                "Charity",
+                "Germany",
+                0.19
+              ]
+            ]
+          },
+          {
+            "description": "One row per item, one numeric column per sample: the table already is the heatmap.",
+            "filename": "complex_heatmap_matrix_example.csv",
+            "header": [
+              "gene",
+              "sample_1",
+              "sample_2",
+              "sample_3",
+              "sample_4",
+              "sample_5",
+              "sample_6",
+              "sample_7",
+              "sample_8"
+            ],
+            "id": "matrix",
+            "label": "A matrix",
+            "rows": [
+              [
+                "TP53",
+                1.0,
+                2.5,
+                4.0,
+                5.5,
+                2.0,
+                3.5,
+                5.0,
+                1.5
+              ],
+              [
+                "BRCA1",
+                4.5,
+                1.0,
+                2.5,
+                4.0,
+                5.5,
+                2.0,
+                3.5,
+                5.0
+              ],
+              [
+                "EGFR",
+                3.0,
+                4.5,
+                1.0,
+                2.5,
+                4.0,
+                5.5,
+                2.0,
+                3.5
+              ],
+              [
+                "MYC",
+                1.5,
+                3.0,
+                4.5,
+                1.0,
+                2.5,
+                4.0,
+                5.5,
+                2.0
+              ],
+              [
+                "KRAS",
+                5.0,
+                1.5,
+                3.0,
+                4.5,
+                1.0,
+                2.5,
+                4.0,
+                5.5
+              ]
+            ]
+          }
+        ],
+        "summary": "Either a matrix (one row per item, one numeric column per sample, 8 or more) or a long list with one line per row/column pair, which the builder pivots for you: choose \"Long list\" under Table shape, then pick the row, column and value columns."
+      },
       "heavy": true,
       "icon": "tabler:grid-pattern",
       "label": "ComplexHeatmap (clustered)",
@@ -357,6 +501,7 @@
     {
       "category": "plot",
       "description": "TP / FP / FN (/ TN) counts per callset as a compact heatmap; optional row-normalisation.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:grid-dots",
       "label": "Confusion matrix",
@@ -471,6 +616,7 @@
     {
       "category": "plot",
       "description": "Binned Hi-C style contact matrix, symmetric heatmap with log colour scale, chromosome selector and optional row/column balancing.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:layout-grid",
       "label": "Contact map",
@@ -677,6 +823,7 @@
     {
       "category": "plot",
       "description": "Read depth / signal along a coordinate axis. Optional per-sample faceting and categorical annotation lane (gene region, peak class, \u2026).",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-area-line",
       "label": "Coverage track",
@@ -782,6 +929,7 @@
     {
       "category": "tool",
       "description": "Ranked signed-LFC top-N features for differential abundance \u2014 `contrast_view: \"all\"` (default) faceted small-multiples, or any specific contrast value for a single-panel drill-in. Replaces the previous ancombc_differentials kind (auto-migrated).",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-bar-popular",
       "label": "Differential-abundance bars (tool)",
@@ -859,6 +1007,7 @@
     {
       "category": "plot",
       "description": "Ancient-DNA misincorporation frequency by position from the read end, 5p and 3p panels, C>T / G>A substitutions highlighted.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:dna-2",
       "label": "Damage profile",
@@ -972,6 +1121,7 @@
     {
       "category": "plot",
       "description": "Protein domains drawn on a backbone, coloured by family, with zigzag edges where the HMM match is partial, or proteins grouped by their ordered domains and counted.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:timeline",
       "label": "Domain architecture",
@@ -1233,6 +1383,7 @@
     {
       "category": "plot",
       "description": "scanpy / Seurat marker dot plot: cluster \u00d7 gene with size = fraction expressing, colour = mean expression.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:circle-dot",
       "label": "Dot plot",
@@ -1308,6 +1459,7 @@
     {
       "category": "plot",
       "description": "2D/3D sample embedding (PCA / UMAP / t-SNE / PCoA) \u2014 accepts a pre-computed DC (dim_1, dim_2 columns) or runs the reduction live on a wide sample\u00d7feature matrix DC via Celery.",
+      "expected_shape": null,
       "heavy": true,
       "icon": "tabler:atom",
       "label": "Embedding / clustering",
@@ -1417,6 +1569,7 @@
     {
       "category": "tool",
       "description": "Dot plot: term on y, NES on x, dot size = gene-set size, colour = -log10(padj).",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-dots",
       "label": "GSEA / pathway enrichment (tool)",
@@ -1510,6 +1663,7 @@
     {
       "category": "plot",
       "description": "A gene fusion as its two partners end to end, one lane each, with protein domains placed along them and the breakpoint marked.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:arrows-join-2",
       "label": "Fusion structure",
@@ -1663,6 +1817,7 @@
     {
       "category": "plot",
       "description": "Strand-aware arrows on a base-pair axis, one lane per contig: biosynthetic gene clusters, resistance islands, prophage regions.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:arrow-big-right-lines",
       "label": "Gene arrow track",
@@ -1823,6 +1978,7 @@
     {
       "category": "plot",
       "description": "Chromosomes on a ring, one chord per link between two loci: gene fusions, translocations, structural variants.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:circle-dotted",
       "label": "Genome chord",
@@ -1968,6 +2124,7 @@
     {
       "category": "tool",
       "description": "chr / pos / score drawn by GenomeSpy on a chromosome-aware locus axis: native genome zoom, points, intervals or coverage bars, per-sample lanes, a gene annotation lane, and a region brush that filters the dashboard.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:dna-2",
       "label": "Genome view",
@@ -2082,6 +2239,7 @@
     {
       "category": "plot",
       "description": "Differential test between two saved selection groups, computed on demand: a volcano of the features and the ranked table behind it.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:arrows-diff",
       "label": "Group comparison",
@@ -2125,6 +2283,7 @@
     {
       "category": "plot",
       "description": "The enrichment-score curve over the ranked list, its hit rug and the ranked metric, with the leading edge shaded.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-area-line",
       "label": "GSEA running score",
@@ -2222,6 +2381,7 @@
     {
       "category": "plot",
       "description": "The sequence logo of a profile HMM: a stack of letters per match state sized by information, with insert probability and length, and the hits that matched it. A brush selects residues on the linked tiles.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:letter-case",
       "label": "HMM logo",
@@ -2435,6 +2595,7 @@
     {
       "category": "plot",
       "description": "A karyotype: one bar per chromosome scaled to its length, with a glyph per feature or density bins. Click a chromosome to zoom along it, then filter the dashboard to it or to the visible range.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:align-left",
       "label": "Ideogram",
@@ -2615,6 +2776,7 @@
     {
       "category": "plot",
       "description": "Barcode-rank curve, UMI count vs rank on log-log axes, one line per sample, cell-calling cutoff marked.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:trending-down",
       "label": "Knee plot",
@@ -2717,6 +2879,7 @@
     {
       "category": "plot",
       "description": "Variant tracks along genes: vertical stems coloured by consequence, marker size = effect.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-arcs",
       "label": "Lollipop / needle plot",
@@ -2807,6 +2970,7 @@
     {
       "category": "plot",
       "description": "Mean log intensity vs log2 fold change \u2014 same hits as a volcano, classic DE / proteomics layout.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-bubble",
       "label": "MA plot",
@@ -2886,6 +3050,7 @@
     {
       "category": "tool",
       "description": "chr / pos / score scatter \u2014 works for true GWAS, peak qvalues, and variant AF.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-histogram",
       "label": "Manhattan plot",
@@ -2972,6 +3137,7 @@
     {
       "category": "plot",
       "description": "Precision / recall / F1 bars with 95% confidence-interval whiskers.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-bar",
       "label": "Metric bars with CI",
@@ -3050,6 +3216,7 @@
     {
       "category": "plot",
       "description": "A protein structure in 3D, coloured by confidence, chain or a per-residue column, with variants marked on it. Linked to the sequence and alignment tiles of the same protein.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:cube-3d-sphere",
       "label": "3D structure",
@@ -3248,6 +3415,7 @@
     {
       "category": "plot",
       "description": "A multiple sequence alignment, one row per sequence, coloured by residue, with consensus and conservation. A column brush selects residues on the linked structure.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:align-justified",
       "label": "Sequence alignment",
@@ -3366,6 +3534,7 @@
     {
       "category": "plot",
       "description": "Sample \u00d7 gene mutation matrix with discrete mutation-type colours and frequency strips.",
+      "expected_shape": null,
       "heavy": true,
       "icon": "tabler:grid-pattern",
       "label": "Oncoplot",
@@ -3425,6 +3594,7 @@
     {
       "category": "plot",
       "description": "The predicted aligned error of a structure as a residue-by-residue heatmap, with confidence strips on the axes. A brush selects residues on the linked tiles.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-grid-dots",
       "label": "Predicted aligned error",
@@ -3520,6 +3690,7 @@
     {
       "category": "plot",
       "description": "One polyline per sample across N metric axes, each axis brushable. Reads a many-column QC table as a whole where a scatter would need one panel per pair.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-line",
       "label": "Parallel coordinates",
@@ -3571,6 +3742,7 @@
     {
       "category": "plot",
       "description": "A family tree from a PED table: generations top to bottom, couple and sibship lines, square / circle / diamond by sex, filled when affected. Click an individual to filter the dashboard to it.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "mdi:family-tree",
       "label": "Pedigree",
@@ -3800,6 +3972,7 @@
     {
       "category": "plot",
       "description": "Newick tree + tip metadata (Microreact-style): 5 layouts, tip search, subtree highlight.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:hierarchy-3",
       "label": "Phylogenetic tree",
@@ -3860,6 +4033,7 @@
     {
       "category": "plot",
       "description": "Recall vs precision per callset with F1 iso-contours and y=x diagonal \u2014 top-right is best.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:target-arrow",
       "label": "Precision-recall benchmark",
@@ -3958,6 +4132,7 @@
     {
       "category": "plot",
       "description": "Multi-series curve over a shared axis, with optional confidence ribbons and a reference line: metagene / TSS enrichment, fragment-length and insert-size distributions.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-line",
       "label": "Signal profile",
@@ -4060,6 +4235,7 @@
     {
       "category": "plot",
       "description": "Quantile-quantile of -log10(p) vs uniform null \u2014 standard p-value distribution QC.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-line",
       "label": "QQ plot",
@@ -4109,6 +4285,7 @@
     {
       "category": "plot",
       "description": "The phi and psi backbone angles of every residue of a structure, computed in the browser, with glycine and proline marked and the favoured regions outlined. A selection marks residues on the linked tiles.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:angle",
       "label": "Ramachandran plot",
@@ -4261,6 +4438,7 @@
     {
       "category": "plot",
       "description": "The top-N features ranked by a score, each with its distribution across samples as a box or violin beside a lollipop of the score, on one shared feature axis. Gene stability, housekeeping genes.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-candle",
       "label": "Ranked distribution",
@@ -4531,6 +4709,7 @@
     {
       "category": "plot",
       "description": "A leaderboard of candidates ordered by a score: medals on the first three, badges coloured by value and bars in the cells, the fields behind a row in a hover popover. Click a row to filter the dashboard to it.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "mdi:podium",
       "label": "Ranked table",
@@ -4641,6 +4820,7 @@
     {
       "category": "plot",
       "description": "Alpha-diversity vs sequencing depth \u2014 one line per sample with \u00b1SE band and group colouring.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-line",
       "label": "Rarefaction curves",
@@ -4745,6 +4925,7 @@
     {
       "category": "plot",
       "description": "One row of a collection read as labelled fields and links, filled by the selection another tile emits. The detail half of a master/detail dashboard.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:id",
       "label": "Record card",
@@ -4795,6 +4976,7 @@
     {
       "category": "plot",
       "description": "Threshold-sweep precision-recall curve with AUC, one line per tool / caller.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-line",
       "label": "ROC / PR curve",
@@ -4863,6 +5045,73 @@
     {
       "category": "plot",
       "description": "Flow across N ordered categorical levels (e.g. sample \u2192 lineage \u2192 clade). Server-side aggregation, client-side colour / opacity tweaks.",
+      "expected_shape": {
+        "examples": [
+          {
+            "description": "Three step columns (funder, career stage, outcome) and a count of applications on each line.",
+            "filename": "sankey_example.csv",
+            "header": [
+              "funder",
+              "career_stage",
+              "outcome",
+              "applications"
+            ],
+            "id": "flows",
+            "label": "Steps and a weight",
+            "rows": [
+              [
+                "Research Council",
+                "Early career",
+                "Funded",
+                14
+              ],
+              [
+                "Research Council",
+                "Early career",
+                "Rejected",
+                52
+              ],
+              [
+                "Research Council",
+                "Established",
+                "Funded",
+                31
+              ],
+              [
+                "Research Council",
+                "Established",
+                "Rejected",
+                66
+              ],
+              [
+                "Foundation",
+                "Early career",
+                "Funded",
+                9
+              ],
+              [
+                "Foundation",
+                "Early career",
+                "Rejected",
+                21
+              ],
+              [
+                "Foundation",
+                "Established",
+                "Funded",
+                12
+              ],
+              [
+                "Foundation",
+                "Established",
+                "Rejected",
+                18
+              ]
+            ]
+          }
+        ],
+        "summary": "One line per flow. Two or more categorical columns are the steps, read left to right; an optional numeric column weights each flow (otherwise every line counts as 1)."
+      },
       "heavy": true,
       "icon": "tabler:chart-sankey",
       "label": "Sankey (categorical flow)",
@@ -4872,13 +5121,31 @@
       ],
       "required_roles": [],
       "role_names": {},
-      "roles": {},
+      "roles": {
+        "value": {
+          "description": "Optional numeric weight: each flow sums this column. Empty counts one per row.",
+          "dtypes": [
+            "Float32",
+            "Float64",
+            "Int16",
+            "Int32",
+            "Int64",
+            "Int8",
+            "UInt16",
+            "UInt32",
+            "UInt64",
+            "UInt8"
+          ],
+          "required": false
+        }
+      },
       "setting_roles": [],
       "viz_kind": "sankey"
     },
     {
       "category": "plot",
       "description": "Junction arcs on a base-pair axis, arc width scaled by supporting reads: splicing evidence per locus.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-arcs",
       "label": "Splice junctions",
@@ -5002,6 +5269,7 @@
     {
       "category": "plot",
       "description": "Numeric against numeric, with optional colour, marker size, point labels and a reference line.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-dots",
       "label": "Scatter (X/Y)",
@@ -5118,6 +5386,7 @@
     {
       "category": "plot",
       "description": "The secondary structure of a protein as a ribbon of helices, strands and coil shaded by confidence, with the helix, strand and coil probabilities, several sources compared and the segment list.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:wave-sine",
       "label": "Secondary structure",
@@ -5284,6 +5553,7 @@
     {
       "category": "plot",
       "description": "One protein's sequence as a residue ruler with per-residue score and class lanes, domain spans and variant ticks. Brush to select residues.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:ruler-2",
       "label": "Sequence track",
@@ -5396,6 +5666,7 @@
     {
       "category": "plot",
       "description": "One row per region, one column per offset: the heatmap half of a metagene plot, rows binned by mean rather than truncated.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:grid-pattern",
       "label": "Signal matrix",
@@ -5488,6 +5759,7 @@
     {
       "category": "plot",
       "description": "Segmented cells where they sit in the image: one marker per cell at its centroid, sized by its area, coloured by a marker picked from the panel or by cell type, over an optional image of the sample. A lasso selects cells.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:microscope",
       "label": "Spatial cells",
@@ -5665,6 +5937,7 @@
     {
       "category": "plot",
       "description": "Per-sample stacked bar of a composition (taxa, classes, outcomes), with a level picker, zoom and sorting.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-bar",
       "label": "Stacked bar",
@@ -5756,6 +6029,7 @@
     {
       "category": "plot",
       "description": "Retired name of the stacked bar; a stored tile of this kind opens as one.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-bar",
       "label": "Stacked taxonomy",
@@ -5847,6 +6121,7 @@
     {
       "category": "plot",
       "description": "Hierarchical taxonomy / pathway viewer \u2014 concentric rings from root to leaf.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:sun",
       "label": "Sunburst",
@@ -5893,6 +6168,7 @@
     {
       "category": "plot",
       "description": "Isoforms of one gene stacked on a base-pair axis, exons as blocks and introns as lines, novel and known transcripts told apart.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:layout-rows",
       "label": "Transcript structure",
@@ -6076,6 +6352,7 @@
     {
       "category": "plot",
       "description": "Set-intersection visualisation (alternative to Venn diagrams). Server-side compute via plotly-upset, dispatched as a Celery task.",
+      "expected_shape": null,
       "heavy": true,
       "icon": "tabler:chart-bar-popular",
       "label": "UpSet plot",
@@ -6090,6 +6367,7 @@
     {
       "category": "plot",
       "description": "Effect size vs significance, threshold lines, search & top-N labels.",
+      "expected_shape": null,
       "heavy": false,
       "icon": "tabler:chart-scatter",
       "label": "Volcano plot",
