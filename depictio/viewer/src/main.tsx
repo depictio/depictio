@@ -84,6 +84,8 @@ import {
   fetchAuthStatus,
   fetchPublicConfig,
   getAnonymousSession,
+  isInternalReadonly,
+  leaveInternalReadonly,
   persistSession,
   startSessionKeepAlive,
   validateSession,
@@ -105,6 +107,7 @@ import { trackPageView } from './usageBeacon';
 import { CoachHost } from './coach';
 import { MigrationPushHost } from './projects/MigrationPushHost';
 import AdminCredentialsNotice from './profile/AdminCredentialsNotice';
+import InternalReadonlyMarker from './auth/InternalReadonlyMarker';
 
 /** Served by `depictio project-builder <dir>` (or `vite dev` with
  *  VITE_PROJECT_BUILDER_STANDALONE=1): every route is the builder, and none
@@ -277,6 +280,7 @@ function ThemeRoot({
                 <CoachHost />
                 <MigrationPushHost />
                 <AdminCredentialsNotice />
+                <InternalReadonlyMarker />
               </>
             )}
           </DatesProvider>
@@ -302,7 +306,8 @@ function ThemeRoot({
 //      backend doesn't recognize the user.
 //   4. Standard mode without a valid session — redirect to /auth so the
 //      user lands on the login form instead of a broken /dashboards
-//      where every API call 401s.
+//      where every API call 401s. Unless they chose internal read-only
+//      access and the server still offers it (#1526).
 /** Cross-origin hand-off: the Dash app's beta-switcher pill links here
  *  with a `#auth=<base64-utf8 JSON>` fragment carrying the session it
  *  has in its own localStorage (different origin, so we can't read it
@@ -403,7 +408,12 @@ async function bootstrapSession(): Promise<void> {
       persistSession(session);
       return;
     }
-    // Standard mode, no valid session — send to login.
+    // Standard mode, no valid session. A visitor who chose to browse
+    // read-only from an internal network (#1526) carries on while the server
+    // still offers it to this request; anyone else goes to the sign-in page,
+    // which offers that choice whenever it stands.
+    if (status.internal_readonly?.available && isInternalReadonly()) return;
+    leaveInternalReadonly();
     redirectToAuth();
   } catch (err) {
     console.error('Auth bootstrap failed:', err);
