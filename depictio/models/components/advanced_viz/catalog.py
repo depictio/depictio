@@ -52,9 +52,13 @@ _FORBIDDEN_FIGURE_KWARGS: frozenset[str] = frozenset(
 
 # plotly-express kwargs whose VALUES are column names (grounded against data);
 # other dict_kwargs (title, points, log_x…) are passed through untouched.
+# ``y`` may list several columns (wide form) and ``path`` always does.
 _FIGURE_COLUMN_KWARGS: frozenset[str] = frozenset(
-    {"x", "y", "color", "facet_col", "facet_row", "size", "symbol", "names", "values", "hover_name"}
-)
+    {
+        "x", "y", "y2", "color", "facet_col", "facet_row", "size", "symbol", "names",
+        "values", "hover_name", "path",
+    }
+)  # fmt: skip
 
 # Render targets = depictio's real component registry (`ComponentType`:
 # advanced_viz, figure, table, card, text, jbrowse, image, map) plus the
@@ -513,11 +517,13 @@ class Render(BaseModel):
                 cols |= {c for c in value if c}
             elif value:
                 cols.add(value)
-        cols |= {
-            v
-            for k, v in self.dict_kwargs.items()
-            if k in _FIGURE_COLUMN_KWARGS and isinstance(v, str) and v
-        }
+        for k, v in self.dict_kwargs.items():
+            if k not in _FIGURE_COLUMN_KWARGS:
+                continue
+            if isinstance(v, str) and v:
+                cols.add(v)
+            elif isinstance(v, list):
+                cols |= {c for c in v if isinstance(c, str) and c}
         cols |= _config_columns(self.config)
         cols |= {line.column for line in self.reference_lines if line.column}
         if self.column:
