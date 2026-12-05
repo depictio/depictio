@@ -1710,13 +1710,16 @@ def compute_complex_heatmap(payload: dict) -> dict:
 
     # A long-format table (one line per row/column pair) becomes the matrix here,
     # after the filters have narrowed its lines and before anything reads columns.
-    df, index_column = _pivot_long_heatmap_frame(df, payload, index_column, row_annotation_cols)
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
 
     value_columns = _resolve_heatmap_value_columns(
         df,
         value_columns,
         payload.get("value_columns_pattern") or None,
         excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
     )
     if not value_columns:
         raise ValueError("compute_complex_heatmap: no numeric value columns found")
@@ -2117,34 +2120,54 @@ def _heatmap_clustering_flags(
     return cluster_rows, cluster_cols
 
 
+def _is_long_heatmap(payload: dict) -> bool:
+    """Whether the payload reads a long-format table (both axes named)."""
+    return bool(payload.get("long_row_column") and payload.get("long_col_column"))
+
+
 def _pivot_long_heatmap_frame(
     df: Any,
     payload: dict,
     index_column: str,
     row_annotation_cols: list[str],
-) -> tuple[Any, str]:
+) -> tuple[Any, str, list[str]]:
     """The heatmap's matrix frame: the table itself, or its long-format pivot.
+
+    Returns ``(frame, index_column, row_annotation_cols)``.
 
     With ``long_row_column`` and ``long_col_column`` in the payload the table is
     one line per (row, column) pair and is pivoted to one row per row value;
     the row column becomes the index and the row annotations ride along (first
-    value per row). Without them the frame and ``index_column`` come back as is.
+    value per row). Without them all three come back as is.
+
+    An axis of the long list picked as a row annotation (the builder offers
+    every categorical column, those included) is dropped: the column axis and
+    the value vary along a row, so the pivot has no such column, and the row
+    axis already is the index. Kept, each failed the tile's select.
     """
-    row_col = payload.get("long_row_column")
-    col_col = payload.get("long_col_column")
-    if not (row_col and col_col):
-        return df, index_column
+    if not _is_long_heatmap(payload):
+        return df, index_column, row_annotation_cols
+    row_col = payload["long_row_column"]
+    col_col = payload["long_col_column"]
     from depictio.api.v1.services.advanced_viz.heatmap_long import pivot_long_to_wide
 
+    value_col = payload.get("long_value_column") or None
+    axes = {str(row_col), str(col_col), *([str(value_col)] if value_col else [])}
+    annotations = [c for c in row_annotation_cols if c not in axes]
+    if len(annotations) != len(row_annotation_cols):
+        logger.info(
+            "long-format heatmap: not annotating rows by %s (an axis of the long list)",
+            [c for c in row_annotation_cols if c in axes],
+        )
     wide, _ = pivot_long_to_wide(
         df,
         row_column=str(row_col),
         col_column=str(col_col),
-        value_column=payload.get("long_value_column") or None,
+        value_column=value_col,
         aggregation=str(payload.get("long_aggregation") or "mean"),
-        carry_columns=row_annotation_cols,
+        carry_columns=annotations,
     )
-    return wide, str(row_col)
+    return wide, str(row_col), annotations
 
 
 def _empty_heatmap_figure(message: str) -> Any:
@@ -2312,12 +2335,15 @@ def _shared_heatmap_reference(
         metadata=shared_filters or None,
         init_data=init_data,
     )
-    df, index_column = _pivot_long_heatmap_frame(df, payload, index_column, row_annotation_cols)
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
     value_columns = _resolve_heatmap_value_columns(
         df,
         payload.get("value_columns"),
         payload.get("value_columns_pattern") or None,
         excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
     )
     narrowed = _narrow_wide_matrix_columns(
         value_columns, shared_filters, what="shared heatmap columns"
@@ -2478,6 +2504,7 @@ def _resolve_heatmap_value_columns(
     value_columns_pattern: str | None,
     *,
     excluded: set[str],
+    long_format: bool = False,
 ) -> list[str]:
     """The matrix columns a heatmap draws: the listed ones, else the numeric ones.
 
@@ -2485,6 +2512,10 @@ def _resolve_heatmap_value_columns(
     `excluded` (the row labels and row annotations), in frame order. A template
     whose columns are one per sample of the run cannot list them, so it names
     them by pattern, matched with `re.search` against those candidates.
+
+    With ``long_format`` the frame is the pivot of a long list, whose columns
+    are the values of ``long_col_column``: a listed column outside it (sample
+    columns picked while the heatmap read a matrix) is named in the error.
     """
     import re
 
@@ -2508,7 +2539,17 @@ def _resolve_heatmap_value_columns(
     }
     numeric = [c for c in df.columns if c not in excluded and df[c].dtype in numeric_dtypes]
     if not value_columns_pattern:
-        return numeric if value_columns is None else list(value_columns)
+        if value_columns is None:
+            return numeric
+        if long_format:
+            absent = [c for c in value_columns if c not in df.columns]
+            if absent:
+                raise ValueError(
+                    f"compute_complex_heatmap: value_columns {absent[:20]} are not columns of "
+                    "the long-format pivot (its columns are the values of long_col_column: "
+                    f"{numeric[:20]}); clear value_columns or name values of that column"
+                )
+        return list(value_columns)
     matcher = re.compile(value_columns_pattern)
     matched = [c for c in numeric if matcher.search(c)]
     if not matched:

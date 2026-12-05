@@ -51,10 +51,17 @@ export function suggestionTooltip(suggestion: VizKindSuggestion | undefined): st
 /** Why a kind does not fit the bound table, in words, for display on the tile
  *  itself rather than only behind a tooltip. Empty when the kind fits (it is
  *  recommended), when the API sent no suggestion for it, or when it has nothing
- *  to say. The reasons come first, then the roles no column can fill. */
+ *  to say. The reasons come first, then the roles no column can fill.
+ *
+ *  Only a weak match's reasons say why not. A shape, named or context match
+ *  under the bar is pickable, and its reasons are the evidence it fits ("2
+ *  categorical columns", "long table: funder (rows) x country (columns)"):
+ *  printed as a misfit they told the author the opposite. An older backend
+ *  sends no `match`, so its reasons are read as before. */
 export function whyNotLines(suggestion: VizKindSuggestion | undefined): string[] {
   if (!suggestion || suggestion.score >= RECOMMENDED_SCORE) return [];
-  const lines = [...(suggestion.reasons ?? [])];
+  const weak = suggestion.match == null || suggestion.match === 'weak';
+  const lines = weak ? [...(suggestion.reasons ?? [])] : [];
   if (suggestion.unmet_roles.length) lines.push(`missing: ${suggestion.unmet_roles.join(', ')}`);
   return lines;
 }

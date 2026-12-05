@@ -468,7 +468,13 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   );
 
   const annotationOptions = useMemo(() => {
-    const valueSet = new Set(valueColumns);
+    // The axes of a long list are not per-row categories (the worker drops them).
+    const valueSet = new Set([
+      ...valueColumns,
+      ...(config.long_row_column && config.long_col_column
+        ? [config.long_row_column, config.long_col_column, config.long_value_column]
+        : []),
+    ]);
     const opts: string[] = [];
     if (schema) {
       for (const col of Object.keys(schema)) {
@@ -480,7 +486,15 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
     // Always include current selections even if schema-fetch failed.
     for (const c of rowAnnotationCols) if (!opts.includes(c)) opts.push(c);
     return withRanksInOrder(opts);
-  }, [schema, config.index_column, valueColumns, rowAnnotationCols]);
+  }, [
+    schema,
+    config.index_column,
+    valueColumns,
+    rowAnnotationCols,
+    config.long_row_column,
+    config.long_col_column,
+    config.long_value_column,
+  ]);
 
   // What the column-annotation picker shows selected: the requested columns
   // that the server could actually paint. A template names the fields worth
@@ -530,12 +544,27 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   // for them: the split compares what its panels publish to tell whether the
   // grouping said anything, and the configured columns are the same on every
   // panel, so publishing them first would cancel the split.
+  // A long list has no row-id column and its drawn columns are values of the
+  // column column, not columns of the table: the sample is of its own lines.
+  const longCols = useMemo(
+    () =>
+      config.long_row_column && config.long_col_column
+        ? [config.long_row_column, config.long_col_column, config.long_value_column].filter(
+            (c): c is string => Boolean(c),
+          )
+        : null,
+    [config.long_row_column, config.long_col_column, config.long_value_column],
+  );
   const previewCols = useMemo(
-    () => [
-      config.index_column,
-      ...(inSplit && drawnColumns && drawnColumns.length > 0 ? drawnColumns : valueColumns).slice(0, 12),
-    ],
-    [config.index_column, valueColumns, inSplit, drawnColumns],
+    () =>
+      longCols ?? [
+        config.index_column,
+        ...(inSplit && drawnColumns && drawnColumns.length > 0 ? drawnColumns : valueColumns).slice(
+          0,
+          12,
+        ),
+      ],
+    [longCols, config.index_column, valueColumns, inSplit, drawnColumns],
   );
   const previewReady = !inSplit || drawnColumns !== null;
   useEffect(() => {

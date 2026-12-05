@@ -961,12 +961,15 @@ is rarely in the shape a kind reads, so the builder says which shape that is and
 reshape that is cheap to get right. `kind_descriptors()` carries `expected_shape` (a summary and
 example tables, `EXPECTED_SHAPES` in `schemas.py`) for these two kinds; the builder turns each
 example into a CSV client-side, so the download always matches the preview. The kind picker prints
-the suggestion engine's why-not reasons on the tile (not only in a tooltip). `sankey` gains a
+the suggestion engine's why-not reasons on the tile (not only in a tooltip): a weak match's
+reasons and the roles no column fills, never the evidence of a pickable shape match. `sankey` gains a
 `value` optional role (the config's `value_col`, previously YAML only). `complex_heatmap` reads
 either a matrix or a long list: `long_row_column` / `long_col_column` / `long_value_column` /
 `long_aggregation` (`mean|sum|count|first`) make `compute_complex_heatmap` pivot before it
 resolves value columns (`services/advanced_viz/heatmap_long.py`; a pair with no line reads as 0,
-`count` needs no value, row annotations ride along as the first value per row). A long table (two
+`count` needs no value, row annotations ride along as the first value per row, an axis of the long list picked as one
+is dropped). Switching the table shape in the builder unsets the matrix's `value_columns` /
+`value_columns_pattern` (they name no column of the pivot) and restores them on the way back. A long table (two
 categorical columns and a number, fewer than 8 floats) scores `shape` just under the recommended
 bar and the builder opens it in long mode. `row_/col_cluster_method` and `row_/col_cluster_metric`
 override the shared pair per axis (null keeps it, so a saved heatmap clusters as it did). The

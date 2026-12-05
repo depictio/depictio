@@ -17,6 +17,7 @@ import pytest
 from depictio.api.v1.celery_tasks import (
     _heatmap_clustering_flags,
     _pivot_long_heatmap_frame,
+    _resolve_heatmap_value_columns,
 )
 from depictio.api.v1.services.advanced_viz.heatmap_long import pivot_long_to_wide
 
@@ -134,9 +135,10 @@ def test_an_unusable_mapping_says_what_is_wrong(kwargs: dict, message: str) -> N
 
 def test_task_helper_leaves_a_matrix_alone() -> None:
     df = _lines()
-    out, index = _pivot_long_heatmap_frame(df, {}, "sample_id", [])
+    out, index, annotations = _pivot_long_heatmap_frame(df, {}, "sample_id", ["region"])
     assert out is df
     assert index == "sample_id"
+    assert annotations == ["region"]
 
 
 def test_task_helper_pivots_and_reindexes_on_the_row_column() -> None:
@@ -146,7 +148,8 @@ def test_task_helper_pivots_and_reindexes_on_the_row_column() -> None:
         "long_value_column": "rate",
         "long_aggregation": "sum",
     }
-    out, index = _pivot_long_heatmap_frame(_lines(), payload, "sample_id", ["region"])
+    out, index, annotations = _pivot_long_heatmap_frame(_lines(), payload, "sample_id", ["region"])
+    assert annotations == ["region"]
     assert index == "funder"
     assert out.columns == ["funder", "fr", "de", "es", "region"]
     assert out.filter(pl.col("funder") == "B")["fr"].item() == pytest.approx(0.4)
@@ -268,3 +271,43 @@ def test_task_without_overrides_clusters_both_axes_alike(monkeypatch) -> None:
         assert seen[f"{axis}_cluster_method"] == "complete"
         assert seen[f"{axis}_cluster_metric"] == "cosine"
     assert seen["value_columns"] == ["x", "y"]
+
+
+@pytest.mark.parametrize("annotation", ["country", "funder", "rate"])
+def test_an_axis_picked_as_a_row_annotation_does_not_fail_the_tile(
+    monkeypatch, annotation: str
+) -> None:
+    """The builder offers every categorical column as a row annotation, the axes
+    of a long list included. An axis is not a per-row category: the pivot holds
+    no such column (the column axis, the value) or holds it as the index (the
+    row axis), so it is dropped rather than failing the tile's select."""
+    result = _run_task(
+        monkeypatch,
+        {
+            "long_row_column": "funder",
+            "long_col_column": "country",
+            "long_value_column": "rate",
+            "row_annotation_cols": ["region", annotation],
+            "cluster_rows": False,
+            "cluster_cols": False,
+        },
+        _lines(),
+    )
+    assert result["columns"] == ["fr", "de", "es"]
+    assert list(_Recorder.seen["row_annotations"]) == ["region"]
+
+
+def test_a_matrix_only_value_list_left_from_the_matrix_shape_is_reported() -> None:
+    """Sample columns picked while the heatmap was a matrix are not columns of
+    the pivot: the error names what to clear instead of a bare missing column."""
+    payload = {
+        "long_row_column": "funder",
+        "long_col_column": "country",
+        "long_value_column": "rate",
+    }
+    out, index, _ = _pivot_long_heatmap_frame(_lines(), payload, "sample_id", [])
+    assert index == "funder"
+    with pytest.raises(ValueError, match="value_columns"):
+        _resolve_heatmap_value_columns(
+            out, ["sample_1", "sample_2"], None, excluded={index}, long_format=True
+        )
