@@ -74,6 +74,16 @@ class TestDCTableConfig:
             DCTableConfig(format="xlsx", polars_kwargs=kwargs)
         assert "sheet_" in str(exc_info.value)
 
+    @pytest.mark.parametrize("kwargs", [{"sheet_name": None}, {"sheet_id": None}])
+    def test_an_explicit_none_is_the_first_sheet(self, kwargs):
+        # read_excel's own default: a config spelling it out stays valid.
+        assert DCTableConfig(format="xlsx", polars_kwargs=kwargs).polars_kwargs == kwargs
+
+    def test_a_sheet_named_both_ways_is_refused(self):
+        # read_excel raises "cannot specify both" at ingestion; the config says so first.
+        with pytest.raises(ValidationError, match="not both"):
+            DCTableConfig(format="xlsx", polars_kwargs={"sheet_id": 2, "sheet_name": "Funders"})
+
     def test_sheet_keys_are_left_alone_on_other_formats(self):
         # Their reader is not read_excel; the guard is for workbooks only.
         assert DCTableConfig(format="csv", polars_kwargs={"sheet_id": 0}).polars_kwargs == {

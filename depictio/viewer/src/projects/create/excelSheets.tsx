@@ -63,6 +63,8 @@ const usableSheet = (sheet: ExcelSheetPreview): boolean => !sheet.empty && !shee
 
 export interface Workbooks {
   state: Map<File, WorkbookState>;
+  /** Some workbook's sheets are still being read: its tables are not known yet. */
+  reading: boolean;
   /** The sheet files of a workbook: one per picked sheet, in sheet order. */
   sheetFiles: (workbook: File) => File[];
   toggle: (workbook: File, sheet: string, on: boolean) => void;
@@ -85,8 +87,11 @@ export function useWorkbooks(workbooks: File[]): Workbooks {
           set({
             status: 'ready',
             sheets: read.sheets,
-            // Visible sheets with something in them: hidden ones are usually scratch.
-            selected: read.sheets.filter((s) => usableSheet(s) && !s.hidden).map((s) => s.name),
+            // Visible sheets with rows in them: hidden ones are usually scratch,
+            // and a header alone makes an empty table (still there to tick).
+            selected: read.sheets
+              .filter((s) => usableSheet(s) && !s.hidden && s.row_count > 0)
+              .map((s) => s.name),
           }),
         )
         .catch((err: Error) =>
@@ -132,7 +137,14 @@ export function useWorkbooks(workbooks: File[]): Workbooks {
     });
   }, []);
 
-  return useMemo(() => ({ state, sheetFiles, toggle }), [state, sheetFiles, toggle]);
+  // A workbook dropped and not answered yet stands for tables still unknown:
+  // adding meanwhile would leave it out without a word.
+  const reading = workbooks.some((w) => {
+    const read = state.get(w);
+    return !read || read.status === 'loading';
+  });
+
+  return useMemo(() => ({ state, reading, sheetFiles, toggle }), [state, reading, sheetFiles, toggle]);
 }
 
 const MAX_COLUMN_NAMES = 12;

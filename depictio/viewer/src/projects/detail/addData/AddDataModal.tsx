@@ -99,6 +99,7 @@ export const AddDataModal: React.FC<AddDataModalProps> = ({
   const idle = files.length === 0 && !hasLocation && !hasUrl;
   let reason: string | null = null;
   if (!projectId) reason = 'The project is not loaded yet.';
+  else if (drop.workbooks.reading) reason = 'Reading the sheets of the workbook.';
   else if (idle) {
     reason = mode === 'url' ? 'Drop files, or enter the URL of one file.' : 'Drop files, or enter a folder.';
   } else if (hasUrl) reason = urlTable.reason;
