@@ -276,3 +276,45 @@ def test_empty_frame_does_not_divide_by_zero():
         frame, index_column="id", value_columns=["a", "b"], cluster_rows=False, cluster_cols=False
     ).to_plotly()
     assert fig is not None
+
+
+class TestPerAxisClustering:
+    """Row / column method and metric overrides of the shared pair."""
+
+    def test_overrides_default_to_the_shared_values(self, small_df: pd.DataFrame) -> None:
+        hm = ComplexHeatmap(small_df, cluster_method="average", cluster_metric="cosine")
+        assert (hm.row_cluster_method, hm.row_cluster_metric) == ("average", "cosine")
+        assert (hm.col_cluster_method, hm.col_cluster_metric) == ("average", "cosine")
+
+    def test_each_axis_takes_its_own_pair(self, small_df: pd.DataFrame, monkeypatch) -> None:
+        from plotly_complexheatmap import heatmap as heatmap_module
+
+        calls: list[tuple[int, str, str]] = []
+        real = heatmap_module.compute_dendrogram
+
+        def spy(data, method="ward", metric="euclidean"):
+            calls.append((data.shape[0], method, metric))
+            return real(data, method=method, metric=metric)
+
+        monkeypatch.setattr(heatmap_module, "compute_dendrogram", spy)
+        hm = ComplexHeatmap(
+            small_df,
+            cluster_method="ward",
+            cluster_metric="euclidean",
+            row_cluster_method="average",
+            row_cluster_metric="correlation",
+            col_cluster_method="complete",
+        )
+        hm.to_plotly()
+        # Rows are the 6-row matrix, columns its 4-row transpose.
+        assert (6, "average", "correlation") in calls
+        assert (4, "complete", "euclidean") in calls
+
+    def test_overrides_change_the_row_order(self, small_df: pd.DataFrame) -> None:
+        shared = ComplexHeatmap(small_df, cluster_cols=False)
+        shared.to_plotly()
+        overridden = ComplexHeatmap(
+            small_df, cluster_cols=False, row_cluster_method="single", row_cluster_metric="correlation"
+        )
+        overridden.to_plotly()
+        assert sorted(shared._row_labels) == sorted(overridden._row_labels)

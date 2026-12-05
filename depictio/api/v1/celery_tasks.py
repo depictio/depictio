@@ -1612,6 +1612,12 @@ def compute_complex_heatmap(payload: dict) -> dict:
           "cluster_cols": bool,
           "cluster_method": str,       # ward / single / complete / average
           "cluster_metric": str,       # euclidean / correlation / cosine
+          "row_cluster_method" / "row_cluster_metric" /
+          "col_cluster_method" / "col_cluster_metric": str | absent,
+                                       # per-axis overrides of the shared pair
+          "long_row_column" / "long_col_column" / "long_value_column": str | absent,
+          "long_aggregation": str,     # mean / sum / count / first; a long-format
+                                       # table is pivoted to the matrix first
           "normalize": str,            # none / row_z / col_z / log1p
           "colorscale": str | null,
           "filter_metadata": [...],
@@ -1651,6 +1657,11 @@ def compute_complex_heatmap(payload: dict) -> dict:
     cluster_cols = bool(payload.get("cluster_cols", True))
     cluster_method = str(payload.get("cluster_method") or "ward")
     cluster_metric = str(payload.get("cluster_metric") or "euclidean")
+    # Per-axis overrides; an absent one is the shared value.
+    row_cluster_method = str(payload.get("row_cluster_method") or cluster_method)
+    row_cluster_metric = str(payload.get("row_cluster_metric") or cluster_metric)
+    col_cluster_method = str(payload.get("col_cluster_method") or cluster_method)
+    col_cluster_metric = str(payload.get("col_cluster_metric") or cluster_metric)
     normalize = str(payload.get("normalize") or "none")
     colorscale = payload.get("colorscale")
     filter_metadata = payload.get("filter_metadata") or []
@@ -1696,6 +1707,10 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # Convert polars → pandas for plotly-complexheatmap (it accepts both but
     # pandas is its primary input).
     import polars as pl
+
+    # A long-format table (one line per row/column pair) becomes the matrix here,
+    # after the filters have narrowed its lines and before anything reads columns.
+    df, index_column = _pivot_long_heatmap_frame(df, payload, index_column, row_annotation_cols)
 
     value_columns = _resolve_heatmap_value_columns(
         df,
@@ -1809,8 +1824,8 @@ def compute_complex_heatmap(payload: dict) -> dict:
                 index_column=index_column,
                 row_annotation_cols=row_annotation_cols,
                 cluster_rows=cluster_rows,
-                cluster_method=cluster_method,
-                cluster_metric=cluster_metric,
+                cluster_method=row_cluster_method,
+                cluster_metric=row_cluster_metric,
                 normalize=normalize,
             )
         except Exception as exc:
@@ -1830,7 +1845,13 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # one row — so this is a click away, not an edge case. Clustering is a
     # presentation choice, so drop it rather than failing the tile.
     cluster_rows, cluster_cols = _heatmap_clustering_flags(
-        len(pdf), len(value_columns), cluster_rows, cluster_cols, cluster_metric
+        len(pdf),
+        len(value_columns),
+        cluster_rows,
+        cluster_cols,
+        cluster_metric,
+        row_metric=row_cluster_metric,
+        col_metric=col_cluster_metric,
     )
     if shared_ref is not None:
         # The rows are already in the view's clustered order: the library keeps
@@ -1844,6 +1865,10 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "cluster_cols": cluster_cols,
         "cluster_method": cluster_method,
         "cluster_metric": cluster_metric,
+        "row_cluster_method": row_cluster_method,
+        "row_cluster_metric": row_cluster_metric,
+        "col_cluster_method": col_cluster_method,
+        "col_cluster_metric": col_cluster_metric,
         "normalize": normalize_for_lib,
     }
     if row_annotation_cols:
@@ -2054,7 +2079,14 @@ def compute_complex_heatmap(payload: dict) -> dict:
 
 
 def _heatmap_clustering_flags(
-    n_rows: int, n_cols: int, cluster_rows: bool, cluster_cols: bool, metric: str
+    n_rows: int,
+    n_cols: int,
+    cluster_rows: bool,
+    cluster_cols: bool,
+    metric: str,
+    *,
+    row_metric: str | None = None,
+    col_metric: str | None = None,
 ) -> tuple[bool, bool]:
     """Which axes of an ``n_rows`` x ``n_cols`` matrix can still carry a dendrogram.
 
@@ -2064,21 +2096,55 @@ def _heatmap_clustering_flags(
     axis is left unclustered rather than failing the tile. Both axes can be
     narrowed this far by an ordinary filter, so this is a click away, not an
     edge case. Clustering is a presentation choice.
+
+    ``row_metric`` / ``col_metric`` are the per-axis distances; each defaults to
+    ``metric``, so a caller with one shared distance is unchanged.
     """
+    row_metric = row_metric or metric
+    col_metric = col_metric or metric
     if n_cols < 2 and cluster_cols:
         logger.info("not clustering heatmap columns: %d column(s) left", n_cols)
         cluster_cols = False
     if n_rows < 2 and cluster_rows:
         logger.info("not clustering heatmap rows: %d row(s) left", n_rows)
         cluster_rows = False
-    if metric == "correlation":
-        if n_cols < 2 and cluster_rows:
-            logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
-            cluster_rows = False
-        if n_rows < 2 and cluster_cols:
-            logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
-            cluster_cols = False
+    if row_metric == "correlation" and n_cols < 2 and cluster_rows:
+        logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
+        cluster_rows = False
+    if col_metric == "correlation" and n_rows < 2 and cluster_cols:
+        logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
+        cluster_cols = False
     return cluster_rows, cluster_cols
+
+
+def _pivot_long_heatmap_frame(
+    df: Any,
+    payload: dict,
+    index_column: str,
+    row_annotation_cols: list[str],
+) -> tuple[Any, str]:
+    """The heatmap's matrix frame: the table itself, or its long-format pivot.
+
+    With ``long_row_column`` and ``long_col_column`` in the payload the table is
+    one line per (row, column) pair and is pivoted to one row per row value;
+    the row column becomes the index and the row annotations ride along (first
+    value per row). Without them the frame and ``index_column`` come back as is.
+    """
+    row_col = payload.get("long_row_column")
+    col_col = payload.get("long_col_column")
+    if not (row_col and col_col):
+        return df, index_column
+    from depictio.api.v1.services.advanced_viz.heatmap_long import pivot_long_to_wide
+
+    wide, _ = pivot_long_to_wide(
+        df,
+        row_column=str(row_col),
+        col_column=str(col_col),
+        value_column=payload.get("long_value_column") or None,
+        aggregation=str(payload.get("long_aggregation") or "mean"),
+        carry_columns=row_annotation_cols,
+    )
+    return wide, str(row_col)
 
 
 def _empty_heatmap_figure(message: str) -> Any:
@@ -2213,6 +2279,15 @@ def _shared_heatmap_reference(
                 index_column,
                 payload.get("value_columns"),
                 payload.get("value_columns_pattern"),
+                [
+                    payload.get(k)
+                    for k in (
+                        "long_row_column",
+                        "long_col_column",
+                        "long_value_column",
+                        "long_aggregation",
+                    )
+                ],
                 row_annotation_cols,
                 bool(cluster_rows),
                 cluster_method,
@@ -2237,6 +2312,7 @@ def _shared_heatmap_reference(
         metadata=shared_filters or None,
         init_data=init_data,
     )
+    df, index_column = _pivot_long_heatmap_frame(df, payload, index_column, row_annotation_cols)
     value_columns = _resolve_heatmap_value_columns(
         df,
         payload.get("value_columns"),

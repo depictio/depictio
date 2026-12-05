@@ -51,7 +51,12 @@ class ComplexHeatmap:
         Split the heatmap into horizontal groups.  Either a list of group
         labels (one per row), or a string naming an annotation track.
     cluster_method / cluster_metric:
-        Parameters forwarded to ``scipy.cluster.hierarchy``.
+        Parameters forwarded to ``scipy.cluster.hierarchy``. They apply to both
+        axes unless an axis-specific override below is set.
+    row_cluster_method / row_cluster_metric / col_cluster_method / col_cluster_metric:
+        Optional per-axis overrides of ``cluster_method`` / ``cluster_metric``.
+        ``None`` (the default) keeps the shared value, so a heatmap built
+        without them clusters exactly as before.
     dendro_ratio:
         Fraction of figure allocated to each dendrogram axis.
     name:
@@ -83,6 +88,10 @@ class ComplexHeatmap:
         split_rows_by: Sequence[str] | str | None = None,
         cluster_method: str = "ward",
         cluster_metric: str = "euclidean",
+        row_cluster_method: str | None = None,
+        row_cluster_metric: str | None = None,
+        col_cluster_method: str | None = None,
+        col_cluster_metric: str | None = None,
         dendro_ratio: float = 0.08,
         name: str = "",
         title: str = "",
@@ -108,6 +117,10 @@ class ComplexHeatmap:
         self.split_rows_by = split_rows_by
         self.cluster_method = cluster_method
         self.cluster_metric = cluster_metric
+        self.row_cluster_method = row_cluster_method or cluster_method
+        self.row_cluster_metric = row_cluster_metric or cluster_metric
+        self.col_cluster_method = col_cluster_method or cluster_method
+        self.col_cluster_metric = col_cluster_metric or cluster_metric
         self.dendro_ratio = dendro_ratio
         self.name = name
         self.title = title
@@ -312,8 +325,8 @@ class ComplexHeatmap:
         if self.cluster_cols:
             self._col_dendro = compute_dendrogram(
                 self._data.T,
-                method=self.cluster_method,
-                metric=self.cluster_metric,
+                method=self.col_cluster_method,
+                metric=self.col_cluster_metric,
             )
             self._col_order = self._col_dendro.leaf_order
         else:
@@ -324,8 +337,8 @@ class ComplexHeatmap:
         elif self.cluster_rows:
             self._row_dendro = compute_dendrogram(
                 self._data,
-                method=self.cluster_method,
-                metric=self.cluster_metric,
+                method=self.row_cluster_method,
+                metric=self.row_cluster_metric,
             )
             self._row_order = self._row_dendro.leaf_order
         else:
@@ -344,8 +357,8 @@ class ComplexHeatmap:
             if self.cluster_rows and len(idx) > 1:
                 dn = compute_dendrogram(
                     self._data[idx],
-                    method=self.cluster_method,
-                    metric=self.cluster_metric,
+                    method=self.row_cluster_method,
+                    metric=self.row_cluster_metric,
                 )
                 ordered_per_group[g] = idx[dn.leaf_order]
                 self._group_dendros[g] = dn
