@@ -1793,6 +1793,7 @@ class DashboardDataLite(BaseModel):
                     "opacity": 1.0,
                     "size_max": 15,
                     "featureidkey": "id",
+                    "location_mode": "iso3",
                     "placement": "grid",
                     "floating_initial_state": "compact",
                 }
@@ -2330,6 +2331,7 @@ class DashboardDataLite(BaseModel):
                     "dict_kwargs": {},
                     "locations_column": None,
                     "featureidkey": "id",
+                    "location_mode": "iso3",
                     "geojson_data": None,
                     "geojson_url": None,
                     "geojson_dc_id": None,
