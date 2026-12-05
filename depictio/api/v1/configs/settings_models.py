@@ -731,6 +731,15 @@ class AuthConfig(BaseSettings):
         "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS (e.g. "
         "'10.0.0.0/8,192.168.0.0/16'). Empty: the feature stays off. A /0 range is refused.",
     )
+    internal_anonymous_allowed_hosts: list[str] | str = Field(
+        default_factory=list,
+        description="Host names internal visitors reach the instance by (the Host header, "
+        "port ignored), comma-separated in DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS. "
+        "When set, a request addressed to any other name is not an internal reader. This "
+        "is what defeats DNS rebinding (a foreign page whose name was re-pointed at the "
+        "instance, read from a browser on the internal network); set it unless every "
+        "door to the API routes by host name. Empty: any host.",
+    )
     internal_anonymous_exports_enabled: bool = Field(
         default=False,
         description="Also let those internal visitors take offline copies of what they "
@@ -810,6 +819,21 @@ class AuthConfig(BaseSettings):
                     f"{entry!r} covers every address; list the internal ranges explicitly"
                 )
             cleaned.append(str(network))
+        return cleaned
+
+    @field_validator("internal_anonymous_allowed_hosts", mode="after")
+    @classmethod
+    def _host_list(cls, v: list[str] | str) -> list[str]:
+        """Comma-separated or JSON list of bare host names, lowercased."""
+        entries = [e.strip() for e in v.split(",")] if isinstance(v, str) else list(v)
+        cleaned: list[str] = []
+        for entry in entries:
+            host = str(entry).strip().lower().rstrip(".")
+            if not host:
+                continue
+            if "/" in host or "*" in host or " " in host:
+                raise ValueError(f"Not a host name: {entry!r} (no scheme, path or wildcard)")
+            cleaned.append(host)
         return cleaned
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AUTH_", case_sensitive=False)

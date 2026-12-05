@@ -11,7 +11,9 @@ request to get in, and each one fails closed:
    TCP peer, unless that peer is a trusted proxy (``..._TRUSTED_PROXIES``), whose
    ``X-Forwarded-For`` (walked from the right, skipping trusted hops) or
    ``X-Real-IP`` names the client. A forwarded header from any other peer is
-   ignored; a malformed one refuses the request.
+   ignored; a malformed one refuses the request, and so does an address that
+   is itself a trusted proxy. With ``..._ALLOWED_HOSTS`` set, the request must
+   also name the instance by one of those hosts (DNS rebinding).
 3. **The route is a read listed here** (``READ_ROUTES``, plus ``EXPORT_ROUTES``
    when ``..._EXPORTS_ENABLED``). Every other route keeps answering a
    token-less request with 401, so a route added later never lets the reader
@@ -24,7 +26,7 @@ projects whose owner set ``Project.internal_anonymous_read`` and nothing else
 
 The reader is never stored. Its id is an ObjectId with a fixed prefix
 (``permissions.INTERNAL_READER_ID_PREFIX``) followed by a keyed hash of the
-client address and the browser tab's random session id
+client address and the browser's random session id
 (``X-Depictio-Internal-Session``): two visitors get two ids, so the per-user
 job ownership of exports keeps one visitor out of another's jobs, and no token
 can ever resolve to it (``get_current_user`` refuses such an id outright).
@@ -38,6 +40,7 @@ import ipaddress
 import re
 from functools import lru_cache
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
 
 from bson import ObjectId
 from fastapi import Request
@@ -314,14 +317,50 @@ def resolve_client_ip(request: Request) -> str | None:
     return str(peer)
 
 
+def _request_host(request: Request) -> str | None:
+    """The Host header's name, lowercased, without port or trailing dot."""
+    raw = request.headers.get("host")
+    if not raw:
+        return None
+    try:
+        host = urlsplit(f"//{raw.strip()}").hostname
+    except ValueError:
+        return None
+    return host.rstrip(".") if host else None
+
+
+def host_allowed(request: Request) -> bool:
+    """Whether the request names the instance by one of its internal host names.
+
+    No list configured: any host (the ingress is expected to route by name).
+    Otherwise a request for any other name, or for none, is refused: a page
+    that re-pointed its own name at the instance (DNS rebinding) reads it as
+    that name, not as the instance's.
+    """
+    allowed = settings.auth.internal_anonymous_allowed_hosts or []
+    if not allowed:
+        return True
+    host = _request_host(request)
+    return host is not None and host in {str(h).lower() for h in allowed}
+
+
 def client_ip_if_internal(request: Request | None) -> str | None:
     """The client address when the feature is on and it is allowed, else ``None``."""
     if request is None or not internal_access_active():
+        return None
+    if not host_allowed(request):
         return None
     ip = resolve_client_ip(request)
     address = _parse_ip(ip)
     allowed = _configured_networks("internal_anonymous_allowed_networks")
     if address is None or not allowed or not _in_networks(address, allowed):
+        return None
+    # A proxy is never the visitor: when every hop was a trusted proxy (or one
+    # called without forwarding anyone), nobody vouches for who is behind it.
+    # This is also what keeps an allowed range that overlaps the cluster's own
+    # proxies from admitting whatever they relay.
+    trusted = _configured_networks("internal_anonymous_trusted_proxies") or ()
+    if trusted and _in_networks(address, trusted):
         return None
     return str(address)
 

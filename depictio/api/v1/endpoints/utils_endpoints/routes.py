@@ -144,6 +144,7 @@ async def server_info(
     newer release exists, which is operator information, so everyone else gets
     ``null``.
     """
+    from depictio.api.v1.internal_access import internal_access_active
     from depictio.api.v1.services.version_check import public_block
 
     user = None
@@ -187,6 +188,9 @@ async def server_info(
                 settings.notebook_export.enabled and settings.notebook_export.report_editor
             ),
             "usage_stats": settings.usage_stats.enabled,
+            # Internal read-only access (#1526): owners may open a project to
+            # it. Whether *this* client qualifies is /auth/me/optional's answer.
+            "internal_readonly": internal_access_active(),
         },
     }
 

@@ -88,6 +88,7 @@ def feature(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth, "internal_anonymous_allowed_networks", [INTERNAL_NET])
     monkeypatch.setattr(auth, "internal_anonymous_trusted_proxies", [PROXY_NET])
     monkeypatch.setattr(auth, "internal_anonymous_exports_enabled", False)
+    monkeypatch.setattr(auth, "internal_anonymous_allowed_hosts", [])
     monkeypatch.setattr(auth, "public_mode", False)
     monkeypatch.setattr(auth, "unauthenticated_mode", False)
     monkeypatch.setattr(auth, "single_user_mode", False)
@@ -222,6 +223,16 @@ class TestClientAddress:
 
     def test_proxy_without_headers_is_itself(self, feature):
         assert internal_access.resolve_client_ip(_request(PROXY)) == PROXY
+
+    def test_a_proxy_is_never_the_visitor_even_inside_the_allowed_range(self, feature, monkeypatch):
+        # Cluster proxies living inside the allowed range must not admit
+        # whatever they relay without saying for whom.
+        monkeypatch.setattr(feature, "internal_anonymous_trusted_proxies", ["10.1.2.0/24"])
+        assert internal_access.client_ip_if_internal(_request(INSIDE)) is None
+        all_trusted = _request(INSIDE, {"X-Forwarded-For": "10.1.2.9, 10.1.2.8"})
+        assert internal_access.client_ip_if_internal(all_trusted) is None
+        relayed = _request(INSIDE, {"X-Forwarded-For": INSIDE_2})
+        assert internal_access.client_ip_if_internal(relayed) == INSIDE_2
 
     def test_no_trusted_proxies_means_no_header_is_trusted(self, feature, monkeypatch):
         monkeypatch.setattr(feature, "internal_anonymous_trusted_proxies", [])
@@ -765,6 +776,13 @@ class TestAuthStatus:
         body = _client().get(f"{API}/auth/me/optional").json()
         assert body["internal_readonly"] == {"available": True, "exports": True}
 
+    def test_server_info_tells_owners_whether_they_may_open_a_project(self, app_db, monkeypatch):
+        features = _client(OUTSIDE).get(f"{API}/utils/server-info").json()["features"]
+        assert features["internal_readonly"] is True
+        monkeypatch.setattr(settings.auth, "internal_anonymous_enabled", False)
+        features = _client(OUTSIDE).get(f"{API}/utils/server-info").json()["features"]
+        assert features["internal_readonly"] is False
+
 
 # ---------------------------------------------------------------------------
 # 5. The owner's switch
@@ -1044,3 +1062,52 @@ class TestAllowlist:
                 assert name.startswith(
                     ("render_", "dispatch_compute_", "bulk_", "sign_")
                 ) or name.endswith(("_endpoint", "_filtered", "_metric", "_data", "_link")), key
+
+
+# ---------------------------------------------------------------------------
+# 8. Host names (DNS rebinding)
+# ---------------------------------------------------------------------------
+
+
+class TestAllowedHosts:
+    HOST = "depictio.intranet.example.org"
+
+    def test_settings(self):
+        auth = AuthConfig(internal_anonymous_allowed_hosts="Depictio.Intranet.Example.org., b")
+        assert auth.internal_anonymous_allowed_hosts == [self.HOST, "b"]
+        assert AuthConfig().internal_anonymous_allowed_hosts == []
+        for bad in ("http://x.org/", "*.example.org"):
+            with pytest.raises(ValueError, match="Not a host name"):
+                AuthConfig(internal_anonymous_allowed_hosts=bad)
+
+    @pytest.mark.parametrize(
+        "host, admitted",
+        [
+            (HOST, True),
+            (f"{HOST}:8443", True),
+            ("DEPICTIO.intranet.example.org", True),
+            ("attacker.example.com", False),
+            (f"{HOST}.attacker.example.com", False),
+            ("10.1.2.3", False),
+            (None, False),
+        ],
+    )
+    def test_only_the_listed_names(self, feature, monkeypatch, host, admitted):
+        monkeypatch.setattr(feature, "internal_anonymous_allowed_hosts", [self.HOST])
+        request = _request(INSIDE, {"Host": host} if host else {})
+        assert (internal_access.client_ip_if_internal(request) == INSIDE) is admitted
+
+    def test_no_list_means_any_host(self, feature):
+        request = _request(INSIDE, {"Host": "whatever.example"})
+        assert internal_access.client_ip_if_internal(request) == INSIDE
+
+    def test_end_to_end(self, app_db, monkeypatch):
+        from depictio.api.main import app
+
+        monkeypatch.setattr(settings.auth, "internal_anonymous_allowed_hosts", [self.HOST])
+        # TestClient's default Host is "testserver": a rebound name.
+        assert _client().get(f"{API}/projects/get/all").status_code == 401
+        offer = _client().get(f"{API}/auth/me/optional").json()["internal_readonly"]
+        assert offer["available"] is False
+        client = TestClient(app, base_url=f"http://{self.HOST}", client=(INSIDE, 50000))
+        assert client.get(f"{API}/projects/get/all").status_code == 200
