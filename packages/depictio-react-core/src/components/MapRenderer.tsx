@@ -35,6 +35,8 @@ import GroupStatusBadge from './GroupStatusBadge';
 import type { GroupRenderState } from '../selectionGroups';
 import { collapseMapAttribution } from './map/collapseMapAttribution';
 import { ensureGeoTopojson, hasGeoSubplot } from './map/geoAssets';
+import { leftOffTotal, parseLeftOff } from './map/leftOff';
+import type { LeftOff, LocationList } from './map/leftOff';
 import MapSplit from './map/MapSplit';
 import type { MapPanelShared } from './map/MapSplit';
 import { figureSignature, mapGroupBadgeReasons, mapGroupPlan } from './map/split';
@@ -140,8 +142,8 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   const plotRef = useRef<HTMLDivElement | null>(null);
   const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
   const [fitSpec, setFitSpec] = useState<MapFitSpec | null>(null);
-  // Country map only: the location values that matched no country.
-  const [unmatched, setUnmatched] = useState<{ values: string[]; total: number } | null>(null);
+  // Country map only: the location values it could not draw.
+  const [unmatched, setUnmatched] = useState<LeftOff | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { colorScheme } = useMantineColorScheme();
@@ -203,7 +205,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         // avoids the full tile-layer teardown the old loader pattern caused.
         setFigure(res.figure);
         setFitSpec(parseMapFit(res.metadata));
-        setUnmatched(parseUnmatched(res.metadata));
+        setUnmatched(parseLeftOff(res.metadata));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -821,7 +823,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
           {groupBadge}
         </Group>
       )}
-      {unmatched && unmatched.total > 0 && <UnmatchedLocations {...unmatched} bare={bare} />}
+      {unmatched && <UnmatchedLocations {...unmatched} bare={bare} />}
       {showInitialLoader && <ComponentSkeleton variant="block" />}
       {error && isInitialLoad && (
         <Stack style={{ flex: 1 }} justify="center" align="center">
@@ -871,54 +873,68 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   );
 };
 
-/** `metadata.unmatched_*` of a country map's response, null when it has none. */
-function parseUnmatched(metadata: unknown): { values: string[]; total: number } | null {
-  const raw = metadata as { unmatched_locations?: unknown; unmatched_total?: unknown } | undefined;
-  if (!raw || !Array.isArray(raw.unmatched_locations)) return null;
-  const values = raw.unmatched_locations.map(String);
-  const total = typeof raw.unmatched_total === 'number' ? raw.unmatched_total : values.length;
-  return total > 0 ? { values, total } : null;
-}
+const LocationListText: React.FC<{ list: LocationList; testId: string }> = ({ list, testId }) => (
+  <Text size="xs" data-testid={testId} style={{ wordBreak: 'break-word' }}>
+    {list.values.join(', ')}
+    {list.total > list.values.length ? ` and ${list.total - list.values.length} more` : ''}
+  </Text>
+);
 
 /** What a country map left out: the distinct location values no country
  *  matched, so a typo or the wrong location mode shows up instead of a map
- *  that quietly has fewer countries than the data. */
-const UnmatchedLocations: React.FC<{ values: string[]; total: number; bare: boolean }> = ({
-  values,
-  total,
+ *  that quietly has fewer countries than the data; and the countries too small
+ *  to have a shape at world scale, which Plotly drops without a word. */
+const UnmatchedLocations: React.FC<LeftOff & { bare: boolean }> = ({
+  unmatched,
+  undrawn,
   bare,
-}) => (
-  <Group gap={4} mb={bare ? 4 : 'xs'} className="map-unmatched-locations">
-    <Popover width={280} position="bottom-start" withArrow shadow="md">
-      <Popover.Target>
-        <Badge
-          size="sm"
-          variant="light"
-          color="yellow"
-          style={{ cursor: 'pointer' }}
-          data-testid="map-unmatched-badge"
-        >
-          {total} {total === 1 ? 'location' : 'locations'} not matched
-        </Badge>
-      </Popover.Target>
-      <Popover.Dropdown>
-        <Stack gap={4}>
-          <Text size="xs" fw={600}>
-            Not matched to a country
-          </Text>
-          <Text size="xs" c="dimmed">
-            These values are left off the map. Check the spelling, or the location mode (ISO
-            codes or country names) in the map's settings.
-          </Text>
-          <Text size="xs" data-testid="map-unmatched-list" style={{ wordBreak: 'break-word' }}>
-            {values.join(', ')}
-            {total > values.length ? ` and ${total - values.length} more` : ''}
-          </Text>
-        </Stack>
-      </Popover.Dropdown>
-    </Popover>
-  </Group>
-);
+}) => {
+  const total = leftOffTotal({ unmatched, undrawn });
+  return (
+    <Group gap={4} mb={bare ? 4 : 'xs'} className="map-unmatched-locations">
+      <Popover width={280} position="bottom-start" withArrow shadow="md">
+        <Popover.Target>
+          <Badge
+            size="sm"
+            variant="light"
+            color="yellow"
+            style={{ cursor: 'pointer' }}
+            data-testid="map-unmatched-badge"
+          >
+            {total} {total === 1 ? 'location' : 'locations'} not shown
+          </Badge>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <Stack gap="xs">
+            {unmatched && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Not matched to a country
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Check the spelling, or the location mode (ISO codes or country names) in the
+                  map&apos;s settings.
+                </Text>
+                <LocationListText list={unmatched} testId="map-unmatched-list" />
+              </Stack>
+            )}
+            {undrawn && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Too small to draw at world scale
+                </Text>
+                <Text size="xs" c="dimmed">
+                  These countries are matched, but the world outline has no shape for them.
+                </Text>
+                <LocationListText list={undrawn} testId="map-undrawn-list" />
+              </Stack>
+            )}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+    </Group>
+  );
+};
 
 /**
  * The map tile: whole, or one small map per group when the dashboard's Analysis

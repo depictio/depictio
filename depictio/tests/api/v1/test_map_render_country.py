@@ -155,3 +155,48 @@ class TestCountryRender:
         assert fig.layout.title.text == "Applicants"
         assert fig.layout.paper_bgcolor == "rgba(0,0,0,0)"
         assert fig.layout.template.layout.font.color is not None
+
+
+class TestCountriesTooSmallToDraw:
+    """A valid code with no shape on the world outline (Singapore, Malta...).
+
+    Plotly's 110m world file has 175 countries; the rest of ISO 3166-1 matches
+    but is never drawn, and Plotly says nothing. The renderer lists those
+    values beside the unmatched ones so the tile does not pass for complete.
+    """
+
+    def test_matched_but_undrawn_values_are_reported(self):
+        df = pd.DataFrame({"country": ["Singapore", "France", "Malta", "Singapore", "Atlantis"]})
+        _, info = render_map(df, _trigger(location_mode="country_names"))
+        assert info["unmatched_locations"] == ["Atlantis"]
+        assert info["undrawn_locations"] == ["Singapore", "Malta"]
+        assert info["undrawn_total"] == 2
+
+    def test_nothing_undrawn_when_every_country_has_a_shape(self):
+        df = pd.DataFrame({"country": ["FRA", "DEU"]})
+        _, info = render_map(df, _trigger())
+        assert info["undrawn_locations"] == [] and info["undrawn_total"] == 0
+
+    def test_only_undrawn_countries_are_listed_not_hidden(self):
+        df = pd.DataFrame({"country": ["SGP", "MLT", "sgp"]})
+        _, info = render_map(df, _trigger())
+        assert info["undrawn_locations"] == ["SGP", "MLT", "sgp"]
+        assert info["unmatched_total"] == 0
+
+    def test_drawn_ids_match_plotly_outline(self):
+        """``WORLD_110M_ISO3`` is the outline the viewer bundles, id for id."""
+        import json
+        from pathlib import Path
+
+        from depictio.api.v1.services.map.countries import _NAMES, WORLD_110M_ISO3
+
+        assert WORLD_110M_ISO3 <= set(_NAMES)
+        root = Path(__file__).resolve().parents[4]
+        found = sorted((root / "node_modules" / ".pnpm").glob("plotly.js@*/node_modules/plotly.js"))
+        topo = [p / "dist" / "topojson" / "world_110m.json" for p in found]
+        topo = [p for p in topo if p.exists()]
+        if not topo:
+            pytest.skip("plotly.js is not installed (pnpm install)")
+        data = json.loads(topo[-1].read_text())
+        ids = {g.get("id") for g in data["objects"]["countries"]["geometries"]} - {None}
+        assert ids == WORLD_110M_ISO3

@@ -99,5 +99,7 @@ def freeze_map_payload(
             "total_count": data_info.get("total_count"),
             "unmatched_locations": data_info.get("unmatched_locations"),
             "unmatched_total": data_info.get("unmatched_total"),
+            "undrawn_locations": data_info.get("undrawn_locations"),
+            "undrawn_total": data_info.get("undrawn_total"),
         },
     }

@@ -2224,6 +2224,10 @@ export interface FigureResponse {
      *  values that matched no country (capped) and how many there are. */
     unmatched_locations?: string[];
     unmatched_total?: number;
+    /** Country map only: the values that matched a country too small to have
+     *  a shape on the world outline (Singapore, Malta...), so not drawn. */
+    undrawn_locations?: string[];
+    undrawn_total?: number;
   };
 }
 

@@ -450,6 +450,25 @@ def _build() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
 
 _NAMES, _ISO2, _BY_NAME = _build()
 
+#: The ISO3 ids of plotly.js's world outline (``dist/topojson/world_110m.json``,
+#: ``objects.countries``), the one file a country map draws on. A country too
+#: small for that scale (Singapore, Malta, Hong Kong, most islands) is a valid
+#: code with no shape: Plotly drops it without a word, so the renderer lists it
+#: next to the unmatched values. ``test_drawn_ids_match_plotly_outline`` checks
+#: this against the plotly.js the viewer bundles.
+WORLD_110M_ISO3: frozenset[str] = frozenset(
+    """
+    AFG AGO ALB ARE ARG ARM ATA ATF AUS AUT AZE BDI BEL BEN BFA BGD BGR BHS BIH BLR BLZ BOL
+    BRA BRN BTN BWA CAF CAN CHE CHL CHN CIV CMR COD COG COL CRI CUB CYP CZE DEU DJI DNK DOM
+    DZA ECU EGY ERI ESH ESP EST ETH FIN FJI FLK FRA GAB GBR GEO GHA GIN GMB GNB GNQ GRC GRL
+    GTM GUY HND HRV HTI HUN IDN IND IRL IRN IRQ ISL ISR ITA JAM JOR JPN KAZ KEN KGZ KHM KOR
+    KWT LAO LBN LBR LBY LKA LSO LTU LUX LVA MAR MDA MDG MEX MKD MLI MMR MNE MNG MOZ MRT MWI
+    MYS NAM NCL NER NGA NIC NLD NOR NPL NZL OMN PAK PAN PER PHL PNG POL PRI PRK PRT PRY PSE
+    QAT ROU RUS RWA SAU SDN SEN SLB SLE SLV SOM SRB SSD SUR SVK SVN SWE SWZ SYR TCD TGO THA
+    TJK TKM TLS TTO TUN TUR TWN TZA UGA UKR URY USA UZB VEN VNM VUT YEM ZAF ZMB ZWE
+    """.split()
+)
+
 
 def country_name(iso3: str) -> str:
     """English short name of an ISO3 code (the code itself when unknown)."""

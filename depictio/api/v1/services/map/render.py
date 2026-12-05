@@ -715,7 +715,11 @@ def _render_country_map(
     import plotly.express as px
     import plotly.io as pio
 
-    from depictio.api.v1.services.map.countries import country_name, resolve_locations
+    from depictio.api.v1.services.map.countries import (
+        WORLD_110M_ISO3,
+        country_name,
+        resolve_locations,
+    )
 
     data_info: dict[str, Any] = {
         "displayed_count": 0,
@@ -728,6 +732,8 @@ def _render_country_map(
         "location_mode": location_mode,
         "unmatched_locations": [],
         "unmatched_total": 0,
+        "undrawn_locations": [],
+        "undrawn_total": 0,
     }
     if locations_column not in df.columns:
         data_info["error"] = f"Column '{locations_column}' not found"
@@ -735,9 +741,21 @@ def _render_country_map(
 
     iso_col = _free_name(df, "iso3")
     name_col = _free_name(df, "country")
-    iso3, unmatched = resolve_locations(df[locations_column].tolist(), location_mode)
+    raw_values = df[locations_column].tolist()
+    iso3, unmatched = resolve_locations(raw_values, location_mode)
     data_info["unmatched_total"] = len(unmatched)
     data_info["unmatched_locations"] = unmatched[:_UNMATCHED_LIST_MAX]
+    # Matched, but too small for the world outline Plotly draws on (Singapore,
+    # Malta, most islands): Plotly drops those silently, so they are listed too.
+    undrawn = list(
+        dict.fromkeys(
+            str(value).strip()
+            for value, code in zip(raw_values, iso3, strict=True)
+            if code is not None and code not in WORLD_110M_ISO3
+        )
+    )
+    data_info["undrawn_total"] = len(undrawn)
+    data_info["undrawn_locations"] = undrawn[:_UNMATCHED_LIST_MAX]
 
     matched = df.assign(**{iso_col: iso3}).dropna(subset=[iso_col])
     displayed_count = len(matched)
