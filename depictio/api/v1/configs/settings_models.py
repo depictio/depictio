@@ -703,6 +703,41 @@ class AuthConfig(BaseSettings):
         "secret, not an account: everyone who passes it still gets their own "
         "throwaway user.",
     )
+    # Anonymous read-only access from internal networks (#1526). An instance
+    # behind single sign-on lets a visitor who has no session, but whose
+    # address is in `internal_anonymous_allowed_networks`, read the projects
+    # whose owner opted in (`Project.internal_anonymous_read`), and nothing
+    # else. Off by default, and ignored in public and single-user mode (which
+    # already answer token-less requests). See docs/internal-readonly-access.md.
+    internal_anonymous_enabled: bool = Field(
+        default=False,
+        description="Let token-less visitors from internal_anonymous_allowed_networks read "
+        "the projects whose owner opted in (Project.internal_anonymous_read), read-only. "
+        "Off by default; needs a non-empty internal_anonymous_allowed_networks. Ignored in "
+        "public and single-user mode.",
+    )
+    internal_anonymous_trusted_proxies: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the reverse proxies (ingress controllers) whose "
+        "X-Forwarded-For / X-Real-IP header names the visitor, as a comma-separated list "
+        "in DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES. A request from any other peer "
+        "is judged by its own TCP address and its forwarded headers are ignored. Empty: "
+        "no forwarded header is trusted. A /0 range is refused.",
+    )
+    internal_anonymous_allowed_networks: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the internal clients that may read opted-in projects "
+        "without signing in, as a comma-separated list in "
+        "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS (e.g. "
+        "'10.0.0.0/8,192.168.0.0/16'). Empty: the feature stays off. A /0 range is refused.",
+    )
+    internal_anonymous_exports_enabled: bool = Field(
+        default=False,
+        description="Also let those internal visitors take offline copies of what they "
+        "read: the static HTML export (the public build: no figure source) and, where "
+        "reports render, the HTML report. A file leaves the network boundary, so this is "
+        "a second opt-in. Limited per address, failing closed.",
+    )
     anonymous_user_email: str = Field(
         default="anonymous@depict.io",
         description="Default anonymous user email",
@@ -746,6 +781,36 @@ class AuthConfig(BaseSettings):
         if len(ids) != len(set(ids)):
             raise ValueError("oidc_providers ids must be unique")
         return v
+
+    @field_validator(
+        "internal_anonymous_trusted_proxies", "internal_anonymous_allowed_networks", mode="after"
+    )
+    @classmethod
+    def _cidr_list(cls, v: list[str] | str) -> list[str]:
+        """Comma-separated or JSON list of CIDRs, each one checked.
+
+        A malformed entry stops the server rather than being skipped: an
+        allowlist that silently lost a line, or a trusted-proxy list that
+        silently kept one, is worse than a failed start. ``/0`` would make the
+        feature public, or trust every peer's forwarded header, so it is refused.
+        """
+        import ipaddress
+
+        entries = [e.strip() for e in v.split(",")] if isinstance(v, str) else list(v)
+        cleaned: list[str] = []
+        for entry in entries:
+            if not entry:
+                continue
+            try:
+                network = ipaddress.ip_network(str(entry).strip(), strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Not a network (CIDR): {entry!r}") from exc
+            if network.prefixlen == 0:
+                raise ValueError(
+                    f"{entry!r} covers every address; list the internal ranges explicitly"
+                )
+            cleaned.append(str(network))
+        return cleaned
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AUTH_", case_sensitive=False)
 

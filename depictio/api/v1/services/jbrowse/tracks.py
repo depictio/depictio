@@ -287,11 +287,19 @@ def tracks_by_key(tdc: TracksDC, delta_version: int | None = None) -> dict[str, 
 def user_can_read_project(project_id: str, user_id: str) -> bool:
     """Same rule as the DC access checks elsewhere: owner, viewer, public or admin."""
     from depictio.api.v1.db import projects_collection, users_collection
+    from depictio.api.v1.permissions import INTERNAL_READ_FLAG, is_internal_reader_id
 
     try:
         pid = ObjectId(project_id)
     except Exception:
         return False
+    if is_internal_reader_id(user_id):
+        # Internal read-only access (#1526): the opted-in projects only, never
+        # the public or "*"-shared ones the clauses below would grant.
+        return (
+            projects_collection.find_one({"_id": pid, INTERNAL_READ_FLAG: True}, {"_id": 1})
+            is not None
+        )
     user_doc = None
     if ObjectId.is_valid(user_id):
         user_doc = users_collection.find_one({"_id": ObjectId(user_id)}, {"is_admin": 1})

@@ -70,6 +70,8 @@ from depictio.api.v1.endpoints.user_endpoints.rate_limit import (
 from depictio.api.v1.endpoints.user_endpoints.utils import (
     create_access_token,
 )
+from depictio.api.v1.internal_access import reader_for_request
+from depictio.api.v1.permissions import is_internal_reader_id
 from depictio.api.v1.services import avatars as avatar_service
 from depictio.api.v1.services.usage_stats import record_login
 from depictio.models.models.users import (
@@ -195,6 +197,10 @@ async def get_current_user(
     user = await _async_fetch_user_from_token(token)
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid token")
+    # The internal reader (#1526) is never stored and is never issued a
+    # token; an account carrying its id prefix must not authenticate as it.
+    if is_internal_reader_id(getattr(user, "id", None)):
+        raise HTTPException(status_code=401, detail="Invalid token")
 
     # Enforced here, once, for every authenticated route rather than per
     # endpoint. Login still succeeds so the UI can show the change form.
@@ -248,6 +254,15 @@ async def get_user_or_anonymous(
         anon = await UserBeanie.find_one({"email": settings.auth.anonymous_user_email})
         if anon:
             return anon
+    elif token is None:
+        # Internal read-only access (#1526): a request with no token at all,
+        # from an allowed network, on a read route listed in
+        # `internal_access`. A request that sent a token, even an expired one,
+        # is answered 401 so the client renews it rather than silently
+        # becoming the reader.
+        reader = reader_for_request(request)
+        if reader is not None:
+            return reader
 
     # No token and not in unauthenticated mode, or anonymous user not found
     raise HTTPException(status_code=401, detail="Invalid token")
@@ -828,6 +843,7 @@ async def get_current_user_info(current_user: User = Depends(get_user_or_anonymo
 @auth_endpoint_router.get("/me/optional", include_in_schema=True)
 async def get_current_user_info_optional(
     token: Annotated[str | None, Depends(oauth2_scheme_optional)] = None,
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict:
     """Get current user identity + server auth mode for the React viewer.
 
@@ -964,6 +980,25 @@ async def get_current_user_info_optional(
         # so the dialog can warn that an iframe snippet would be refused.
         "embed_enabled": bool(getattr(settings.fastapi, "embed_enabled", False)),
         "embed_framing_enabled": bool(getattr(settings.fastapi, "embed_allowed_origins", None)),
+        # Internal read-only access (#1526): whether THIS client, as it reaches
+        # the server, may browse the opted-in projects without signing in.
+        # Answered per request (the address decides), never the networks.
+        "internal_readonly": _internal_readonly_offer(request),
+    }
+
+
+def _internal_readonly_offer(request: Request | None) -> dict:
+    """``{"available", "exports"}`` for this client: whether it may browse without
+    signing in (an allowed address and at least one opted-in project), and
+    whether it may also take offline copies."""
+    from depictio.api.v1 import internal_access
+
+    if internal_access.client_ip_if_internal(request) is None:
+        return {"available": False, "exports": False}
+    available = internal_access.flagged_project_exists()
+    return {
+        "available": available,
+        "exports": bool(available and internal_access.exports_enabled()),
     }
 
 
