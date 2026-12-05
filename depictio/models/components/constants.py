@@ -57,8 +57,35 @@ VISU_TYPES: tuple[str, ...] = (
     "funnel",
     "density_heatmap",
     "density_contour",
+    "sunburst",
+    "treemap",
     "heatmap",
 )
+
+# ---------------------------------------------------------------------------
+# Series a UI-mode figure draws beyond the single px call (#1522)
+# ---------------------------------------------------------------------------
+
+#: Visualisations whose ``y`` may name several columns: Plotly Express' wide
+#: form, one series per column. Everywhere else ``y`` is one column.
+MULTI_Y_VISU_TYPES: frozenset[str] = frozenset({"line", "scatter", "bar", "area"})
+
+#: Visualisations that may draw a second series on a right-hand y axis.
+SECONDARY_AXIS_VISU_TYPES: frozenset[str] = frozenset({"bar", "line", "scatter"})
+
+#: ``dict_kwargs`` keys of that series. Not Plotly Express parameters: the
+#: figure builder pops them before the px call and adds the trace itself.
+SECONDARY_AXIS_PARAMS: tuple[str, ...] = ("y2", "y2_type", "y2_agg")
+
+#: How the secondary series is drawn.
+SECONDARY_AXIS_TYPES: tuple[str, ...] = ("line", "scatter", "bar")
+
+#: How the secondary series reduces the rows sharing an x value. Unset draws
+#: the rows as they are, except a bar, which sums them as a px bar does.
+SECONDARY_AXIS_AGGREGATIONS: tuple[str, ...] = ("sum", "mean", "median", "min", "max", "count")
+
+#: Hierarchical charts: ``path`` lists their levels, outermost first.
+HIERARCHY_VISU_TYPES: frozenset[str] = frozenset({"sunburst", "treemap"})
 
 # ---------------------------------------------------------------------------
 # Interactive component type × column_type compatibility

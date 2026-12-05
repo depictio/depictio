@@ -169,6 +169,8 @@ ChartType = Literal[
     "funnel",
     "density_heatmap",
     "density_contour",
+    "sunburst",
+    "treemap",
     "heatmap",
 ]
 
