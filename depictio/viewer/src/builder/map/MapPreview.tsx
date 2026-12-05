@@ -6,11 +6,21 @@
  *
  * Choropleth needs a geojson DC + feature ID lookup, which isn't doable
  * client-side from preview rows alone — that case falls back to a summary.
+ *
+ * A country map (`choropleth_country`) needs no geometry beyond what Plotly
+ * ships, so it previews: rows are aggregated per country here, over the same
+ * sample, and drawn with Plotly's own ISO-3 / country-name matching. ISO 2
+ * codes are only resolved server-side (the matching table lives there), so that
+ * mode previews after save.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Stack, Text } from '@mantine/core';
 import Plot from 'react-plotly.js';
-import { collapseMapAttribution, fetchDataCollectionPreview } from 'depictio-react-core';
+import {
+  collapseMapAttribution,
+  ensureGeoTopojson,
+  fetchDataCollectionPreview,
+} from 'depictio-react-core';
 import type { PreviewResult } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import { useBuilderPreviewFilters } from '../useBuilderPreviewFilters';
@@ -25,6 +35,45 @@ interface MapConfig {
   hover_columns?: string[];
   map_style?: string;
   opacity?: number;
+  locations_column?: string;
+  location_mode?: string;
+  choropleth_aggregation?: string;
+}
+
+/** One value per country from the sample rows: the aggregation of the value
+ *  column, or the number of rows when there is none. Mirrors the server's
+ *  `_aggregate_by_location` for the aggregations a sample can answer. */
+function aggregateByCountry(
+  rows: Array<Record<string, unknown>>,
+  locationsColumn: string,
+  valueColumn: string | undefined,
+  aggregation: string | undefined,
+): { locations: string[]; values: number[] } {
+  const groups = new Map<string, number[]>();
+  for (const row of rows) {
+    const loc = row?.[locationsColumn];
+    if (loc == null || String(loc).trim() === '') continue;
+    const key = String(loc).trim();
+    const raw = valueColumn ? Number(row?.[valueColumn]) : 1;
+    const bucket = groups.get(key) ?? [];
+    if (Number.isFinite(raw)) bucket.push(raw);
+    groups.set(key, bucket);
+  }
+  const agg = aggregation ?? (valueColumn ? 'sum' : 'count');
+  const locations: string[] = [];
+  const values: number[] = [];
+  for (const [loc, nums] of groups) {
+    if (!nums.length) continue;
+    let value: number;
+    if (agg === 'count') value = nums.length;
+    else if (agg === 'mean') value = nums.reduce((a, b) => a + b, 0) / nums.length;
+    else if (agg === 'min') value = Math.min(...nums);
+    else if (agg === 'max') value = Math.max(...nums);
+    else value = nums.reduce((a, b) => a + b, 0);
+    locations.push(loc);
+    values.push(value);
+  }
+  return { locations, values };
 }
 
 const MapPreview: React.FC = () => {
@@ -37,8 +86,13 @@ const MapPreview: React.FC = () => {
   const previewFilters = useBuilderPreviewFilters();
   const filterKey = JSON.stringify(previewFilters);
 
+  const isCountry = config.map_type === 'choropleth_country';
+  const hasInputs = isCountry
+    ? Boolean(config.locations_column)
+    : Boolean(config.lat_column && config.lon_column);
+
   useEffect(() => {
-    if (!dcId || !config.lat_column || !config.lon_column) {
+    if (!dcId || !hasInputs) {
       setData(null);
       return;
     }
@@ -59,9 +113,67 @@ const MapPreview: React.FC = () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dcId, config.lat_column, config.lon_column, filterKey]);
+  }, [dcId, hasInputs, config.lat_column, config.lon_column, config.locations_column, filterKey]);
+
+  // Country map: aggregated per country, drawn on a geo subplot.
+  const countryFig = useMemo(() => {
+    const locationsColumn = config.locations_column;
+    if (!isCountry || !data?.rows?.length || !locationsColumn) return null;
+    const mode = config.location_mode ?? 'iso3';
+    if (mode === 'iso2') return null;
+    const { locations, values } = aggregateByCountry(
+      data.rows as Array<Record<string, unknown>>,
+      locationsColumn,
+      config.color_column,
+      config.choropleth_aggregation,
+    );
+    if (!locations.length) return null;
+    return {
+      data: [
+        {
+          type: 'choropleth',
+          locations,
+          z: values,
+          locationmode: mode === 'country_names' ? 'country names' : 'ISO-3',
+          colorscale: 'Viridis',
+          marker: { opacity: typeof config.opacity === 'number' ? config.opacity : 0.8 },
+          colorbar: { thickness: 10 },
+        },
+      ] as unknown as Plotly.Data[],
+      layout: {
+        autosize: true,
+        margin: { l: 0, r: 0, t: 0, b: 0 },
+        geo: { projection: { type: 'natural earth' }, showframe: false, bgcolor: 'rgba(0,0,0,0)' },
+        paper_bgcolor: 'rgba(0,0,0,0)',
+      } as Partial<Plotly.Layout>,
+    };
+  }, [
+    isCountry,
+    data,
+    config.locations_column,
+    config.location_mode,
+    config.color_column,
+    config.choropleth_aggregation,
+    config.opacity,
+  ]);
+
+  const [geoReady, setGeoReady] = useState(false);
+  useEffect(() => {
+    if (!countryFig) {
+      setGeoReady(false);
+      return;
+    }
+    let cancelled = false;
+    ensureGeoTopojson({ data: countryFig.data, layout: { geo: {} } }).then(() => {
+      if (!cancelled) setGeoReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [countryFig]);
 
   const fig = useMemo(() => {
+    if (isCountry) return null;
     if (!data?.rows?.length || !config.lat_column || !config.lon_column) return null;
     const lats: number[] = [];
     const lons: number[] = [];
@@ -133,7 +245,44 @@ const MapPreview: React.FC = () => {
         },
       } as Partial<Plotly.Layout>,
     };
-  }, [data, config.lat_column, config.lon_column, config.color_column, config.size_column, config.map_type, config.map_style, config.opacity, config.hover_columns]);
+  }, [isCountry, data, config.lat_column, config.lon_column, config.color_column, config.size_column, config.map_type, config.map_style, config.opacity, config.hover_columns]);
+
+  if (isCountry) {
+    if (!config.locations_column) {
+      return (
+        <PreviewPanel
+          minHeight={320}
+          empty
+          emptyMessage="Pick the column holding the countries to preview the map."
+        />
+      );
+    }
+    if ((config.location_mode ?? 'iso3') === 'iso2') {
+      return (
+        <PreviewPanel minHeight={320}>
+          <Text size="sm">ISO 2 codes are matched on the server: the map renders after save.</Text>
+        </PreviewPanel>
+      );
+    }
+    return (
+      <PreviewPanel minHeight={320} loading={loading} error={error}>
+        {countryFig && geoReady && (
+          <Plot
+            data={countryFig.data}
+            layout={countryFig.layout}
+            config={{ displaylogo: false, responsive: true }}
+            useResizeHandler
+            style={{ width: '100%', height: 320 }}
+          />
+        )}
+        {!loading && !error && !countryFig && data && (
+          <Text size="sm" c="dimmed">
+            No country to draw in the first rows of this collection.
+          </Text>
+        )}
+      </PreviewPanel>
+    );
+  }
 
   if (!config.lat_column || !config.lon_column) {
     return (

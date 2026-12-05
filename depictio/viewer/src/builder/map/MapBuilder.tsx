@@ -3,6 +3,12 @@
  * depictio/dash/modules/map_component/design_ui.py — Plotly Express
  * scatter_map / density_map / choropleth_map with lat/lon/color/size pickers,
  * hover columns, map style, opacity, and cross-filter selection toggle.
+ *
+ * `choropleth_country` is the odd one out: a world map from a column of country
+ * codes or names, drawn with Plotly's own country outlines. No lat/lon, no
+ * basemap, no selection; it asks for the location column, how it is written,
+ * and what to draw per country (a value column and how to aggregate it, or a
+ * row count).
  */
 import React, { useEffect, useState } from 'react';
 import {
@@ -27,6 +33,21 @@ const MAP_TYPES = [
   { value: 'scatter_map', label: 'Scatter (markers)' },
   { value: 'density_map', label: 'Density / heat' },
   { value: 'choropleth_map', label: 'Choropleth' },
+  { value: 'choropleth_country', label: 'Countries (world map)' },
+];
+
+const LOCATION_MODES = [
+  { value: 'iso3', label: 'ISO 3 codes (FRA, DEU)' },
+  { value: 'iso2', label: 'ISO 2 codes (FR, DE)' },
+  { value: 'country_names', label: 'Country names (France, Germany)' },
+];
+
+const COUNTRY_AGGREGATIONS = [
+  { value: 'count', label: 'Count' },
+  { value: 'sum', label: 'Sum' },
+  { value: 'mean', label: 'Mean' },
+  { value: 'min', label: 'Min' },
+  { value: 'max', label: 'Max' },
 ];
 
 const MAP_STYLES = [
@@ -60,6 +81,9 @@ const MapBuilder: React.FC = () => {
     title?: string;
     lat_column?: string;
     lon_column?: string;
+    locations_column?: string;
+    location_mode?: string;
+    choropleth_aggregation?: string;
     color_column?: string;
     size_column?: string;
     hover_columns?: string[];
@@ -112,6 +136,7 @@ const MapBuilder: React.FC = () => {
   }, [dcId]);
 
   const mapType = config.map_type ?? 'scatter_map';
+  const isCountry = mapType === 'choropleth_country';
   const mapStyle = config.map_style ?? 'carto-positron';
   const opacity = typeof config.opacity === 'number' ? config.opacity : 0.8;
   const selectionEnabled = !!config.selection_enabled;
@@ -127,38 +152,76 @@ const MapBuilder: React.FC = () => {
       <BuilderSection
         value="coordinates"
         icon="mdi:map-marker-radius"
-        title="Map & coordinates"
-        subtitle="The kind of map and the latitude / longitude columns"
+        title={isCountry ? 'Map & countries' : 'Map & coordinates'}
+        subtitle={
+          isCountry
+            ? 'The kind of map and the column holding the countries'
+            : 'The kind of map and the latitude / longitude columns'
+        }
       >
         <Stack gap="md">
           <Select
             label="Map type"
             data={MAP_TYPES}
             value={mapType}
-            onChange={(val) => patchConfig({ map_type: val })}
+            onChange={(val) =>
+              // A country map has no selection to filter by, and a default
+              // location mode keeps the saved component explicit.
+              patchConfig(
+                val === 'choropleth_country'
+                  ? {
+                      map_type: val,
+                      selection_enabled: false,
+                      location_mode: config.location_mode ?? 'iso3',
+                    }
+                  : { map_type: val },
+              )
+            }
             allowDeselect={false}
           />
 
-          <ColumnSelect
-            label="Latitude Column"
-            value={config.lat_column}
-            onChange={(name) => patchConfig({ lat_column: name })}
-            numericOnly
-            required
-          />
+          {isCountry ? (
+            <>
+              <ColumnSelect
+                label="Country column"
+                description="A column of country codes or names. No GeoJSON needed: the country outlines come with the map."
+                value={config.locations_column}
+                onChange={(name) => patchConfig({ locations_column: name })}
+                required
+              />
+              <Select
+                label="Countries are written as"
+                description="Values that match no country are listed on the map instead of being dropped silently."
+                data={LOCATION_MODES}
+                value={config.location_mode ?? 'iso3'}
+                onChange={(val) => val && patchConfig({ location_mode: val })}
+                allowDeselect={false}
+              />
+            </>
+          ) : (
+            <>
+              <ColumnSelect
+                label="Latitude Column"
+                value={config.lat_column}
+                onChange={(name) => patchConfig({ lat_column: name })}
+                numericOnly
+                required
+              />
 
-          <ColumnSelect
-            label="Longitude Column"
-            value={config.lon_column}
-            onChange={(name) => patchConfig({ lon_column: name })}
-            numericOnly
-            required
-          />
+              <ColumnSelect
+                label="Longitude Column"
+                value={config.lon_column}
+                onChange={(name) => patchConfig({ lon_column: name })}
+                numericOnly
+                required
+              />
 
-          {autofilledFromDc && (
-            <Text size="xs" c="dimmed" mt={-8}>
-              Pre-filled from data collection metadata
-            </Text>
+              {autofilledFromDc && (
+                <Text size="xs" c="dimmed" mt={-8}>
+                  Pre-filled from data collection metadata
+                </Text>
+              )}
+            </>
           )}
         </Stack>
       </BuilderSection>
@@ -167,15 +230,36 @@ const MapBuilder: React.FC = () => {
         value="marks"
         icon="mdi:map-marker-multiple-outline"
         title="Marks"
-        subtitle="Colour, size and the hover tooltip's columns"
+        subtitle={
+          isCountry
+            ? "What each country is coloured by, and the hover tooltip's columns"
+            : "Colour, size and the hover tooltip's columns"
+        }
       >
         <Stack gap="md">
           <ColumnSelect
-            label="Color Column"
+            label={isCountry ? 'Value column' : 'Color Column'}
+            description={
+              isCountry
+                ? 'Optional. Without one, each country is coloured by its number of rows.'
+                : undefined
+            }
             value={config.color_column}
             onChange={(name) => patchConfig({ color_column: name })}
             clearable
           />
+
+          {isCountry && (
+            <Select
+              label="Aggregation"
+              description="How the rows of one country are combined. Sum, mean, min and max need a value column."
+              data={COUNTRY_AGGREGATIONS}
+              value={config.choropleth_aggregation ?? null}
+              onChange={(val) => patchConfig({ choropleth_aggregation: val ?? undefined })}
+              placeholder={config.color_column ? 'None (values as they are)' : 'Count (default)'}
+              clearable
+            />
+          )}
 
           {mapType === 'scatter_map' && (
             <ColumnSelect
@@ -212,14 +296,16 @@ const MapBuilder: React.FC = () => {
             onChange={(e) => patchConfig({ title: e.currentTarget.value })}
           />
 
-          <Field label="Map Style" description="The base map drawn under the marks.">
-            <SegmentedControl
-              data={MAP_STYLES}
-              value={mapStyle}
-              onChange={(val) => patchConfig({ map_style: val })}
-              fullWidth
-            />
-          </Field>
+          {!isCountry && (
+            <Field label="Map Style" description="The base map drawn under the marks.">
+              <SegmentedControl
+                data={MAP_STYLES}
+                value={mapStyle}
+                onChange={(val) => patchConfig({ map_style: val })}
+                fullWidth
+              />
+            </Field>
+          )}
 
           <Field label="Opacity" description="How opaque the marks are over the base map.">
             <Slider
@@ -268,15 +354,17 @@ const MapBuilder: React.FC = () => {
         </Field>
       </BuilderSection>
 
-      <CrossFilterSection
-        enabled={selectionEnabled}
-        onEnabledChange={(checked) =>
-          patchConfig({ selection_enabled: checked })
-        }
-        column={config.selection_column}
-        onColumnChange={(name) => patchConfig({ selection_column: name })}
-        columnDescription="Column to extract from selected points"
-      />
+      {!isCountry && (
+        <CrossFilterSection
+          enabled={selectionEnabled}
+          onEnabledChange={(checked) =>
+            patchConfig({ selection_enabled: checked })
+          }
+          column={config.selection_column}
+          onColumnChange={(name) => patchConfig({ selection_column: name })}
+          columnDescription="Column to extract from selected points"
+        />
+      )}
 
       <PlacementSection />
     </BuilderSections>
