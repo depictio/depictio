@@ -345,6 +345,40 @@ export function patchOverrides(
   return next;
 }
 
+/** The author's overrides after the heatmap's "Table shape" switch.
+ *
+ *  The long-format keys are unset either way (the mapping re-binds them in long
+ *  mode; `long_aggregation` is not nullable, so its default stands for unset).
+ *  The matrix's value list and pattern belong to the shape being left:
+ *   - to the long list they are unset too. A saved matrix's sample columns, or
+ *     a template's pattern, are not columns of the pivot (its columns are the
+ *     values of the column column), and the save path refills a role-derived
+ *     key the mapping no longer produces from the saved config, so leaving
+ *     them failed the tile on its first render;
+ *   - back to the matrix the overrides on them are dropped, which restores
+ *     whatever the saved or catalog config had. */
+export function heatmapShapeOverrides(
+  inherited: Record<string, unknown> | null | undefined,
+  overrides: Record<string, unknown> | null | undefined,
+  shape: 'matrix' | 'long',
+): Record<string, unknown> {
+  const next = patchOverrides(inherited, overrides, {
+    long_row_column: undefined,
+    long_col_column: undefined,
+    long_value_column: undefined,
+    long_aggregation: 'mean',
+  });
+  if (shape === 'long') {
+    return patchOverrides(inherited, next, {
+      value_columns: undefined,
+      value_columns_pattern: undefined,
+    });
+  }
+  delete next.value_columns;
+  delete next.value_columns_pattern;
+  return next;
+}
+
 /** The config a component actually renders with: the catalog or previously
  *  saved preset underneath, the author's own Tier-2 edits on top.
  *

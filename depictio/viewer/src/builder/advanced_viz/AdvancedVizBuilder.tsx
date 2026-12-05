@@ -57,6 +57,7 @@ import {
   mergedPresetConfig,
   panelColumnOfRole,
   bindingKey,
+  heatmapShapeOverrides,
   patchOverrides,
   rolesFromConfigBlob,
 } from './configBlob';
@@ -791,13 +792,16 @@ const AdvancedVizBuilder: React.FC = () => {
       for (const role of longRoles) delete next[role];
       if (row && !next.index) next.index = row;
     }
-    patchConfig({ column_mapping: next });
-    setOverrideFields({
-      long_row_column: undefined,
-      long_col_column: undefined,
-      long_value_column: undefined,
-      // Not nullable: the default stands in for "unset".
-      long_aggregation: 'mean',
+    // The overrides of the shape being left go with it, the matrix's value
+    // list and pattern included (see `heatmapShapeOverrides`).
+    const c = useBuilderStore.getState().config as {
+      preset_config?: Record<string, unknown> | null;
+      config?: Record<string, unknown> | null;
+      viz_overrides?: Record<string, unknown> | null;
+    };
+    patchConfig({
+      column_mapping: next,
+      viz_overrides: heatmapShapeOverrides(c.preset_config ?? c.config, c.viz_overrides, shape),
     });
   };
 
@@ -1280,7 +1284,11 @@ const AdvancedVizBuilder: React.FC = () => {
                 : []
             }
             onChange={(v) => setRole('row_annotation_cols', v)}
-            data={columnOptions(STRING_LIKE)}
+            // The axes of a long list vary along a row: not a row category
+            // (the worker drops them).
+            data={columnOptions(STRING_LIKE).filter(
+              (o) => !longHeatmap || (o.value !== columnMapping.long_row && o.value !== columnMapping.long_col),
+            )}
             searchable
             clearable
           />
