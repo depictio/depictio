@@ -950,13 +950,17 @@ def _secondary_frame(scan: pl.LazyFrame, plan: AggPlan) -> pl.DataFrame | None:
     from depictio.api.v1.services.figure.figure_builder import (
         _secondary_axis_frame,
         secondary_axis_reduction,
+        secondary_axis_refusal,
     )
 
     assert plan.secondary is not None and plan.x  # guaranteed by plan_aggregation
     column = plan.secondary["column"]
-    if column == plan.x:
-        return scan.select(plan.x).head(0).collect()  # add_secondary_axis skips it
     reduction = secondary_axis_reduction(plan.secondary)
+    refusal = secondary_axis_refusal(scan.collect_schema()[column], reduction)
+    if column == plan.x or refusal:
+        # Nothing to reduce: add_secondary_axis reads why from the empty frame
+        # (the same column twice, or a text column to sum) and leaves the bars.
+        return scan.select(list(dict.fromkeys([plan.x, column]))).head(0).collect()
     projected = scan.select([plan.x, column])
     if reduction is None:
         if int(projected.select(pl.len()).collect().item()) > _MAX_GROUPS:

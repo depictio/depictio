@@ -281,6 +281,133 @@ class TestSecondaryAxis:
         fig = create_figure_from_data(APPS, "box", {"x": "year", "y": "submitted", "y2": "rate"})
         assert len(fig.data) == 1 and fig.data[0].type == "box"
 
+    @pytest.mark.parametrize("x", ["year", "continent"])
+    @pytest.mark.parametrize("fast", [False, True])
+    def test_secondary_bars_sit_beside_the_bars(self, x, fast):
+        # plotly.js lays bars out per subplot: a right-hand axis is a subplot of
+        # its own, so without a width and offset each secondary bar is drawn
+        # full width over the main bar at the same x and hides it.
+        kwargs = {"x": x, "y": "submitted", "y2": "granted", "y2_type": "bar"}
+        if fast:
+            plan = plan_aggregation("bar", kwargs)
+            assert plan is not None
+            fig = build_aggregated_figure(APPS.lazy(), plan)
+        else:
+            fig = create_figure_from_data(APPS, "bar", kwargs)
+        bars, secondary = fig.data
+        assert secondary.yaxis == "y2" and secondary.type == "bar"
+        # One year apart, or one category.
+        assert bars.width == pytest.approx(0.4) and bars.offset == pytest.approx(-0.4)
+        assert secondary.width == pytest.approx(0.4) and secondary.offset == 0
+
+    def test_secondary_bars_beside_stacked_bars(self):
+        fig = create_figure_from_data(
+            APPS,
+            "bar",
+            {"x": "year", "y": ["submitted", "granted"], "y2": "amount", "y2_type": "bar"},
+        )
+        *stacked, secondary = fig.data
+        assert len(stacked) == 2 and secondary.yaxis == "y2"
+        # Still stacked: an explicit offset does not take a bar out of its stack.
+        assert fig.layout.barmode == "relative"
+        assert all(t.offset == pytest.approx(-0.4) for t in stacked)
+        assert secondary.offset == 0
+
+    def test_secondary_bars_beside_grouped_bars(self):
+        fig = create_figure_from_data(
+            APPS,
+            "bar",
+            {
+                "x": "year",
+                "y": "submitted",
+                "color": "continent",
+                "barmode": "group",
+                "y2": "rate",
+                "y2_type": "bar",
+                "y2_agg": "mean",
+            },
+        )
+        *grouped, secondary = fig.data
+        # One offset group per colour plus the secondary axis's own, all in
+        # one alignment group across both subplots.
+        groups = {t.alignmentgroup for t in fig.data}
+        assert len(groups) == 1
+        offsets = [t.offsetgroup for t in fig.data]
+        assert len(set(offsets)) == len(offsets) and secondary.offsetgroup == "y2"
+        assert all(t.offset is None for t in grouped)
+
+    def test_secondary_bars_on_dates_measure_the_step_in_ms(self):
+        days = APPS.with_columns(
+            pl.date(pl.col("year"), 1, 1).alias("day"),
+        )
+        fig = create_figure_from_data(
+            days, "bar", {"x": "day", "y": "submitted", "y2": "granted", "y2_type": "bar"}
+        )
+        step = 365 * 24 * 3600 * 1000  # 2021-01-01 -> 2022-01-01
+        assert fig.data[1].width == pytest.approx(0.4 * step)
+
+    @pytest.mark.parametrize("fast", [False, True])
+    @pytest.mark.parametrize("extra", [{"y2_type": "bar"}, {"y2_agg": "sum"}, {"y2_agg": "mean"}])
+    def test_a_text_column_costs_the_secondary_series_not_the_chart(self, extra, fast):
+        # Polars refuses a sum of text: the whole figure used to become an
+        # error card for a secondary column picked from the full column list.
+        kwargs = {"x": "year", "y": "submitted", "y2": "country", **extra}
+        if fast:
+            plan = plan_aggregation("bar", kwargs)
+            assert plan is not None
+            fig = build_aggregated_figure(APPS.lazy(), plan)
+        else:
+            fig = create_figure_from_data(APPS, "bar", kwargs)
+        assert fig is not None
+        assert [t.type for t in fig.data] == ["bar"]
+        assert not fig.layout.annotations
+
+    def test_a_text_column_can_still_be_counted(self):
+        fig = create_figure_from_data(
+            APPS, "bar", {"x": "year", "y": "submitted", "y2": "country", "y2_agg": "count"}
+        )
+        assert [t.yaxis for t in fig.data] == ["y", "y2"]
+
+
+class TestCatalogPreview:
+    """The catalog preview draws a render as a dashboard tile does."""
+
+    @staticmethod
+    def _render(visu: str, **dict_kwargs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            code=None, visu_type=visu, dict_kwargs=dict_kwargs, reference_lines=[]
+        )
+
+    @pytest.mark.parametrize("y2_type", ["line", "bar"])
+    def test_one_secondary_series_on_the_bar_fast_path(self, y2_type):
+        from depictio.catalog.payload import _figure_payload
+
+        render = self._render(
+            "bar", x="year", y="submitted", y2="rate", y2_type=y2_type, y2_agg="mean"
+        )
+        figure = _figure_payload(APPS, render)["figure"]
+        # The aggregated figure carries its secondary series already: adding it
+        # again drew it twice, on a y2 and a y3 axis.
+        assert [t.get("yaxis") for t in figure["data"]] == ["y", "y2"]
+        assert "yaxis3" not in figure["layout"]
+
+    def test_secondary_series_on_the_px_path(self):
+        from depictio.catalog.payload import _figure_payload
+
+        render = self._render("line", x="year", y=["submitted", "granted"], y2="rate")
+        figure = _figure_payload(APPS, render)["figure"]
+        assert [t.get("yaxis") for t in figure["data"]] == ["y", "y", "y2"]
+
+    def test_hierarchy_with_missing_levels(self):
+        from depictio.catalog.payload import _figure_payload
+
+        render = self._render("sunburst", path=["continent", "country"])
+        figure = _figure_payload(APPS, render)["figure"]
+        assert figure["data"][0]["type"] == "sunburst"
+        assert HIERARCHY_MISSING_LABEL in figure["data"][0]["labels"]
+
 
 # ---------------------------------------------------------------------------
 # Sunburst / treemap

@@ -716,6 +716,70 @@ def secondary_axis_reduction(spec: dict[str, Any]) -> str | None:
     return spec.get("agg") or ("sum" if spec.get("type") == "bar" else None)
 
 
+#: Reductions that only mean something over numbers. Polars refuses a ``sum``
+#: of text outright (and a ``mean`` of it is all nulls), which must cost the
+#: figure its secondary series, not the whole chart. A date has a mean and a
+#: median but no sum.
+_NUMERIC_REDUCTIONS = frozenset({"sum", "mean", "median"})
+
+
+def secondary_axis_refusal(dtype: Any, reduction: str | None) -> str | None:
+    """Why a column of ``dtype`` cannot be reduced by ``reduction``, if it cannot."""
+    import polars as pl
+
+    if reduction not in _NUMERIC_REDUCTIONS:
+        return None
+    ok = dtype.is_numeric() or dtype == pl.Boolean
+    if reduction != "sum":
+        ok = ok or (dtype.is_temporal() and dtype not in (pl.Duration, pl.Time))
+    return None if ok else f"a {reduction} needs a numeric column, not {dtype}"
+
+
+def _place_secondary_bars(fig: go.Figure, trace: Any, positions: Any) -> None:
+    """Put secondary bars beside the bars of the main axis, not over them.
+
+    plotly.js lays bars out per subplot, and a right-hand axis is a subplot of
+    its own: left alone, each secondary bar is drawn full width on top of the
+    main bar at the same x and hides it. In ``group`` mode the two subplots
+    share an alignment group, and each axis is its own offset group (the main
+    bars keep theirs). Otherwise (px's default ``relative``, where the main
+    bars stack) both take half the slot through an explicit ``width`` and
+    ``offset``, which plotly applies after stacking, in units of the x axis:
+    one category, or the smallest step between the x values.
+    """
+    import polars as pl
+
+    main = [t for t in fig.data if t.type == "bar"]
+    if not main:
+        return
+    if fig.layout.barmode == "group":
+        shared = main[0].alignmentgroup or "depictio"
+        for t in main:
+            t.alignmentgroup = shared
+            t.offsetgroup = t.offsetgroup or "y"
+        trace.alignmentgroup = shared
+        trace.offsetgroup = trace.yaxis
+        return
+
+    series = pl.Series(positions)
+    step: float | None = 1.0
+    if series.dtype.is_numeric() or series.dtype.is_temporal():
+        if series.dtype.is_temporal():
+            # Date axes measure widths in milliseconds.
+            series = series.cast(pl.Datetime("ms")).dt.epoch("ms")
+        distinct = series.drop_nulls().unique().sort().cast(pl.Float64)
+        diffs = distinct.diff().drop_nulls()
+        step = float(diffs.min()) if len(diffs) else None
+    if not step:
+        return  # a single x value: one bar each, nothing to share
+    width = 0.4 * step
+    for t in main:
+        t.width = width
+        t.offset = -width
+    trace.width = width
+    trace.offset = 0
+
+
 def add_secondary_axis(
     fig: go.Figure,
     plot_df: Any,
@@ -751,6 +815,10 @@ def add_secondary_axis(
         reason = "a horizontal chart has no right-hand y axis"
     elif kwargs.get("facet_row") or kwargs.get("facet_col"):
         reason = "a faceted chart has one y axis per panel"
+    else:
+        # A reduced frame holds the reduction's result, so an empty one (the
+        # fast path found nothing it could reduce) still says why here.
+        reason = secondary_axis_refusal(plot_df.schema[column], secondary_axis_reduction(spec))
     if reason:
         logger.info(f"Secondary y axis not drawn: {reason}")
         return False
@@ -797,6 +865,7 @@ def add_secondary_axis(
     }
     if kind == "bar":
         trace: Any = go.Bar(**common, marker={"color": colour} if colour else None)
+        _place_secondary_bars(fig, trace, frame[x])
     else:
         trace = go.Scatter(
             **common,
@@ -827,15 +896,19 @@ def add_secondary_axis(
     )
     # The default legend sits just right of the plot, where the right-hand
     # axis now draws its ticks; laid out in a row under the plot instead,
-    # unless the author placed it.
+    # unless the author placed it. Against the bottom of the whole figure, as
+    # the minimal style does (`style_presets._style_legend`): a paper-relative
+    # offset lands on the x-axis title in a short tile. The legend reserves
+    # the bottom margin it takes.
     if fig.layout.legend.orientation is None and fig.layout.legend.y is None:
         fig.update_layout(
             legend={
                 "orientation": "h",
                 "x": 0.5,
                 "xanchor": "center",
-                "y": -0.15,
-                "yanchor": "top",
+                "y": 0,
+                "yref": "container",
+                "yanchor": "bottom",
                 "title": {"text": ""},
             }
         )
