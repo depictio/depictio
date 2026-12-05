@@ -148,7 +148,7 @@ AdvancedVizKind = Literal[
 ]
 
 # Map visualization types
-MapType = Literal["scatter_map", "density_map", "choropleth_map"]
+MapType = Literal["scatter_map", "density_map", "choropleth_map", "choropleth_country"]
 
 # Chart/visualization types (from figure_component/definitions.py).
 # ``violin`` is the per-cluster distribution every single-cell tool draws beside

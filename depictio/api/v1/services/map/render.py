@@ -277,6 +277,25 @@ def render_map(
 
     total_count = len(pandas_df)
 
+    # A country map needs none of the tile-map machinery below (no centre, zoom
+    # or basemap: Plotly's own geometry is the map), so it has its own path.
+    if map_type == "choropleth_country":
+        return _render_country_map(
+            pandas_df,
+            locations_column=locations_column or "",
+            location_mode=trigger_data.get("location_mode") or "iso3",
+            color_column=color_column,
+            hover_columns=hover_columns,
+            choropleth_aggregation=choropleth_aggregation,
+            color_continuous_scale=color_continuous_scale,
+            range_color=range_color,
+            opacity=opacity,
+            extra_kwargs=extra_kwargs,
+            title=title,
+            theme=theme,
+            total_count=total_count,
+        )
+
     # Drop rows with missing required columns
     if map_type in ("scatter_map", "density_map"):
         if lat_column in pandas_df.columns and lon_column in pandas_df.columns:
@@ -596,6 +615,205 @@ def _render_density_map(
     return px.density_map(**kwargs)
 
 
+def _aggregate_by_location(
+    df: Any,
+    locations_column: str,
+    value_column: str | None,
+    aggregation: str | None,
+) -> tuple[Any, str | None]:
+    """One row per location: ``aggregation`` of ``value_column``.
+
+    Returns the frame to plot and the column that carries the value. Without an
+    aggregation, or one that needs a value column the frame lacks (every one but
+    ``count``), the frame comes back untouched. ``count`` with no value column counts rows per
+    location into a ``count`` column, so nothing about the author's own
+    columns is overwritten.
+    """
+    if not aggregation or locations_column not in df.columns:
+        return df, value_column
+    if aggregation == "count":
+        if value_column and value_column in df.columns:
+            # Non-null values per location.
+            out = df.groupby(locations_column, as_index=False).agg(
+                **{value_column: (value_column, "count")}
+            )
+            return out, value_column
+        count_name = "count" if "count" != locations_column else "count_"
+        out = (
+            df.groupby(locations_column, as_index=False).size().rename(columns={"size": count_name})
+        )
+        return out, count_name
+    if value_column and value_column in df.columns:
+        # sum, mean, min, max
+        out = df.groupby(locations_column, as_index=False).agg(
+            **{value_column: (value_column, aggregation)}
+        )
+        return out, value_column
+    return df, value_column
+
+
+#: How many distinct unmatched values travel to the viewer. The count is exact;
+#: the list is for the author to recognise the pattern, not an audit log.
+_UNMATCHED_LIST_MAX = 100
+
+
+def _free_name(df: Any, base: str) -> str:
+    """``base``, or ``base_`` repeated until no column of ``df`` has that name."""
+    name = base
+    while name in df.columns:
+        name += "_"
+    return name
+
+
+def _empty_country_figure(theme: str, text: str) -> Any:
+    """A placeholder figure carrying one line of text, in the theme's template."""
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    fig.update_layout(template=get_theme_template(theme), paper_bgcolor="rgba(0,0,0,0)")
+    fig.add_annotation(
+        text=text,
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.5,
+        showarrow=False,
+        font={"size": 16},
+    )
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    return fig
+
+
+def _render_country_map(
+    df: Any,
+    locations_column: str,
+    location_mode: str,
+    color_column: str | None,
+    hover_columns: list[str],
+    choropleth_aggregation: str | None,
+    color_continuous_scale: str | None,
+    range_color: list[float] | None,
+    opacity: float,
+    extra_kwargs: dict,
+    title: str | None,
+    theme: str,
+    total_count: int,
+) -> tuple[Any, dict]:
+    """Render a world map from a column of country codes or names.
+
+    Plotly ships the country geometry, so there is no GeoJSON and no tile
+    layer: this is ``px.choropleth`` (a ``geo`` subplot) with
+    ``locationmode="ISO-3"``. Locations are resolved to ISO3 here, first, so
+    ``USA`` and ``United States`` aggregate together and the values that match
+    no country can be handed back (``data_info["unmatched_locations"]``)
+    instead of vanishing inside Plotly.
+
+    Without a ``color_column`` (or with ``choropleth_aggregation="count"``)
+    the value drawn is the number of rows per country.
+    """
+    import plotly.express as px
+    import plotly.io as pio
+
+    from depictio.api.v1.services.map.countries import country_name, resolve_locations
+
+    data_info: dict[str, Any] = {
+        "displayed_count": 0,
+        "total_count": total_count,
+        # No viewport to remember or to re-fit: a geo subplot frames itself.
+        "center": None,
+        "zoom": None,
+        "fit": None,
+        "color_discrete_map": None,
+        "location_mode": location_mode,
+        "unmatched_locations": [],
+        "unmatched_total": 0,
+    }
+    if locations_column not in df.columns:
+        data_info["error"] = f"Column '{locations_column}' not found"
+        return _empty_country_figure(theme, f"Column '{locations_column}' not found"), data_info
+
+    iso_col = _free_name(df, "iso3")
+    name_col = _free_name(df, "country")
+    iso3, unmatched = resolve_locations(df[locations_column].tolist(), location_mode)
+    data_info["unmatched_total"] = len(unmatched)
+    data_info["unmatched_locations"] = unmatched[:_UNMATCHED_LIST_MAX]
+
+    matched = df.assign(**{iso_col: iso3}).dropna(subset=[iso_col])
+    displayed_count = len(matched)
+    data_info["displayed_count"] = displayed_count
+    if displayed_count == 0:
+        text = "No country matched" if unmatched else "No valid data found"
+        return _empty_country_figure(theme, text), data_info
+
+    # Rows per country when nothing says what to draw; an explicit value column
+    # with no aggregation is left as the author wrote it.
+    aggregation = choropleth_aggregation or (None if color_column else "count")
+    if color_column and color_column not in matched.columns:
+        color_column = None
+        aggregation = aggregation or "count"
+    plot_df, value_column = _aggregate_by_location(matched, iso_col, color_column, aggregation)
+    plot_df = plot_df.assign(**{name_col: plot_df[iso_col].map(country_name)})
+    data_info["matched_countries"] = int(plot_df[iso_col].nunique())
+
+    kwargs: dict[str, Any] = {
+        "data_frame": plot_df,
+        "locations": iso_col,
+        "locationmode": "ISO-3",
+        "hover_name": name_col,
+        "projection": "natural earth",
+    }
+    if value_column and value_column in plot_df.columns:
+        kwargs["color"] = value_column
+    if color_continuous_scale:
+        kwargs["color_continuous_scale"] = color_continuous_scale
+    if range_color and len(range_color) == 2:
+        kwargs["range_color"] = range_color
+    if hover_columns:
+        valid_hover = [c for c in hover_columns if c in plot_df.columns]
+        if valid_hover:
+            kwargs["hover_data"] = valid_hover
+    _merge_extra_kwargs(kwargs, extra_kwargs)
+
+    try:
+        fig = px.choropleth(**kwargs)
+        # px.choropleth has no opacity argument; it lives on the trace marker.
+        fig.update_traces(marker={"opacity": opacity})
+        template = get_theme_template(theme)
+        # Every country is outlined, matched or not, in the theme's own grid
+        # colour: the countries the data never mentions stay visible as empty
+        # outlines rather than vanishing into the background.
+        outline = pio.templates[template].layout.xaxis.gridcolor
+        layout_kwargs: dict[str, Any] = {
+            "template": template,
+            "margin": {"l": 0, "r": 0, "t": 30 if title else 0, "b": 0},
+            "paper_bgcolor": "rgba(0,0,0,0)",
+            "geo": {
+                "uirevision": "preserve",
+                "bgcolor": "rgba(0,0,0,0)",
+                "showframe": False,
+                "showcoastlines": False,
+                "showland": False,
+                "showcountries": True,
+                "countrycolor": outline,
+            },
+        }
+        if title:
+            layout_kwargs["title"] = {
+                "text": title,
+                "x": 0.5,
+                "xanchor": "center",
+                "font": {"size": 14},
+            }
+        fig.update_layout(**layout_kwargs)
+    except Exception as e:
+        logger.error(f"Country map rendering failed: {e}", exc_info=True)
+        data_info["error"] = str(e)
+        return _empty_country_figure(theme, f"Map error: {e}"), data_info
+
+    return fig, data_info
+
+
 def _render_choropleth_map(
     df: Any,
     geojson_data: dict | None,
@@ -623,23 +841,10 @@ def _render_choropleth_map(
     # Resolve GeoJSON source: inline dict or URL string
     geojson = geojson_data or geojson_url
 
-    plot_df = df
-
     # Aggregate data if requested (e.g., count samples per country)
-    if choropleth_aggregation and locations_column in df.columns:
-        if choropleth_aggregation == "count":
-            agg_col = color_column or locations_column
-            plot_df = df.groupby(locations_column, as_index=False).agg(
-                **{agg_col: (agg_col, "count")}
-            )
-            # For count, the aggregated column IS the color column
-            if not color_column:
-                color_column = locations_column
-        elif color_column and color_column in df.columns:
-            agg_func = choropleth_aggregation  # sum, mean, min, max
-            plot_df = df.groupby(locations_column, as_index=False).agg(
-                **{color_column: (color_column, agg_func)}
-            )
+    plot_df, color_column = _aggregate_by_location(
+        df, locations_column, color_column, choropleth_aggregation
+    )
 
     kwargs: dict[str, Any] = {
         "data_frame": plot_df,

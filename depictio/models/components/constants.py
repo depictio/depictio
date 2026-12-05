@@ -105,7 +105,12 @@ MAP_TYPES: tuple[str, ...] = (
     "scatter_map",
     "density_map",
     "choropleth_map",
+    "choropleth_country",
 )
+
+# How a country-level map reads its locations column (``choropleth_country``):
+# ISO 3166-1 alpha-3 or alpha-2 codes, or English country names.
+MAP_LOCATION_MODES: tuple[str, ...] = ("iso3", "iso2", "country_names")
 
 MAP_STYLES: tuple[str, ...] = (
     "open-street-map",

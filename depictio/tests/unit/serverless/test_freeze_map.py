@@ -131,3 +131,30 @@ def test_producer_b_ui_figures_draw_in_the_spec_category_colours(tmp_path: Path)
     scaffold = manifest.bindings["depth-scatter"].scaffold
     colours = {t["name"]: t["marker"]["color"] for t in scaffold["data"]}
     assert colours == {"urban": "#e8590c", "marine": "#1c7ed6", "freshwater": "#2f9e44"}
+
+
+def test_country_map_is_frozen_offline_in_both_producers() -> None:
+    from depictio.serverless.maps import COUNTRY_MAP_FROZEN_DETAIL
+
+    comp = {"component_type": "map", "map_type": "choropleth_country"}
+    for plan in (producer_a.classify_stored_component(comp), classify_component(comp)):
+        assert plan.tier is ComponentTier.FROZEN
+        assert plan.detail == COUNTRY_MAP_FROZEN_DETAIL
+
+
+def test_freeze_country_map_carries_the_unmatched_values() -> None:
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain"]})
+    out = freeze_map_payload(
+        {
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "location_mode": "country_names",
+        },
+        df,
+    )
+    assert out["figure"]["data"][0]["type"] == "choropleth"
+    assert out["metadata"]["map_type"] == "choropleth_country"
+    assert out["metadata"]["unmatched_locations"] == ["Atlantis"]
+    assert out["metadata"]["displayed_count"] == 2

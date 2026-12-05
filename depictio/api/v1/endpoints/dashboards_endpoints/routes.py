@@ -4893,6 +4893,11 @@ def render_map_endpoint(
                 # when the viewport was authored rather than derived, which is
                 # the viewer's signal to leave it alone.
                 "fit": data_info.get("fit"),
+                # choropleth_country only: the distinct location values that
+                # matched no country (capped list, exact total), so the tile
+                # can say what the map left out instead of drawing less.
+                "unmatched_locations": data_info.get("unmatched_locations"),
+                "unmatched_total": data_info.get("unmatched_total"),
             },
         }
     except HTTPException:

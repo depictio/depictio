@@ -43,10 +43,25 @@ MAP_FROZEN_DETAIL = (
     "markers draw on a blank background"
 )
 
-#: Map types producer B can render from the bundled table alone. A choropleth
-#: also needs its region geometry, which lives in a GeoJSON data collection or
-#: behind a URL the build-from-spec producer does not fetch.
-TABLE_ONLY_MAP_TYPES = frozenset({"scatter_map", "density_map"})
+#: The detail of a frozen country map (``choropleth_country``): no tile host,
+#: its outlines ship inside the runtime.
+COUNTRY_MAP_FROZEN_DETAIL = (
+    "frozen at the exported filter state; the country outlines ship with the "
+    "runtime, so it draws offline"
+)
+
+#: Map types producer B can render from the bundled table alone. A GeoJSON
+#: choropleth also needs its region geometry, which lives in a GeoJSON data
+#: collection or behind a URL the build-from-spec producer does not fetch; a
+#: country map uses Plotly's own geometry and needs nothing beyond the table.
+TABLE_ONLY_MAP_TYPES = frozenset({"scatter_map", "density_map", "choropleth_country"})
+
+
+def map_frozen_detail(comp: dict[str, Any]) -> str:
+    """The tier detail for ``comp``'s frozen map (a country map has no basemap)."""
+    if comp.get("map_type") == "choropleth_country":
+        return COUNTRY_MAP_FROZEN_DETAIL
+    return MAP_FROZEN_DETAIL
 
 
 def freeze_map_payload(
@@ -82,5 +97,7 @@ def freeze_map_payload(
             "filter_applied": False,
             "displayed_count": data_info.get("displayed_count"),
             "total_count": data_info.get("total_count"),
+            "unmatched_locations": data_info.get("unmatched_locations"),
+            "unmatched_total": data_info.get("unmatched_total"),
         },
     }

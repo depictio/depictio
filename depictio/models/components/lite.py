@@ -29,6 +29,7 @@ from depictio.models.components.constants import (
     FLOATING_PANEL_STATES,
     INTERACTIVE_COMPATIBILITY,
     INTERACTIVE_PLACEMENTS,
+    MAP_LOCATION_MODES,
     MAP_PLACEMENTS,
     MAP_STYLES,
     MAP_TYPES,
@@ -2247,7 +2248,9 @@ class MapLiteComponent(BaseLiteComponent):
     """Lite map component for user definition.
 
     Supports scatter_map, density_map, and choropleth_map visualizations
-    using Plotly Express tile-based map functions (no API key required).
+    using Plotly Express tile-based map functions (no API key required),
+    plus choropleth_country: a world map from a column of country codes or
+    names, drawn with Plotly's own country geometry (no GeoJSON, no tiles).
 
     Example YAML:
         - tag: sample-locations
@@ -2269,7 +2272,8 @@ class MapLiteComponent(BaseLiteComponent):
     # Map type
     map_type: str = Field(
         default="scatter_map",
-        description="Map visualization type (scatter_map, density_map, choropleth_map)",
+        description="Map visualization type (scatter_map, density_map, choropleth_map, "
+        "choropleth_country)",
     )
 
     # Column mappings (required for scatter_map and density_map, not for choropleth_map)
@@ -2304,7 +2308,15 @@ class MapLiteComponent(BaseLiteComponent):
 
     # Choropleth map specific
     locations_column: str | None = Field(
-        default=None, description="Column matching GeoJSON feature IDs"
+        default=None,
+        description="Column matching GeoJSON feature IDs (choropleth_map), or holding "
+        "country codes / names (choropleth_country)",
+    )
+    location_mode: str = Field(
+        default="iso3",
+        description="choropleth_country only: how locations_column is written "
+        "(iso3, iso2, country_names). Values that match no country are listed on the "
+        "tile rather than silently dropped.",
     )
     featureidkey: str = Field(
         default="id", description="Property path in GeoJSON features to match locations"
@@ -2406,6 +2418,28 @@ class MapLiteComponent(BaseLiteComponent):
 
         if self.map_type == "density_map" and not self.z_column:
             raise ValueError("z_column is required when map_type='density_map'")
+
+        # choropleth_country: country codes or names; Plotly ships the geometry,
+        # so no GeoJSON and no lat/lon. color_column is optional (rows are
+        # counted per country without one).
+        if self.map_type == "choropleth_country":
+            if not self.locations_column:
+                raise ValueError("locations_column is required when map_type='choropleth_country'")
+            if self.location_mode not in MAP_LOCATION_MODES:
+                valid = ", ".join(MAP_LOCATION_MODES)
+                raise ValueError(
+                    f"Invalid location_mode '{self.location_mode}'. Valid values: {valid}"
+                )
+            if self.selection_enabled:
+                raise ValueError(
+                    "selection_enabled is not supported for choropleth_country "
+                    "(Plotly does not support lasso/click selection on choropleth traces)"
+                )
+            if self.choropleth_aggregation not in (None, "count") and not self.color_column:
+                raise ValueError(
+                    f"color_column is required when choropleth_aggregation="
+                    f"'{self.choropleth_aggregation}' (only 'count' needs no value column)"
+                )
 
         # choropleth_map requires locations_column, geojson source, color_column
         if self.map_type == "choropleth_map":
