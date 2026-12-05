@@ -47,6 +47,39 @@ class TestDCTableConfig:
         config = DCTableConfig(format="CSV")
         assert config.format == "csv"
 
+    @pytest.mark.parametrize("fmt", ["xls", "xlsx"])
+    def test_a_workbook_table_reads_one_named_sheet(self, fmt):
+        config = DCTableConfig(format=fmt, polars_kwargs={"sheet_name": "Countries"})
+        assert config.polars_kwargs == {"sheet_name": "Countries"}
+        assert DCTableConfig(format=fmt, polars_kwargs={"sheet_id": 2}).polars_kwargs == {
+            "sheet_id": 2
+        }
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            # read_excel hands back {sheet name: frame} for these: no reader of a table takes it.
+            {"sheet_id": 0},
+            {"sheet_id": -1},
+            {"sheet_id": [1, 2]},
+            {"sheet_id": True},
+            {"sheet_id": "1"},
+            {"sheet_name": ["A", "B"]},
+            {"sheet_name": ""},
+            {"sheet_name": 3},
+        ],
+    )
+    def test_a_workbook_table_refuses_several_sheets(self, kwargs):
+        with pytest.raises(ValidationError) as exc_info:
+            DCTableConfig(format="xlsx", polars_kwargs=kwargs)
+        assert "sheet_" in str(exc_info.value)
+
+    def test_sheet_keys_are_left_alone_on_other_formats(self):
+        # Their reader is not read_excel; the guard is for workbooks only.
+        assert DCTableConfig(format="csv", polars_kwargs={"sheet_id": 0}).polars_kwargs == {
+            "sheet_id": 0
+        }
+
     def test_polars_kwargs_valid_dictionary(self):
         """Test polars_kwargs field validation with valid dictionary."""
         config = DCTableConfig(format="csv", polars_kwargs={"delimiter": ","})
