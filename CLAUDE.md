@@ -487,6 +487,13 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   rate limiter fails closed (503), per-account lockout (5 wrong in 15 min). The viewer's
   "Admin sign-in" link (no SSO) follows `DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN`, on by default;
   the flag hides the link only, never the door
+- **Internal read-only access** (#1526, off by default, `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*`): a
+  token-less request from `ALLOWED_NETWORKS` (forwarded headers only from `TRUSTED_PROXIES`) becomes
+  a non-stored reader (`internal_access.py`, id prefix `ffffff1526`) that reads only projects with
+  the owner's `internal_anonymous_read` (server-owned, `PUT /projects/{id}/internal_anonymous_read`),
+  never `is_public`/`"*"`. Default-deny: it exists only on routes in `READ_ROUTES` (+ `EXPORT_ROUTES`
+  with `..._EXPORTS_ENABLED`). A helper that skips `permissions.py` must call
+  `is_internal_reader[_id]` too. **Detail**: `docs/internal-readonly-access.md`
 - S3-compatible storage (bundled SeaweedFS `weed mini` locally, compose service `s3` with a
   `minio` network alias; any S3 endpoint in prod), Delta Lake format. Config prefix
   `DEPICTIO_S3_*` (`settings.s3`); legacy `DEPICTIO_MINIO_*` / `settings.minio` still accepted.

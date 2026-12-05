@@ -1,0 +1,148 @@
+# Internal read-only access
+
+An instance behind single sign-on (SSO) can let people on the organisation's internal
+network open selected projects without signing in. They can read them, but cannot change
+them. Typical uses: a dashboard shown on a lab screen, a link pasted into an internal
+wiki, a colleague who has no account.
+
+It is **off by default** and needs three decisions:
+
+1. **The administrator turns it on** for the instance and lists the internal networks.
+2. **A project owner opens a project** to it, on the project's Permissions page.
+3. **The visitor chooses to browse read-only** on the sign-in page. Signing in stays
+   available.
+
+Without all three, nothing changes: a request without a token gets a 401 as before.
+
+## What an internal reader can and cannot do
+
+An internal reader is a visitor without a token whose request comes from an allowed
+network. Such a visitor:
+
+- **sees only the projects whose owner opened them** (`internal_anonymous_read`). They
+  do not see public projects, projects shared with everyone (`"*"`), or any other
+  project. Lists (projects, dashboards) show the opened projects only;
+- **reads at viewer level**: dashboards, their figures, tables and maps, filter values,
+  data collection schemas and images;
+- **cannot write anything**: no save, edit, delete, comment, annotation, filter state,
+  version or token. These routes keep answering 401;
+- **cannot reach account or admin pages**: profile, groups, tokens, admin and the CLI
+  configuration all answer 401;
+- **may export, only if the administrator also allows it**
+  (`..._EXPORTS_ENABLED`). The offline copy and the HTML report then come with the same
+  limits as for visitors of a public project (#1480): no figure source code, no Python
+  runtime, author code removed from the report. Exports are rate-limited per address and
+  fail closed when the limiter (Redis) is down.
+
+The viewer shows an **Internal read-only access** marker at the bottom of every page for
+as long as the visitor browses this way. The marker has a **Sign in** button.
+
+## Setup
+
+### 1. Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED` | `false` | Master switch. Ignored in public and single-user mode. |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS` | empty | The visitors' networks as CIDRs, comma-separated (`10.20.0.0/16,192.168.40.0/24`). Empty keeps the feature off. |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES` | empty | Every reverse proxy between those visitors and the API, as CIDRs. Only these proxies' `X-Forwarded-For` / `X-Real-IP` headers are believed. Empty: none. |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS` | empty | The host names internal visitors use (the `Host` header). When set, a request addressed to any other name is not admitted. Recommended; see DNS rebinding below. |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED` | `false` | Also allow offline copies and report renders. |
+
+The server refuses to start if a network is malformed, or covers every address (`/0`).
+
+### 2. Address resolution: get the trusted proxies right
+
+The API decides **by address**, so it must see the visitor's real address.
+
+- When the TCP peer is **not** a trusted proxy, its own address is used, and any
+  `X-Forwarded-For` or `X-Real-IP` header is ignored. A client cannot claim an address.
+- When the peer **is** a trusted proxy, `X-Forwarded-For` is walked from the right.
+  Proxies append the address they saw, so the first hop that is not itself a trusted
+  proxy is the visitor. Anything further left could have been written by the client.
+  Without `X-Forwarded-For`, `X-Real-IP` is used.
+- A malformed hop refuses the request. So does an address that is itself a trusted
+  proxy: a proxy is never the visitor.
+
+In the Docker image, the viewer's nginx proxies `/depictio/api` to the backend and
+appends to `X-Forwarded-For`. The trusted proxies are therefore the viewer's nginx plus
+whatever sits in front of it (an ingress controller, a load balancer).
+
+**Keep the infrastructure out of the allowed networks.** If a load balancer or a node
+rewrites the source address (SNAT, e.g. a Kubernetes Service with
+`externalTrafficPolicy: Cluster`), every visitor from the internet arrives with a node
+address. If that node range is inside an allowed network, every visitor from the
+internet is an internal reader. Allow only the visitors' ranges (office, VPN). Keep
+client addresses intact on the way in (`externalTrafficPolicy: Local`, or the PROXY
+protocol).
+
+### 3. Kubernetes (Helm)
+
+`examples/values-internal-readonly.yaml` in the chart is a complete example. It does two
+things:
+
+- it sets the variables above under `backend.env`. Networks, proxies and hosts accept a
+  comma-separated string or a YAML list;
+- it adds a second Ingress with `extraIngresses`. That Ingress uses an internal ingress
+  class (a controller behind an internal load balancer), its own host name and TLS, and
+  a source-range allowlist. The public ingress keeps serving SSO users.
+
+```yaml
+extraIngresses:
+  - name: internal
+    ingressClassName: nginx-internal
+    annotations:
+      nginx.ingress.kubernetes.io/whitelist-source-range: "10.20.0.0/16"
+    hosts:
+      - host: depictio.intranet.example.org
+        paths:
+          - path: /
+            service: { name: depictio-viewer, port: 80 }
+```
+
+Each entry becomes `<release>-<name>-ingress`. A path names a chart Service by its suffix
+(`depictio-viewer`, `depictio-backend`).
+
+### 4. Check it
+
+From a machine on an internal network:
+
+```bash
+curl -s https://depictio.intranet.example.org/depictio/api/v1/auth/me/optional | jq .internal_readonly
+# {"available": true, "exports": false}
+```
+
+`available` is true only when this request qualifies **and** at least one project is
+open. Run the same request from outside: it must say `false`. Then open
+`/projects/{id}/permissions` as a project owner, and turn on **Internal read-only
+access**. The switch asks for an explicit acknowledgement. Turning it off takes effect
+at once. Only owners (and administrators) may change it. Create, update and import
+never set it. On a published (locked) project, only an administrator may change it.
+
+## Threat model
+
+**What is protected.** The data and dashboards of every project that was not opened.
+Every write. The other users' identities, tokens and settings.
+
+**Who is trusted.** Anyone whose request reaches the API from an allowed network,
+through the listed proxies. Nothing else about them is known. There is no account, so
+there is no audit trail per person and no way to revoke one person's access. To shut
+the door, close the project or turn the feature off.
+
+| Threat | Mitigation |
+| --- | --- |
+| A client outside forges `X-Forwarded-For` / `X-Real-IP` | Headers are read only from trusted proxies, rightmost untrusted hop first. Left-hand entries are the client's own word and are skipped. |
+| Infrastructure rewrites source addresses into an allowed range | Documented above. A trusted proxy's own address is never admitted. Allowed networks must exclude node, pod and load-balancer ranges. |
+| A misconfiguration opens everything | `/0` and malformed networks stop the server. An empty network list keeps the feature off. It is ignored in public and single-user mode. |
+| The reader reads more than intended | Permissions recognise the reader by its id. It gets the opened projects at viewer level only: never `is_public`, `"*"` or role lists. Code paths that skip the central helpers apply the same rule: dashboard listing, genome browser tracks, signed image URLs. |
+| A new route lets the reader in by accident | Routes are default-deny. The reader exists only on routes listed in `depictio/api/v1/internal_access.py`. A test checks that each listed route exists and that none changes project content. |
+| A stale or forged token is downgraded to the reader | A request carrying any token never becomes the reader: an invalid token is a 401. No token can resolve to a reader id. |
+| A foreign web page reads the instance through an internal browser (DNS rebinding) | Set `..._ALLOWED_HOSTS`, or route by host name only (Ingress host rules). A rebound name then gets nothing. Cross-origin reads are already blocked by CORS. |
+| A foreign web page triggers exports through an internal browser (CSRF) | Exports need the `X-Depictio-Internal-Session` header. A cross-origin request with that header needs a CORS preflight, which the API refuses. |
+| Exports exhaust the workers, or one visitor sees another's export | Exports are limited per resolved address, not per header, and fail closed. Jobs belong to the visitor's address plus a random session id from their browser. Another session or address gets a 404. |
+| Several people share one address (NAT, VPN) | They share the per-address limits. Their jobs stay separate (session id). The data they can see is the same for all of them by design. |
+
+**Residual risks.** Anyone on an allowed network can read an opened project. Treat
+opening a project like posting its dashboards on the intranet. Address-based trust is
+only as good as the network's own boundaries: a VPN that admits contractors admits them
+here too.
