@@ -4898,6 +4898,10 @@ def render_map_endpoint(
                 # can say what the map left out instead of drawing less.
                 "unmatched_locations": data_info.get("unmatched_locations"),
                 "unmatched_total": data_info.get("unmatched_total"),
+                # ... and those that matched a country too small to have a
+                # shape on the world outline (Singapore, Malta...).
+                "undrawn_locations": data_info.get("undrawn_locations"),
+                "undrawn_total": data_info.get("undrawn_total"),
             },
         }
     except HTTPException:

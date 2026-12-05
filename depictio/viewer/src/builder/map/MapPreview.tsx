@@ -49,23 +49,29 @@ function aggregateByCountry(
   valueColumn: string | undefined,
   aggregation: string | undefined,
 ): { locations: string[]; values: number[] } {
+  // `count` counts rows, or a value column's non-null values of any type (as
+  // pandas does); every other aggregation reads numbers.
+  const agg = aggregation ?? (valueColumn ? 'last' : 'count');
   const groups = new Map<string, number[]>();
   for (const row of rows) {
     const loc = row?.[locationsColumn];
     if (loc == null || String(loc).trim() === '') continue;
     const key = String(loc).trim();
-    const raw = valueColumn ? Number(row?.[valueColumn]) : 1;
+    const cell = valueColumn ? row?.[valueColumn] : 1;
+    const raw = agg === 'count' ? (cell == null ? NaN : 1) : Number(cell);
     const bucket = groups.get(key) ?? [];
     if (Number.isFinite(raw)) bucket.push(raw);
     groups.set(key, bucket);
   }
-  const agg = aggregation ?? (valueColumn ? 'sum' : 'count');
   const locations: string[] = [];
   const values: number[] = [];
   for (const [loc, nums] of groups) {
     if (!nums.length) continue;
     let value: number;
     if (agg === 'count') value = nums.length;
+    // No aggregation: the server draws each row as written, so the country
+    // shows the last one painted.
+    else if (agg === 'last') value = nums[nums.length - 1];
     else if (agg === 'mean') value = nums.reduce((a, b) => a + b, 0) / nums.length;
     else if (agg === 'min') value = Math.min(...nums);
     else if (agg === 'max') value = Math.max(...nums);

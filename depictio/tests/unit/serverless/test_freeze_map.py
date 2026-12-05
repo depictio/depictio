@@ -145,7 +145,7 @@ def test_country_map_is_frozen_offline_in_both_producers() -> None:
 def test_freeze_country_map_carries_the_unmatched_values() -> None:
     from depictio.serverless.maps import freeze_map_payload
 
-    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain"]})
+    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain", "Singapore"]})
     out = freeze_map_payload(
         {
             "map_type": "choropleth_country",
@@ -157,4 +157,6 @@ def test_freeze_country_map_carries_the_unmatched_values() -> None:
     assert out["figure"]["data"][0]["type"] == "choropleth"
     assert out["metadata"]["map_type"] == "choropleth_country"
     assert out["metadata"]["unmatched_locations"] == ["Atlantis"]
-    assert out["metadata"]["displayed_count"] == 2
+    # Singapore matches, but the world outline has no shape that small.
+    assert out["metadata"]["undrawn_locations"] == ["Singapore"]
+    assert out["metadata"]["displayed_count"] == 3
