@@ -8,8 +8,14 @@
 """
 
 import polars as pl
+import pytest
 
-from depictio.api.v1.celery_tasks import _bin_coverage_frame, _sankey_result_from_frame
+from depictio.api.v1.celery_tasks import (
+    SANKEY_PAD_FRACTION,
+    _bin_coverage_frame,
+    _sankey_node_positions,
+    _sankey_result_from_frame,
+)
 from depictio.api.v1.region_scope import follows_region, scope_region_filters
 
 
@@ -201,3 +207,67 @@ class TestSankeyAggregation:
         assert node["x"][0] < node["x"][-1]
         kingdoms = [n["label"] for n in out["nodes"] if n["step_index"] == 0]
         assert kingdoms == ["Bacteria", "Archaea"]
+
+
+def _plotly_boxes(columns, node_value, ys, pad):
+    """Plotly's sizing of pinned nodes, then its push-down of overlaps."""
+    k = min((1 - pad * (len(c) - 1)) / sum(node_value[i] for i in c) for c in columns)
+    boxes = {}
+    for c in columns:
+        floor = 0.0
+        for i in sorted(c, key=lambda i: ys[i]):
+            h = node_value[i] * k
+            top = max(ys[i] - h / 2, floor)
+            boxes[i] = (top, top + h)
+            floor = top + h + pad
+    return boxes
+
+
+class TestSankeyNodeFit:
+    """Six continents into four types: with the renderer's pad at 26px the
+    bottom continents of the old stack were pushed below a 420px tile."""
+
+    CONTINENTS = [120, 90, 60, 45, 25, 10]
+    SHARE = [0.4, 0.3, 0.2, 0.1]
+
+    def _flow(self):
+        rows = [{"step_index": 0}] * 6 + [{"step_index": 1}] * 4
+        sources, targets, values = [], [], []
+        for c, total in enumerate(self.CONTINENTS):
+            for t, share in enumerate(self.SHARE):
+                sources.append(c)
+                targets.append(6 + t)
+                values.append(total * share)
+        return rows, sources, targets, values
+
+    @pytest.mark.parametrize("pad", [SANKEY_PAD_FRACTION, 14 / 400, 26 / 376, 30 / 300])
+    def test_every_node_stays_on_the_plot(self, pad):
+        rows, sources, targets, values = self._flow()
+        xs, ys = _sankey_node_positions(rows, 2, sources, targets, values, pad)
+        node_value = self.CONTINENTS + [sum(self.CONTINENTS) * s for s in self.SHARE]
+        boxes = _plotly_boxes([list(range(6)), list(range(6, 10))], node_value, ys, pad)
+        for top, bottom in boxes.values():
+            assert top >= -1e-9
+            assert bottom <= 1 + 1e-9
+        # The busiest column runs top to bottom, one pad between its nodes.
+        assert boxes[0][0] == pytest.approx(0, abs=1e-9)
+        assert boxes[5][1] == pytest.approx(1, abs=1e-9)
+        assert boxes[1][0] - boxes[0][1] == pytest.approx(pad)
+        assert xs[:6] == [0.001] * 6 and xs[6:] == [0.999] * 4
+
+    def test_the_old_fixed_gap_overflowed(self):
+        """The regression this guards: a 0.02 gap left a 26px pad on a 376px
+        plot pushing the last continent below the bottom edge."""
+        rows, sources, targets, values = self._flow()
+        node_value = self.CONTINENTS + [sum(self.CONTINENTS) * s for s in self.SHARE]
+        total = sum(self.CONTINENTS)
+        room = 1 - 0.02 * 5
+        old, cursor = [], 0.0
+        for v in self.CONTINENTS:
+            share = v / total * room
+            old.append(0.001 + 0.998 * (cursor + share / 2))
+            cursor += share + 0.02
+        _, ys = _sankey_node_positions(rows, 2, sources, targets, values, 26 / 376)
+        ys = old + ys[6:]
+        boxes = _plotly_boxes([list(range(6)), list(range(6, 10))], node_value, ys, 26 / 376)
+        assert boxes[5][1] > 1.05
