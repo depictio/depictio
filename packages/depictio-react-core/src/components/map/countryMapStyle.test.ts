@@ -4,7 +4,9 @@ import {
   categoriesByCount,
   categoryChip,
   countryCategoryLegend,
+  countryGeoLayout,
   countryScaleLegend,
+  geoFrame,
   noDataColor,
   noDataLegendTrace,
   valueTicks,
@@ -40,6 +42,37 @@ describe('valueTicks', () => {
 
   it('gives a single tick for a single value', () => {
     expect(valueTicks(5, 5, true).tickvals).toEqual([5]);
+  });
+});
+
+// The server's `test_projection_frames_match_the_viewer` checks the same cases.
+describe('geoFrame', () => {
+  it('draws the world in Robinson by default', () => {
+    expect(geoFrame('world').projection).toEqual({ type: 'robinson' });
+    expect(geoFrame('world', 'auto').projection).toEqual({ type: 'robinson' });
+    expect(countryGeoLayout(undefined, 'light').projection).toEqual({ type: 'robinson' });
+  });
+
+  it('clamps Mercator to sensible latitudes', () => {
+    expect(geoFrame('world', 'mercator').lataxis.range).toEqual([-55, 75]);
+  });
+
+  it('turns a region in a world projection to its middle', () => {
+    expect(geoFrame('south america', 'mercator').projection).toEqual({
+      type: 'mercator',
+      rotation: { lon: -60 },
+    });
+    expect(geoFrame('asia', 'equal earth').projection).toEqual({
+      type: 'equal earth',
+      rotation: { lon: 88 },
+    });
+  });
+
+  it('keeps the region projection for auto or an unknown name', () => {
+    expect(geoFrame('europe', 'polar').projection.type).toBe('conic conformal');
+    expect(countryGeoLayout('europe', 'dark', 'auto').projection).toMatchObject({
+      type: 'conic conformal',
+    });
   });
 });
 

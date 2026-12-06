@@ -285,6 +285,7 @@ def render_map(
             locations_column=locations_column or "",
             location_mode=trigger_data.get("location_mode") or "iso3",
             geo_scope=trigger_data.get("geo_scope") or "world",
+            geo_projection=trigger_data.get("geo_projection") or "auto",
             value_format=trigger_data.get("value_format") or None,
             color_discrete_map=trigger_data.get("color_discrete_map"),
             category_colors=category_colors,
@@ -723,11 +724,13 @@ def _empty_country_figure(theme: str, text: str) -> Any:
 #: Middle East cut away, and every scope would be one more outline to bundle.
 #: Here the neighbours stay, as no-data land, and the window crops them.
 _GEO_FRAMES: dict[str, dict[str, Any]] = {
-    # Equal Earth: an equal-area world, so a country's colour covers its real
-    # share of the map. Antarctica is cropped: it never carries data and takes
-    # a fifth of the height.
+    # Robinson: the compromise world projection of atlases. Equal Earth keeps
+    # areas true but flattens the north (Alaska, Canada, Russia read squashed);
+    # Robinson gives them back their height for a little area distortion.
+    # Antarctica is cropped: it never carries data and takes a fifth of the
+    # height.
     "world": {
-        "projection": {"type": "equal earth"},
+        "projection": {"type": "robinson"},
         "lataxis": {"range": [-57, 84]},
         "lonaxis": {"range": [-170, 190]},
     },
@@ -765,6 +768,39 @@ _GEO_FRAMES: dict[str, dict[str, Any]] = {
         "lataxis": {"range": [-56, 13]},
     },
 }
+
+#: Mercator grows without bound towards the poles: past these latitudes a
+#: world map is mostly Greenland and Antarctica, so its window stops there.
+_MERCATOR_LAT = (-55.0, 75.0)
+
+
+def _geo_frame(geo_scope: str, geo_projection: str | None = "auto") -> dict[str, Any]:
+    """The frame of ``geo_scope`` drawn in ``geo_projection``.
+
+    ``auto`` (or anything unknown) keeps the scope's own projection. A named
+    one replaces it, turned to the middle of the window on a region so the
+    region is not drawn at the projection's sheared edge; Mercator also clamps
+    the latitudes to ``_MERCATOR_LAT``.
+    """
+    frame = _GEO_FRAMES.get(geo_scope) or _GEO_FRAMES["world"]
+    if not geo_projection or geo_projection == "auto" or geo_projection not in _PROJECTIONS:
+        return frame
+    projection: dict[str, Any] = {"type": geo_projection}
+    lon_lo, lon_hi = frame["lonaxis"]["range"]
+    lat_lo, lat_hi = frame["lataxis"]["range"]
+    if geo_scope != "world" and geo_scope in _GEO_FRAMES:
+        projection["rotation"] = {"lon": round((lon_lo + lon_hi) / 2)}
+    if geo_projection == "mercator":
+        lat_lo, lat_hi = max(lat_lo, _MERCATOR_LAT[0]), min(lat_hi, _MERCATOR_LAT[1])
+    return {
+        "projection": projection,
+        "lonaxis": {"range": [lon_lo, lon_hi]},
+        "lataxis": {"range": [lat_lo, lat_hi]},
+    }
+
+
+#: The projections ``geo_projection`` may name (``MAP_GEO_PROJECTIONS`` less ``auto``).
+_PROJECTIONS = frozenset({"robinson", "natural earth", "equal earth", "mercator"})
 
 #: Named colour scales that run from (near) white to one deep hue. Their first
 #: stops vanish into the page and into the no-data grey, so the light end is
@@ -930,9 +966,11 @@ def _value_ticks(lo: float, hi: float, integer: bool) -> tuple[list[float], str,
     return [lo, *inner, hi], f",.{decimals}f", f",.{decimals + 1}~f"
 
 
-def _frame_window(geo_scope: str) -> tuple[tuple[float, float], tuple[float, float]]:
-    """The lon and lat ranges a ``geo_scope`` frames."""
-    frame = _GEO_FRAMES.get(geo_scope) or _GEO_FRAMES["world"]
+def _frame_window(
+    geo_scope: str, geo_projection: str | None = "auto"
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The lon and lat ranges ``geo_scope`` frames in ``geo_projection``."""
+    frame = _geo_frame(geo_scope, geo_projection)
     lon_lo, lon_hi = frame["lonaxis"]["range"]
     lat_lo, lat_hi = frame["lataxis"]["range"]
     return (lon_lo, lon_hi), (lat_lo, lat_hi)
@@ -947,7 +985,10 @@ def _in_window(lon: float, lo: float, hi: float) -> float | None:
 
 
 def _direct_label_codes(
-    values: dict[str, float], geo_scope: str, points: dict[str, tuple[float, float, float]]
+    values: dict[str, float],
+    geo_scope: str,
+    points: dict[str, tuple[float, float, float]],
+    geo_projection: str | None = "auto",
 ) -> list[str]:
     """The countries whose value is printed on the map, largest value first.
 
@@ -957,7 +998,7 @@ def _direct_label_codes(
     size or crowding is not replaced by the next one down: the labels name the
     top values or nothing.
     """
-    (lon_lo, lon_hi), (lat_lo, lat_hi) = _frame_window(geo_scope)
+    (lon_lo, lon_hi), (lat_lo, lat_hi) = _frame_window(geo_scope, geo_projection)
     width = lon_hi - lon_lo
     height = lat_hi - lat_lo
     frame_area = width * (math.sin(math.radians(lat_hi)) - math.sin(math.radians(lat_lo)))
@@ -1070,6 +1111,7 @@ def _add_direct_labels(
     opacity: float,
     surface: str,
     value_format: str,
+    geo_projection: str | None = "auto",
 ) -> list[str]:
     """Print the top values on their countries (``_direct_label_codes``).
 
@@ -1085,7 +1127,7 @@ def _add_direct_labels(
         if value == value and value is not None:
             v = float(value)
             values[code] = max(v, values.get(code, v))
-    codes = _direct_label_codes(values, geo_scope, LABEL_POINTS)
+    codes = _direct_label_codes(values, geo_scope, LABEL_POINTS, geo_projection)
     if not codes:
         return []
     lo, hi = color_range
@@ -1138,6 +1180,7 @@ def _render_country_map(
     theme: str,
     total_count: int,
     geo_scope: str = "world",
+    geo_projection: str = "auto",
     value_format: str | None = None,
     color_discrete_map: dict[str, str] | None = None,
     category_colors: dict | None = None,
@@ -1173,6 +1216,8 @@ def _render_country_map(
 
     if geo_scope not in _GEO_FRAMES:
         geo_scope = "world"
+    if geo_projection not in _PROJECTIONS:
+        geo_projection = "auto"
     data_info: dict[str, Any] = {
         "displayed_count": 0,
         "total_count": total_count,
@@ -1183,6 +1228,7 @@ def _render_country_map(
         "color_discrete_map": None,
         "location_mode": location_mode,
         "geo_scope": geo_scope,
+        "geo_projection": geo_projection,
         "unmatched_locations": [],
         "unmatched_total": 0,
         "undrawn_locations": [],
@@ -1406,6 +1452,7 @@ def _render_country_map(
                 opacity,
                 surface,
                 tick_fmt,
+                geo_projection,
             )
         data_info["labelled_countries"] = labelled
         # The grey every country without a value wears gets its own legend chip:
@@ -1424,7 +1471,7 @@ def _render_country_map(
                     legendrank=100000,
                 )
             )
-        frame = _GEO_FRAMES[geo_scope]
+        frame = _geo_frame(geo_scope, geo_projection)
         layout_kwargs: dict[str, Any] = {
             "template": get_theme_template(theme),
             # The legend or the colour bar sits under the map and pushes the

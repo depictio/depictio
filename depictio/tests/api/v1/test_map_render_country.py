@@ -96,7 +96,7 @@ class TestCountryRender:
         assert info["unmatched_locations"] == [] and info["unmatched_total"] == 0
         # A geo figure frames itself: nothing for the viewer to fit as tiles.
         assert info["fit"] is None and info["center"] is None and info["zoom"] is None
-        assert fig.layout.geo.projection.type == "equal earth"
+        assert fig.layout.geo.projection.type == "robinson"
         # Countries the data never mentions stay visible as outlines, and the
         # figure draws no tile subplot at all.
         assert fig.layout.geo.showcountries is True
@@ -410,10 +410,10 @@ class TestQuantitativeStyle:
 
 
 class TestGeoScope:
-    def test_world_is_equal_earth_unframed(self):
+    def test_world_is_robinson_unframed(self):
         fig, info = render_map(_grants(), _trigger())
         assert info["geo_scope"] == "world"
-        assert fig.layout.geo.projection.type == "equal earth"
+        assert fig.layout.geo.projection.type == "robinson"
         assert fig.layout.geo.showframe is False
 
     def test_europe_frames_a_window_of_the_world_outline(self):
@@ -431,7 +431,54 @@ class TestGeoScope:
     def test_unknown_scope_falls_back_to_world(self):
         fig, info = render_map(_grants(), _trigger(geo_scope="mars"))
         assert info["geo_scope"] == "world"
-        assert fig.layout.geo.projection.type == "equal earth"
+        assert fig.layout.geo.projection.type == "robinson"
+
+    def test_every_model_projection_is_known(self):
+        from depictio.api.v1.services.map.render import _PROJECTIONS
+        from depictio.models.components.constants import MAP_GEO_PROJECTIONS
+
+        assert set(MAP_GEO_PROJECTIONS) == {"auto", *_PROJECTIONS}
+
+    @pytest.mark.parametrize("projection", ["natural earth", "equal earth", "robinson"])
+    def test_a_named_projection_replaces_the_default(self, projection):
+        fig, info = render_map(_grants(), _trigger(geo_projection=projection))
+        assert info["geo_projection"] == projection
+        geo = fig.layout.geo
+        assert geo.projection.type == projection
+        # The world keeps its window, Antarctica cropped.
+        assert list(geo.lataxis.range) == [-57, 84]
+
+    def test_mercator_clamps_the_poles(self):
+        fig, _ = render_map(_grants(), _trigger(geo_projection="mercator"))
+        assert fig.layout.geo.projection.type == "mercator"
+        assert list(fig.layout.geo.lataxis.range) == [-55, 75]
+
+    def test_a_region_in_a_world_projection_is_turned_to_its_middle(self):
+        fig, _ = render_map(_grants(), _trigger(geo_scope="europe", geo_projection="robinson"))
+        geo = fig.layout.geo
+        assert geo.projection.type == "robinson"
+        assert geo.projection.rotation.lon == 10  # (-25 + 45) / 2
+        assert list(geo.lonaxis.range) == [-25, 45]
+
+    def test_auto_and_unknown_keep_the_scope_projection(self):
+        for projection in ("auto", "polar", None):
+            fig, info = render_map(
+                _grants(), _trigger(geo_scope="europe", geo_projection=projection)
+            )
+            assert fig.layout.geo.projection.type == "conic conformal"
+            assert info["geo_projection"] == "auto"
+
+    def test_projection_frames_match_the_viewer(self):
+        """``geoFrame`` in the builder applies a projection as ``_geo_frame`` does:
+        the cases ``countryMapStyle.test.ts`` checks are these."""
+        from depictio.api.v1.services.map.render import _geo_frame
+
+        assert _geo_frame("world", "mercator")["lataxis"]["range"] == [-55, 75]
+        assert _geo_frame("south america", "mercator")["projection"] == {
+            "type": "mercator",
+            "rotation": {"lon": -60},
+        }
+        assert _geo_frame("asia", "equal earth")["projection"]["rotation"] == {"lon": 88}
 
     def test_every_model_scope_has_a_frame(self):
         from depictio.api.v1.services.map.render import _GEO_FRAMES

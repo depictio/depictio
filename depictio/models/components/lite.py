@@ -30,6 +30,7 @@ from depictio.models.components.constants import (
     INTERACTIVE_COMPATIBILITY,
     INTERACTIVE_PLACEMENTS,
     MAP_AGGREGATIONS,
+    MAP_GEO_PROJECTIONS,
     MAP_GEO_SCOPES,
     MAP_LOCATION_MODES,
     MAP_PLACEMENTS,
@@ -2325,6 +2326,12 @@ class MapLiteComponent(BaseLiteComponent):
         description="choropleth_country only: the region the map frames (world, europe, "
         "africa, asia, north america, south america). Countries outside it are not drawn.",
     )
+    geo_projection: str = Field(
+        default="auto",
+        description="choropleth_country only: the map projection (auto, robinson, "
+        "natural earth, equal earth, mercator). auto is Robinson for the world and the "
+        "region's own projection (Lambert conic for Europe, Mercator elsewhere) otherwise.",
+    )
     featureidkey: str = Field(
         default="id", description="Property path in GeoJSON features to match locations"
     )
@@ -2449,6 +2456,11 @@ class MapLiteComponent(BaseLiteComponent):
             if self.geo_scope not in MAP_GEO_SCOPES:
                 valid = ", ".join(MAP_GEO_SCOPES)
                 raise ValueError(f"Invalid geo_scope '{self.geo_scope}'. Valid values: {valid}")
+            if self.geo_projection not in MAP_GEO_PROJECTIONS:
+                valid = ", ".join(MAP_GEO_PROJECTIONS)
+                raise ValueError(
+                    f"Invalid geo_projection '{self.geo_projection}'. Valid values: {valid}"
+                )
             if self.selection_enabled:
                 raise ValueError(
                     "selection_enabled is not supported for choropleth_country "

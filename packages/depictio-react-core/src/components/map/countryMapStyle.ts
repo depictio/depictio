@@ -29,7 +29,7 @@ type GeoFrame = {
 // <geo-frames>
 export const GEO_FRAMES: Record<string, GeoFrame> = {
   "world": {
-    "projection": {"type": "equal earth"},
+    "projection": {"type": "robinson"},
     "lataxis": {"range": [-57, 84]},
     "lonaxis": {"range": [-170, 190]}
   },
@@ -73,10 +73,41 @@ export function noDataColor(scheme: ColorScheme): string {
   return mix(semanticColor('na', scheme), plotChrome(scheme).surface, scheme === 'dark' ? 0.1 : 0.45);
 }
 
+/** The projections `geo_projection` may name besides `auto` (server: `_PROJECTIONS`). */
+export const GEO_PROJECTIONS = ['robinson', 'natural earth', 'equal earth', 'mercator'] as const;
+
+/** Mercator's latitude window (server: `_MERCATOR_LAT`). */
+const MERCATOR_LAT: [number, number] = [-55, 75];
+
+/**
+ * The frame of `scope` drawn in `projection` (server: `_geo_frame`). `auto`
+ * keeps the scope's own projection; a named one replaces it, turned to the
+ * window's middle on a region, and Mercator clamps the latitudes.
+ */
+export function geoFrame(scope: string | undefined, projection?: string | null): GeoFrame {
+  const frame = GEO_FRAMES[scope && GEO_FRAMES[scope] ? scope : 'world'];
+  if (!projection || !(GEO_PROJECTIONS as readonly string[]).includes(projection)) return frame;
+  const [lonLo, lonHi] = frame.lonaxis.range;
+  let [latLo, latHi] = frame.lataxis.range;
+  const proj: Record<string, unknown> = { type: projection };
+  if (scope && scope !== 'world' && GEO_FRAMES[scope]) {
+    proj.rotation = { lon: Math.round((lonLo + lonHi) / 2) };
+  }
+  if (projection === 'mercator') {
+    latLo = Math.max(latLo, MERCATOR_LAT[0]);
+    latHi = Math.min(latHi, MERCATOR_LAT[1]);
+  }
+  return { projection: proj, lonaxis: { range: [lonLo, lonHi] }, lataxis: { range: [latLo, latHi] } };
+}
+
 /** The `layout.geo` of a country map framing `scope` (`world` when unknown). */
-export function countryGeoLayout(scope: string | undefined, scheme: ColorScheme): Record<string, unknown> {
+export function countryGeoLayout(
+  scope: string | undefined,
+  scheme: ColorScheme,
+  projection?: string | null,
+): Record<string, unknown> {
   const key = scope && GEO_FRAMES[scope] ? scope : 'world';
-  const frame = GEO_FRAMES[key];
+  const frame = geoFrame(key, projection);
   const chrome = plotChrome(scheme);
   return {
     resolution: GEO_RESOLUTION,

@@ -64,6 +64,16 @@ const GEO_SCOPES = [
   { value: 'south america', label: 'South America' },
 ];
 
+// How a country map projects its frame (`geo_projection`, MAP_GEO_PROJECTIONS
+// server-side).
+const GEO_PROJECTION_OPTIONS = [
+  { value: 'auto', label: 'Automatic (Robinson for the world)' },
+  { value: 'robinson', label: 'Robinson' },
+  { value: 'natural earth', label: 'Natural Earth' },
+  { value: 'equal earth', label: 'Equal Earth (true areas)' },
+  { value: 'mercator', label: 'Mercator' },
+];
+
 // A short, curated list: the palette's own ramps first (they follow the
 // dashboard's palette and the light / dark theme), two perceptually uniform
 // multi-hue scales, two single-hue ones, and one diverging. Any other Plotly
@@ -128,6 +138,7 @@ const MapBuilder: React.FC = () => {
     locations_column?: string;
     location_mode?: string;
     geo_scope?: string;
+    geo_projection?: string;
     choropleth_aggregation?: string;
     color_continuous_scale?: string;
     value_format?: string;
@@ -233,6 +244,7 @@ const MapBuilder: React.FC = () => {
                       selection_enabled: false,
                       location_mode: config.location_mode ?? 'iso3',
                       geo_scope: config.geo_scope ?? 'world',
+                      geo_projection: config.geo_projection ?? 'auto',
                     }
                   : { map_type: val },
               )
@@ -265,6 +277,15 @@ const MapBuilder: React.FC = () => {
                 onChange={(val) => val && patchConfig({ geo_scope: val })}
                 allowDeselect={false}
                 data-testid="map-geo-scope"
+              />
+              <Select
+                label="Projection"
+                description="How the round Earth is flattened. Automatic is Robinson for the world and the region's own projection otherwise."
+                data={GEO_PROJECTION_OPTIONS}
+                value={config.geo_projection ?? 'auto'}
+                onChange={(val) => val && patchConfig({ geo_projection: val })}
+                allowDeselect={false}
+                data-testid="map-geo-projection"
               />
             </>
           ) : (

@@ -183,3 +183,17 @@ def test_freeze_country_map_keeps_its_region_and_categories() -> None:
     # Chips by countries covered, then the grey that has no data.
     assert [t["name"] for t in out["figure"]["data"]] == ["A · 2", "B · 1", "No data"]
     assert out["metadata"]["undrawn_locations"] == []
+
+
+def test_freeze_country_map_keeps_its_projection() -> None:
+    """A world map frozen offline is drawn in the projection the tile uses."""
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["FRA", "USA"], "v": [1.0, 2.0]})
+    comp = {"map_type": "choropleth_country", "locations_column": "country", "color_column": "v"}
+    default = freeze_map_payload(comp, df)
+    assert default["figure"]["layout"]["geo"]["projection"]["type"] == "robinson"
+    mercator = freeze_map_payload({**comp, "geo_projection": "mercator"}, df)
+    geo = mercator["figure"]["layout"]["geo"]
+    assert geo["projection"]["type"] == "mercator"
+    assert geo["lataxis"]["range"] == [-55, 75]
