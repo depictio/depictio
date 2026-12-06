@@ -1059,8 +1059,20 @@ class ComplexHeatmapConfig(_BaseVizConfig):
             "``col_annotations`` and ``col_annotation_cols`` strips."
         ),
     )
-    cluster_rows: bool = Field(default=True)
-    cluster_cols: bool = Field(default=True)
+    cluster_rows: bool | None = Field(
+        default=None,
+        description=(
+            "Cluster the rows. Unset: on, except for an ordered axis of a long list "
+            "(years, dates, numbers), which keeps its own order."
+        ),
+    )
+    cluster_cols: bool | None = Field(
+        default=None,
+        description=(
+            "Cluster the columns. Unset: on, except for an ordered axis of a long list "
+            "(years, dates, numbers), which keeps its own order. Set true to cluster it."
+        ),
+    )
     cluster_method: Literal["ward", "single", "complete", "average"] = Field(default="ward")
     cluster_metric: Literal["euclidean", "correlation", "cosine"] = Field(default="euclidean")
     row_cluster_method: Literal["ward", "single", "complete", "average"] | None = Field(

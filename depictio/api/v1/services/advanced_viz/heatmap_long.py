@@ -11,6 +11,9 @@ pair combine.
 
 from __future__ import annotations
 
+import re
+from datetime import date
+
 import polars as pl
 
 LONG_AGGREGATIONS: tuple[str, ...] = ("mean", "sum", "count", "first")
@@ -18,6 +21,56 @@ LONG_AGGREGATIONS: tuple[str, ...] = ("mean", "sum", "count", "first")
 _CELL_ROW = "__depictio_row__"
 _CELL_COL = "__depictio_col__"
 _CELL_VAL = "__depictio_cell__"
+
+
+_NUMBER = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
+
+
+def _order_key(label: str) -> tuple[int, float] | None:
+    """Where a label sits on its own scale, or None when it names no position.
+
+    A number is its value; an ISO date (``2024-03`` or ``2024-03-31``) its day
+    count. The kind is part of the key so a mixed axis is never ordered.
+    """
+    text = str(label).strip()
+    if _NUMBER.match(text):
+        return (0, float(text))
+    match = _ISO_DATE.match(text)
+    if match:
+        try:
+            day = date(int(match[1]), int(match[2]), int(match[3] or 1))
+        except ValueError:
+            return None
+        return (1, float(day.toordinal()))
+    return None
+
+
+def ordered_axis_keys(labels: list[str]) -> list[tuple[int, float]] | None:
+    """Sort keys of an axis whose labels are positions (years, dates, numbers).
+
+    ``None`` when the axis is not ordered: fewer than two labels, any label that
+    is not a number or an ISO date, or numbers mixed with dates. Such an axis has
+    a natural order that clustering would scramble (2019, 2018, 2021...), so it is
+    kept in that order unless the author asks to cluster it.
+    """
+    if len(labels) < 2:
+        return None
+    keys = [_order_key(label) for label in labels]
+    if any(k is None for k in keys):
+        return None
+    if len({k[0] for k in keys if k is not None}) != 1:
+        return None
+    return [k for k in keys if k is not None]
+
+
+def natural_order(labels: list[str]) -> list[str]:
+    """``labels`` in their natural order when the axis is ordered, else as given."""
+    keys = ordered_axis_keys(labels)
+    if keys is None:
+        return list(labels)
+    ranked = sorted(range(len(labels)), key=lambda i: keys[i])
+    return [labels[i] for i in ranked]
 
 
 def pivot_long_to_wide(
@@ -105,5 +158,14 @@ def pivot_long_to_wide(
             [pl.col(c).drop_nulls().first().alias(c) for c in carry]
         )
         wide = wide.join(extras, on=_CELL_ROW, how="left", maintain_order="left")
+    # An ordered axis (years, dates, numbers) is laid out in its own order, not in
+    # the order the lines happen to arrive: a table sorted by country would
+    # otherwise draw 2019 before 2018.
+    value_columns = natural_order(value_columns)
     wide = wide.select([pl.col(_CELL_ROW).alias(row_column), *value_columns, *carry])
+    row_labels = wide[row_column].cast(pl.Utf8).to_list()
+    row_keys = ordered_axis_keys(row_labels)
+    if row_keys is not None:
+        order = sorted(range(len(row_labels)), key=lambda i: row_keys[i])
+        wide = wide[order]
     return wide, value_columns
