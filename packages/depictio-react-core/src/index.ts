@@ -1986,7 +1986,9 @@ export { CARD_FRAME, CARD_RULE } from './components/cardFrame';
 // Shared plot palettes and chrome tokens (one source with the Python side).
 export {
   PLOT_FONT_FAMILY,
+  PLOT_FONT_SIZES,
 } from './palettes.generated';
+export type { PlotFontSizes } from './palettes.generated';
 export {
   DEFAULT_PALETTE_ID,
   PALETTE_IDS,

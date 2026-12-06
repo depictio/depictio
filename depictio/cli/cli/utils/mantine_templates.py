@@ -51,6 +51,7 @@ _TRANSPARENT = "rgba(0,0,0,0)"
 
 def _build(mode: str) -> go.layout.Template:
     chrome = palettes.chrome(mode)
+    sizes = palettes.font_sizes()
     text = chrome["text"]
     # `color` covers the axis line and tick labels; a template that sets only
     # `font.family` leaves Plotly's built-in `#444`, which is unreadable on a
@@ -61,13 +62,21 @@ def _build(mode: str) -> go.layout.Template:
         zerolinecolor=chrome["zero"],
         linecolor=chrome["axis_line"],
         color=text,
+        tickfont=dict(size=sizes["tick"]),
+        title=dict(font=dict(size=sizes["axis_title"])),
     )
     return go.layout.Template(
         layout=dict(
             colorway=palettes.categorical(None, mode),
             paper_bgcolor=_TRANSPARENT,
             plot_bgcolor=_TRANSPARENT,
-            font=dict(family=FONT_FAMILY, color=text),
+            # One base size for the plot's text; ticks, axis titles, the legend
+            # and the hover label take their own (`chrome.font_sizes`).
+            font=dict(family=FONT_FAMILY, color=text, size=sizes["base"]),
+            title=dict(font=dict(size=sizes["title"])),
+            legend=dict(font=dict(size=sizes["legend"])),
+            hoverlabel=dict(font=dict(size=sizes["hover"])),
+            coloraxis=dict(colorbar=dict(tickfont=dict(size=sizes["colorbar_tick"]))),
             xaxis=axis,
             yaxis=axis,
             geo=dict(bgcolor=_TRANSPARENT),

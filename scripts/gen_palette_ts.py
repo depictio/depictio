@@ -63,6 +63,7 @@ def render(data: dict) -> str:
         for pid, spec in data["palettes"].items()
     }
     ids = list(palettes)
+    font_sizes = {k: v for k, v in data["chrome"]["font_sizes"].items() if not k.startswith("$")}
     ui_hues = _load_ui_hues()
     ui_names = list(data["ui_hues"]["default"])
     ui_tuples = {pid: ui_hues.ui_hue_tuples(data, pid) for pid in ids}
@@ -90,6 +91,11 @@ def render(data: dict) -> str:
         + f"export const RESERVED_VALUES: Record<ReservedKind, readonly string[]> = {dump(data['reserved_values'])};\n\n"
         + f"export const ANNOTATION_INK: PaletteModesSingle = {dump(data['annotation_ink'])};\n\n"
         + f"export const PLOT_FONT_FAMILY = {json.dumps(data['chrome']['font_family'])};\n\n"
+        + "/** Plot text sizes in px; `base` is the layout font the others fall back to. */\n"
+        + "export interface PlotFontSizes {\n"
+        + "".join(f"  {k}: number;\n" for k in font_sizes)
+        + "}\n\n"
+        + f"export const PLOT_FONT_SIZES: PlotFontSizes = {dump(font_sizes)};\n\n"
         + "export interface ChromeTokens {\n"
         + "".join(f"  {k}: string;\n" for k in data["chrome"]["light"])
         + "}\n\n"
@@ -122,7 +128,13 @@ def render(data: dict) -> str:
         + "/** Documented ordinal scales (value -> colour per mode, most severe first):\n"
         + " *  a column whose values all belong to one is coloured along it. */\n"
         + "export const ORDINAL_VOCABULARIES: Record<string, Record<string, PaletteModesSingle>> = "
-        + dump({k: v["values"] for k, v in data["ordinal_vocabularies"].items() if not k.startswith("$")})
+        + dump(
+            {
+                k: v["values"]
+                for k, v in data["ordinal_vocabularies"].items()
+                if not k.startswith("$")
+            }
+        )
         + ";\n\n"
         + "export const UI_HUES = "
         + dump(ui_names)

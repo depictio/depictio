@@ -158,7 +158,7 @@ def test_minimal_layout():
         assert axis["zeroline"] is False
         assert axis["showgrid"] is True
         assert axis["griddash"]
-        assert axis["tickfont"]["size"] == 11
+        assert axis["tickfont"]["size"] == palettes.font_size("tick")
         assert axis["automargin"] is True
     assert layout["xaxis"]["title"]["text"] == "PCo1"
 
@@ -299,7 +299,7 @@ def test_facet_titles_above_the_plot_get_room():
     ]  # fmt: skip
     out = apply_figure_style(fig, "minimal", header_title=True)
     assert out["layout"]["margin"]["t"] > 8
-    assert out["layout"]["annotations"][0]["font"]["size"] == 12
+    assert out["layout"]["annotations"][0]["font"]["size"] == palettes.font_size("annotation")
 
 
 # ---------------------------------------------------------------------------
@@ -561,3 +561,19 @@ def test_a_hover_label_the_figure_chose_is_kept():
     fig["data"][0]["hoverlabel"] = {"bgcolor": "#000000", "font": {"color": "#ffffff"}}
     out = apply_figure_style(fig, "minimal")
     assert out["data"][0]["hoverlabel"] == {"bgcolor": "#000000", "font": {"color": "#ffffff"}}
+
+
+def test_stock_templates_carry_the_shared_plot_sizes():
+    """The default style draws on the template alone: its sizes are the palette's."""
+    from depictio.cli.cli.utils.mantine_templates import _build
+
+    sizes = palettes.font_sizes()
+    for mode in ("light", "dark"):
+        layout = _build(mode).layout
+        assert layout.font.size == sizes["base"]
+        assert layout.xaxis.tickfont.size == sizes["tick"]
+        assert layout.yaxis.title.font.size == sizes["axis_title"]
+        assert layout.legend.font.size == sizes["legend"]
+        assert layout.hoverlabel.font.size == sizes["hover"]
+        assert layout.title.font.size == sizes["title"]
+        assert layout.coloraxis.colorbar.tickfont.size == sizes["colorbar_tick"]
