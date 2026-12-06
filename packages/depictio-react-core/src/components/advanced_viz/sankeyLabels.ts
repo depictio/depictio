@@ -40,10 +40,54 @@ export function compactNumber(v: number): string {
 
 export type FlowFormat = 'raw' | 'fraction' | 'count';
 
+// A unit that is a money symbol with a magnitude prefix: "M€" is millions of
+// euros. The value is rolled into the unit on display ("8 300 M€" is "8.3 Md€")
+// instead of stacking an SI prefix on top of it ("8.3 k M€").
+const MONEY = /^(Md|[kMGB])?([\u20ac$\u00a3])$/;
+const PREFIX_FACTOR: Record<string, number> = { '': 1, k: 1e3, M: 1e6, G: 1e9, B: 1e9, Md: 1e9 };
+
+/** Scale steps by currency: the euro says "Md" for 1e9 (French), the others "B". */
+function moneySteps(symbol: string): Array<[number, string]> {
+  const billion = symbol === '\u20ac' ? 'Md' : 'B';
+  return [
+    [1e12, 'T'],
+    [1e9, billion],
+    [1e6, 'M'],
+    [1e3, 'k'],
+    [1, ''],
+  ];
+}
+
+/** `{factor, symbol}` of a prefixed money unit ("M€" gives 1e6 and "€"), else null. */
+export function parseMoneyUnit(unit: string): { factor: number; symbol: string } | null {
+  const m = MONEY.exec(unit.trim());
+  return m ? { factor: PREFIX_FACTOR[m[1] ?? ''], symbol: m[2] } : null;
+}
+
+function roundedBody(x: number): string {
+  const a = Math.abs(x);
+  if (a >= 100) return String(Math.round(x));
+  return String(Number(x.toFixed(1)));
+}
+
+/** A value in a money unit, scaled so it reads in 1 to 999: 8300 "M€" gives "8.3 Md€". */
+export function formatMoney(v: number, unit: string): string | null {
+  const parsed = parseMoneyUnit(unit);
+  if (!parsed) return null;
+  const base = v * parsed.factor;
+  const a = Math.abs(base);
+  const steps = moneySteps(parsed.symbol);
+  const [div, prefix] = steps.find(([d]) => a >= d) ?? steps[steps.length - 1];
+  const body = a < 1 && a > 0 ? String(Number(base.toFixed(2))) : roundedBody(base / div);
+  return `${body} ${prefix}${parsed.symbol}`;
+}
+
 /** A flow in the way the component says its values are: share, count or measure. */
 export function formatFlow(v: number, format: FlowFormat, unit: string): string {
-  if (!Number.isFinite(v)) return '—';
+  if (!Number.isFinite(v)) return '\u2014';
   if (format === 'fraction') return `${Number((v * 100).toFixed(1))}%`;
+  const money = unit ? formatMoney(v, unit) : null;
+  if (money) return money;
   const body = compactNumber(v);
   return unit ? `${body} ${unit}` : body;
 }
@@ -118,4 +162,17 @@ export const LINK_HOVERTEMPLATE =
 /** A halo in the surface colour around label text: reads over links and nodes alike. */
 export function labelHalo(surface: string): string {
   return `0 0 2px ${surface}, 0 0 2px ${surface}, 0 0 4px ${surface}, 0 0 6px ${surface}`;
+}
+
+const LABEL_GAP = '\u00a0\u00a0';
+
+/**
+ * A label with air between it and its node bar. Plotly sets a label flush
+ * against the bar (to its right for the first half of the columns, to its left
+ * for the rest); non-breaking spaces on the bar's side keep the text off it.
+ */
+export function gappedLabel(label: string, stepIndex: number, stepCount: number): string {
+  if (!label) return label;
+  const leftOfNode = stepCount > 1 && stepIndex / (stepCount - 1) > 0.5;
+  return leftOfNode ? `${label}${LABEL_GAP}` : `${LABEL_GAP}${label}`;
 }

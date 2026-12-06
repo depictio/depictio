@@ -39,6 +39,7 @@ import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
 import { PLOT_CHROME } from '../../palettes.generated';
 import {
   formatFlow,
+  gappedLabel,
   labelHalo,
   LINK_HOVERTEMPLATE,
   linkHoverParts,
@@ -406,7 +407,13 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     const linkCustomdata = linkHoverParts(link, plainLabels, totals, valueFormat, unit);
 
     const nodeLabels = showNodeLabels
-      ? nodes.map((n, i) => nodeLabelWithTotal(n.label, totals[i], valueFormat, unit))
+      ? nodes.map((n, i) =>
+          gappedLabel(
+            nodeLabelWithTotal(n.label, totals[i], valueFormat, unit),
+            n.step_index,
+            stepCols.length,
+          ),
+        )
       : nodes.map(() => '');
     const chrome = PLOT_CHROME[isDark ? 'dark' : 'light'];
     fig.data[0] = {
@@ -460,7 +467,9 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
           size: 13,
           color: isDark ? theme.colors.gray[2] : theme.colors.gray[8],
         },
-        margin: { l: 8, r: 8, t: 8, b: 8 },
+        // Room above and below for the label of a node at the very top or bottom:
+        // text is centred on its node and would otherwise sit on the tile edge.
+        margin: { l: 8, r: 8, t: 20, b: 24 },
       },
     };
   }, [
