@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
-import { inkStructure } from './heatmapInk';
+import { inkStructure, withSequentialScale } from './heatmapInk';
+
+describe('withSequentialScale', () => {
+  const ramp = ['#F9F2FE', '#9262BC', '#331851'];
+
+  it('puts the ramp on heatmap traces, evenly spaced', () => {
+    const [heat] = withSequentialScale(
+      [{ type: 'heatmap', z: [[1]], colorscale: 'x' }],
+      ramp,
+    ) as Record<string, any>[];
+    expect(heat.colorscale).toEqual([
+      [0, '#F9F2FE'],
+      [0.5, '#9262BC'],
+      [1, '#331851'],
+    ]);
+    expect(heat.z).toEqual([[1]]);
+  });
+
+  it('leaves other traces and a ramp too short to draw alone', () => {
+    const line = { type: 'scatter', line: { color: '#444444' } };
+    expect(withSequentialScale([line], ramp)[0]).toBe(line);
+    const heat = { type: 'heatmap' };
+    expect(withSequentialScale([heat], ['#000000'])[0]).toBe(heat);
+  });
+});
 
 describe('inkStructure', () => {
   it('redraws the library ink of branches and outlines in the given ink', () => {

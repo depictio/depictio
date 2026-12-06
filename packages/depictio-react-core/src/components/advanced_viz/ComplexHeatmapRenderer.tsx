@@ -38,8 +38,8 @@ import { InSplitPanelContext } from './AdvancedVizExtras';
 import { namedColumns } from './namedColumns';
 import { withRanksInOrder } from './phylo/view';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
-import { inkStructure } from './heatmapInk';
-import { PLOT_CHROME } from '../../palettes.generated';
+import { inkStructure, withSequentialScale } from './heatmapInk';
+import { DEFAULT_PALETTE_ID, PALETTES, PLOT_CHROME } from '../../palettes.generated';
 import { usePersistedVizControl } from './usePersistedVizControl';
 import { demandForPx } from './contentDemand';
 import { heatmapDemandPx } from './heatmapDemand';
@@ -430,8 +430,16 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
         ? groupStrip.colours
         : columnCategoryColors(categorySource, strip, ownColours?.[strip]),
     );
-    return applyDataTheme(inkStructure(recoloured, PLOT_CHROME[isDark ? 'dark' : 'light'].muted), isDark, theme);
-  }, [figure, categorySource, config.col_annotation_colors, isDark, theme, groupStrip]);
+    const inked = inkStructure(recoloured, PLOT_CHROME[isDark ? 'dark' : 'light'].muted);
+    // Cells on their own scale have no midpoint: the shared sequential ramp,
+    // unless the component names a scale or z-scores the cells (which do).
+    const onOwnScale = normalize === 'none' || normalize === 'log1p';
+    const scaled =
+      !config.colorscale && onOwnScale
+        ? withSequentialScale(inked, PALETTES[DEFAULT_PALETTE_ID].sequential[isDark ? 'dark' : 'light'])
+        : inked;
+    return applyDataTheme(scaled, isDark, theme);
+  }, [figure, categorySource, config.col_annotation_colors, config.colorscale, normalize, isDark, theme, groupStrip]);
 
   // Whether the groups reached the columns, for the dispatch's "not grouped"
   // badge: the server leaves out a strip with fewer than two values.
