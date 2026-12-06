@@ -153,24 +153,26 @@ const MAX_PREVIEW_COLUMNS = 8;
 const SheetPreviewTable: React.FC<{ sheet: ExcelSheetPreview }> = ({ sheet }) => {
   const columns = sheet.columns.slice(0, MAX_PREVIEW_COLUMNS);
   return (
-    <Table withTableBorder withColumnBorders fz="xs" data-testid="workbook-sheet-preview">
-      <Table.Thead>
-        <Table.Tr>
-          {columns.map((c) => (
-            <Table.Th key={c}>{c}</Table.Th>
-          ))}
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {sheet.rows.map((row, r) => (
-          <Table.Tr key={r}>
-            {columns.map((c, i) => (
-              <Table.Td key={c}>{row[i] ?? ''}</Table.Td>
+    <Table.ScrollContainer minWidth={0} type="native">
+      <Table withTableBorder withColumnBorders fz="xs" data-testid="workbook-sheet-preview">
+        <Table.Thead>
+          <Table.Tr>
+            {columns.map((c) => (
+              <Table.Th key={c}>{c}</Table.Th>
             ))}
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {sheet.rows.map((row, r) => (
+            <Table.Tr key={r}>
+              {columns.map((c, i) => (
+                <Table.Td key={c}>{row[i] ?? ''}</Table.Td>
+              ))}
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 };
 

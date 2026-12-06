@@ -7,7 +7,7 @@
  * project page (`detail/addData/AddDataModal.tsx`), so the two are one gesture.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActionIcon, Alert, Box, Checkbox, Divider, Flex, Group, Loader, Paper, ScrollArea, SegmentedControl, Stack, Text, ThemeIcon } from '@mantine/core';
+import { ActionIcon, Alert, Box, Checkbox, Divider, Flex, Group, Loader, Paper, SegmentedControl, Stack, Text, ThemeIcon } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import {
@@ -349,7 +349,7 @@ export const FilesDropArea: React.FC<{ drop: DataDrop; submitting: boolean }> = 
         </Alert>
       )}
       {listed.length > 0 && (
-        <ScrollArea.Autosize mah={320} type="auto" offsetScrollbars>
+        <Box style={{ maxHeight: 320, overflowY: 'auto', overflowX: 'hidden', minWidth: 0 }}>
           <Stack gap="xs">
             {listed.map((f, i) =>
               isWorkbook(f) ? (
@@ -376,7 +376,7 @@ export const FilesDropArea: React.FC<{ drop: DataDrop; submitting: boolean }> = 
               ),
             )}
           </Stack>
-        </ScrollArea.Autosize>
+        </Box>
       )}
       {count('multiqc') > 1 && (
         <Text size="xs" c="dimmed" data-testid="files-multiqc-together">
