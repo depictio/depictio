@@ -105,7 +105,37 @@ MAP_TYPES: tuple[str, ...] = (
     "scatter_map",
     "density_map",
     "choropleth_map",
+    "choropleth_country",
 )
+
+# How a country-level map reads its locations column (``choropleth_country``):
+# ISO 3166-1 alpha-3 or alpha-2 codes, or English country names.
+MAP_LOCATION_MODES: tuple[str, ...] = ("iso3", "iso2", "country_names")
+
+# The region a country-level map frames (``geo_scope``). Every one draws on the
+# same world outline; the scope only sets the projection and the window.
+MAP_GEO_SCOPES: tuple[str, ...] = (
+    "world",
+    "europe",
+    "africa",
+    "asia",
+    "north america",
+    "south america",
+)
+
+# How a country-level map projects its frame (``geo_projection``). ``auto`` is
+# Robinson for the world and each region's own projection otherwise.
+MAP_GEO_PROJECTIONS: tuple[str, ...] = (
+    "auto",
+    "robinson",
+    "natural earth",
+    "equal earth",
+    "mercator",
+)
+
+# How the rows of one location are combined on a choropleth. ``mode`` (the most
+# frequent value) is the qualitative one: it colours a region by a category.
+MAP_AGGREGATIONS: tuple[str, ...] = ("count", "sum", "mean", "min", "max", "mode")
 
 MAP_STYLES: tuple[str, ...] = (
     "open-street-map",

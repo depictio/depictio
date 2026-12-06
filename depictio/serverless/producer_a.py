@@ -136,7 +136,7 @@ from depictio.serverless.binding import (
     planned_figure_miss,
 )
 from depictio.serverless.companions import filter_expr_companionable
-from depictio.serverless.maps import MAP_FROZEN_DETAIL, freeze_map_payload
+from depictio.serverless.maps import freeze_map_payload, map_frozen_detail
 from depictio.serverless.objects import IMAGE_SNAPSHOT_MAX, IMAGE_THUMB_PX, ObjectBudget
 from depictio.serverless.preflight import (
     LINK_TIER_A,
@@ -822,7 +822,7 @@ def classify_stored_component(comp: dict[str, Any]) -> PlannedTier:
         return PlannedTier(
             ComponentTier.FROZEN,
             TierReason.MAP_TILES,
-            MAP_FROZEN_DETAIL,
+            map_frozen_detail(comp),
         )
     if ctype == "image":
         return PlannedTier(

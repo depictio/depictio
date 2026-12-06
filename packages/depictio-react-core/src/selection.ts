@@ -110,6 +110,7 @@ export function isMapSelectionEnabled(metadata: StoredMetadata, hasHandler: bool
   return (
     Boolean(metadata.selection_enabled) &&
     (metadata.map_type as string) !== 'choropleth_map' &&
+    (metadata.map_type as string) !== 'choropleth_country' &&
     hasHandler
   );
 }
