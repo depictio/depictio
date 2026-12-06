@@ -6,7 +6,7 @@
  * don't clobber their titles/ranges. Works for both the client-built UI-mode
  * preview and the Pyodide code-mode figure.
  */
-import { PLOT_FONT_FAMILY } from 'depictio-react-core/palettes.generated';
+import { PLOT_FONT_FAMILY, PLOT_FONT_SIZES } from 'depictio-react-core/palettes.generated';
 import { categoricalPalette, plotChrome } from 'depictio-react-core/palettes';
 
 type Layout = Record<string, unknown>;
@@ -44,6 +44,7 @@ export function applyPlotlyTheme(layout: Layout, scheme: 'light' | 'dark'): Layo
     plot_bgcolor: 'rgba(0,0,0,0)',
     font: {
       family: PLOT_FONT_FAMILY,
+      size: PLOT_FONT_SIZES.base,
       ...(layout.font as Record<string, unknown> | undefined),
       color: font,
     },
@@ -54,6 +55,7 @@ export function applyPlotlyTheme(layout: Layout, scheme: 'light' | 'dark'): Layo
       bordercolor: chrome.hover_border,
       ...(layout.hoverlabel as Record<string, unknown> | undefined),
       font: {
+        size: PLOT_FONT_SIZES.hover,
         color: chrome.hover_text,
         ...((layout.hoverlabel as Record<string, unknown> | undefined)?.font as
           | Record<string, unknown>

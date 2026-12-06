@@ -120,6 +120,23 @@ def test_remainder_moves_last_in_order():
     ]
 
 
+def test_plot_font_leads_with_the_bundled_inter():
+    # The viewer bundles @fontsource-variable/inter, which names the face
+    # "Inter Variable": a stack starting at plain "Inter" misses it.
+    assert palettes.font_family().startswith("'Inter Variable', Inter,")
+
+
+def test_plot_font_sizes_cover_every_role():
+    sizes = palettes.font_sizes()
+    assert set(sizes) == {
+        "base", "tick", "axis_title", "legend", "colorbar_tick", "hover", "annotation", "title",
+    }  # fmt: skip
+    assert all(isinstance(v, int) and 9 <= v <= 20 for v in sizes.values())
+    # The base is what the others fall back to; ticks never outgrow it.
+    assert sizes["tick"] <= sizes["base"] < sizes["title"]
+    assert palettes.font_size("legend") == sizes["legend"]
+
+
 def test_style_block_constants():
     style = palettes.style()
     assert style["bar_corner_radius"] == 4

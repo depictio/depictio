@@ -318,9 +318,11 @@ def test_ticks_zero_line_font_and_hover_come_from_the_chrome():
     assert layout["yaxis"]["ticks"] == ""
     assert layout["yaxis"]["zerolinecolor"] == CHROME["zero"]
     assert layout["font"]["family"] == palettes.font_family()
+    assert layout["font"]["size"] == palettes.font_size("base")
     assert layout["hoverlabel"]["bgcolor"] == CHROME["hover_bg"]
     assert layout["hoverlabel"]["bordercolor"] == CHROME["hover_border"]
     assert layout["hoverlabel"]["font"]["color"] == CHROME["hover_text"]
+    assert layout["hoverlabel"]["font"]["size"] == palettes.font_size("hover")
 
 
 def test_dark_theme_uses_the_dark_chrome():
@@ -333,8 +335,8 @@ def test_author_axis_settings_font_and_hover_win():
     fig["layout"] = {
         "yaxis": {"gridcolor": "#ff0000", "ticks": "outside", "zerolinecolor": "#00ff00"},
         "xaxis": {"showgrid": True},
-        "font": {"family": "Georgia"},
-        "hoverlabel": {"bgcolor": "#000000", "font": {"color": "#fafafa"}},
+        "font": {"family": "Georgia", "size": 16},
+        "hoverlabel": {"bgcolor": "#000000", "font": {"color": "#fafafa", "size": 9}},
     }
     layout = apply_overview(fig, theme="light")["layout"]
     assert layout["yaxis"]["gridcolor"] == "#ff0000"
@@ -342,8 +344,10 @@ def test_author_axis_settings_font_and_hover_win():
     assert layout["yaxis"]["zerolinecolor"] == "#00ff00"
     assert layout["xaxis"]["showgrid"] is True
     assert layout["font"]["family"] == "Georgia"
+    assert layout["font"]["size"] == 16
     assert layout["hoverlabel"]["bgcolor"] == "#000000"
     assert layout["hoverlabel"]["font"]["color"] == "#fafafa"
+    assert layout["hoverlabel"]["font"]["size"] == 9
     assert layout["hoverlabel"]["bordercolor"] == CHROME["hover_border"]
 
 
