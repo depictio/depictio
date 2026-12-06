@@ -1,7 +1,7 @@
 """
 Map Component Model.
 
-Represents a geospatial map visualization component (scatter_map, density_map, choropleth_map).
+Represents a geospatial map visualization component (scatter_map, density_map, choropleth_map, choropleth_country).
 Inherits from MapLiteComponent and adds runtime fields.
 """
 

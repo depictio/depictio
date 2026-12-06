@@ -131,3 +131,69 @@ def test_producer_b_ui_figures_draw_in_the_spec_category_colours(tmp_path: Path)
     scaffold = manifest.bindings["depth-scatter"].scaffold
     colours = {t["name"]: t["marker"]["color"] for t in scaffold["data"]}
     assert colours == {"urban": "#e8590c", "marine": "#1c7ed6", "freshwater": "#2f9e44"}
+
+
+def test_country_map_is_frozen_offline_in_both_producers() -> None:
+    from depictio.serverless.maps import COUNTRY_MAP_FROZEN_DETAIL
+
+    comp = {"component_type": "map", "map_type": "choropleth_country"}
+    for plan in (producer_a.classify_stored_component(comp), classify_component(comp)):
+        assert plan.tier is ComponentTier.FROZEN
+        assert plan.detail == COUNTRY_MAP_FROZEN_DETAIL
+
+
+def test_freeze_country_map_carries_the_unmatched_values() -> None:
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain", "Gibraltar"]})
+    out = freeze_map_payload(
+        {
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "location_mode": "country_names",
+        },
+        df,
+    )
+    assert out["figure"]["data"][0]["type"] == "choropleth"
+    assert out["metadata"]["map_type"] == "choropleth_country"
+    assert out["metadata"]["unmatched_locations"] == ["Atlantis"]
+    # Gibraltar matches, but the world outline has no shape that small.
+    assert out["metadata"]["undrawn_locations"] == ["Gibraltar"]
+    assert out["metadata"]["displayed_count"] == 3
+
+
+def test_freeze_country_map_keeps_its_region_and_categories() -> None:
+    """The frozen figure is the live one: same framing, same category colours."""
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["FRA", "DEU", "MLT"], "kind": ["A", "B", "A"]})
+    out = freeze_map_payload(
+        {
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "color_column": "kind",
+            "choropleth_aggregation": "mode",
+            "geo_scope": "europe",
+        },
+        df,
+    )
+    geo = out["figure"]["layout"]["geo"]
+    assert geo["projection"]["type"] == "conic conformal"
+    assert geo["resolution"] == 50
+    # Chips by countries covered, then the grey that has no data.
+    assert [t["name"] for t in out["figure"]["data"]] == ["A · 2", "B · 1", "No data"]
+    assert out["metadata"]["undrawn_locations"] == []
+
+
+def test_freeze_country_map_keeps_its_projection() -> None:
+    """A world map frozen offline is drawn in the projection the tile uses."""
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["FRA", "USA"], "v": [1.0, 2.0]})
+    comp = {"map_type": "choropleth_country", "locations_column": "country", "color_column": "v"}
+    default = freeze_map_payload(comp, df)
+    assert default["figure"]["layout"]["geo"]["projection"]["type"] == "robinson"
+    mercator = freeze_map_payload({**comp, "geo_projection": "mercator"}, df)
+    geo = mercator["figure"]["layout"]["geo"]
+    assert geo["projection"]["type"] == "mercator"
+    assert geo["lataxis"]["range"] == [-55, 75]

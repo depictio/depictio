@@ -928,6 +928,22 @@ export type { GenomeRegionSelection } from './selection';
 // need this too — plotly leaves every map's basemap credit expanded on first
 // paint. See the helper's own docstring.
 export { collapseMapAttribution } from './components/map/collapseMapAttribution';
+export { ensureGeoTopojson } from './components/map/geoAssets';
+export {
+  GEO_FRAMES,
+  GEO_PROJECTIONS,
+  GEO_RESOLUTION,
+  categoriesByCount,
+  categoryChip,
+  countryCategoryLegend,
+  countryColorscale,
+  countryGeoLayout,
+  countryScaleLegend,
+  geoFrame,
+  noDataColor,
+  noDataLegendTrace,
+  valueTicks,
+} from './components/map/countryMapStyle';
 export { default as MapPanelControl } from './components/mapPanel/MapPanelControl';
 export type { MapPanelControlProps } from './components/mapPanel/MapPanelControl';
 export { default as MapPanelSurface } from './components/mapPanel/MapPanelSurface';

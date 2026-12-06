@@ -132,9 +132,10 @@ describe('plainText', () => {
 describe('titleCarriesDescription', () => {
   const base = { description: 'About it.', title: 'T' };
 
-  it('is true for a titled figure, table and advanced viz', () => {
+  it('is true for a titled figure, table, map and advanced viz', () => {
     expect(titleCarriesDescription('figure', base)).toBe(true);
     expect(titleCarriesDescription('table', base)).toBe(true);
+    expect(titleCarriesDescription('map', base)).toBe(true);
     expect(titleCarriesDescription('advanced_viz', base)).toBe(true);
   });
 
@@ -146,8 +147,8 @@ describe('titleCarriesDescription', () => {
   it('is false for an untitled figure or table, and for other types', () => {
     expect(titleCarriesDescription('figure', { description: 'x.' })).toBe(false);
     expect(titleCarriesDescription('table', { description: 'x.' })).toBe(false);
+    expect(titleCarriesDescription('map', { description: 'x.' })).toBe(false);
     expect(titleCarriesDescription('card', base)).toBe(false);
-    expect(titleCarriesDescription('map', base)).toBe(false);
   });
 
   it('is false in the minimal style, whose header shows the subtitle field', () => {
