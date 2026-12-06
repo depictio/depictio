@@ -1122,6 +1122,8 @@ def colour_axes_by_series(fig: go.Figure, by_axis: dict[str, list[Any]], mode: s
     each name in its own colour, so bars still map to the left axis. Every
     part the author styled is kept.
     """
+    from depictio.models import palettes
+
     for key, on_axis in by_axis.items():
         axis = fig.layout[key]
         named = [t for t in on_axis if t.name and _own_colour(t)]
@@ -1152,6 +1154,10 @@ def colour_axes_by_series(fig: go.Figure, by_axis: dict[str, list[Any]], mode: s
             label = _series_label(trace)
             parts.append(f"<span style='color:{ink}'>{label}</span>" if ink else label)
         axis.title.text = " · ".join(parts)
+        # The text between the names (and a name in no colour of its own) is
+        # title ink, not the theme's faint tick grey.
+        if axis.title.font.color is None:
+            axis.title.font.color = palettes.chrome(mode)["text"]
 
 
 def style_series_figure(
@@ -1318,6 +1324,29 @@ def style_series_figure(
         if xaxis.tickformat is None:
             xaxis.tickformat = "d"
     return True
+
+
+#: Margins around a plot with cartesian axes: room for tick labels and titles
+#: (``automargin`` grows them when the labels need more).
+AXES_MARGIN = {"l": 50, "r": 20, "t": 40, "b": 40}
+#: Margins around a figure with no axes (treemap, sunburst, icicle, pie, funnel
+#: area): nothing to label below or beside it, so the axis margins were dead
+#: space under the tiles. The top keeps room for a plot title when there is one.
+AXIS_FREE_MARGIN = {"l": 8, "r": 8, "t": 28, "b": 8}
+#: Top margin of an axis-free figure that carries a plot title.
+AXIS_FREE_TITLE_MARGIN_T = 40
+#: Trace types drawn without cartesian axes.
+AXIS_FREE_TRACE_TYPES = frozenset({"treemap", "sunburst", "icicle", "pie", "funnelarea"})
+
+
+def default_margin(fig: go.Figure) -> dict[str, int]:
+    """The default margins for ``fig``: tight when no trace has axes."""
+    if fig.data and all(t.type in AXIS_FREE_TRACE_TYPES for t in fig.data):
+        margin = dict(AXIS_FREE_MARGIN)
+        if fig.layout.title.text:
+            margin["t"] = AXIS_FREE_TITLE_MARGIN_T
+        return margin
+    return dict(AXES_MARGIN)
 
 
 #: Top margin when a title and the legend row of ``style_series_figure`` share
@@ -1776,7 +1805,7 @@ def create_figure_from_data(
         layout_updates: dict[str, Any] = {
             "paper_bgcolor": "rgba(0,0,0,0)",
             "plot_bgcolor": "rgba(0,0,0,0)",
-            "margin": {"l": 50, "r": 20, "t": 40, "b": 40},
+            "margin": default_margin(fig),
             "uirevision": "persistent",
         }
 

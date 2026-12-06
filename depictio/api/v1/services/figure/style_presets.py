@@ -60,6 +60,8 @@ _PALETTE: dict[str, dict[str, str]] = {
 }
 
 _AXIS_KEY = re.compile(r"^([xy])axis(\d*)$")
+# How ``colour_axes_by_series`` colours each series name in an axis title.
+_SERIES_SPAN = "<span style='color:"
 
 # Inter, which the viewer bundles (@fontsource-variable/inter), then the system
 # stack for anywhere it isn't loaded (an exported image, another client).
@@ -562,7 +564,11 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
         title = axis.get("title")
         if isinstance(title, dict) and title.get("text"):
             own_title = (title.get("font") or {}).get("color") if series_ink else None
-            ink = own_title or palette["tick"]
+            # An axis carrying several series names each in its colour
+            # (``colour_axes_by_series``): the rest of the title is read as a
+            # title, in label ink, not the faint tick grey.
+            series_names = _SERIES_SPAN in str(title.get("text"))
+            ink = own_title or (palette["label"] if series_names else palette["tick"])
             axis["title"] = {**title, "font": {"size": 11, "color": ink}, "standoff": 8}
         layout[key] = axis
     # A figure with no explicit axis blocks still gets the look on its first pair.
