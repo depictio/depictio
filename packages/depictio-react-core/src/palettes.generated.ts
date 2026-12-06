@@ -546,7 +546,30 @@ export const ANNOTATION_INK: PaletteModesSingle = {
   "dark": "#E9ECEF"
 };
 
-export const PLOT_FONT_FAMILY = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+export const PLOT_FONT_FAMILY = "'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+
+/** Plot text sizes in px; `base` is the layout font the others fall back to. */
+export interface PlotFontSizes {
+  base: number;
+  tick: number;
+  axis_title: number;
+  legend: number;
+  colorbar_tick: number;
+  hover: number;
+  annotation: number;
+  title: number;
+}
+
+export const PLOT_FONT_SIZES: PlotFontSizes = {
+  "base": 13,
+  "tick": 12,
+  "axis_title": 12,
+  "legend": 12,
+  "colorbar_tick": 11,
+  "hover": 12,
+  "annotation": 12,
+  "title": 15
+};
 
 export interface ChromeTokens {
   text: string;

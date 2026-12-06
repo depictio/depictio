@@ -89,6 +89,8 @@ body {
    * first paint, before the theme's variables land. */
   font-family: var(
     --mantine-font-family,
+    'Inter Variable',
+    Inter,
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',

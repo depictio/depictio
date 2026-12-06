@@ -69,6 +69,9 @@ MINIMAL_FONT_FAMILY = (
     '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, '
     "Helvetica, Arial, sans-serif"
 )
+# Text sizes, from the shared plot palette (``chrome.font_sizes``), the same
+# ones the viewer's Plotly themes read.
+_FONT_SIZES = palettes.font_sizes()
 # Medium weight for what a reader reads first: the category names and the
 # values printed on bars. Ticks and the legend stay regular.
 _EMPHASIS_WEIGHT = 500
@@ -217,7 +220,7 @@ def _apply_minimal(
         **(layout.get("hoverlabel") or {}),
         "bgcolor": palette["hover_bg"],
         "bordercolor": palette["hover_border"],
-        "font": {"size": 12, "color": palette["hover_font"]},
+        "font": {"size": _FONT_SIZES["hover"], "color": palette["hover_font"]},
     }
     # The toolbar shows on hover only (the viewer's Plotly config); with no
     # band of its own it floats over the card like the chrome's icons do.
@@ -506,7 +509,7 @@ def _style_title(layout: dict, header_title: bool, palette: dict[str, str]) -> b
         "x": 0,
         "xanchor": "left",
         "xref": "paper",
-        "font": {"size": 13, "color": palette["label"]},
+        "font": {"size": _FONT_SIZES["title"], "color": palette["label"]},
     }
     return True
 
@@ -532,7 +535,7 @@ def _is_category_side(trace: dict, letter: str) -> bool:
 
 
 def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> None:
-    tick_font = {"size": 11, "color": palette["tick"]}
+    tick_font = {"size": _FONT_SIZES["tick"], "color": palette["tick"]}
     for key in list(layout):
         match = _AXIS_KEY.match(key)
         if not match or not isinstance(layout[key], dict):
@@ -569,7 +572,7 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
             # title, in label ink, not the faint tick grey.
             series_names = _SERIES_SPAN in str(title.get("text"))
             ink = own_title or (palette["label"] if series_names else palette["tick"])
-            axis["title"] = {**title, "font": {"size": 11, "color": ink}, "standoff": 8}
+            axis["title"] = {**title, "font": {"size": _FONT_SIZES["axis_title"], "color": ink}, "standoff": 8}
         layout[key] = axis
     # A figure with no explicit axis blocks still gets the look on its first pair.
     for letter in ("x", "y"):
@@ -604,7 +607,7 @@ def _style_legend(layout: dict, palette: dict[str, str], hide_legend: bool) -> N
         yref="container",
         yanchor="bottom",
         title={"text": ""},
-        font={"size": 11, "color": palette["label"]},
+        font={"size": _FONT_SIZES["legend"], "color": palette["label"]},
         itemsizing="constant",
         itemwidth=30,
         bgcolor="rgba(0,0,0,0)",
@@ -619,7 +622,7 @@ def _style_colorbars(layout: dict, traces: list[dict], palette: dict[str, str]) 
         "thickness": 10,
         "outlinewidth": 0,
         "len": 0.85,
-        "tickfont": {"size": 10, "color": palette["tick"]},
+        "tickfont": {"size": _FONT_SIZES["colorbar_tick"], "color": palette["tick"]},
     }
     for key in list(layout):
         if key.startswith("coloraxis") and isinstance(layout[key], dict):
@@ -645,7 +648,11 @@ def _style_annotations(layout: dict, palette: dict[str, str]) -> None:
         if isinstance(annotation, dict) and annotation.get("showarrow") is False:
             annotation = {
                 **annotation,
-                "font": {**(annotation.get("font") or {}), "size": 12, "color": palette["label"]},
+                "font": {
+                    **(annotation.get("font") or {}),
+                    "size": _FONT_SIZES["annotation"],
+                    "color": palette["label"],
+                },
             }
         styled.append(annotation)
     layout["annotations"] = styled
@@ -794,7 +801,7 @@ def _underline_groups(
                 "xanchor": "center",
                 "yanchor": "middle",
                 "showarrow": False,
-                "font": {"size": 12, "color": palette["label"]},
+                "font": {"size": _FONT_SIZES["annotation"], "color": palette["label"]},
             }
         )
     layout["annotations"] = kept_annotations
