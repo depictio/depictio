@@ -15,7 +15,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
-import { createDashboard, deleteDashboard as apiDeleteDashboard, duplicateDashboard as apiDuplicateDashboard, editDashboard as apiEditDashboard, exportDashboardJson, importDashboardJson, listDashboards, listProjects, useBrandAccents } from 'depictio-react-core';
+import { createDashboard, isInternalReadonly, deleteDashboard as apiDeleteDashboard, duplicateDashboard as apiDuplicateDashboard, editDashboard as apiEditDashboard, exportDashboardJson, importDashboardJson, listDashboards, listProjects, useBrandAccents } from 'depictio-react-core';
 import type {
   CreateDashboardInput,
   DashboardListEntry,
@@ -108,6 +108,9 @@ const DashboardsApp: React.FC = () => {
   // the first frame before `/auth/me/optional` resolves.
   const importDisabled =
     authLoading || ((isPublicMode || isDemoMode) && (!user || Boolean(user.is_temporary)));
+  // A visitor browsing read-only from an internal network (#1526) has no
+  // account to create anything with: the server would refuse it.
+  const readOnlyVisitor = !authLoading && !user && isInternalReadonly();
 
   usePageTitle('Dashboards');
   const glass = useGlassPages();
@@ -129,10 +132,10 @@ const DashboardsApp: React.FC = () => {
   // Opened once the projects are in, or the dialog's project list is empty.
   const requestHandled = useRef(false);
   useEffect(() => {
-    if (!requestedProjectId || loading || requestHandled.current) return;
+    if (!requestedProjectId || loading || requestHandled.current || readOnlyVisitor) return;
     requestHandled.current = true;
     openCreate();
-  }, [requestedProjectId, loading, openCreate]);
+  }, [requestedProjectId, loading, openCreate, readOnlyVisitor]);
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -346,14 +349,16 @@ const DashboardsApp: React.FC = () => {
           actions={
             <>
               <TourButton />
-              <Button
-                leftSection={<Plus size={17} strokeWidth={2} aria-hidden />}
-                onClick={openCreate}
-                data-testid="new-dashboard-btn"
-                data-tour-id="dashboards-create"
-              >
-                New dashboard
-              </Button>
+              {!readOnlyVisitor && (
+                <Button
+                  leftSection={<Plus size={17} strokeWidth={2} aria-hidden />}
+                  onClick={openCreate}
+                  data-testid="new-dashboard-btn"
+                  data-tour-id="dashboards-create"
+                >
+                  New dashboard
+                </Button>
+              )}
             </>
           }
         >
@@ -410,17 +415,19 @@ const DashboardsApp: React.FC = () => {
           </Group>
           <Group gap="sm" wrap="nowrap">
             <TourButton />
-            <Button
-              color={accent.tertiary}
-              variant="filled"
-              size="md"
-              onClick={openCreate}
-              data-testid="new-dashboard-btn"
-              style={{ fontFamily: 'Virgil' }}
-              data-tour-id="dashboards-create"
-            >
-              + New Dashboard
-            </Button>
+            {!readOnlyVisitor && (
+              <Button
+                color={accent.tertiary}
+                variant="filled"
+                size="md"
+                onClick={openCreate}
+                data-testid="new-dashboard-btn"
+                style={{ fontFamily: 'Virgil' }}
+                data-tour-id="dashboards-create"
+              >
+                + New Dashboard
+              </Button>
+            )}
           </Group>
         </Group>
       </AppShell.Header>

@@ -11,7 +11,13 @@ multiqc, events, screenshots, ...) should build its Mongo predicate with
 - a user's effective role is the HIGHEST of their direct role
   (``permissions.owners/editors/viewers``) and any role granted to a group
   they belong to (``permissions.group_owners/group_editors/group_viewers``);
-- ``is_public`` and the ``"*"`` viewers wildcard grant a viewer floor.
+- ``is_public`` and the ``"*"`` viewers wildcard grant a viewer floor;
+- the internal reader (#1526, a token-less visitor from an allowed internal
+  network) reads ONLY projects flagged ``internal_anonymous_read``, at viewer
+  level: ``is_public``, the ``"*"`` wildcard and every role list mean nothing
+  to it. It is recognised by its id (see ``is_internal_reader_id``), so a shim
+  that carries only the caller's id (``SimpleNamespace(id=...)``) gets the
+  same answer as the principal itself.
 
 Group membership is resolved live from the ``groups`` collection
 (``get_user_group_ids``) — it is never denormalized onto users or tokens, so
@@ -25,6 +31,39 @@ from typing import Any
 from bson import ObjectId
 
 LEVELS: dict[str, int] = {"viewer": 0, "editor": 1, "owner": 2}
+
+#: The project flag an owner sets to let internal readers in (#1526).
+INTERNAL_READ_FLAG = "internal_anonymous_read"
+
+#: Every internal reader's id starts with these five bytes: an ObjectId whose
+#: timestamp reads 0xffffff15 (the year 2106), so no id minted by a server or
+#: a driver today has it. The other seven bytes are a keyed hash of the
+#: visitor's address and session (``internal_access.reader_id``).
+INTERNAL_READER_ID_PREFIX = bytes.fromhex("ffffff1526")
+
+#: A predicate no document satisfies.
+_MATCH_NOTHING: dict = {"_id": {"$in": []}}
+
+
+def is_internal_reader_id(value: Any) -> bool:
+    """Whether ``value`` is the id of an internal reader (never a stored user)."""
+    if value is None:
+        return False
+    try:
+        oid = value if isinstance(value, ObjectId) else ObjectId(str(value))
+    except Exception:
+        return False
+    return oid.binary.startswith(INTERNAL_READER_ID_PREFIX)
+
+
+def is_internal_reader(user: Any) -> bool:
+    """Whether ``user`` is the internal read-only principal (or a shim of it)."""
+    if user is None:
+        return False
+    if getattr(user, "is_internal_reader", False) is True:
+        return True
+    return is_internal_reader_id(getattr(user, "id", None))
+
 
 # permission level -> (direct permission arrays, group permission arrays)
 # cumulative: requiring "editor" also accepts owners, etc.
@@ -86,6 +125,10 @@ def build_access_query(
     if level not in LEVELS:
         raise ValueError(f"Unknown permission level: {level!r} (expected one of {list(LEVELS)})")
 
+    # Before the admin check: a reader is never one, whatever a shim says.
+    if is_internal_reader(user):
+        return {INTERNAL_READ_FLAG: True} if level == "viewer" else dict(_MATCH_NOTHING)
+
     if getattr(user, "is_admin", False):
         return {}
 
@@ -135,6 +178,9 @@ def resolve_effective_role(
     """
     if doc is None:
         return None
+
+    if is_internal_reader(user):
+        return "viewer" if doc.get(INTERNAL_READ_FLAG) is True else None
 
     if getattr(user, "is_admin", False):
         return "owner"

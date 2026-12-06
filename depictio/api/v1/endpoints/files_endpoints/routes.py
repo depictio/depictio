@@ -20,7 +20,13 @@ from depictio.api.v1.endpoints.user_endpoints.routes import (
     get_user_or_anonymous,
     oauth2_scheme_optional,
 )
-from depictio.api.v1.permissions import build_access_query, get_user_group_ids, has_permission
+from depictio.api.v1.permissions import (
+    INTERNAL_READ_FLAG,
+    build_access_query,
+    get_user_group_ids,
+    has_permission,
+    is_internal_reader_id,
+)
 from depictio.api.v1.s3 import s3_client
 from depictio.api.v1.services import signed_media
 from depictio.api.v1.services.signed_media import SCOPE_SERVE_IMAGE
@@ -423,7 +429,9 @@ def _image_dc_project_candidates() -> list[tuple[list[tuple[str, str]], dict]]:
                 "$exists": True
             }
         },
-        {"is_public": 1, "permissions": 1, "workflows": 1},
+        # Every field the permission helper reads: without the internal
+        # read-only flag (#1526) an internal reader is refused every image.
+        {"is_public": 1, "permissions": 1, "workflows": 1, INTERNAL_READ_FLAG: 1},
     ):
         prefixes: list[tuple[str, str]] = []
         for wf in project.get("workflows") or []:
@@ -841,6 +849,10 @@ def _signed_url_reader(dc_oid: ObjectId, key: str, request: Request):
         _PROXY_SCOPE, str(dc_oid), key, _PROXY_ROLE, uid, q.get("exp"), q.get("sig")
     ):
         return None
+    if is_internal_reader_id(uid):
+        # An internal reader (#1526) is never stored: the signature is its
+        # proof, and its id alone limits it to the opted-in projects.
+        return SimpleNamespace(id=ObjectId(uid), is_admin=False, is_anonymous=True)
     doc = users_collection.find_one({"_id": ObjectId(uid)}, {"is_admin": 1, "is_anonymous": 1})
     if doc is None:
         return None

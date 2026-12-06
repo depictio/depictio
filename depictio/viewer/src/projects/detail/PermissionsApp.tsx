@@ -31,6 +31,7 @@ import 'ag-grid-community/styles/ag-theme-alpine.css';
 import type { ColDef, ICellRendererParams, CellValueChangedEvent } from 'ag-grid-community';
 import { GlassPage, STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
 import PublicDownloadRow from '../../components/publicDownload/PublicDownloadRow';
+import InternalReadonlyRow from '../../components/internalReadonly/InternalReadonlyRow';
 import {
   usePublicDownloadDefault,
   usePublicDownloadEnabled,
@@ -917,6 +918,19 @@ const PermissionsApp: React.FC = () => {
           setProject((prev) => (prev ? { ...prev, public_offline_download: enabled } : prev)),
       }
     : null;
+  // Internal read-only access (#1526): the row hides itself while the
+  // instance does not offer it, unless the project still has it on.
+  const internalReadonlyProps = project
+    ? {
+        projectId: projectId ?? '',
+        projectName: project.name,
+        enabled: project.internal_anonymous_read === true,
+        canManage,
+        lockedForMe: Boolean(project.published_lock) && !user?.is_admin,
+        onChanged: (enabled: boolean) =>
+          setProject((prev) => (prev ? { ...prev, internal_anonymous_read: enabled } : prev)),
+      }
+    : null;
   const VisMark = shownPublic ? Globe : Lock;
 
   // Editing lock (#1303), beside visibility: visibility says who may view,
@@ -987,6 +1001,9 @@ const PermissionsApp: React.FC = () => {
         )}
         {publicDownloadUi && publicDownloadProps && (
           <PublicDownloadRow {...publicDownloadProps} variant="glass" iconStroke={STROKE} />
+        )}
+        {internalReadonlyProps && (
+          <InternalReadonlyRow {...internalReadonlyProps} variant="glass" iconStroke={STROKE} />
         )}
       </section>
 
@@ -1296,6 +1313,7 @@ const PermissionsApp: React.FC = () => {
               {publicDownloadUi && publicDownloadProps && (
                 <PublicDownloadRow {...publicDownloadProps} />
               )}
+              {internalReadonlyProps && <InternalReadonlyRow {...internalReadonlyProps} />}
             </Stack>
           </Paper>
 

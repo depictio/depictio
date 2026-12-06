@@ -9,6 +9,7 @@ import LegacyOAuthCallbackForwarder from './components/LegacyOAuthCallbackForwar
 import MagicLinkCallback from './components/MagicLinkCallback';
 import LoginForm from './components/LoginForm';
 import PublicAccessGate from './components/PublicAccessGate';
+import InternalReadonlyOption from './components/InternalReadonlyOption';
 import RegisterForm from './components/RegisterForm';
 import { useAuthMode } from './hooks/useAuthMode';
 import { withAuthPreview } from './preview';
@@ -106,6 +107,14 @@ export default function AuthApp() {
   }, [loading, status, view, wantsSignIn]);
 
   const providers = status?.sso_providers ?? [];
+  // Internal read-only access (#1526): the server offers it to this request
+  // (internal network, some project opened to it). Never beside a session.
+  const internalOffer = Boolean(
+    status?.internal_readonly?.available &&
+      !status.user &&
+      !status.is_public_mode &&
+      !status.is_single_user_mode,
+  );
 
   const handleSuccess = () => window.location.assign(postAuthDestination());
 
@@ -206,6 +215,7 @@ export default function AuthApp() {
               </Button>
             </>
           )}
+          {internalOffer && <InternalReadonlyOption glass />}
         </GlassAuthCard>
       );
     }
@@ -276,6 +286,7 @@ export default function AuthApp() {
               }
               onSuccess={handleSuccess}
             />
+            {internalOffer && <InternalReadonlyOption />}
           </AuthCard>
         )}
       </div>
