@@ -6,6 +6,7 @@ import {
   useMantineTheme,
 } from '@mantine/core';
 import Plot from './LegendAwarePlot';
+import { fitSankeyTraces } from './sankeyFit';
 import {
   VizControlGroup,
   VizFullRow,
@@ -48,7 +49,6 @@ import {
   nodeTotals,
   valueUnit,
 } from './sankeyLabels';
-import { fitSankeyTraces } from './sankeyFit';
 import { usePersistedVizControl } from './usePersistedVizControl';
 
 interface SankeyConfig {
