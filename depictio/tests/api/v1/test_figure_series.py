@@ -780,11 +780,29 @@ class TestHierarchyLook:
         assert "%{percentRoot" in trace.hovertemplate and "amount" in trace.hovertemplate
         assert fig.layout.uniformtext.mode == "hide"
 
-    @pytest.mark.parametrize("visu", ["sunburst", "treemap"])
-    def test_no_axis_margins_around_a_figure_without_axes(self, visu):
+    @pytest.mark.parametrize("visu, top", [("sunburst", 8), ("treemap", 0)])
+    def test_no_axis_margins_around_a_figure_without_axes(self, visu, top):
+        """No band between the tile header and the plot: the header names the
+        figure. A treemap's root is padded like a branch header (plotly's
+        ``marker.pad.t``), so it needs no top margin of its own."""
         kwargs = {"path": ["continent", "country"], "values": "amount"}
         margin = create_figure_from_data(APPS, visu, kwargs).layout.margin
-        assert (margin.l, margin.r, margin.t, margin.b) == (8, 8, 28, 8)
+        assert (margin.l, margin.r, margin.t, margin.b) == (8, 8, top, 8)
+
+    def test_treemap_hides_the_path_bar(self):
+        """Drawn in the top margin once zoomed in, it needed one that stood
+        empty over the tiles; a zoomed branch's own header zooms back out."""
+        fig = create_figure_from_data(
+            APPS, "treemap", {"path": ["continent", "country"], "values": "amount"}
+        )
+        assert fig.data[0].pathbar.visible is False
+
+    def test_a_treemap_showing_its_path_bar_keeps_the_top_margin(self):
+        import plotly.graph_objects as go
+
+        from depictio.api.v1.services.figure.figure_builder import default_margin
+
+        assert default_margin(go.Figure(go.Treemap(pathbar={"visible": True})))["t"] == 8
 
     @pytest.mark.parametrize("trace", ["Pie", "Icicle", "Funnelarea", "Treemap", "Sunburst"])
     def test_every_axis_free_kind_gets_the_tight_margins(self, trace):
@@ -793,7 +811,7 @@ class TestHierarchyLook:
         from depictio.api.v1.services.figure.figure_builder import default_margin
 
         fig = go.Figure(getattr(go, trace)())
-        assert default_margin(fig) == {"l": 8, "r": 8, "t": 28, "b": 8}
+        assert default_margin(fig) == {"l": 8, "r": 8, "t": 8, "b": 8}
         fig.add_trace(go.Scatter())
         assert default_margin(fig)["b"] == 40
 
