@@ -29,6 +29,8 @@ from depictio.models.components.constants import (
     FLOATING_PANEL_STATES,
     INTERACTIVE_COMPATIBILITY,
     INTERACTIVE_PLACEMENTS,
+    MAP_AGGREGATIONS,
+    MAP_GEO_SCOPES,
     MAP_LOCATION_MODES,
     MAP_PLACEMENTS,
     MAP_STYLES,
@@ -2318,6 +2320,11 @@ class MapLiteComponent(BaseLiteComponent):
         "(iso3, iso2, country_names). Values that match no country are listed on the "
         "tile rather than silently dropped.",
     )
+    geo_scope: str = Field(
+        default="world",
+        description="choropleth_country only: the region the map frames (world, europe, "
+        "africa, asia, north america, south america). Countries outside it are not drawn.",
+    )
     featureidkey: str = Field(
         default="id", description="Property path in GeoJSON features to match locations"
     )
@@ -2338,11 +2345,20 @@ class MapLiteComponent(BaseLiteComponent):
     )
     choropleth_aggregation: str | None = Field(
         default=None,
-        description="Aggregation function for choropleth (count, sum, mean, min, max). "
-        "Groups data by locations_column and aggregates color_column.",
+        description="Aggregation function for choropleth (count, sum, mean, min, max, mode). "
+        "Groups data by locations_column and aggregates color_column; 'mode' keeps each "
+        "location's most frequent value and colours the map by category.",
     )
     color_continuous_scale: str | None = Field(
-        default=None, description="Named Plotly color scale (e.g., 'Viridis')"
+        default=None,
+        description="Named Plotly color scale (e.g., 'Viridis'), or 'theme_sequential' / "
+        "'theme_diverging' for the dashboard palette's own ramps. Unset: the palette's "
+        "sequential ramp on a country map, Plotly's default elsewhere.",
+    )
+    value_format: str | None = Field(
+        default=None,
+        description="choropleth_country only: d3 number format of the value on the colour "
+        "bar and in the tooltip (e.g. '.0%', ',.0f', '~s').",
     )
     range_color: list[float] | None = Field(
         default=None, description="[min, max] for continuous color scale"
@@ -2430,6 +2446,9 @@ class MapLiteComponent(BaseLiteComponent):
                 raise ValueError(
                     f"Invalid location_mode '{self.location_mode}'. Valid values: {valid}"
                 )
+            if self.geo_scope not in MAP_GEO_SCOPES:
+                valid = ", ".join(MAP_GEO_SCOPES)
+                raise ValueError(f"Invalid geo_scope '{self.geo_scope}'. Valid values: {valid}")
             if self.selection_enabled:
                 raise ValueError(
                     "selection_enabled is not supported for choropleth_country "
@@ -2458,16 +2477,10 @@ class MapLiteComponent(BaseLiteComponent):
                     "(Plotly does not support lasso/click selection on choropleth traces)"
                 )
 
-        if self.choropleth_aggregation and self.choropleth_aggregation not in (
-            "count",
-            "sum",
-            "mean",
-            "min",
-            "max",
-        ):
+        if self.choropleth_aggregation and self.choropleth_aggregation not in MAP_AGGREGATIONS:
             raise ValueError(
                 f"Invalid choropleth_aggregation '{self.choropleth_aggregation}'. "
-                "Valid values: count, sum, mean, min, max"
+                f"Valid values: {', '.join(MAP_AGGREGATIONS)}"
             )
 
         if self.range_color is not None and len(self.range_color) != 2:

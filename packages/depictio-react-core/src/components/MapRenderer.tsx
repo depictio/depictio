@@ -566,7 +566,13 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   // phone, a half-width tile on a small screen) cannot spare: the fit, which
   // only knows the container, then crops the outermost points. Narrow tiles
   // float it over the map the way a bare host always does.
-  const floatLegend = bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX);
+  //
+  // Not a country map: there is no fit to crop (the server frames the region)
+  // and no basemap to read the legend off, and its legend (under the map) and
+  // colour bar (short, beside it) are laid out by the server for that frame.
+  // Floated, the bar was stretched down the whole tile, over the countries.
+  const floatLegend =
+    !isGeo && (bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX));
 
   const layout = useMemo<Record<string, unknown>>(() => {
     const base: Record<string, unknown> = {

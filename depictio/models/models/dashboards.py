@@ -1794,6 +1794,7 @@ class DashboardDataLite(BaseModel):
                     "size_max": 15,
                     "featureidkey": "id",
                     "location_mode": "iso3",
+                    "geo_scope": "world",
                     "placement": "grid",
                     "floating_initial_state": "compact",
                 }
@@ -1817,6 +1818,7 @@ class DashboardDataLite(BaseModel):
                     "geojson_dc_tag",
                     "choropleth_aggregation",
                     "color_continuous_scale",
+                    "value_format",
                     "range_color",
                 ]
                 # Fields exported when not None (even if falsy like 0 or False)
@@ -2332,12 +2334,14 @@ class DashboardDataLite(BaseModel):
                     "locations_column": None,
                     "featureidkey": "id",
                     "location_mode": "iso3",
+                    "geo_scope": "world",
                     "geojson_data": None,
                     "geojson_url": None,
                     "geojson_dc_id": None,
                     "geojson_dc_tag": None,
                     "choropleth_aggregation": None,
                     "color_continuous_scale": None,
+                    "value_format": None,
                     "range_color": None,
                     "placement": "grid",
                     "floating_initial_state": "compact",

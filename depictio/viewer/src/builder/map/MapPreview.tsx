@@ -14,12 +14,16 @@
  * mode previews after save.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Stack, Text } from '@mantine/core';
+import { Stack, Text, useMantineColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 import {
+  assignColors,
   collapseMapAttribution,
+  countryColorscale,
+  countryGeoLayout,
   ensureGeoTopojson,
   fetchDataCollectionPreview,
+  plotChrome,
 } from 'depictio-react-core';
 import type { PreviewResult } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
@@ -37,7 +41,42 @@ interface MapConfig {
   opacity?: number;
   locations_column?: string;
   location_mode?: string;
+  geo_scope?: string;
   choropleth_aggregation?: string;
+  color_continuous_scale?: string;
+  value_format?: string;
+}
+
+/** The most frequent value per country, ties to the first alphabetically
+ *  (server: `_mode_by_location`). */
+function modeByCountry(
+  rows: Array<Record<string, unknown>>,
+  locationsColumn: string,
+  valueColumn: string,
+): { locations: string[]; categories: string[] } {
+  const counts = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const loc = row?.[locationsColumn];
+    const cell = row?.[valueColumn];
+    if (loc == null || String(loc).trim() === '' || cell == null) continue;
+    const key = String(loc).trim();
+    const bucket = counts.get(key) ?? new Map<string, number>();
+    bucket.set(String(cell), (bucket.get(String(cell)) ?? 0) + 1);
+    counts.set(key, bucket);
+  }
+  const locations: string[] = [];
+  const categories: string[] = [];
+  for (const [loc, bucket] of counts) {
+    const best = [...bucket.entries()].sort(
+      (a, b) =>
+        b[1] - a[1] ||
+        a[0].toLowerCase().localeCompare(b[0].toLowerCase()) ||
+        a[0].localeCompare(b[0]),
+    )[0];
+    locations.push(loc);
+    categories.push(best[0]);
+  }
+  return { locations, categories };
 }
 
 /** One value per country from the sample rows: the aggregation of the value
@@ -92,6 +131,9 @@ const MapPreview: React.FC = () => {
   const previewFilters = useBuilderPreviewFilters();
   const filterKey = JSON.stringify(previewFilters);
 
+  const { colorScheme } = useMantineColorScheme();
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const cols = useBuilderStore((s) => s.cols);
   const isCountry = config.map_type === 'choropleth_country';
   const hasInputs = isCountry
     ? Boolean(config.locations_column)
@@ -127,8 +169,63 @@ const MapPreview: React.FC = () => {
     if (!isCountry || !data?.rows?.length || !locationsColumn) return null;
     const mode = config.location_mode ?? 'iso3';
     if (mode === 'iso2') return null;
+    const rows = data.rows as Array<Record<string, unknown>>;
+    const locationmode = mode === 'country_names' ? 'country names' : 'ISO-3';
+    const opacity = typeof config.opacity === 'number' ? config.opacity : 0.8;
+    const chrome = plotChrome(scheme);
+    const line = { color: chrome.surface, width: 0.5 };
+    const layout = {
+      autosize: true,
+      margin: { l: 0, r: 0, t: 4, b: 4 },
+      geo: countryGeoLayout(config.geo_scope, scheme),
+      paper_bgcolor: 'rgba(0,0,0,0)',
+      font: { color: chrome.text },
+    } as Partial<Plotly.Layout>;
+
+    const valueType = cols.find((c) => c.name === config.color_column)?.type;
+    const textValue = valueType ? !/^(u?int|float|number|numeric)/.test(valueType) : false;
+    if (config.color_column && (config.choropleth_aggregation === 'mode' || textValue)) {
+      // Qualitative: one trace per category, the palette's colours in order.
+      const { locations, categories } = modeByCountry(rows, locationsColumn, config.color_column);
+      if (!locations.length) return null;
+      const colors = assignColors(categories, { scheme });
+      const order = [...new Set(categories)].sort((x, y) => x.localeCompare(y));
+      return {
+        data: order.map((cat) => {
+          const locs = locations.filter((_, i) => categories[i] === cat);
+          return {
+            type: 'choropleth',
+            name: cat,
+            locations: locs,
+            z: locs.map(() => 1),
+            locationmode,
+            colorscale: [
+              [0, colors.get(cat) ?? chrome.muted],
+              [1, colors.get(cat) ?? chrome.muted],
+            ],
+            showscale: false,
+            showlegend: true,
+            marker: { opacity, line },
+            hovertemplate: `%{location}<br>${config.color_column}: ${cat}<extra></extra>`,
+          };
+        }) as unknown as Plotly.Data[],
+        layout: {
+          ...layout,
+          showlegend: true,
+          legend: {
+            orientation: 'h',
+            x: 0.5,
+            xanchor: 'center',
+            y: 0,
+            yanchor: 'top',
+            font: { size: 11 },
+          },
+        } as Partial<Plotly.Layout>,
+      };
+    }
+
     const { locations, values } = aggregateByCountry(
-      data.rows as Array<Record<string, unknown>>,
+      rows,
       locationsColumn,
       config.color_column,
       config.choropleth_aggregation,
@@ -140,24 +237,31 @@ const MapPreview: React.FC = () => {
           type: 'choropleth',
           locations,
           z: values,
-          locationmode: mode === 'country_names' ? 'country names' : 'ISO-3',
-          colorscale: 'Viridis',
-          marker: { opacity: typeof config.opacity === 'number' ? config.opacity : 0.8 },
-          colorbar: { thickness: 10 },
+          locationmode,
+          colorscale: countryColorscale(config.color_continuous_scale, scheme),
+          marker: { opacity, line },
+          colorbar: {
+            thickness: 10,
+            len: 0.5,
+            outlinewidth: 0,
+            ticks: '',
+            tickfont: { size: 10, color: chrome.muted },
+            ...(config.value_format ? { tickformat: config.value_format } : {}),
+          },
         },
       ] as unknown as Plotly.Data[],
-      layout: {
-        autosize: true,
-        margin: { l: 0, r: 0, t: 0, b: 0 },
-        geo: { projection: { type: 'natural earth' }, showframe: false, bgcolor: 'rgba(0,0,0,0)' },
-        paper_bgcolor: 'rgba(0,0,0,0)',
-      } as Partial<Plotly.Layout>,
+      layout,
     };
   }, [
     isCountry,
     data,
+    cols,
+    scheme,
     config.locations_column,
     config.location_mode,
+    config.geo_scope,
+    config.color_continuous_scale,
+    config.value_format,
     config.color_column,
     config.choropleth_aggregation,
     config.opacity,
@@ -170,7 +274,10 @@ const MapPreview: React.FC = () => {
       return;
     }
     let cancelled = false;
-    ensureGeoTopojson({ data: countryFig.data, layout: { geo: {} } }).then(() => {
+    ensureGeoTopojson({
+      data: countryFig.data as unknown[],
+      layout: countryFig.layout as Record<string, unknown>,
+    }).then(() => {
       if (!cancelled) setGeoReady(true);
     });
     return () => {

@@ -145,7 +145,7 @@ def test_country_map_is_frozen_offline_in_both_producers() -> None:
 def test_freeze_country_map_carries_the_unmatched_values() -> None:
     from depictio.serverless.maps import freeze_map_payload
 
-    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain", "Singapore"]})
+    df = pl.DataFrame({"country": ["France", "Atlantis", "Spain", "Gibraltar"]})
     out = freeze_map_payload(
         {
             "map_type": "choropleth_country",
@@ -157,6 +157,28 @@ def test_freeze_country_map_carries_the_unmatched_values() -> None:
     assert out["figure"]["data"][0]["type"] == "choropleth"
     assert out["metadata"]["map_type"] == "choropleth_country"
     assert out["metadata"]["unmatched_locations"] == ["Atlantis"]
-    # Singapore matches, but the world outline has no shape that small.
-    assert out["metadata"]["undrawn_locations"] == ["Singapore"]
+    # Gibraltar matches, but the world outline has no shape that small.
+    assert out["metadata"]["undrawn_locations"] == ["Gibraltar"]
     assert out["metadata"]["displayed_count"] == 3
+
+
+def test_freeze_country_map_keeps_its_region_and_categories() -> None:
+    """The frozen figure is the live one: same framing, same category colours."""
+    from depictio.serverless.maps import freeze_map_payload
+
+    df = pl.DataFrame({"country": ["FRA", "DEU", "MLT"], "kind": ["A", "B", "A"]})
+    out = freeze_map_payload(
+        {
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "color_column": "kind",
+            "choropleth_aggregation": "mode",
+            "geo_scope": "europe",
+        },
+        df,
+    )
+    geo = out["figure"]["layout"]["geo"]
+    assert geo["projection"]["type"] == "conic conformal"
+    assert geo["resolution"] == 50
+    assert [t["name"] for t in out["figure"]["data"]] == ["A", "B"]
+    assert out["metadata"]["undrawn_locations"] == []
