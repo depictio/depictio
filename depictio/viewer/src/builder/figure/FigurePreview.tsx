@@ -8,7 +8,7 @@
  * Execute click.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Loader, Stack, Text } from '@mantine/core';
+import { Alert, Box, Loader, Stack, Text, useComputedColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 import { FigureHeader, figurePlotConfig, previewFigure, resolveFigureStyle } from 'depictio-react-core';
 import type { FigureResponse, FigureStyle } from 'depictio-react-core';
@@ -58,6 +58,9 @@ const FigurePreview: React.FC = () => {
   const sectionStyle = useSectionFigureStyle();
   const display = state.config as FigureDisplayConfig;
   const style: FigureStyle = resolveFigureStyle(display.figure_style, sectionStyle);
+  // The server draws the figure in the template of the reader's scheme: a
+  // light figure on a dark page leaves its axes and legend unreadable.
+  const colorScheme = useComputedColorScheme('light');
 
   // Inputs that affect UI-mode preview rendering. Code mode is excluded so
   // typing in the editor doesn't trigger a request. The active dashboard
@@ -75,6 +78,7 @@ const FigurePreview: React.FC = () => {
     style,
     title: display.title?.trim() || '',
     hideLegend: Boolean(display.hide_legend),
+    colorScheme,
   });
 
   useEffect(() => {
@@ -82,10 +86,16 @@ const FigurePreview: React.FC = () => {
     if (!state.componentType || state.componentType !== 'figure') return;
     if (!state.wfId || !state.dcId) return;
 
-    const hasAny = Object.values(state.dictKwargs).some(
-      (v) => v != null && v !== '',
-    );
-    if (!hasAny) {
+    // A multi-select cleared back to [] is no value either: a sunburst whose
+    // Levels were emptied would otherwise ask the server for a chart it
+    // cannot draw and show its error card.
+    const isSet = (v: unknown) =>
+      v != null && v !== '' && !(Array.isArray(v) && v.length === 0);
+    const hasAny = Object.values(state.dictKwargs).some(isSet);
+    const needsLevels =
+      (state.visuType === 'sunburst' || state.visuType === 'treemap') &&
+      !isSet(state.dictKwargs.path);
+    if (!hasAny || needsLevels) {
       setFigure(null);
       return;
     }
@@ -102,6 +112,7 @@ const FigurePreview: React.FC = () => {
         // Fold the dashboard's plot_theme defaults into the preview so it
         // matches what the saved component will render.
         dashboard_id: state.dashboardId ?? undefined,
+        theme: colorScheme,
       })
         .then((res) => {
           if (reqId.current !== id) return;

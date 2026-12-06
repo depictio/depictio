@@ -230,6 +230,13 @@ def frame_diff(
     if component.get("mode") == "code":
         return unsupported("A code-mode figure cannot be compared point by point.")
     visu_type = str(component.get("visu_type") or "scatter").lower()
+    y = (component.get("dict_kwargs") or {}).get("y")
+    if isinstance(y, list):
+        # A wide-form figure draws one series per column; the comparisons
+        # below read one value column, so only a one-column list is that one.
+        if len(y) != 1:
+            return unsupported("A figure with several Y columns cannot be compared yet.")
+        component = {**component, "dict_kwargs": {**component["dict_kwargs"], "y": y[0]}}
     if visu_type in POINT_KINDS:
         return point_diff(before, after, component)
     if visu_type in GROUP_REDUCTION:

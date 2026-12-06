@@ -135,6 +135,20 @@ export const VISU_TYPES_FALLBACK: VisuTypeMeta[] = [
     group: 'advanced',
   },
   {
+    type: 'sunburst',
+    label: 'Sunburst',
+    description: 'Nested rings, one per level of a hierarchy.',
+    icon: 'mdi:chart-donut',
+    group: 'advanced',
+  },
+  {
+    type: 'treemap',
+    label: 'Treemap',
+    description: 'Nested rectangles sized by a value or row count.',
+    icon: 'mdi:view-grid',
+    group: 'advanced',
+  },
+  {
     type: 'heatmap',
     label: 'Heatmap',
     description: '2D grid of values, often clustered.',

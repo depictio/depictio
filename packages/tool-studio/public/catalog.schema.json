@@ -608,6 +608,8 @@
                 "funnel",
                 "density_heatmap",
                 "density_contour",
+                "sunburst",
+                "treemap",
                 "heatmap"
               ],
               "type": "string"
