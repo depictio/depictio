@@ -2691,6 +2691,10 @@ export interface ComplexHeatmapResult {
   figure: { data: unknown[]; layout: Record<string, unknown> };
   row_count: number;
   col_count: number;
+  /** Which axes the worker clustered in the end (an ordered axis of a long
+   *  list is left in its order unless the author asked). */
+  cluster_rows?: boolean;
+  cluster_cols?: boolean;
   /** The value columns the tile drew (a split panel's own samples). */
   columns?: string[];
   load_ms?: number;

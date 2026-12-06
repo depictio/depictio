@@ -1655,8 +1655,12 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # dashboard config. Shape: {annotation_name: {col_label: category_value}}.
     # Aligned to value_columns order below and forwarded as a top strip.
     col_annotations_map = payload.get("col_annotations") or None
-    cluster_rows = bool(payload.get("cluster_rows", True))
-    cluster_cols = bool(payload.get("cluster_cols", True))
+    # Clustering of an axis the author never touched is automatic: on, except for
+    # an ordered axis of a long list (years, dates), which keeps its own order.
+    cluster_rows_asked = payload.get("cluster_rows")
+    cluster_cols_asked = payload.get("cluster_cols")
+    cluster_rows = True if cluster_rows_asked is None else bool(cluster_rows_asked)
+    cluster_cols = True if cluster_cols_asked is None else bool(cluster_cols_asked)
     cluster_method = str(payload.get("cluster_method") or "ward")
     cluster_metric = str(payload.get("cluster_metric") or "euclidean")
     # Per-axis overrides; an absent one is the shared value.
@@ -1725,6 +1729,15 @@ def compute_complex_heatmap(payload: dict) -> dict:
     )
     if not value_columns:
         raise ValueError("compute_complex_heatmap: no numeric value columns found")
+    if _is_long_heatmap(payload):
+        cluster_rows, cluster_cols = _auto_cluster_flags(
+            cluster_rows,
+            cluster_cols,
+            rows_asked=cluster_rows_asked is not None,
+            cols_asked=cluster_cols_asked is not None,
+            row_labels=[str(v) for v in df[index_column].to_list()],
+            col_labels=[str(c) for c in value_columns],
+        )
 
     # Wide-matrix sample subsetting: sample IDs are MATRIX COLUMNS, not rows,
     # so the row-filter skipped them silently. Mirror the subset by matching
@@ -2068,6 +2081,10 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "figure": fig_dict,
         "row_count": len(pdf),
         "col_count": len(value_columns),
+        # Which axes were clustered in the end (automatic off for an ordered
+        # axis, or dropped for lack of leaves), so the toggles show what is drawn.
+        "cluster_rows": bool(hm_kwargs["cluster_rows"]),
+        "cluster_cols": bool(hm_kwargs["cluster_cols"]),
         # The columns this tile drew, so a split can tell its panels apart by
         # what they hold rather than by the rows (a sample group never narrows
         # the rows of a feature-by-sample matrix).
@@ -2118,6 +2135,30 @@ def _heatmap_clustering_flags(
         cluster_rows = False
     if col_metric == "correlation" and n_rows < 2 and cluster_cols:
         logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
+        cluster_cols = False
+    return cluster_rows, cluster_cols
+
+
+def _auto_cluster_flags(
+    cluster_rows: bool,
+    cluster_cols: bool,
+    *,
+    rows_asked: bool,
+    cols_asked: bool,
+    row_labels: list[str],
+    col_labels: list[str],
+) -> tuple[bool, bool]:
+    """Clustering of a long list's axes: an ordered axis stays ordered unless asked.
+
+    A year, a date or any numeric axis has a natural order; clustering it draws
+    2019, 2018, 2021... An axis the author did set (``cluster_*`` in the config or
+    the toggle) is honoured as given.
+    """
+    from depictio.api.v1.services.advanced_viz.heatmap_long import ordered_axis_keys
+
+    if not rows_asked and ordered_axis_keys(row_labels) is not None:
+        cluster_rows = False
+    if not cols_asked and ordered_axis_keys(col_labels) is not None:
         cluster_cols = False
     return cluster_rows, cluster_cols
 

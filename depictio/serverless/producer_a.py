@@ -1777,8 +1777,10 @@ def celery_compute_request(
             "row_annotation_cols": list(config.get("row_annotation_cols") or []),
             "col_annotations": config.get("col_annotations") or None,
             "col_annotation_colors": config.get("col_annotation_colors") or None,
-            "cluster_rows": bool(config.get("cluster_rows", True)),
-            "cluster_cols": bool(config.get("cluster_cols", True)),
+            # None is "not set": the task decides (an ordered axis of a long list
+            # stays in its order), as for the live renderer.
+            "cluster_rows": config.get("cluster_rows"),
+            "cluster_cols": config.get("cluster_cols"),
             "cluster_method": config.get("cluster_method") or "ward",
             "cluster_metric": config.get("cluster_metric") or "euclidean",
             "normalize": config.get("normalize") or "none",
