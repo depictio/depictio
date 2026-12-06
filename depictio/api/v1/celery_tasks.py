@@ -3095,26 +3095,48 @@ def compute_coverage_track(payload: dict) -> dict:
     }
 
 
+# The renderer's node padding as a fraction of the plot height, assumed when
+# the positions are computed without one: 26px on a plot ~370px tall. Plotly
+# scales the nodes to fill the busiest column less its pads, so a stack laid
+# out for one pad only fits a plot whose pad is close to it. The live renderer
+# re-fits ``y`` once it knows its own height (``fitSankeyNodeY`` in
+# packages/depictio-react-core).
+SANKEY_PAD_FRACTION = 0.07
+
+# d3-sankey's cap: the pads of the longest column take at most this share of
+# the height, whatever ``node.pad`` asks for.
+_SANKEY_MAX_PADDED_SPACE = 2 / 3
+
+
 def _sankey_node_positions(
     node_rows: list[dict],
     n_steps: int,
     sources: list[int],
     targets: list[int],
     values: list[float],
+    pad_fraction: float = SANKEY_PAD_FRACTION,
 ) -> tuple[list[float], list[float]]:
     """Explicit ``node.x`` / ``node.y`` that pin the sort order on the canvas.
 
     Plotly lays a Sankey out itself and pays no attention to the order of the
     node array, so ordering the nodes alone left ``sort_mode`` without effect.
     Each step gets a column, evenly spaced; within a step the nodes stack top
-    to bottom in sort order, each taking a share of the height proportional to
-    its value (``max(in, out)``, as Plotly sizes it) and a small gap between
-    neighbours. ``y`` is the node's centre. Both stay inside (0.001, 0.999):
-    Plotly misplaces a node at exactly 0 or 1. ``arrangement: "snap"`` still
-    lets a reader drag them.
+    to bottom in sort order. ``x`` stays inside (0.001, 0.999): Plotly ignores
+    a position of exactly 0. ``arrangement: "snap"`` still lets a reader drag
+    them.
+
+    ``y`` is the node's centre, and the stack follows Plotly's own sizing, or
+    a pinned column runs off the plot: a node's height is ``value * k`` with
+    ``k = min over columns of (1 - (n - 1) * pad) / column total`` (the
+    busiest column fills the height less its pads), and Plotly only ever
+    pushes an overlapping pinned node *down*. So every column stacks its
+    nodes at that height and spreads what is left of the height evenly
+    between them: the busiest column then runs exactly from 0 to 1 with
+    ``pad_fraction`` between its nodes, the others with at least that.
 
     Mirrored by ``sankeyNodePositions`` in packages/depictio-static-core/src/
-    sankey.ts (fixture parity).
+    sankey.ts (fixture parity) and, from the trace alone, by ``fitSankeyNodeY``
+    in packages/depictio-react-core.
     """
     n = len(node_rows)
     incoming = [0.0] * n
@@ -3130,20 +3152,39 @@ def _sankey_node_positions(
 
     lo, span = 0.001, 0.998
     xs = [0.0] * n
-    ys = [0.0] * n
     for step_index, members in by_step.items():
         x = lo + span * step_index / (n_steps - 1) if n_steps > 1 else 0.5
-        total = sum(node_value[i] for i in members)
-        count = len(members)
-        gap = min(0.02, 0.3 / (count - 1)) if count > 1 else 0.0
-        room = 1.0 - gap * (count - 1)
-        cursor = 0.0
         for i in members:
-            share = (node_value[i] / total if total > 0 else 1.0 / count) * room
-            ys[i] = lo + span * (cursor + share / 2)
             xs[i] = x
-            cursor += share + gap
+    ys = _sankey_stack_y(list(by_step.values()), node_value, pad_fraction)
     return xs, ys
+
+
+def _sankey_stack_y(
+    columns: list[list[int]], node_value: list[float], pad_fraction: float
+) -> list[float]:
+    """Node centres, column by column, for a pad of ``pad_fraction`` of the height."""
+    ys = [0.5] * len(node_value)
+    longest = max((len(c) for c in columns), default=0)
+    pad = pad_fraction
+    if longest > 1:
+        pad = min(pad, _SANKEY_MAX_PADDED_SPACE / (longest - 1))
+    scales = [
+        (1.0 - pad * (len(c) - 1)) / total
+        for c in columns
+        if (total := sum(node_value[i] for i in c)) > 0
+    ]
+    scale = min(scales) if scales else 0.0
+    for members in columns:
+        heights = [node_value[i] * scale for i in members]
+        count = len(members)
+        slack = 1.0 - sum(heights)
+        gap = slack / (count - 1) if count > 1 else 0.0
+        cursor = 0.0 if count > 1 else slack / 2
+        for i, h in zip(members, heights):
+            ys[i] = min(0.999, max(0.001, cursor + h / 2))
+            cursor += h + gap
+    return ys
 
 
 def _sankey_result_from_frame(

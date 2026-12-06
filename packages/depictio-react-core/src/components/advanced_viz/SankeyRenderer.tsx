@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   Text,
@@ -36,6 +36,7 @@ import {
 } from './hierarchyColors';
 import { pinnedPalette } from './phylo/palette';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
+import { fitSankeyTraces } from './sankeyFit';
 import { usePersistedVizControl } from './usePersistedVizControl';
 
 interface SankeyConfig {
@@ -593,10 +594,20 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     ],
   );
 
+  // The plot area's height, read back from Plotly once it has laid the figure
+  // out (and after every resize): the pinned node centres are re-fitted to it,
+  // or a tall column runs off the plot (see sankeyFit.ts).
+  const [plotHeight, setPlotHeight] = useState<number | null>(null);
+  const syncPlotHeight = useCallback((_figure: unknown, graphDiv: unknown) => {
+    const h = (graphDiv as { _fullLayout?: { _size?: { h?: number } } } | null)?._fullLayout?._size?.h;
+    if (typeof h !== 'number' || !(h > 0)) return;
+    setPlotHeight((prev) => (prev !== null && Math.abs(prev - h) < 1 ? prev : h));
+  }, []);
+
   // Themed once per figure, so a parent re-render does not redraw the plot.
   const plotData = useMemo(
-    () => (figureSpec ? applyDataTheme(figureSpec.data, isDark, theme) : null),
-    [figureSpec, isDark, theme],
+    () => (figureSpec ? fitSankeyTraces(applyDataTheme(figureSpec.data, isDark, theme), plotHeight) : null),
+    [figureSpec, isDark, theme, plotHeight],
   );
   const plotLayout = useMemo(
     () =>
@@ -632,6 +643,8 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
           useResizeHandler
           style={PLOT_STYLE}
           config={PLOT_CONFIG}
+          onInitialized={syncPlotHeight}
+          onUpdate={syncPlotHeight}
         />
       ) : null}
     </AdvancedVizFrame>

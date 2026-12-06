@@ -252,15 +252,23 @@ export function sankeyFromColumns(
   };
 }
 
+/** The renderer's node pad as a fraction of the plot height, assumed when the
+ *  positions are computed without one — `SANKEY_PAD_FRACTION` on the server. */
+export const SANKEY_PAD_FRACTION = 0.07;
+
+/** d3-sankey's cap on the share of the height the longest column's pads take. */
+const SANKEY_MAX_PADDED_SPACE = 2 / 3;
+
 /**
  * Explicit `node.x` / `node.y` that pin the sort order on the canvas — the
  * port of `_sankey_node_positions` (depictio/api/v1/celery_tasks.py).
  *
  * Plotly ignores the order of the node array. Each step gets an evenly spaced
- * column; within a step the nodes stack top to bottom in sort order, each
- * taking a share of the height proportional to its value (`max(in, out)`, as
- * Plotly sizes it) plus a small gap. `y` is the node's centre; both stay in
- * (0.001, 0.999), since Plotly misplaces a node at exactly 0 or 1.
+ * column; within a step the nodes stack top to bottom in sort order. `y` is
+ * the node's centre, stacked at the height Plotly gives each node (`value * k`,
+ * the busiest column filling the height less its pads) with what is left of
+ * the height spread evenly between them, so no pinned column runs off the
+ * plot for a pad of `padFraction` of its height (see `sankeyStackY`).
  */
 export function sankeyNodePositions(
   nodeRows: readonly { step_index: number }[],
@@ -268,6 +276,7 @@ export function sankeyNodePositions(
   sources: readonly number[],
   targets: readonly number[],
   values: readonly number[],
+  padFraction: number = SANKEY_PAD_FRACTION,
 ): { x: number[]; y: number[] } {
   const n = nodeRows.length;
   const incoming = new Array<number>(n).fill(0);
@@ -288,21 +297,45 @@ export function sankeyNodePositions(
   const lo = 0.001;
   const span = 0.998;
   const x = new Array<number>(n).fill(0);
-  const y = new Array<number>(n).fill(0);
   for (const [stepIndex, members] of byStep) {
     const colX = nSteps > 1 ? lo + (span * stepIndex) / (nSteps - 1) : 0.5;
+    for (const i of members) x[i] = colX;
+  }
+  return { x, y: sankeyStackY([...byStep.values()], nodeValue, padFraction) };
+}
+
+/**
+ * Node centres, column by column, for a pad of `padFraction` of the height —
+ * the port of `_sankey_stack_y`. Plotly sizes a node `value * k` with
+ * `k = min over columns of (1 - (n - 1) * pad) / column total` and only ever
+ * pushes an overlapping pinned node down, so the busiest column runs exactly
+ * from 0 to 1 and the others spread their slack between their nodes.
+ */
+export function sankeyStackY(
+  columns: readonly (readonly number[])[],
+  nodeValue: readonly number[],
+  padFraction: number,
+): number[] {
+  const y = new Array<number>(nodeValue.length).fill(0.5);
+  const longest = columns.reduce((m, c) => Math.max(m, c.length), 0);
+  const pad = longest > 1 ? Math.min(padFraction, SANKEY_MAX_PADDED_SPACE / (longest - 1)) : padFraction;
+  let scale = Infinity;
+  for (const members of columns) {
     let total = 0;
     for (const i of members) total += nodeValue[i];
-    const count = members.length;
-    const gap = count > 1 ? Math.min(0.02, 0.3 / (count - 1)) : 0;
-    const room = 1 - gap * (count - 1);
-    let cursor = 0;
-    for (const i of members) {
-      const share = (total > 0 ? nodeValue[i] / total : 1 / count) * room;
-      y[i] = lo + span * (cursor + share / 2);
-      x[i] = colX;
-      cursor += share + gap;
-    }
+    if (total > 0) scale = Math.min(scale, (1 - pad * (members.length - 1)) / total);
   }
-  return { x, y };
+  if (!Number.isFinite(scale)) scale = 0;
+  for (const members of columns) {
+    const heights = members.map((i) => nodeValue[i] * scale);
+    const count = members.length;
+    const slack = 1 - heights.reduce((a, h) => a + h, 0);
+    const gap = count > 1 ? slack / (count - 1) : 0;
+    let cursor = count > 1 ? 0 : slack / 2;
+    members.forEach((i, k) => {
+      y[i] = Math.min(0.999, Math.max(0.001, cursor + heights[k] / 2));
+      cursor += heights[k] + gap;
+    });
+  }
+  return y;
 }
