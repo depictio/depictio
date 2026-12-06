@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Sequence
 
 import numpy as np
@@ -25,6 +26,13 @@ _WEBGL_THRESHOLD = 100_000
 # past this density the labels stop being labels and become a solid dark band
 # down the side of the map.
 _MIN_ROW_LABEL_PITCH_PX = 11
+
+# Column tick labels: their font size, the average advance of one character of
+# the Arial/Helvetica stack in em (digits are 0.556em, lowercase a little less),
+# and the gap between the axis line and the label.
+COL_LABEL_FONT_PX = 10
+_CHAR_WIDTH_EM = 0.55
+_COL_LABEL_GAP_PX = 6
 
 
 class ComplexHeatmap:
@@ -727,9 +735,9 @@ class ComplexHeatmap:
             tickvals=list(range(len(self._col_labels))),
             ticktext=self._col_labels,
             showticklabels=True,
-            tickangle=-90 if len(self._col_labels) > 20 else -45,
+            tickangle=-self._col_tickangle_deg(),
             side="bottom",
-            tickfont={"size": 10, "family": FONT_FAMILY},
+            tickfont={"size": COL_LABEL_FONT_PX, "family": FONT_FAMILY},
         )
 
         # Explicitly suppress x-ticks on non-bottom heatmap cells (split case)
@@ -1021,6 +1029,10 @@ class ComplexHeatmap:
                 cells.extend(group_cells)
             _set_range(cells, y_range)
 
+    def _col_tickangle_deg(self) -> int:
+        """How far the column labels turn: upright past 20 columns, else 45 degrees."""
+        return 90 if len(self._col_labels) > 20 else 45
+
     def _vertical_margins(self) -> tuple[float, float]:
         """Top and bottom margin in pixels.
 
@@ -1037,16 +1049,17 @@ class ComplexHeatmap:
         elif self.title:
             top_margin = 50.0
 
-        # Dynamic bottom margin to fit rotated column labels.
-        # Labels are placed at -90deg when > 20 cols, otherwise -45deg.
-        # Char-pixel approximation: width ~6px per char at the configured font
-        # size. For -90deg labels the visual *height* equals char-count * 6;
-        # for -45deg it's ~0.7 of that. Always reserve a 14px gap for the
-        # tick-mark plus tickfont.
+        # Bottom margin: the vertical extent of the rotated column labels and
+        # no more. A label of n characters is a box n * char-width long and
+        # one font size tall; turned by the tick angle it reaches
+        # sin(angle) * length + cos(angle) * font-size below the axis. The
+        # earlier estimate (6px per char plus a flat 14px) left a band of
+        # empty figure under every map.
         max_col_label_len = max((len(lbl) for lbl in self._col_labels), default=0)
-        col_tickangle_deg = 90 if len(self._col_labels) > 20 else 45
-        col_label_px = int(max_col_label_len * 6 * (1.0 if col_tickangle_deg == 90 else 0.7))
-        bottom_margin = float(max(20, col_label_px + 14))
+        angle = math.radians(self._col_tickangle_deg())
+        length_px = max_col_label_len * COL_LABEL_FONT_PX * _CHAR_WIDTH_EM
+        extent_px = math.sin(angle) * length_px + math.cos(angle) * COL_LABEL_FONT_PX
+        bottom_margin = float(max(16, math.ceil(extent_px + _COL_LABEL_GAP_PX)))
 
         return top_margin, bottom_margin
 

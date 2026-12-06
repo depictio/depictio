@@ -208,6 +208,10 @@ export function sankeyFromColumns(
     linkLabels.push(`${l.sourceValue} → ${l.targetValue}`);
   }
 
+  // Plotly ignores the order of the node array, so the sort order is pinned
+  // with explicit positions (see `sankeyNodePositions`).
+  const { x: nodeX, y: nodeY } = sankeyNodePositions(nodeRows, stepCols.length, sources, targets, values);
+
   // Plotly figure — minimal layout, renderer adds template / dark mode.
   const figDict = {
     data: [
@@ -216,6 +220,8 @@ export function sankeyFromColumns(
         arrangement: 'snap',
         node: {
           label: nodeRows.map((n) => n.label),
+          x: nodeX,
+          y: nodeY,
           pad: 14,
           thickness: 18,
         },
@@ -244,4 +250,59 @@ export function sankeyFromColumns(
     input_rows: inputRows,
     step_options: stepOptions,
   };
+}
+
+/**
+ * Explicit `node.x` / `node.y` that pin the sort order on the canvas — the
+ * port of `_sankey_node_positions` (depictio/api/v1/celery_tasks.py).
+ *
+ * Plotly ignores the order of the node array. Each step gets an evenly spaced
+ * column; within a step the nodes stack top to bottom in sort order, each
+ * taking a share of the height proportional to its value (`max(in, out)`, as
+ * Plotly sizes it) plus a small gap. `y` is the node's centre; both stay in
+ * (0.001, 0.999), since Plotly misplaces a node at exactly 0 or 1.
+ */
+export function sankeyNodePositions(
+  nodeRows: readonly { step_index: number }[],
+  nSteps: number,
+  sources: readonly number[],
+  targets: readonly number[],
+  values: readonly number[],
+): { x: number[]; y: number[] } {
+  const n = nodeRows.length;
+  const incoming = new Array<number>(n).fill(0);
+  const outgoing = new Array<number>(n).fill(0);
+  for (let k = 0; k < values.length; k++) {
+    outgoing[sources[k]] += values[k];
+    incoming[targets[k]] += values[k];
+  }
+  const nodeValue = incoming.map((v, i) => Math.max(v, outgoing[i]));
+
+  const byStep = new Map<number, number[]>();
+  nodeRows.forEach((row, i) => {
+    const members = byStep.get(row.step_index);
+    if (members) members.push(i);
+    else byStep.set(row.step_index, [i]);
+  });
+
+  const lo = 0.001;
+  const span = 0.998;
+  const x = new Array<number>(n).fill(0);
+  const y = new Array<number>(n).fill(0);
+  for (const [stepIndex, members] of byStep) {
+    const colX = nSteps > 1 ? lo + (span * stepIndex) / (nSteps - 1) : 0.5;
+    let total = 0;
+    for (const i of members) total += nodeValue[i];
+    const count = members.length;
+    const gap = count > 1 ? Math.min(0.02, 0.3 / (count - 1)) : 0;
+    const room = 1 - gap * (count - 1);
+    let cursor = 0;
+    for (const i of members) {
+      const share = (total > 0 ? nodeValue[i] / total : 1 / count) * room;
+      y[i] = lo + span * (cursor + share / 2);
+      x[i] = colX;
+      cursor += share + gap;
+    }
+  }
+  return { x, y };
 }

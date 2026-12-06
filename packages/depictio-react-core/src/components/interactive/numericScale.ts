@@ -19,6 +19,34 @@
  *  spaced anchors. */
 const MAX_DISCRETE_STOPS = 12;
 
+/** Captions a discrete scale draws at most. Twelve years on a Filters-panel
+ *  slider is a row of four-digit labels running into each other; the other
+ *  stops keep their tick, uncaptioned, so every value stays reachable. */
+const MAX_DISCRETE_LABELS = 6;
+
+/**
+ * Which of `count` discrete stops carry a caption: every n-th one, plus the
+ * first and the last, so the bounds are always named. A stop the stride lands
+ * on right before the last is dropped rather than drawn into it.
+ */
+export function labelledStops(count: number, maxLabels: number = MAX_DISCRETE_LABELS): Set<number> {
+  const out = new Set<number>();
+  if (count <= 0) return out;
+  if (count <= maxLabels) {
+    for (let i = 0; i < count; i += 1) out.add(i);
+    return out;
+  }
+  const last = count - 1;
+  const stride = Math.ceil(last / (Math.max(2, maxLabels) - 1));
+  for (let i = 0; i < last; i += stride) {
+    // Too close to the last caption to stand beside it.
+    if (i > 0 && last - i < stride / 2) continue;
+    out.add(i);
+  }
+  out.add(last);
+  return out;
+}
+
 /** Marks drawn on a continuous scale when the author has not asked for a
  *  specific number. */
 const DEFAULT_MARKS = 5;
@@ -104,12 +132,15 @@ export function buildNumericScale(
   // either).
   const contiguous = stats.unique == null || stats.unique === stops;
   if (integral && !options.continuous && stops <= MAX_DISCRETE_STOPS && contiguous) {
+    // Every stop keeps its mark (the slider is restricted to them), but only
+    // a few are captioned: a label per value overlaps once there are more than
+    // a handful.
+    const captioned = labelledStops(stops);
     return {
       step: 1,
-      marks: Array.from({ length: stops }, (_, i) => ({
-        value: min + i,
-        label: format(min + i),
-      })),
+      marks: Array.from({ length: stops }, (_, i) =>
+        captioned.has(i) ? { value: min + i, label: format(min + i) } : { value: min + i },
+      ),
       discrete: true,
     };
   }

@@ -808,6 +808,27 @@ export function snapTree(tree: SplitTree): SplitTree {
   return { ...tree, root: walk(tree.root, Math.round(tree.h)) };
 }
 
+/** `tree` with every height multiplied by `factor`: between the half rows a
+ *  grid draws (`ROW_SPLIT`) and the whole rows a layout is stored in. */
+export function scaleTreeY(tree: SplitTree, factor: number): SplitTree {
+  const walk = (node: SplitNode): SplitNode =>
+    node.kind === 'leaf'
+      ? node
+      : {
+          ...node,
+          sizes: node.dir === 'column' ? node.sizes.map((s) => s * factor) : node.sizes.slice(),
+          children: node.children.map(walk),
+        };
+  return { ...tree, h: tree.h * factor, root: walk(tree.root) };
+}
+
+/** `tree`, drawn in half rows, snapped to whole stored rows and drawn again:
+ *  what the editor saves. A gutter is dragged in half rows, and a stack whose
+ *  heights were rounded one by one would no longer tile its box. */
+export function snapTreeToStoredRows(tree: SplitTree, split: number): SplitTree {
+  return scaleTreeY(snapTree(scaleTreeY(tree, 1 / split)), split);
+}
+
 /** Whether two trees are the same cut with the same sizes, give or take
  *  `tolerance` units. */
 export function sameSizes(a: SplitTree, b: SplitTree, tolerance = 1e-6): boolean {

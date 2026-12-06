@@ -3095,6 +3095,57 @@ def compute_coverage_track(payload: dict) -> dict:
     }
 
 
+def _sankey_node_positions(
+    node_rows: list[dict],
+    n_steps: int,
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+) -> tuple[list[float], list[float]]:
+    """Explicit ``node.x`` / ``node.y`` that pin the sort order on the canvas.
+
+    Plotly lays a Sankey out itself and pays no attention to the order of the
+    node array, so ordering the nodes alone left ``sort_mode`` without effect.
+    Each step gets a column, evenly spaced; within a step the nodes stack top
+    to bottom in sort order, each taking a share of the height proportional to
+    its value (``max(in, out)``, as Plotly sizes it) and a small gap between
+    neighbours. ``y`` is the node's centre. Both stay inside (0.001, 0.999):
+    Plotly misplaces a node at exactly 0 or 1. ``arrangement: "snap"`` still
+    lets a reader drag them.
+
+    Mirrored by ``sankeyNodePositions`` in packages/depictio-static-core/src/
+    sankey.ts (fixture parity).
+    """
+    n = len(node_rows)
+    incoming = [0.0] * n
+    outgoing = [0.0] * n
+    for s_i, t_i, v in zip(sources, targets, values):
+        outgoing[s_i] += v
+        incoming[t_i] += v
+    node_value = [max(incoming[i], outgoing[i]) for i in range(n)]
+
+    by_step: dict[int, list[int]] = {}
+    for i, row in enumerate(node_rows):
+        by_step.setdefault(int(row["step_index"]), []).append(i)
+
+    lo, span = 0.001, 0.998
+    xs = [0.0] * n
+    ys = [0.0] * n
+    for step_index, members in by_step.items():
+        x = lo + span * step_index / (n_steps - 1) if n_steps > 1 else 0.5
+        total = sum(node_value[i] for i in members)
+        count = len(members)
+        gap = min(0.02, 0.3 / (count - 1)) if count > 1 else 0.0
+        room = 1.0 - gap * (count - 1)
+        cursor = 0.0
+        for i in members:
+            share = (node_value[i] / total if total > 0 else 1.0 / count) * room
+            ys[i] = lo + span * (cursor + share / 2)
+            xs[i] = x
+            cursor += share + gap
+    return xs, ys
+
+
 def _sankey_result_from_frame(
     df,
     *,
@@ -3240,6 +3291,10 @@ def _sankey_result_from_frame(
         values.append(float(row["value"]))
         link_labels.append(f"{row['source_value']} → {row['target_value']}")
 
+    # Plotly ignores the order of the node array, so the sort order is pinned
+    # with explicit positions (see `_sankey_node_positions`).
+    node_x, node_y = _sankey_node_positions(node_rows, len(step_cols), sources, targets, values)
+
     # Plotly figure — minimal layout, renderer adds template / dark mode.
     fig_dict = {
         "data": [
@@ -3248,6 +3303,8 @@ def _sankey_result_from_frame(
                 "arrangement": "snap",
                 "node": {
                     "label": [n["label"] for n in node_rows],
+                    "x": node_x,
+                    "y": node_y,
                     "pad": 14,
                     "thickness": 18,
                 },

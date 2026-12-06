@@ -9,6 +9,7 @@ import {
   breakpointForWidth,
   phoneLayout,
   scaleLayout,
+  fromSplitRows,
   toSplitRows,
 } from '../gridConfig';
 import type { Layout } from 'react-grid-layout';
@@ -58,6 +59,7 @@ import {
   fitLayoutHeights,
   isAutofitted,
   useAutofitHeights,
+  GRID_GAP_PX,
   GRID_ROW_GAP_PX,
   GRID_ROW_PX,
   SPLIT_ROW_PX,
@@ -78,6 +80,7 @@ import {
   LINKED_VIEW_GUTTER_PX,
   buildSplitTree,
   splitSignature,
+  snapTreeToStoredRows,
   treeLayouts,
   treeMinHeightPx,
   linkedViewSplitStorageKey,
@@ -670,10 +673,10 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       // Convert each measured height into rows before packing, so the packing
       // closes up around the real sizes. GRID_ROW_PX / GRID_ROW_GAP_PX mirror
       // the `rowHeight` and vertical `margin` handed to ResponsiveGridLayout
-      // below; a read-only grid counts in half rows (gridConfig's ROW_SPLIT,
+      // below; the grid counts in half rows (gridConfig's ROW_SPLIT,
       // SPLIT_ROW_PX) so a fitted tile stops within half a row of its content.
-      // Runs in the editor too, so the author sizes tiles against what the
-      // reader will see. What the editor must never do is persist a fitted
+      // Runs in the editor too, in the same half rows, so the author sizes
+      // tiles against what the reader will see. What the editor must never do is persist a fitted
       // height: `handleSectionLayoutChange` puts the stored heights back before
       // anything reaches `onLayoutChange`, and a tile the user resizes by hand
       // leaves autofit altogether (`fit: fixed`). A read-only grid persists
@@ -682,9 +685,16 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       // included: a row of compact cards is the one row of cards that may
       // shrink (see `fitLayoutHeights`).
       const styled = members.map((m) => withSectionStyles(m, spec));
-      const sized = readOnly
-        ? fitLayoutHeights(styled, toSplitRows(mine), autoHeights, fitted && autofit, SPLIT_ROW_PX)
-        : fitLayoutHeights(styled, mine, autoHeights, fitted && autofit);
+      // Half rows in the editor too: in whole rows a text tile came out up
+      // to a full row taller than its prose, so the author sized it against a
+      // box the reader never sees. `handleSectionLayoutChange` converts back.
+      const sized = fitLayoutHeights(
+        styled,
+        toSplitRows(mine),
+        autoHeights,
+        fitted && autofit,
+        SPLIT_ROW_PX,
+      );
       const packed = compactVerticallyForStatic(sized);
       // Lone-row widening runs HERE, against the section's own members — never
       // against the flat union, where co-authored rows from sibling sections
@@ -809,8 +819,7 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       // someone opened the editor on a small screen. The breakpoint is the
       // grid's width's (see `breakpointForWidth`).
       if (breakpointForWidth(width) !== GRID_WIDEST_BREAKPOINT) return;
-      // A read-only grid counts in half rows: what it reports is not a layout
-      // that could be stored.
+      // A read-only grid persists nothing.
       if (readOnly) return;
       // What react-grid-layout hands back carries the FITTED heights, because
       // that is what it was rendered with. Persisting those would freeze one
@@ -818,16 +827,20 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       // unable to move the tile. Put the stored height back on every tile that
       // follows its content, except the one the user is resizing right now,
       // whose whole point is the new height.
+      // The grid draws half rows (`ROW_SPLIT`), so the stored height is
+      // compared in them, and the layout goes back to stored rows after.
       const asStored = current.map((item) => {
         if (!autofittedIds.has(item.i) || resizedByHand.current.has(item.i)) return item;
         const stored = storedHeights.get(item.i);
-        return stored === undefined || stored === item.h ? item : { ...item, h: stored };
+        if (stored === undefined) return item;
+        const drawn = stored * ROW_SPLIT;
+        return drawn === item.h ? item : { ...item, h: drawn };
       });
       resizedByHand.current.clear();
       // Re-close the gaps the restored heights leave behind, so the array we
       // persist is a layout in its own right rather than one that only packs
       // correctly at the viewport it was measured in.
-      sectionLayoutsRef.current.set(sectionKey, compactVerticallyForStatic(asStored));
+      sectionLayoutsRef.current.set(sectionKey, compactVerticallyForStatic(fromSplitRows(asStored)));
 
       const merged: Layout[] = [];
       // Sections stack, so each one's rows are offset past everything above it.
@@ -847,7 +860,7 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
             ? undefined
             : sectionLayoutsRef.current.get(section.key);
         const sectionLayout =
-          remembered ?? baseLayoutForSection(section.members, section.spec, false);
+          remembered ?? fromSplitRows(baseLayoutForSection(section.members, section.spec, false));
 
         let sectionBottom = 0;
         for (const item of sectionLayout) {
@@ -873,7 +886,8 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       if (!onTileFixed || newItem.h === oldItem.h) return;
       if (breakpointForWidth(width) !== GRID_WIDEST_BREAKPOINT) return;
       resizedByHand.current.add(newItem.i);
-      onTileFixed(newItem.i, newItem.h);
+      // In stored rows: the grid draws half rows.
+      onTileFixed(newItem.i, Math.ceil(newItem.h / ROW_SPLIT));
     },
     [onTileFixed],
   );
@@ -955,7 +969,8 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
   // leaves. Never less than its tiles need to keep their own minimum
   // (`floorRowPx`): a stack of three is taller than a laptop's screen, and the
   // reader scrolls a little instead of reading three slivers.
-  const normalRowPx = readOnly ? SPLIT_ROW_PX : GRID_ROW_PX;
+  // Half rows everywhere, the editor included (see `ROW_SPLIT`).
+  const normalRowPx = SPLIT_ROW_PX;
   const linkedViewRowPx = (layout: Layout[], floorRowPx: number) =>
     viewportHeight
       ? fitRowPx(
@@ -1132,14 +1147,12 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
       // fallback.
       breakpoints={GRID_BREAKPOINTS}
       cols={GRID_COL_COUNTS}
-      // Half rows when read-only: the unit `layoutsForSection` counts in.
+      // Half rows: the unit `layoutsForSection` counts in.
       rowHeight={o.rowHeight}
       width={o.width}
-      // Asymmetric grid gap: horizontal stays at 12 px (visual breathing room
-      // between side-by-side cards / plots) but vertical drops to 4 px so
-      // stacked rows feel tightly packed — short text intros, Manhattan→
-      // filter-strip transitions, etc. no longer have a wasteful gap.
-      margin={[12, GRID_ROW_GAP_PX]}
+      // One gap on both axes: a 4px vertical gap under a 12px gutter read as
+      // tiles glued into rows.
+      margin={[GRID_GAP_PX, GRID_GAP_PX]}
       containerPadding={[0, 0]}
       isDraggable={isDraggable}
       isResizable={isResizable}
@@ -1339,9 +1352,11 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
 
     // Written like a resize of the grid: a tile whose height changed leaves
     // autofit (`handleResizeStop`), then the section's layout is reported.
-    const commit = (next: SplitTree) => {
+    const commit = (drawn: SplitTree) => {
       const held = linkedViewBaselines.current.get(id);
       if (held) held.ours = true;
+      // Whole stored rows, so the layout converts back exactly.
+      const next = snapTreeToStoredRows(drawn, ROW_SPLIT);
       const moved = treeLayouts(next, layout);
       const was = new Map(layout.map((l) => [l.i, l]));
       for (const item of moved) {
@@ -1410,9 +1425,9 @@ const DashboardGrid: React.FC<DashboardGridProps> = ({
           cells={cells}
           height={plan.height}
           floors={plan.floors}
-          // A read-only grid counts in half rows; the least a tile keeps and a
-          // keyboard step are one stored row either way.
-          unit={{ x: 1, y: readOnly ? ROW_SPLIT : 1 }}
+          // The grid counts in half rows; the least a tile keeps and a
+          // keyboard step are one stored row.
+          unit={{ x: 1, y: ROW_SPLIT }}
           mode={plan.mode}
           onCommit={plan.commit}
           storageKey={linkedViewSplitStorageKey(dashboardId, section.key)}
