@@ -732,11 +732,12 @@ _GEO_FRAMES: dict[str, dict[str, Any]] = {
         "lonaxis": {"range": [-170, 190]},
     },
     # Lambert conformal conic, the projection European statistical maps use:
-    # Iceland to Cyprus, Lisbon to the Urals' western edge, North Africa's coast
-    # and Anatolia as context rather than subject.
+    # Iceland to Cyprus, Lisbon to Moscow, North Africa's coast and Anatolia as
+    # context rather than subject. No further east: past Moscow the frame was
+    # Russian and Kazakh steppe that most European data leaves grey.
     "europe": {
         "projection": {"type": "conic conformal", "rotation": {"lon": 11}, "parallels": [43, 62]},
-        "lonaxis": {"range": [-30, 52]},
+        "lonaxis": {"range": [-25, 45]},
         "lataxis": {"range": [33.5, 71.5]},
     },
     "africa": {
@@ -868,6 +869,258 @@ def _is_numeric(series: Any) -> bool:
     """
     kind = getattr(getattr(series, "dtype", None), "kind", "")
     return kind in ("i", "u", "f")
+
+
+#: Value labels printed on a country map: the N countries with the largest
+#: values, so the numbers a reader looks for first need no hover. More on a
+#: region (its countries are bigger on screen) than on the world.
+_DIRECT_LABELS = {"world": 5, "europe": 8}
+_DIRECT_LABELS_DEFAULT = 6
+#: A country takes a label only if its largest polygon covers at least this
+#: share of the frame's area (``countries.LABEL_POINTS``): Luxembourg on a world
+#: map would carry a number wider than itself, spilling over its neighbours.
+_LABEL_MIN_AREA_SHARE = 0.0015
+#: Two labels closer than this (as a share of the frame's width / height) would
+#: overlap: the smaller value gives way.
+_LABEL_GAP = (0.075, 0.05)
+
+
+def _ordinal(n: int) -> str:
+    """``1st``, ``2nd``, ``3rd``, ``11th``, ``22nd``."""
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _nice_step(span: float, target: int) -> float:
+    """A 1 / 2 / 2.5 / 5 x 10^k step cutting ``span`` into about ``target`` parts."""
+    raw = span / max(target, 1)
+    mag = 10 ** math.floor(math.log10(raw))
+    for m in (1, 2, 2.5, 5, 10):
+        if m * mag >= raw:
+            return m * mag
+    return 10 * mag
+
+
+def _value_ticks(lo: float, hi: float, integer: bool) -> tuple[list[float], str, str]:
+    """Ticks for a horizontal colour bar, and formats for when the author set none.
+
+    The two ends are always ticks, so the bar reads "from min to max"; rounded
+    steps fill the middle and give way where they would crowd an end. Returns
+    ``(tickvals, tick format, hover format)``: d3 formats Plotly applies to the
+    ticks and the tooltip, the tooltip one decimal finer.
+    """
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
+        v = lo if math.isfinite(lo) else 0.0
+        return [v], ",.0f" if integer or abs(v) >= 100 else ",.2~f", ",.3~f"
+    span = hi - lo
+    step = _nice_step(span, 5)
+    if integer:
+        step = max(step, 1.0)
+    first = math.ceil(lo / step) * step
+    inner = []
+    k = 0
+    while first + k * step < hi and k < 50:
+        v = round(first + k * step, 12)
+        if v - lo > 0.15 * span and hi - v > 0.15 * span:
+            inner.append(v)
+        k += 1
+    decimals = 0 if integer else max(0, -math.floor(math.log10(step)))
+    if not integer and round(step / 10 ** math.floor(math.log10(step)), 6) == 2.5:
+        decimals += 1
+    return [lo, *inner, hi], f",.{decimals}f", f",.{decimals + 1}~f"
+
+
+def _frame_window(geo_scope: str) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The lon and lat ranges a ``geo_scope`` frames."""
+    frame = _GEO_FRAMES.get(geo_scope) or _GEO_FRAMES["world"]
+    lon_lo, lon_hi = frame["lonaxis"]["range"]
+    lat_lo, lat_hi = frame["lataxis"]["range"]
+    return (lon_lo, lon_hi), (lat_lo, lat_hi)
+
+
+def _in_window(lon: float, lo: float, hi: float) -> float | None:
+    """``lon`` moved by whole turns into ``[lo, hi]``, or None if it never lands."""
+    for shift in (0.0, 360.0, -360.0):
+        if lo <= lon + shift <= hi:
+            return lon + shift
+    return None
+
+
+def _direct_label_codes(
+    values: dict[str, float], geo_scope: str, points: dict[str, tuple[float, float, float]]
+) -> list[str]:
+    """The countries whose value is printed on the map, largest value first.
+
+    The top ``_DIRECT_LABELS`` values among the countries whose label point
+    lies inside the frame; of those, the ones big enough on this frame to hold
+    a label and not crowding a label already placed. A country skipped for
+    size or crowding is not replaced by the next one down: the labels name the
+    top values or nothing.
+    """
+    (lon_lo, lon_hi), (lat_lo, lat_hi) = _frame_window(geo_scope)
+    width = lon_hi - lon_lo
+    height = lat_hi - lat_lo
+    frame_area = width * (math.sin(math.radians(lat_hi)) - math.sin(math.radians(lat_lo)))
+    frame_area *= 180 / math.pi
+    n = _DIRECT_LABELS.get(geo_scope, _DIRECT_LABELS_DEFAULT)
+    # The top values of the countries this frame shows: on a Europe map the
+    # United States' total is not one of the numbers a reader is looking at.
+    visible: list[tuple[str, float, float, float]] = []
+    for code, value in values.items():
+        point = points.get(code)
+        if point is None:
+            continue
+        lat, lon, area = point
+        lon_in = _in_window(lon, lon_lo, lon_hi)
+        if lon_in is not None and lat_lo <= lat <= lat_hi:
+            visible.append((code, value, lat, lon_in))
+    ranked = sorted(visible, key=lambda v: (-v[1], v[0]))[:n]
+    placed: list[tuple[float, float]] = []
+    out: list[str] = []
+    for code, _, lat, lon_in in ranked:
+        area = points[code][2]
+        if area < _LABEL_MIN_AREA_SHARE * frame_area:
+            continue
+        if any(
+            abs(lon_in - px_) / width < _LABEL_GAP[0] and abs(lat - py_) / height < _LABEL_GAP[1]
+            for px_, py_ in placed
+        ):
+            continue
+        placed.append((lon_in, lat))
+        out.append(code)
+    return out
+
+
+def _rgb(color: str) -> tuple[float, float, float]:
+    """``#RRGGBB`` or ``rgb(r, g, b)`` as 0-255 floats."""
+    c = color.strip()
+    if c.startswith("#"):
+        r, g, b = (float(int(c[i : i + 2], 16)) for i in (1, 3, 5))
+        return r, g, b
+    r, g, b = (float(p) for p in c[c.index("(") + 1 : c.index(")")].split(",")[:3])
+    return r, g, b
+
+
+def _luminance(rgb: tuple[float, float, float]) -> float:
+    """WCAG relative luminance."""
+
+    def lin(v: float) -> float:
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (lin(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(a: float, b: float) -> float:
+    hi, lo = max(a, b), min(a, b)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _fill_at(scale: Any, t: float) -> str:
+    """The colour ``scale`` (a name or ``[[pos, colour], ...]``) paints at ``t``."""
+    import plotly.colors as pc
+
+    stops = pc.get_colorscale(scale) if isinstance(scale, str) else scale
+    return pc.sample_colorscale(stops, [min(max(t, 0.0), 1.0)], colortype="rgb")[0]
+
+
+def _label_inks() -> tuple[str, str]:
+    """The two inks a label inside a coloured fill takes: near-black and white.
+
+    The same two in both themes (the fill, not the page, is the background),
+    read off the light chrome: its hover text and its surface.
+    """
+    light = palettes.chrome("light")
+    return light["hover_text"], light["surface"]
+
+
+def _mode_shares(df: Any, locations_column: str, value_column: str) -> dict[str, str]:
+    """Per location, how much of it its most frequent value holds: "3 of 5 rows (60%)".
+
+    Counted the way ``_mode_by_location`` picks the value (non-null rows, the
+    same tie rule), so the share always describes the colour shown.
+    """
+    sub = df[[locations_column, value_column]].dropna(subset=[value_column])
+    if sub.empty:
+        return {}
+    sub = sub.assign(**{value_column: sub[value_column].astype(str)})
+    totals = sub.groupby(locations_column).size()
+    top = _mode_by_location(sub, locations_column, value_column)
+    counts = sub.groupby([locations_column, value_column]).size()
+    out: dict[str, str] = {}
+    for loc, value in zip(top[locations_column], top[value_column], strict=True):
+        n = int(counts.get((loc, value), 0))
+        total = int(totals.get(loc, 0))
+        if total:
+            noun = "row" if total == 1 else "rows"
+            out[loc] = f"{n} of {total} {noun} ({n / total:.0%})"
+    return out
+
+
+def _add_direct_labels(
+    fig: Any,
+    go: Any,
+    plot_df: Any,
+    iso_col: str,
+    value_column: str,
+    geo_scope: str,
+    scale: Any,
+    color_range: tuple[float, float],
+    opacity: float,
+    surface: str,
+    value_format: str,
+) -> list[str]:
+    """Print the top values on their countries (``_direct_label_codes``).
+
+    Each label is near-black or white, whichever contrasts more with the fill
+    under it (the fill blended with the page by the map's opacity), with a
+    soft halo in that fill, so a border crossing the number does not cut it.
+    Returns the ISO3 codes labelled.
+    """
+    from depictio.api.v1.services.map.countries import LABEL_POINTS
+
+    values: dict[str, float] = {}
+    for code, value in zip(plot_df[iso_col], plot_df[value_column], strict=True):
+        if value == value and value is not None:
+            v = float(value)
+            values[code] = max(v, values.get(code, v))
+    codes = _direct_label_codes(values, geo_scope, LABEL_POINTS)
+    if not codes:
+        return []
+    lo, hi = color_range
+    dark_ink, light_ink = _label_inks()
+    page = _rgb(surface)
+    lats, lons, nums, inks, halos = [], [], [], [], []
+    for code in codes:
+        lat, lon, _ = LABEL_POINTS[code]
+        t = (values[code] - lo) / (hi - lo) if hi > lo else 0.5
+        fill = _rgb(_fill_at(scale, t))
+        seen = tuple(f * opacity + p * (1 - opacity) for f, p in zip(fill, page, strict=True))
+        lum = _luminance((seen[0], seen[1], seen[2]))
+        dark_c = _contrast(lum, _luminance(_rgb(dark_ink)))
+        light_c = _contrast(lum, _luminance(_rgb(light_ink)))
+        fill_css = "rgb({:.0f},{:.0f},{:.0f})".format(*seen)
+        lats.append(lat)
+        lons.append(lon)
+        nums.append(values[code])
+        inks.append(dark_ink if dark_c >= light_c else light_ink)
+        halos.append(f"0 0 2px {fill_css}, 0 0 3px {fill_css}")
+    fmt = f":{value_format}" if value_format else ""
+    fig.add_trace(
+        go.Scattergeo(
+            lat=lats,
+            lon=lons,
+            mode="text",
+            customdata=nums,
+            texttemplate=f"%{{customdata{fmt}}}",
+            textfont={"size": 10, "color": inks, "shadow": halos, "weight": 600},
+            hoverinfo="skip",
+            showlegend=False,
+            name="labels",
+        )
+    )
+    return codes
 
 
 def _render_country_map(
@@ -1006,6 +1259,14 @@ def _render_country_map(
         kwargs["hover_data"] = valid_hover
     if has_value:
         kwargs["color"] = value_column
+    #: Category name -> countries it colours, for the legend chips.
+    category_counts: dict[str, int] = {}
+    # Number of customdata slots ahead of the author's hover columns.
+    hover_offset = 0
+    tick_fmt = hover_fmt = value_format or ""
+    ticks: list[float] = []
+    color_range: tuple[float, float] | None = None
+    scale: Any = None
     if qualitative and value_column:
         pinned = {
             **_dashboard_column_colors(category_colors, color_column),
@@ -1029,50 +1290,145 @@ def _render_country_map(
         if folded:
             mapping = {k: v for k, v in mapping.items() if k not in folded}
             mapping["Other"] = palettes.semantic("other", theme)
+        category_counts = {str(k): int(v) for k, v in plot_df[shown_col].value_counts().items()}
+        # Chips by how many countries each colour covers, the largest first: the
+        # legend then reads as the map's summary. Ties alphabetically; Other last.
         category_order = palettes.order_with_remainder_last(
-            sorted(set(plot_df[shown_col]), key=lambda s: (s == "Other", s.casefold(), s))
+            sorted(
+                category_counts,
+                key=lambda s: (s == "Other", -category_counts[s], s.casefold(), s),
+            )
+        )
+        # How dominant the colour is in its country: "3 of 5 rows (60%)".
+        share_col = _free_name(plot_df, "share")
+        plot_df = plot_df.assign(
+            **{share_col: plot_df[iso_col].map(_mode_shares(matched, iso_col, color_column))}
         )
         kwargs.update(
             data_frame=plot_df,
             color=shown_col,
             color_discrete_map=mapping,
             category_orders={shown_col: category_order},
-            hover_data=[value_column, *valid_hover],
+            hover_data=[value_column, share_col, *valid_hover],
         )
+        hover_offset = 2
         data_info["color_discrete_map"] = mapping
     else:
         scale, diverging = _country_colorscale(color_continuous_scale, theme)
         kwargs["color_continuous_scale"] = scale
-        if diverging and has_value and "color_continuous_midpoint" not in extra:
-            kwargs["color_continuous_midpoint"] = float(plot_df[value_column].median())
+        if has_value and value_column:
+            numbers = plot_df[value_column].astype(float)
+            finite = numbers[numbers.notna()]
+            if len(finite):
+                lo, hi = float(finite.min()), float(finite.max())
+                if range_color and len(range_color) == 2:
+                    lo, hi = float(range_color[0]), float(range_color[1])
+                integer = bool((finite == finite.round()).all())
+                ticks, auto_tick, auto_hover = _value_ticks(lo, hi, integer)
+                tick_fmt = value_format or auto_tick
+                hover_fmt = value_format or auto_hover
+                color_range = (lo, hi)
+                if diverging and "color_continuous_midpoint" not in extra:
+                    mid = float(finite.median())
+                    kwargs["color_continuous_midpoint"] = mid
+                    half = max(hi - mid, mid - lo)
+                    color_range = (mid - half, mid + half)
+                # "3rd of 23": where the country stands, largest first.
+                rank_col = _free_name(plot_df, "rank")
+                ranks = numbers.rank(method="min", ascending=False)
+                total = int(finite.size)
+                plot_df = plot_df.assign(
+                    **{
+                        rank_col: [
+                            f"{_ordinal(int(r))} of {total}" if r == r else ""
+                            for r in ranks.tolist()
+                        ]
+                    }
+                )
+                kwargs.update(data_frame=plot_df, hover_data=[rank_col, *valid_hover])
+                hover_offset = 1
         if range_color and len(range_color) == 2:
             kwargs["range_color"] = range_color
     extra.pop("color_discrete_map", None)
     _merge_extra_kwargs(kwargs, extra)
 
     try:
+        import plotly.graph_objects as go
+
         fig = px.choropleth(**kwargs)
         # Thin borders in the page colour: countries read as a mosaic, the way
         # printed statistical maps draw them, and no outline competes with the
         # fills. Opacity lives on the marker (px.choropleth has no argument).
         fig.update_traces(marker={"opacity": opacity, "line": {"color": surface, "width": 0.5}})
-        offset = 1 if qualitative else 0
         hover_extra = "".join(
-            f"<br>{c}: %{{customdata[{i + offset}]}}" for i, c in enumerate(valid_hover)
+            f"<br>{c}: %{{customdata[{i + hover_offset}]}}" for i, c in enumerate(valid_hover)
         )
+        muted = chrome["muted"]
         if qualitative:
-            shown = f"{label}: %{{customdata[0]}}"
+            shown = (
+                f"{label}: <b>%{{customdata[0]}}</b>"
+                f"<br><span style='color:{muted}'>%{{customdata[1]}}</span>"
+            )
         elif has_value or not color_column:
-            fmt = f":{value_format}" if value_format else ""
-            shown = f"{label}: %{{z{fmt}}}"
+            fmt = f":{hover_fmt}" if hover_fmt else ""
+            shown = f"{label}: <b>%{{z{fmt}}}</b>"
+            if hover_offset:
+                shown += f"<br><span style='color:{muted}'>%{{customdata[0]}}</span>"
         else:
             shown = ""
         fig.update_traces(
             hovertemplate=f"<b>%{{hovertext}}</b><br>{shown}{hover_extra}<extra></extra>"
         )
+        if qualitative:
+            # Each chip says what its colour covers: "Life sciences · 18".
+            for trace in fig.data:
+                name = str(trace.name)
+                if name in category_counts:
+                    trace.name = f"{name} · {category_counts[name]}"
+        drawn = int(plot_df[iso_col].isin(WORLD_OUTLINE_ISO3).sum()) if has_value else 0
+        labelled: list[str] = []
+        if (
+            not qualitative
+            and has_value
+            and value_column
+            and color_range is not None
+            and scale is not None
+        ):
+            labelled = _add_direct_labels(
+                fig,
+                go,
+                plot_df,
+                iso_col,
+                value_column,
+                geo_scope,
+                scale,
+                color_range,
+                opacity,
+                surface,
+                tick_fmt,
+            )
+        data_info["labelled_countries"] = labelled
+        # The grey every country without a value wears gets its own legend chip:
+        # without it, grey reads as the scale's low end.
+        show_no_data = drawn < len(WORLD_OUTLINE_ISO3)
+        if show_no_data:
+            fig.add_trace(
+                go.Scattergeo(
+                    lat=[None],
+                    lon=[None],
+                    mode="markers",
+                    marker={"symbol": "square", "size": 11, "color": no_data, "line": {"width": 0}},
+                    name="No data",
+                    showlegend=True,
+                    hoverinfo="skip",
+                    legendrank=100000,
+                )
+            )
         frame = _GEO_FRAMES[geo_scope]
         layout_kwargs: dict[str, Any] = {
             "template": get_theme_template(theme),
+            # The legend or the colour bar sits under the map and pushes the
+            # bottom margin itself (automargin); the sides are the map's.
             "margin": {"l": 0, "r": 0, "t": 34 if title else 4, "b": 4},
             "paper_bgcolor": "rgba(0,0,0,0)",
             "geo": {
@@ -1083,6 +1439,7 @@ def _render_country_map(
                 "lataxis": {**frame["lataxis"], "showgrid": False},
                 "lonaxis": {**frame["lonaxis"], "showgrid": False},
                 "bgcolor": "rgba(0,0,0,0)",
+                "domain": {"x": [0, 1], "y": [0, 1]},
                 # The world is drawn whole, unframed. A region is a window cut
                 # out of it: a hairline frame makes the cut through Russia or
                 # the Sahara read as an edge, not as land that stops.
@@ -1100,35 +1457,76 @@ def _render_country_map(
                 "countrycolor": surface,
                 "countrywidth": 0.5,
             },
+            # The card in the page's own surface and inks; Plotly's default is a
+            # grey box the muted rank line could not be read on.
+            "hoverlabel": {
+                "bgcolor": chrome["hover_bg"],
+                "bordercolor": chrome["hover_border"],
+                "font": {"size": 12, "color": chrome["hover_text"]},
+                "align": "left",
+            },
         }
+        legend_font = {"size": 11, "color": chrome["text"]}
         if qualitative:
+            # Chips in one centred row under the map, wrapping when they must.
             layout_kwargs["showlegend"] = True
             layout_kwargs["legend"] = {
                 "orientation": "h",
                 "x": 0.5,
                 "xanchor": "center",
-                "y": 0,
+                "y": -0.01,
                 "yanchor": "top",
-                "title": {"text": label, "side": "top left", "font": {"size": 11}},
-                "font": {"size": 11},
+                "title": {
+                    "text": label,
+                    "side": "top center",
+                    "font": {**legend_font, "color": muted},
+                },
+                "font": legend_font,
                 "bgcolor": "rgba(0,0,0,0)",
                 "borderwidth": 0,
                 "traceorder": "normal",
+                "itemsizing": "constant",
             }
         else:
+            # A horizontal bar under the map, most of its width, ends labelled
+            # with the min and max; the "No data" chip to its right.
+            bar_len = 0.7 if show_no_data else 0.8
             layout_kwargs["coloraxis_colorbar"] = {
-                "title": {"text": label, "side": "top", "font": {"size": 11}},
+                "orientation": "h",
+                "title": {"text": label, "side": "top", "font": {**legend_font, "color": muted}},
                 "thickness": 10,
-                "len": 0.5,
+                "len": bar_len,
                 "lenmode": "fraction",
-                "xpad": 12,
-                "y": 0.5,
-                "yanchor": "middle",
+                "x": 0.5 - (0.1 if show_no_data else 0.0),
+                "xanchor": "center",
+                "y": -0.01,
+                "yanchor": "top",
+                "ypad": 4,
                 "outlinewidth": 0,
-                "ticks": "",
-                "tickfont": {"size": 10, "color": chrome["muted"]},
-                **({"tickformat": value_format} if value_format else {}),
+                "ticks": "outside",
+                "ticklen": 3,
+                "tickcolor": chrome["axis_line"],
+                "tickfont": {"size": 10, "color": muted},
+                **({"tickmode": "array", "tickvals": ticks} if ticks else {}),
+                **({"tickformat": tick_fmt} if tick_fmt else {}),
             }
+            if show_no_data:
+                layout_kwargs["showlegend"] = True
+                layout_kwargs["legend"] = {
+                    "orientation": "h",
+                    "x": 0.4 + bar_len / 2 + 0.03,
+                    "xanchor": "left",
+                    "y": -0.01,
+                    "yanchor": "top",
+                    # An empty title the colour bar's height, so the chip sits
+                    # level with the bar rather than with its title.
+                    "title": {"text": " ", "side": "top left", "font": legend_font},
+                    "font": {**legend_font, "color": muted},
+                    "bgcolor": "rgba(0,0,0,0)",
+                    "borderwidth": 0,
+                    "itemclick": False,
+                    "itemdoubleclick": False,
+                }
         if title:
             layout_kwargs["title"] = {
                 "text": title,
@@ -1141,7 +1539,6 @@ def _render_country_map(
         logger.error(f"Country map rendering failed: {e}", exc_info=True)
         data_info["error"] = str(e)
         return _empty_country_figure(theme, f"Map error: {e}"), data_info
-
     return fig, data_info
 
 

@@ -19,8 +19,18 @@ def _trigger(**overrides) -> dict:
 
 
 def _trace(fig):
-    (trace,) = fig.data
+    (trace,) = _fills(fig)
     return trace
+
+
+def _fills(fig):
+    """The traces that colour countries (not the label or "No data" ones)."""
+    return [t for t in fig.data if t.type == "choropleth"]
+
+
+def _category(name: str) -> str:
+    """A legend chip's category, without its " · N" count."""
+    return name.rsplit(" · ", 1)[0]
 
 
 class TestCountryMatching:
@@ -278,17 +288,17 @@ class TestQualitativeMap:
             _grants(), _trigger(color_column="field", choropleth_aggregation="mode")
         )
         assert info["value_kind"] == "qualitative"
-        names = [t.name for t in fig.data]
-        assert names == ["Life", "Physics"]  # alphabetical: colour follows the value
+        names = [t.name for t in _fills(fig)]
+        assert names == ["Life · 2", "Physics · 1"]
         slots = palettes.categorical(None, "light")
-        assert [t.colorscale[0][1] for t in fig.data] == slots[:2]
+        assert [t.colorscale[0][1] for t in _fills(fig)] == slots[:2]
         assert info["color_discrete_map"] == {"Life": slots[0], "Physics": slots[1]}
         assert fig.layout.legend.orientation == "h"
 
     def test_text_column_defaults_to_mode(self):
         fig, info = render_map(_grants(), _trigger(color_column="field"))
         assert info["value_kind"] == "qualitative"
-        assert {t.name for t in fig.data} == {"Life", "Physics"}
+        assert {_category(t.name) for t in _fills(fig)} == {"Life", "Physics"}
 
     def test_dark_theme_takes_the_dark_slots(self):
         from depictio.models import palettes
@@ -323,11 +333,11 @@ class TestQualitativeMap:
         codes = ["FRA", "DEU", "ITA", "ESP", "PRT", "NLD", "BEL", "AUT", "CHE", "POL"]
         df = pd.DataFrame({"country": codes, "cat": [f"c{i:02d}" for i in range(len(codes))]})
         fig, info = render_map(df, _trigger(color_column="cat", choropleth_aggregation="mode"))
-        names = [t.name for t in fig.data]
+        names = [_category(t.name) for t in _fills(fig)]
         assert names[-1] == "Other" and len(names) == palettes.load()["slots"] + 1
         assert info["color_discrete_map"]["Other"] == palettes.semantic("other", "light")
         # The tooltip still names the country's own value.
-        other = fig.data[-1]
+        other = _fills(fig)[-1]
         assert {row[0] for row in other.customdata} == {"c08", "c09"}
 
 
@@ -375,7 +385,7 @@ class TestQuantitativeStyle:
             _trigger(color_column="amount", choropleth_aggregation="mean", value_format=".0%"),
         )
         assert fig.layout.coloraxis.colorbar.tickformat == ".0%"
-        assert "%{z:.0%}" in fig.data[0].hovertemplate
+        assert "%{z:.0%}" in _trace(fig).hovertemplate
 
     def test_author_label_names_the_value(self):
         fig, _ = render_map(
@@ -396,7 +406,7 @@ class TestQuantitativeStyle:
         assert not geo.showcoastlines and not geo.showlakes and not geo.showocean
         assert geo.showland and geo.landcolor
         assert geo.countrycolor == palettes.chrome("light")["surface"]
-        assert fig.data[0].marker.line.width == 0.5
+        assert _trace(fig).marker.line.width == 0.5
 
 
 class TestGeoScope:
@@ -445,5 +455,236 @@ class TestGeoScope:
     def test_malta_is_drawn_in_europe(self):
         df = pd.DataFrame({"country": ["MLT", "FRA"], "v": [1.0, 2.0]})
         fig, info = render_map(df, _trigger(color_column="v", geo_scope="europe"))
-        assert "MLT" in list(fig.data[0].locations)
+        assert "MLT" in list(_trace(fig).locations)
         assert info["undrawn_total"] == 0
+
+
+def _funding() -> pd.DataFrame:
+    """One value per country, big and small countries, world-wide."""
+    rows = {
+        "USA": 1126.0,
+        "CHN": 755.0,
+        "DEU": 700.0,
+        "LUX": 690.0,
+        "BRA": 400.0,
+        "AUS": 350.0,
+        "IND": 300.0,
+        "CAN": 250.0,
+        "FRA": 120.0,
+        "ITA": 60.0,
+    }
+    return pd.DataFrame({"country": list(rows), "funding": list(rows.values())})
+
+
+class TestLabelPoints:
+    def test_label_points_cover_the_outline(self):
+        from depictio.api.v1.services.map.countries import LABEL_POINTS, WORLD_OUTLINE_ISO3
+
+        assert set(LABEL_POINTS) == WORLD_OUTLINE_ISO3
+
+    @pytest.mark.parametrize(
+        ("code", "lat_range", "lon_range"),
+        [
+            # Concave or crossing shapes, where a centroid lands off the land.
+            ("ITA", (41.0, 46.5), (8.0, 16.0)),
+            ("NOR", (58.0, 66.0), (6.0, 14.0)),
+            ("HRV", (44.5, 46.5), (14.0, 18.5)),
+            ("RUS", (50.0, 70.0), (40.0, 140.0)),
+            ("FJI", (-19.0, -16.0), (176.0, 180.0)),
+            ("USA", (33.0, 45.0), (-110.0, -85.0)),
+        ],
+    )
+    def test_points_sit_inside_their_country(self, code, lat_range, lon_range):
+        from depictio.api.v1.services.map.countries import LABEL_POINTS
+
+        lat, lon, area = LABEL_POINTS[code]
+        assert lat_range[0] <= lat <= lat_range[1]
+        assert lon_range[0] <= lon <= lon_range[1]
+        assert area > 0
+
+
+class TestValueTicks:
+    """The same cases as ``countryMapStyle.test.ts`` (the builder preview)."""
+
+    def test_ends_and_rounded_steps_clear_of_them(self):
+        from depictio.api.v1.services.map.render import _value_ticks
+
+        assert _value_ticks(60, 1126, True) == ([60, 250, 500, 750, 1126], ",.0f", ",.1~f")
+        assert _value_ticks(0, 10, True)[0] == [0, 2, 4, 6, 8, 10]
+
+    def test_decimals_follow_the_step(self):
+        from depictio.api.v1.services.map.render import _value_ticks
+
+        assert _value_ticks(0, 1, False) == ([0, 0.2, 0.4, 0.6, 0.8, 1], ",.1f", ",.2~f")
+        ticks, fmt, _ = _value_ticks(0, 12.5, False)
+        assert ticks == [0, 2.5, 5, 7.5, 10, 12.5] and fmt == ",.1f"
+
+    def test_whole_numbers_never_step_below_one(self):
+        from depictio.api.v1.services.map.render import _value_ticks
+
+        assert _value_ticks(1, 3, True)[0] == [1, 2, 3]
+
+    def test_a_single_value_is_one_tick(self):
+        from depictio.api.v1.services.map.render import _value_ticks
+
+        assert _value_ticks(5, 5, True)[0] == [5]
+
+
+class TestScaleLegend:
+    def test_colour_bar_lies_flat_under_the_map_with_its_ends_labelled(self):
+        fig, _ = render_map(_funding(), _trigger(color_column="funding", value_format=",.0f"))
+        bar = fig.layout.coloraxis.colorbar
+        assert bar.orientation == "h" and bar.yanchor == "top" and bar.y <= 0
+        assert bar.len >= 0.6
+        ticks = list(bar.tickvals)
+        assert ticks[0] == 60 and ticks[-1] == 1126
+        assert bar.tickformat == ",.0f"
+
+    def test_no_data_chip_sits_right_of_the_bar(self):
+        from depictio.api.v1.services.map.render import _hex_mix
+        from depictio.models import palettes
+
+        fig, _ = render_map(_funding(), _trigger(color_column="funding"))
+        (chip,) = [t for t in fig.data if t.name == "No data"]
+        grey = _hex_mix(palettes.semantic("na", "light"), palettes.chrome("light")["surface"], 0.45)
+        assert chip.marker.color == grey == fig.layout.geo.landcolor
+        bar = fig.layout.coloraxis.colorbar
+        assert fig.layout.legend.x > bar.x + bar.len / 2
+        assert fig.layout.legend.itemclick is False
+
+    def test_auto_format_without_value_format(self):
+        df = pd.DataFrame({"country": ["FRA", "DEU", "ITA"], "rate": [0.112, 0.15, 0.17]})
+        fig, _ = render_map(df, _trigger(color_column="rate", choropleth_aggregation="mean"))
+        assert fig.layout.coloraxis.colorbar.tickformat == ",.2f"
+        assert "%{z:,.3~f}" in _trace(fig).hovertemplate
+
+
+class TestCategoryLegend:
+    def test_chips_carry_counts_by_size_then_no_data(self):
+        df = pd.DataFrame(
+            {
+                "country": ["FRA", "DEU", "ITA", "ESP", "PRT", "BEL"],
+                "field": ["Alpha", "Zeta", "Zeta", "Zeta", "Beta", "Beta"],
+            }
+        )
+        fig, info = render_map(df, _trigger(color_column="field", choropleth_aggregation="mode"))
+        assert [t.name for t in fig.data] == ["Zeta · 3", "Beta · 2", "Alpha · 1", "No data"]
+        # The colour still follows the value, not its rank.
+        from depictio.models import palettes
+
+        slots = palettes.categorical(None, "light")
+        assert info["color_discrete_map"] == {"Alpha": slots[0], "Beta": slots[1], "Zeta": slots[2]}
+        legend = fig.layout.legend
+        assert legend.orientation == "h" and legend.yanchor == "top"
+
+
+class TestDirectLabels:
+    def _labels(self, fig):
+        (trace,) = [t for t in fig.data if t.type == "scattergeo" and t.mode == "text"]
+        return trace
+
+    def test_top_values_on_big_enough_countries(self):
+        fig, info = render_map(_funding(), _trigger(color_column="funding", value_format=",.0f"))
+        # Top five: USA, CHN, DEU, LUX, BRA. Luxembourg is too small for a label
+        # on a world map and Germany too, and neither is replaced from below.
+        assert info["labelled_countries"] == ["USA", "CHN", "BRA"]
+        trace = self._labels(fig)
+        assert list(trace.customdata) == [1126.0, 755.0, 400.0]
+        assert trace.texttemplate == "%{customdata:,.0f}"
+        assert trace.hoverinfo == "skip" and trace.showlegend is False
+
+    def test_a_region_labels_more_and_smaller_countries(self):
+        _, info = render_map(_funding(), _trigger(color_column="funding", geo_scope="europe"))
+        # Only Europe's countries fall inside the frame; Germany now has room.
+        assert info["labelled_countries"] == ["DEU", "FRA", "ITA"]
+
+    def test_ink_contrasts_with_the_fill(self):
+        from depictio.api.v1.services.map.render import _label_inks
+
+        dark_ink, light_ink = _label_inks()
+        for theme in ("light", "dark"):
+            fig, info = render_map(_funding(), _trigger(color_column="funding"), theme=theme)
+            colors = dict(
+                zip(info["labelled_countries"], self._labels(fig).textfont.color, strict=True)
+            )
+            # The default ramp runs to its deepest step at the top in light,
+            # to its palest in dark: the largest value takes the opposite ink.
+            assert colors["USA"] == (light_ink if theme == "light" else dark_ink)
+
+    def test_crowded_labels_give_way(self):
+        from depictio.api.v1.services.map.render import _direct_label_codes
+
+        points = {
+            "AAA": (50.0, 10.0, 500.0),
+            "BBB": (50.5, 11.0, 500.0),
+            "CCC": (10.0, 100.0, 500.0),
+        }
+        codes = _direct_label_codes({"AAA": 3, "BBB": 2, "CCC": 1}, "world", points)
+        assert codes == ["AAA", "CCC"]
+
+    def test_qualitative_maps_print_no_numbers(self):
+        fig, info = render_map(
+            _grants(), _trigger(color_column="field", choropleth_aggregation="mode")
+        )
+        assert info["labelled_countries"] == []
+        assert not [t for t in fig.data if getattr(t, "mode", None) == "text"]
+
+
+class TestHoverCard:
+    def test_quantitative_card_names_the_rank(self):
+        fig, _ = render_map(_funding(), _trigger(color_column="funding", value_format=",.0f"))
+        trace = _trace(fig)
+        assert trace.hovertemplate.startswith("<b>%{hovertext}</b>")
+        assert "%{z:,.0f}" in trace.hovertemplate and "%{customdata[0]}" in trace.hovertemplate
+        ranks = dict(zip(trace.locations, (row[0] for row in trace.customdata), strict=True))
+        assert ranks["USA"] == "1st of 10" and ranks["DEU"] == "3rd of 10"
+        assert ranks["ITA"] == "10th of 10"
+
+    def test_ties_share_a_rank(self):
+        df = pd.DataFrame({"country": ["FRA", "DEU", "ITA"], "v": [5.0, 5.0, 1.0]})
+        fig, _ = render_map(df, _trigger(color_column="v", choropleth_aggregation="sum"))
+        trace = _trace(fig)
+        ranks = dict(zip(trace.locations, (row[0] for row in trace.customdata), strict=True))
+        assert ranks == {"DEU": "1st of 3", "FRA": "1st of 3", "ITA": "3rd of 3"}
+
+    def test_qualitative_card_gives_the_dominant_share(self):
+        fig, _ = render_map(
+            _grants(), _trigger(color_column="field", choropleth_aggregation="mode")
+        )
+        shares = {}
+        for trace in _fills(fig):
+            for loc, row in zip(trace.locations, trace.customdata, strict=True):
+                shares[loc] = (row[0], row[1])
+        # FRA: Life, Life, Physics. DEU: Physics, Social (tie, alphabetical).
+        assert shares["FRA"] == ("Life", "2 of 3 rows (67%)")
+        assert shares["DEU"] == ("Physics", "1 of 2 rows (50%)")
+        assert "%{customdata[1]}" in _fills(fig)[0].hovertemplate
+
+    def test_author_hover_columns_follow_the_card(self):
+        df = _funding().assign(region=["A"] * 10)
+        fig, _ = render_map(
+            df,
+            _trigger(
+                color_column="funding",
+                hover_columns=["region"],
+            ),
+        )
+        assert "region: %{customdata[1]}" in _trace(fig).hovertemplate
+
+
+def test_ordinals():
+    from depictio.api.v1.services.map.render import _ordinal
+
+    assert [_ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111)] == [
+        "1st",
+        "2nd",
+        "3rd",
+        "4th",
+        "11th",
+        "12th",
+        "13th",
+        "21st",
+        "22nd",
+        "101st",
+        "111th",
+    ]

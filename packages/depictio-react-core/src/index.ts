@@ -932,9 +932,15 @@ export { ensureGeoTopojson } from './components/map/geoAssets';
 export {
   GEO_FRAMES,
   GEO_RESOLUTION,
+  categoriesByCount,
+  categoryChip,
+  countryCategoryLegend,
   countryColorscale,
   countryGeoLayout,
+  countryScaleLegend,
   noDataColor,
+  noDataLegendTrace,
+  valueTicks,
 } from './components/map/countryMapStyle';
 export { default as MapPanelControl } from './components/mapPanel/MapPanelControl';
 export type { MapPanelControlProps } from './components/mapPanel/MapPanelControl';
