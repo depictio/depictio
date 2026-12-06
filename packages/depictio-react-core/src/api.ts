@@ -8684,6 +8684,48 @@ export interface CreateDataCollectionUploadInput {
   // DCTableCoordinatesConfig payload so Map components can bind to it.
   latColumn?: string | null;
   lonColumn?: string | null;
+  /** Excel workbooks: the one sheet the collection reads (the first without it). */
+  sheetName?: string | null;
+}
+
+/** One sheet of an uploaded workbook, from POST /datacollections/excel_sheets. */
+export interface ExcelSheetPreview {
+  name: string;
+  /** A sheet hidden in the workbook. */
+  hidden: boolean;
+  /** No header and no rows: a table cannot be made from it. */
+  empty: boolean;
+  row_count: number;
+  column_count: number;
+  /** The names of the first columns (capped); `column_count` says how many there are. */
+  columns: string[];
+  /** The first rows, as text, in the order of `columns`. */
+  rows: Array<Array<string | null>>;
+  /** Set when this sheet could not be read; the others still are. */
+  error?: string;
+}
+
+export interface ExcelSheetsResponse {
+  filename: string;
+  file_format: 'xlsx' | 'xls';
+  sheets: ExcelSheetPreview[];
+}
+
+/** The sheets of a workbook with a column preview each, before a table is made
+ *  of any of them. Nothing is stored. */
+export async function previewExcelSheets(
+  file: File,
+  options: { signal?: AbortSignal } = {},
+): Promise<ExcelSheetsResponse> {
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  const res = await authFetch(`${API_BASE}/datacollections/excel_sheets`, {
+    method: 'POST',
+    body: fd,
+    signal: options.signal,
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to read the workbook');
+  return (await res.json()) as ExcelSheetsResponse;
 }
 
 export interface CreateDataCollectionResult {
@@ -8710,6 +8752,7 @@ export async function createDataCollectionFromUpload(
   fd.append('has_header', input.hasHeader ? 'true' : 'false');
   if (input.latColumn) fd.append('lat_column', input.latColumn);
   if (input.lonColumn) fd.append('lon_column', input.lonColumn);
+  if (input.sheetName) fd.append('sheet_name', input.sheetName);
   fd.append('file', input.file, input.file.name);
 
   const res = await authFetch(`${API_BASE}/datacollections/create_from_upload`, {

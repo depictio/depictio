@@ -72,6 +72,7 @@ import type { TableResultRow } from '../create/TableResults';
 import { baseName, classifyTableName, stemOf } from '../create/tableFiles';
 import { plural } from './plural';
 import { SourceSection } from '../create/SourceSection';
+import { fileLabel } from '../create/excelSheets';
 import { DataSourceFields, FilesFoundCard, uploadFiles, useDataDropzone } from '../create/FilesDropArea';
 import type { LocationMode, TableUploadOutcome } from '../create/FilesDropArea';
 import { useUrlTable } from '../detail/addData/useUrlTable';
@@ -804,6 +805,9 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
   const tablesName = trimmedName || uniqueName(tablesBase, existingNames);
   if (leavesForBuilder) {
     // The folder is read; the builder takes it from here.
+  } else if (drop.workbooks.reading) {
+    // Its tables are the sheets picked, not known until the sheets are read.
+    disabledReason = 'Reading the sheets of the workbook.';
   } else if (tablesMode && step === 1) {
     if (existingNames.some((n) => n.toLowerCase() === tablesName.toLowerCase())) {
       disabledReason = 'A project with this name already exists.';
@@ -888,7 +892,7 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
       ...folderTables.map((n) => ({ key: n, label: n, status: 'pending' as const })),
       ...localFiles.map((f, i) => ({
         key: `file-${i}`,
-        label: baseName(f.name),
+        label: fileLabel(f),
         status: 'pending' as const,
       })),
       ...(urlFile ? [{ key: 'url', label: urlTable.name, status: 'pending' as const }] : []),
@@ -938,7 +942,7 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
 
       const toRow = (o: TableUploadOutcome, i: number): TableResultRow => ({
         key: `file-${i}`,
-        label: baseName(o.file.name),
+        label: fileLabel(o.file),
         status: o.error ? 'failed' : 'created',
         error: o.error,
       });
