@@ -105,14 +105,69 @@ export function fitSankeyNodeY(trace: SankeyTraceLike, plotHeightPx: number): nu
   return stackSankeyY(columns, nodeValue, pad / plotHeightPx);
 }
 
-/** `data` with every pinned Sankey trace re-fitted to `plotHeightPx`. */
+/**
+ * The trace without the nodes Plotly would drop, links re-indexed.
+ *
+ * Plotly removes every link whose value is not > 0 and every node no link is
+ * left on, then reads `node.x[i]` / `node.y[i]` for the i-th node it *kept*.
+ * One such node (a category whose flow sums to 0) hands each later node the
+ * position of the one after it: a pinned column comes out in the wrong order
+ * and runs off the bottom of the plot. The compute drops them already; this
+ * covers a result cached or exported before it did. Every node array as long
+ * as the node list (label, colour, customdata, x, y, ...) is filtered alike.
+ */
+export function dropUnlinkedSankeyNodes<T extends SankeyTraceLike>(trace: T): T {
+  const node = trace.node as Record<string, unknown> | undefined;
+  const link = trace.link as Record<string, unknown> | undefined;
+  const sources = numbers(link?.source);
+  const targets = numbers(link?.target);
+  const values = numbers(link?.value);
+  const xs = numbers(node?.x);
+  if (!node || !link || !sources || !targets || !values) return trace;
+  const n = Math.max(
+    xs?.length ?? 0,
+    Array.isArray(node.label) ? node.label.length : 0,
+    ...sources.map((s) => s + 1),
+    ...targets.map((t) => t + 1),
+  );
+  const keepLinks: number[] = [];
+  const linked = new Array<boolean>(n).fill(false);
+  for (let k = 0; k < values.length; k++) {
+    const s = sources[k];
+    const t = targets[k];
+    if (!(values[k] > 0) || !Number.isInteger(s) || !Number.isInteger(t) || s < 0 || t < 0) continue;
+    keepLinks.push(k);
+    linked[s] = true;
+    linked[t] = true;
+  }
+  const keepNodes = linked.flatMap((on, i) => (on ? [i] : []));
+  if (keepNodes.length === n && keepLinks.length === values.length) return trace;
+
+  const remap = new Map<number, number>(keepNodes.map((old, i) => [old, i]));
+  const nodeOut: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(node)) {
+    nodeOut[key] = Array.isArray(v) && v.length === n ? keepNodes.map((i) => v[i]) : v;
+  }
+  const linkOut: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(link)) {
+    if (key === 'source') linkOut[key] = keepLinks.map((k) => remap.get(sources[k]));
+    else if (key === 'target') linkOut[key] = keepLinks.map((k) => remap.get(targets[k]));
+    else linkOut[key] = Array.isArray(v) && v.length === values.length ? keepLinks.map((k) => v[k]) : v;
+  }
+  return { ...trace, node: nodeOut, link: linkOut };
+}
+
+/**
+ * `data` with every Sankey trace cleared of the nodes Plotly drops and, once
+ * the plot height is known, its pinned positions re-fitted to it.
+ */
 export function fitSankeyTraces(data: unknown[], plotHeightPx: number | null): unknown[] {
-  if (!plotHeightPx) return data;
-  return data.map((trace) => {
+  const out = data.map((trace) => {
     if (!trace || typeof trace !== 'object') return trace;
-    const t = trace as SankeyTraceLike & Record<string, unknown>;
-    if (t.type !== 'sankey') return trace;
-    const y = fitSankeyNodeY(t, plotHeightPx);
-    return y ? { ...t, node: { ...(t.node as object), y } } : trace;
+    if ((trace as SankeyTraceLike).type !== 'sankey') return trace;
+    const t = dropUnlinkedSankeyNodes(trace as SankeyTraceLike & Record<string, unknown>);
+    const y = plotHeightPx ? fitSankeyNodeY(t, plotHeightPx) : null;
+    return y ? { ...t, node: { ...(t.node as object), y } } : t;
   });
+  return out.every((t, i) => t === data[i]) ? data : out;
 }

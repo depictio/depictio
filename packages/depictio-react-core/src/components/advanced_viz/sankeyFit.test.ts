@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { fitSankeyNodeY, fitSankeyTraces } from './sankeyFit';
+import { dropUnlinkedSankeyNodes, fitSankeyNodeY, fitSankeyTraces } from './sankeyFit';
 
 // Six continents into four types, the largest first, as the compute pins them
 // (two columns at x = 0.001 / 0.999, centres in sort order).
@@ -109,5 +109,61 @@ describe('fitSankeyNodeY', () => {
       const y = fitSankeyNodeY(t as never, t.node.pad / 0.07)!;
       y.forEach((v, i) => expect(v).toBeCloseTo(t.node.y[i], 9));
     }
+  });
+});
+
+describe('dropUnlinkedSankeyNodes', () => {
+  // The dashboard's continent -> scheme flow: "Unknown" sums to 0 €, so its
+  // only links carry 0 and Plotly drops it, then reads node.x / node.y by the
+  // nodes it kept. Left in, every scheme took the position of the next one
+  // and Africa the one meant for Unknown, below the plot.
+  function withZeroNode() {
+    const t = trace(26);
+    return {
+      ...t,
+      node: {
+        ...t.node,
+        label: ['A', 'B', 'C', 'D', 'E', 'F', 'Unknown', 'S1', 'S2', 'S3', 'S4'],
+        color: ['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'cU', 's1', 's2', 's3', 's4'],
+        x: [...Array(7).fill(0.001), ...Array(4).fill(0.999)],
+        y: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.999, 0.1, 0.3, 0.5, 0.7],
+      },
+      link: {
+        source: [...t.link.source, 6],
+        target: [...t.link.target.map((i) => i + 1), 8],
+        value: [...t.link.value, 0],
+        label: [...t.link.value.map((_, k) => `l${k}`), 'Unknown -> S2'],
+      },
+    };
+  }
+
+  it('drops a node whose links all carry 0, and re-indexes the links', () => {
+    const out = dropUnlinkedSankeyNodes(withZeroNode());
+    expect(out.node.label).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'S1', 'S2', 'S3', 'S4']);
+    expect(out.node.color).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 's1', 's2', 's3', 's4']);
+    expect(out.node.x).toHaveLength(10);
+    expect(out.link.value).toHaveLength(24);
+    expect(out.link.label).not.toContain('Unknown -> S2');
+    expect(Math.max(...(out.link.target as number[]))).toBe(9);
+    expect(out.node.pad).toBe(26);
+  });
+
+  it('leaves a trace Plotly keeps whole untouched', () => {
+    const t = trace(26);
+    expect(dropUnlinkedSankeyNodes(t)).toBe(t);
+  });
+
+  it('fits the kept nodes inside the plot', () => {
+    const [fitted] = fitSankeyTraces([withZeroNode()], 542) as ReturnType<typeof trace>[];
+    expect(fitted.node.x).toHaveLength(10);
+    for (const [top, bottom] of plotlyBoxes(fitted, fitted.node.y, 542)) {
+      expect(top).toBeGreaterThanOrEqual(-1e-9);
+      expect(bottom).toBeLessThanOrEqual(1 + 1e-9);
+    }
+  });
+
+  it('drops them before the plot height is known too', () => {
+    const [out] = fitSankeyTraces([withZeroNode()], null) as ReturnType<typeof trace>[];
+    expect(out.node.x).toHaveLength(10);
   });
 });
