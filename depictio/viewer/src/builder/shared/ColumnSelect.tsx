@@ -24,7 +24,7 @@ export interface ColumnSelectProps {
   disabled?: boolean;
 }
 
-const NUMERIC_TYPES = new Set([
+export const NUMERIC_TYPES = new Set([
   'int64',
   'int32',
   'float64',

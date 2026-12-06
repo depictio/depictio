@@ -929,6 +929,13 @@ export type { GenomeRegionSelection } from './selection';
 // paint. See the helper's own docstring.
 export { collapseMapAttribution } from './components/map/collapseMapAttribution';
 export { ensureGeoTopojson } from './components/map/geoAssets';
+export {
+  GEO_FRAMES,
+  GEO_RESOLUTION,
+  countryColorscale,
+  countryGeoLayout,
+  noDataColor,
+} from './components/map/countryMapStyle';
 export { default as MapPanelControl } from './components/mapPanel/MapPanelControl';
 export type { MapPanelControlProps } from './components/mapPanel/MapPanelControl';
 export { default as MapPanelSurface } from './components/mapPanel/MapPanelSurface';

@@ -5,18 +5,23 @@
  * and plotly.js fetches that subplot's topojson from `https://cdn.plot.ly/`
  * when it first needs it. The viewer's CSP does not allow that host, and a
  * static (offline) bundle has no network at all, so the outline ships with the
- * app instead: the file plotly.js would have fetched is loaded lazily, with the
- * rest of the plotly vendor chunk, and handed over through the
+ * app instead: the file plotly.js would have fetched is loaded lazily, in a
+ * chunk of its own in the viewer (`plotly-geo-world`, vite.config.ts) and
+ * inlined in the single-file static runtime, and handed over through the
  * `PlotlyGeoAssets` registry plotly.js reads before it goes to the network.
  *
- * Only the 110m world file is bundled. A figure that asks for another scope or
- * resolution (through `dict_kwargs`) keeps plotly.js's own fetch.
+ * Only the 1:50m world file is bundled: every country map draws on it, the
+ * server frames a region with a projection and a lon/lat window rather than
+ * Plotly's per-continent files (`render.py`, `_GEO_FRAMES`), and sets
+ * `geo.resolution: 50` (Malta, Luxembourg, Singapore have a shape at 50m, not
+ * at 110m). A figure that asks for another scope or resolution (through
+ * `dict_kwargs`) keeps plotly.js's own fetch.
  */
 
 type TopoLoader = () => Promise<{ default: unknown }>;
 
 const LOADERS: Record<string, TopoLoader> = {
-  world_110m: () => import('plotly.js/dist/topojson/world_110m.json'),
+  world_50m: () => import('plotly.js/dist/topojson/world_50m.json'),
 };
 
 interface GeoAssets {

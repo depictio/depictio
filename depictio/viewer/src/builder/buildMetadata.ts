@@ -582,7 +582,10 @@ function buildMap(
     lon_column?: string;
     locations_column?: string;
     location_mode?: string;
+    geo_scope?: string;
     choropleth_aggregation?: string;
+    color_continuous_scale?: string;
+    value_format?: string;
     color_column?: string;
     size_column?: string;
     hover_columns?: string[];
@@ -609,7 +612,10 @@ function buildMap(
       ? {
           locations_column: c.locations_column,
           location_mode: c.location_mode ?? 'iso3',
+          geo_scope: c.geo_scope ?? 'world',
           choropleth_aggregation: c.choropleth_aggregation,
+          color_continuous_scale: c.color_continuous_scale,
+          value_format: c.value_format,
         }
       : {}),
     hover_columns: c.hover_columns ?? [],

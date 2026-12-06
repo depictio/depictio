@@ -7,8 +7,9 @@
  * `choropleth_country` is the odd one out: a world map from a column of country
  * codes or names, drawn with Plotly's own country outlines. No lat/lon, no
  * basemap, no selection; it asks for the location column, how it is written,
- * and what to draw per country (a value column and how to aggregate it, or a
- * row count).
+ * the region to frame, and what to draw per country: a number (a value column
+ * and how to aggregate it, or a row count) on a colour scale, or a category
+ * (the most frequent value of a text column) in the palette's colours.
  */
 import React, { useEffect, useState } from 'react';
 import {
@@ -22,7 +23,7 @@ import {
 } from '@mantine/core';
 import { fetchDataCollectionConfig } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
-import ColumnSelect from '../shared/ColumnSelect';
+import ColumnSelect, { NUMERIC_TYPES } from '../shared/ColumnSelect';
 import CrossFilterSection from '../shared/CrossFilterSection';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field } from '../shared/BuilderSections';
@@ -42,12 +43,55 @@ const LOCATION_MODES = [
   { value: 'country_names', label: 'Country names (France, Germany)' },
 ];
 
+const NUMBER_AGGREGATIONS = ['sum', 'mean', 'min', 'max'];
+
 const COUNTRY_AGGREGATIONS = [
   { value: 'count', label: 'Count' },
   { value: 'sum', label: 'Sum' },
   { value: 'mean', label: 'Mean' },
   { value: 'min', label: 'Min' },
   { value: 'max', label: 'Max' },
+  { value: 'mode', label: 'Most frequent value (category)' },
+];
+
+// The region a country map frames (`geo_scope`, MAP_GEO_SCOPES server-side).
+const GEO_SCOPES = [
+  { value: 'world', label: 'World' },
+  { value: 'europe', label: 'Europe' },
+  { value: 'africa', label: 'Africa' },
+  { value: 'asia', label: 'Asia' },
+  { value: 'north america', label: 'North America' },
+  { value: 'south america', label: 'South America' },
+];
+
+// A short, curated list: the palette's own ramps first (they follow the
+// dashboard's palette and the light / dark theme), two perceptually uniform
+// multi-hue scales, two single-hue ones, and one diverging. Any other Plotly
+// scale name still works from YAML.
+const COLOR_SCALES = [
+  {
+    group: 'Sequential',
+    items: [
+      { value: 'theme_sequential', label: 'Palette (default)' },
+      { value: 'Blues', label: 'Blues' },
+      { value: 'Teal', label: 'Teal' },
+      { value: 'Viridis', label: 'Viridis' },
+      { value: 'Cividis', label: 'Cividis (colour-blind safe)' },
+    ],
+  },
+  {
+    group: 'Diverging',
+    items: [{ value: 'theme_diverging', label: 'Palette diverging, centred on the median' }],
+  },
+];
+
+const VALUE_FORMATS = [
+  { value: '', label: 'Automatic' },
+  { value: ',.0f', label: 'Whole number (1,234)' },
+  { value: ',.1f', label: 'One decimal (1,234.5)' },
+  { value: '.0%', label: 'Percent (12%), values from 0 to 1' },
+  { value: '.1%', label: 'Percent (12.3%), values from 0 to 1' },
+  { value: '~s', label: 'Compact (1.2k, 3.4M)' },
 ];
 
 const MAP_STYLES = [
@@ -83,7 +127,10 @@ const MapBuilder: React.FC = () => {
     lon_column?: string;
     locations_column?: string;
     location_mode?: string;
+    geo_scope?: string;
     choropleth_aggregation?: string;
+    color_continuous_scale?: string;
+    value_format?: string;
     color_column?: string;
     size_column?: string;
     hover_columns?: string[];
@@ -142,6 +189,18 @@ const MapBuilder: React.FC = () => {
   const selectionEnabled = !!config.selection_enabled;
   const placement = config.placement ?? 'grid';
 
+  // A text column can only be drawn by category: its most frequent value per
+  // country. A number can be aggregated, or drawn as a category too.
+  const valueType = cols.find((c) => c.name === config.color_column)?.type;
+  const valueIsNumeric = valueType ? NUMERIC_TYPES.has(valueType) : true;
+  const qualitative =
+    Boolean(config.color_column) &&
+    (config.choropleth_aggregation === 'mode' || !valueIsNumeric);
+  const aggregationOptions = COUNTRY_AGGREGATIONS.map((o) => ({
+    ...o,
+    disabled: !valueIsNumeric && NUMBER_AGGREGATIONS.includes(o.value),
+  }));
+
   const allColumnOptions = cols.map((c) => ({
     value: c.name,
     label: `${c.name} (${c.type})`,
@@ -173,6 +232,7 @@ const MapBuilder: React.FC = () => {
                       map_type: val,
                       selection_enabled: false,
                       location_mode: config.location_mode ?? 'iso3',
+                      geo_scope: config.geo_scope ?? 'world',
                     }
                   : { map_type: val },
               )
@@ -196,6 +256,15 @@ const MapBuilder: React.FC = () => {
                 value={config.location_mode ?? 'iso3'}
                 onChange={(val) => val && patchConfig({ location_mode: val })}
                 allowDeselect={false}
+              />
+              <Select
+                label="Region"
+                description="The part of the world the map frames. Countries outside it are cut off."
+                data={GEO_SCOPES}
+                value={config.geo_scope ?? 'world'}
+                onChange={(val) => val && patchConfig({ geo_scope: val })}
+                allowDeselect={false}
+                data-testid="map-geo-scope"
               />
             </>
           ) : (
@@ -241,24 +310,79 @@ const MapBuilder: React.FC = () => {
             label={isCountry ? 'Value column' : 'Color Column'}
             description={
               isCountry
-                ? 'Optional. Without one, each country is coloured by its number of rows.'
+                ? 'Optional. A number is drawn on a colour scale; a text column by category (its most frequent value per country). Without one, each country is coloured by its number of rows.'
                 : undefined
             }
             value={config.color_column}
-            onChange={(name) => patchConfig({ color_column: name })}
+            onChange={(name, type) => {
+              if (!isCountry) {
+                patchConfig({ color_column: name ?? undefined });
+                return;
+              }
+              // A text column cannot be summed: default it to its most
+              // frequent value, and leave a number's aggregation as chosen.
+              const numeric = type ? NUMERIC_TYPES.has(type) : true;
+              const agg = config.choropleth_aggregation;
+              patchConfig({
+                color_column: name ?? undefined,
+                ...(name && !numeric && (!agg || NUMBER_AGGREGATIONS.includes(agg))
+                  ? { choropleth_aggregation: 'mode' }
+                  : {}),
+                ...(!name && agg === 'mode' ? { choropleth_aggregation: undefined } : {}),
+              });
+            }}
             clearable
           />
 
           {isCountry && (
             <Select
               label="Aggregation"
-              description="How the rows of one country are combined. Sum, mean, min and max need a value column."
-              data={COUNTRY_AGGREGATIONS}
+              description={
+                valueIsNumeric
+                  ? 'How the rows of one country are combined. Sum, mean, min and max need a value column; most frequent value colours by category.'
+                  : 'A text column is drawn by category: the most frequent value of each country (ties go to the first alphabetically).'
+              }
+              data={aggregationOptions}
               value={config.choropleth_aggregation ?? null}
               onChange={(val) => patchConfig({ choropleth_aggregation: val ?? undefined })}
               placeholder={config.color_column ? 'None (values as they are)' : 'Count (default)'}
               clearable
+              data-testid="map-aggregation"
             />
+          )}
+
+          {isCountry && !qualitative && (
+            <>
+              <Select
+                label="Colour scale"
+                description="Sequential for amounts and rates; diverging when above and below the middle both matter."
+                data={COLOR_SCALES}
+                value={config.color_continuous_scale ?? 'theme_sequential'}
+                onChange={(val) =>
+                  patchConfig({
+                    color_continuous_scale: !val || val === 'theme_sequential' ? undefined : val,
+                  })
+                }
+                allowDeselect={false}
+                data-testid="map-color-scale"
+              />
+              <Select
+                label="Number format"
+                description="How values read on the colour bar and in the tooltip."
+                data={VALUE_FORMATS}
+                value={config.value_format ?? ''}
+                onChange={(val) => patchConfig({ value_format: val || undefined })}
+                allowDeselect={false}
+              />
+            </>
+          )}
+
+          {isCountry && qualitative && (
+            <Text size="xs" c="dimmed">
+              Coloured by category, in the dashboard&apos;s palette: a category pinned on the
+              dashboard keeps its colour, and values past the palette&apos;s last colour are
+              grouped as Other.
+            </Text>
           )}
 
           {mapType === 'scatter_map' && (
@@ -287,7 +411,7 @@ const MapBuilder: React.FC = () => {
         value="appearance"
         icon="mdi:palette-outline"
         title="Appearance"
-        subtitle="Title, base map style and marker opacity"
+        subtitle={isCountry ? "Title and opacity" : "Title, base map style and marker opacity"}
       >
         <Stack gap="md">
           <TextInput
@@ -307,7 +431,14 @@ const MapBuilder: React.FC = () => {
             </Field>
           )}
 
-          <Field label="Opacity" description="How opaque the marks are over the base map.">
+          <Field
+            label="Opacity"
+            description={
+              isCountry
+                ? "How opaque the countries are."
+                : "How opaque the marks are over the base map."
+            }
+          >
             <Slider
               min={0.1}
               max={1.0}

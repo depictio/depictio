@@ -284,6 +284,10 @@ def render_map(
             pandas_df,
             locations_column=locations_column or "",
             location_mode=trigger_data.get("location_mode") or "iso3",
+            geo_scope=trigger_data.get("geo_scope") or "world",
+            value_format=trigger_data.get("value_format") or None,
+            color_discrete_map=trigger_data.get("color_discrete_map"),
+            category_colors=category_colors,
             color_column=color_column,
             hover_columns=hover_columns,
             choropleth_aggregation=choropleth_aggregation,
@@ -643,6 +647,10 @@ def _aggregate_by_location(
             df.groupby(locations_column, as_index=False).size().rename(columns={"size": count_name})
         )
         return out, count_name
+    if aggregation == "mode":
+        if value_column and value_column in df.columns:
+            return _mode_by_location(df, locations_column, value_column), value_column
+        return df, value_column
     if value_column and value_column in df.columns:
         # sum, mean, min, max
         out = df.groupby(locations_column, as_index=False).agg(
@@ -650,6 +658,29 @@ def _aggregate_by_location(
         )
         return out, value_column
     return df, value_column
+
+
+def _mode_by_location(df: Any, locations_column: str, value_column: str) -> Any:
+    """The most frequent non-null ``value_column`` per location, as text.
+
+    A tie goes to the value that sorts first (case-insensitively, then as
+    written), so the same rows always paint the same colour whatever order the
+    table returned them in. A location whose values are all null is left out:
+    it has no category to show.
+    """
+    sub = df[[locations_column, value_column]].dropna(subset=[value_column])
+    if sub.empty:
+        return sub.iloc[0:0]
+    sub = sub.assign(**{value_column: sub[value_column].astype(str)})
+    counts = sub.groupby([locations_column, value_column]).size().reset_index(name="__n")
+    counts["__fold"] = counts[value_column].str.casefold()
+    counts = counts.sort_values(
+        [locations_column, "__n", "__fold", value_column],
+        ascending=[True, False, True, True],
+        kind="mergesort",
+    )
+    out = counts.drop_duplicates(subset=[locations_column], keep="first")
+    return out[[locations_column, value_column]].reset_index(drop=True)
 
 
 #: How many distinct unmatched values travel to the viewer. The count is exact;
@@ -685,6 +716,160 @@ def _empty_country_figure(theme: str, text: str) -> Any:
     return fig
 
 
+#: How each ``geo_scope`` frames the one world outline every country map draws
+#: on (``countries.GEO_RESOLUTION``): a projection and a lon/lat window. Not
+#: Plotly's own ``geo.scope``: that swaps in a per-continent file holding only
+#: that continent, so Europe floated over a void with North Africa and the
+#: Middle East cut away, and every scope would be one more outline to bundle.
+#: Here the neighbours stay, as no-data land, and the window crops them.
+_GEO_FRAMES: dict[str, dict[str, Any]] = {
+    # Equal Earth: an equal-area world, so a country's colour covers its real
+    # share of the map. Antarctica is cropped: it never carries data and takes
+    # a fifth of the height.
+    "world": {
+        "projection": {"type": "equal earth"},
+        "lataxis": {"range": [-57, 84]},
+        "lonaxis": {"range": [-170, 190]},
+    },
+    # Lambert conformal conic, the projection European statistical maps use:
+    # Iceland to Cyprus, Lisbon to the Urals' western edge, North Africa's coast
+    # and Anatolia as context rather than subject.
+    "europe": {
+        "projection": {"type": "conic conformal", "rotation": {"lon": 11}, "parallels": [43, 62]},
+        "lonaxis": {"range": [-30, 52]},
+        "lataxis": {"range": [33.5, 71.5]},
+    },
+    "africa": {
+        "projection": {"type": "mercator"},
+        "lonaxis": {"range": [-20, 54]},
+        "lataxis": {"range": [-36, 38]},
+    },
+    "asia": {
+        "projection": {"type": "mercator"},
+        "lonaxis": {"range": [26, 150]},
+        "lataxis": {"range": [-11, 56]},
+    },
+    "north america": {
+        "projection": {
+            "type": "conic conformal",
+            "rotation": {"lon": -100},
+            "parallels": [29.5, 45.5],
+        },
+        "lonaxis": {"range": [-168, -52]},
+        "lataxis": {"range": [7, 74]},
+    },
+    "south america": {
+        "projection": {"type": "mercator"},
+        "lonaxis": {"range": [-88, -33]},
+        "lataxis": {"range": [-56, 13]},
+    },
+}
+
+#: Named colour scales that run from (near) white to one deep hue. Their first
+#: stops vanish into the page and into the no-data grey, so the light end is
+#: trimmed; on a dark page the ramp is reversed, so the largest value is the one
+#: that stands out against the background, not the one that sinks into it.
+_SINGLE_HUE_SCALES = frozenset(
+    {"blues", "greens", "greys", "oranges", "purples", "reds", "teal", "purp", "emrld", "burg"}
+)
+_SINGLE_HUE_TRIM = 0.14
+
+#: The values of ``color_continuous_scale`` that pick the palette's own ramps.
+THEME_SEQUENTIAL = "theme_sequential"
+THEME_DIVERGING = "theme_diverging"
+
+
+def _hex_mix(a: str, b: str, t: float) -> str:
+    """``a`` moved ``t`` of the way to ``b`` (both ``#RRGGBB``)."""
+    ra, ga, ba = (int(a[i : i + 2], 16) for i in (1, 3, 5))
+    rb, gb, bb = (int(b[i : i + 2], 16) for i in (1, 3, 5))
+    return "#{:02X}{:02X}{:02X}".format(
+        round(ra + (rb - ra) * t), round(ga + (gb - ga) * t), round(ba + (bb - ba) * t)
+    )
+
+
+def _brand_plots() -> Any:
+    """The instance brand's plot colours, or None."""
+    try:
+        from depictio.api.v1.services.branding import resolve_effective_brand_theme
+
+        return resolve_effective_brand_theme().plots
+    except Exception:
+        return None
+
+
+def _country_colorscale(name: str | None, theme: str) -> tuple[Any, bool]:
+    """The colour scale a quantitative country map uses, and whether it diverges.
+
+    Unset or ``theme_sequential``: the palette's (or the brand's) sequential
+    ramp without its first stop, which is the page colour and would read as
+    "no data". ``theme_diverging``: the palette's diverging ramp. A single-hue
+    Plotly scale is trimmed and flipped for the theme; any other name goes to
+    Plotly as written (Viridis, Cividis...).
+    """
+    plots = _brand_plots()
+    dark = theme == "dark"
+    if not name or name == THEME_SEQUENTIAL:
+        brand = plots and ((dark and plots.sequential_dark) or plots.sequential)
+        ramp = list(brand or palettes.sequential(None, theme))
+        # The first stop is the page colour; on a dark page the second still sits
+        # at the no-data grey's lightness, so the low end starts one stop later.
+        skip = 2 if dark else 1
+        return palettes.colorscale(ramp[skip:] if len(ramp) > skip + 1 else ramp), False
+    if name == THEME_DIVERGING:
+        palette_id = getattr(plots, "palette", None) if plots else None
+        return palettes.colorscale(palettes.diverging(palette_id, theme)), True
+    reversed_ = name.endswith("_r")
+    base = name[:-2] if reversed_ else name
+    if base.lower() in _SINGLE_HUE_SCALES:
+        import plotly.colors as pc
+
+        try:
+            stops = pc.get_colorscale(base)
+        except Exception:
+            return name, False
+        n = 9
+        colors = pc.sample_colorscale(
+            stops, [_SINGLE_HUE_TRIM + (1 - _SINGLE_HUE_TRIM) * i / (n - 1) for i in range(n)]
+        )
+        if dark != reversed_:
+            colors = colors[::-1]
+        return palettes.colorscale(colors), False
+    return name, False
+
+
+def _value_label(value_column: str | None, aggregation: str | None, labels: dict) -> str:
+    """What the colour means, for the colour bar / legend title and the tooltip.
+
+    The author's own ``labels`` entry (``dict_kwargs.labels``, as Plotly
+    Express reads it) wins; else the aggregation and the column.
+    """
+    if not value_column:
+        return "Rows"
+    if value_column in labels:
+        return str(labels[value_column])
+    prefix = {
+        "count": "Count of",
+        "sum": "Total",
+        "mean": "Mean",
+        "min": "Min",
+        "max": "Max",
+        "mode": "Most frequent",
+    }.get(aggregation or "")
+    return f"{prefix} {value_column}" if prefix else value_column
+
+
+def _is_numeric(series: Any) -> bool:
+    """Whether a pandas column holds numbers (booleans are categories here).
+
+    Read off the dtype's kind rather than ``pandas.api.types``: no import here,
+    so two first renders in parallel threads cannot race on a half-initialised
+    pandas (seen as ``partially initialized module 'pandas'`` under uvicorn).
+    """
+    kind = getattr(getattr(series, "dtype", None), "kind", "")
+    return kind in ("i", "u", "f")
+
+
 def _render_country_map(
     df: Any,
     locations_column: str,
@@ -699,8 +884,12 @@ def _render_country_map(
     title: str | None,
     theme: str,
     total_count: int,
+    geo_scope: str = "world",
+    value_format: str | None = None,
+    color_discrete_map: dict[str, str] | None = None,
+    category_colors: dict | None = None,
 ) -> tuple[Any, dict]:
-    """Render a world map from a column of country codes or names.
+    """Render a country map from a column of country codes or names.
 
     Plotly ships the country geometry, so there is no GeoJSON and no tile
     layer: this is ``px.choropleth`` (a ``geo`` subplot) with
@@ -709,18 +898,28 @@ def _render_country_map(
     no country can be handed back (``data_info["unmatched_locations"]``)
     instead of vanishing inside Plotly.
 
+    Quantitative (a number per country): a continuous scale, the palette's
+    sequential ramp unless the component names one, under a thin colour bar.
+    Qualitative (``choropleth_aggregation="mode"``, or a text value column):
+    one colour per category from the dashboard's categorical palette, pinned
+    category colours first, values past the palette folded into "Other", a
+    legend under the map. ``geo_scope`` frames a region of the same world
+    outline (``_GEO_FRAMES``).
+
     Without a ``color_column`` (or with ``choropleth_aggregation="count"``)
     the value drawn is the number of rows per country.
     """
     import plotly.express as px
-    import plotly.io as pio
 
     from depictio.api.v1.services.map.countries import (
-        WORLD_110M_ISO3,
+        GEO_RESOLUTION,
+        WORLD_OUTLINE_ISO3,
         country_name,
         resolve_locations,
     )
 
+    if geo_scope not in _GEO_FRAMES:
+        geo_scope = "world"
     data_info: dict[str, Any] = {
         "displayed_count": 0,
         "total_count": total_count,
@@ -730,6 +929,7 @@ def _render_country_map(
         "fit": None,
         "color_discrete_map": None,
         "location_mode": location_mode,
+        "geo_scope": geo_scope,
         "unmatched_locations": [],
         "unmatched_total": 0,
         "undrawn_locations": [],
@@ -745,13 +945,13 @@ def _render_country_map(
     iso3, unmatched = resolve_locations(raw_values, location_mode)
     data_info["unmatched_total"] = len(unmatched)
     data_info["unmatched_locations"] = unmatched[:_UNMATCHED_LIST_MAX]
-    # Matched, but too small for the world outline Plotly draws on (Singapore,
-    # Malta, most islands): Plotly drops those silently, so they are listed too.
+    # Matched, but with no shape on the outline Plotly draws on (Gibraltar,
+    # Tuvalu, Reunion...): Plotly drops those silently, so they are listed too.
     undrawn = list(
         dict.fromkeys(
             str(value).strip()
             for value, code in zip(raw_values, iso3, strict=True)
-            if code is not None and code not in WORLD_110M_ISO3
+            if code is not None and code not in WORLD_OUTLINE_ISO3
         )
     )
     data_info["undrawn_total"] = len(undrawn)
@@ -770,52 +970,165 @@ def _render_country_map(
     if color_column and color_column not in matched.columns:
         color_column = None
         aggregation = aggregation or "count"
+    # A text column under no aggregation, or under one only numbers take (sum,
+    # mean...), is a category: its most frequent value per country.
+    if (
+        color_column
+        and aggregation not in ("count", "mode")
+        and not _is_numeric(matched[color_column])
+    ):
+        aggregation = "mode"
     plot_df, value_column = _aggregate_by_location(matched, iso_col, color_column, aggregation)
     plot_df = plot_df.assign(**{name_col: plot_df[iso_col].map(country_name)})
     data_info["matched_countries"] = int(plot_df[iso_col].nunique())
+    has_value = bool(value_column and value_column in plot_df.columns)
+    qualitative = has_value and (aggregation == "mode" or not _is_numeric(plot_df[value_column]))
+    data_info["value_kind"] = "qualitative" if qualitative else "quantitative"
+
+    extra = dict(extra_kwargs or {})
+    labels = extra.get("labels") if isinstance(extra.get("labels"), dict) else {}
+    label = _value_label(value_column if color_column else None, aggregation, labels or {})
+    chrome = palettes.chrome(theme)
+    surface = chrome["surface"]
+    # Land the data never mentions: the "no data" grey, pulled towards the page
+    # so it recedes behind every coloured country instead of competing with
+    # the light end of the scale.
+    no_data = _hex_mix(palettes.semantic("na", theme), surface, 0.1 if theme == "dark" else 0.45)
 
     kwargs: dict[str, Any] = {
         "data_frame": plot_df,
         "locations": iso_col,
         "locationmode": "ISO-3",
         "hover_name": name_col,
-        "projection": "natural earth",
     }
-    if value_column and value_column in plot_df.columns:
+    valid_hover = [c for c in hover_columns or [] if c in plot_df.columns and c != value_column]
+    if valid_hover:
+        kwargs["hover_data"] = valid_hover
+    if has_value:
         kwargs["color"] = value_column
-    if color_continuous_scale:
-        kwargs["color_continuous_scale"] = color_continuous_scale
-    if range_color and len(range_color) == 2:
-        kwargs["range_color"] = range_color
-    if hover_columns:
-        valid_hover = [c for c in hover_columns if c in plot_df.columns]
-        if valid_hover:
-            kwargs["hover_data"] = valid_hover
-    _merge_extra_kwargs(kwargs, extra_kwargs)
+    if qualitative and value_column:
+        pinned = {
+            **_dashboard_column_colors(category_colors, color_column),
+            **{str(k): v for k, v in (color_discrete_map or {}).items() if isinstance(v, str)},
+        }
+        values = plot_df[value_column].astype(str)
+        mapping = palettes.assign_colors(
+            values.tolist(), pinned=pinned, palette=_fallback_palette(theme), mode=theme
+        )
+        # Past the palette's last slot every value shares the remainder grey:
+        # drawn as one "Other" entry, not a legend of identical swatches. The
+        # tooltip still names the country's own value.
+        remainder = palettes.semantic("other", theme).lower()
+        folded = {
+            v
+            for v, c in mapping.items()
+            if c.lower() == remainder and v not in pinned and palettes.reserved_kind(v) is None
+        }
+        shown_col = _free_name(plot_df, "category")
+        plot_df = plot_df.assign(**{shown_col: values.where(~values.isin(folded), "Other")})
+        if folded:
+            mapping = {k: v for k, v in mapping.items() if k not in folded}
+            mapping["Other"] = palettes.semantic("other", theme)
+        category_order = palettes.order_with_remainder_last(
+            sorted(set(plot_df[shown_col]), key=lambda s: (s == "Other", s.casefold(), s))
+        )
+        kwargs.update(
+            data_frame=plot_df,
+            color=shown_col,
+            color_discrete_map=mapping,
+            category_orders={shown_col: category_order},
+            hover_data=[value_column, *valid_hover],
+        )
+        data_info["color_discrete_map"] = mapping
+    else:
+        scale, diverging = _country_colorscale(color_continuous_scale, theme)
+        kwargs["color_continuous_scale"] = scale
+        if diverging and has_value and "color_continuous_midpoint" not in extra:
+            kwargs["color_continuous_midpoint"] = float(plot_df[value_column].median())
+        if range_color and len(range_color) == 2:
+            kwargs["range_color"] = range_color
+    extra.pop("color_discrete_map", None)
+    _merge_extra_kwargs(kwargs, extra)
 
     try:
         fig = px.choropleth(**kwargs)
-        # px.choropleth has no opacity argument; it lives on the trace marker.
-        fig.update_traces(marker={"opacity": opacity})
-        template = get_theme_template(theme)
-        # Every country is outlined, matched or not, in the theme's own grid
-        # colour: the countries the data never mentions stay visible as empty
-        # outlines rather than vanishing into the background.
-        outline = pio.templates[template].layout.xaxis.gridcolor
+        # Thin borders in the page colour: countries read as a mosaic, the way
+        # printed statistical maps draw them, and no outline competes with the
+        # fills. Opacity lives on the marker (px.choropleth has no argument).
+        fig.update_traces(marker={"opacity": opacity, "line": {"color": surface, "width": 0.5}})
+        offset = 1 if qualitative else 0
+        hover_extra = "".join(
+            f"<br>{c}: %{{customdata[{i + offset}]}}" for i, c in enumerate(valid_hover)
+        )
+        if qualitative:
+            shown = f"{label}: %{{customdata[0]}}"
+        elif has_value or not color_column:
+            fmt = f":{value_format}" if value_format else ""
+            shown = f"{label}: %{{z{fmt}}}"
+        else:
+            shown = ""
+        fig.update_traces(
+            hovertemplate=f"<b>%{{hovertext}}</b><br>{shown}{hover_extra}<extra></extra>"
+        )
+        frame = _GEO_FRAMES[geo_scope]
         layout_kwargs: dict[str, Any] = {
-            "template": template,
-            "margin": {"l": 0, "r": 0, "t": 30 if title else 0, "b": 0},
+            "template": get_theme_template(theme),
+            "margin": {"l": 0, "r": 0, "t": 34 if title else 4, "b": 4},
             "paper_bgcolor": "rgba(0,0,0,0)",
             "geo": {
                 "uirevision": "preserve",
+                "resolution": GEO_RESOLUTION,
+                "fitbounds": False,
+                "projection": frame["projection"],
+                "lataxis": {**frame["lataxis"], "showgrid": False},
+                "lonaxis": {**frame["lonaxis"], "showgrid": False},
                 "bgcolor": "rgba(0,0,0,0)",
-                "showframe": False,
+                # The world is drawn whole, unframed. A region is a window cut
+                # out of it: a hairline frame makes the cut through Russia or
+                # the Sahara read as an edge, not as land that stops.
+                "showframe": geo_scope != "world",
+                "framecolor": chrome["axis_line"],
+                "framewidth": 1,
                 "showcoastlines": False,
-                "showland": False,
+                "showocean": False,
+                "showlakes": False,
+                "showrivers": False,
+                "showsubunits": False,
+                "showland": True,
+                "landcolor": no_data,
                 "showcountries": True,
-                "countrycolor": outline,
+                "countrycolor": surface,
+                "countrywidth": 0.5,
             },
         }
+        if qualitative:
+            layout_kwargs["showlegend"] = True
+            layout_kwargs["legend"] = {
+                "orientation": "h",
+                "x": 0.5,
+                "xanchor": "center",
+                "y": 0,
+                "yanchor": "top",
+                "title": {"text": label, "side": "top left", "font": {"size": 11}},
+                "font": {"size": 11},
+                "bgcolor": "rgba(0,0,0,0)",
+                "borderwidth": 0,
+                "traceorder": "normal",
+            }
+        else:
+            layout_kwargs["coloraxis_colorbar"] = {
+                "title": {"text": label, "side": "top", "font": {"size": 11}},
+                "thickness": 10,
+                "len": 0.5,
+                "lenmode": "fraction",
+                "xpad": 12,
+                "y": 0.5,
+                "yanchor": "middle",
+                "outlinewidth": 0,
+                "ticks": "",
+                "tickfont": {"size": 10, "color": chrome["muted"]},
+                **({"tickformat": value_format} if value_format else {}),
+            }
         if title:
             layout_kwargs["title"] = {
                 "text": title,
