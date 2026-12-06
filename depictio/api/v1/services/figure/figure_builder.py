@@ -1074,6 +1074,86 @@ def _axis_ref_key(ref: str | None, letter: str) -> str:
     return f"{letter}axis{suffix}"
 
 
+#: Contrast a series colour must reach against the page to be set as axis text
+#: (WCAG AA for the small tick labels).
+AXIS_TEXT_CONTRAST = 4.5
+#: The px default title of a wide-form value axis.
+_WIDE_VALUE_TITLE = "value"
+#: An axis title names at most this many series (``label_wide_series`` too).
+_MAX_NAMED_AXIS_SERIES = 3
+
+
+def series_text_colour(colour: str, mode: str) -> str | None:
+    """``colour`` as text on the plot's page: the same hue, deepened on a light
+    page (lightened on a dark one) until it reads. None when it is not a hex
+    colour (a ``rgb()`` or named colour is left to the theme's ink)."""
+    from depictio.models import palettes
+    from depictio.models.palettes import ui_hues
+
+    if not (isinstance(colour, str) and colour.startswith("#") and len(colour) in (4, 7)):
+        return None
+    if len(colour) == 4:
+        colour = "#" + "".join(c * 2 for c in colour[1:])
+    page = palettes.chrome(mode)["surface"]
+    try:
+        lightness, chroma, hue = ui_hues.hex_to_oklch(colour)
+        out = colour.upper()
+        step = -0.01 if mode == "light" else 0.01
+        while ui_hues.contrast(out, page) < AXIS_TEXT_CONTRAST and 0.05 < lightness < 0.98:
+            lightness += step
+            out = ui_hues.oklch_to_hex(lightness, chroma, hue).upper()
+    except (ValueError, TypeError, IndexError):
+        return None
+    return out
+
+
+def _series_label(trace: Any) -> str:
+    import html
+
+    return html.escape(str(trace.name or ""), quote=False)
+
+
+def colour_axes_by_series(fig: go.Figure, by_axis: dict[str, list[Any]], mode: str) -> None:
+    """Tie each y axis of a two-axis figure to the series it measures.
+
+    An axis carrying one series wears that series' colour (made readable as
+    text): title, tick labels and axis line. An axis carrying several keeps
+    neutral ticks (no one series owns them) and its title lists the series,
+    each name in its own colour, so bars still map to the left axis. Every
+    part the author styled is kept.
+    """
+    for key, on_axis in by_axis.items():
+        axis = fig.layout[key]
+        named = [t for t in on_axis if t.name and _own_colour(t)]
+        if not named:
+            continue
+        if len(on_axis) == 1:
+            ink = series_text_colour(_own_colour(on_axis[0]) or "", mode)
+            if ink is None:
+                continue
+            if axis.title.font.color is None:
+                axis.title.font.color = ink
+            if axis.tickfont.color is None:
+                axis.tickfont.color = ink
+            if axis.linecolor is None:
+                axis.linecolor = ink
+                if axis.showline is None:
+                    axis.showline = True
+            continue
+        # Only the title px or ``label_wide_series`` wrote (the names, comma
+        # separated); a title the author chose, or a long list, stays.
+        title = axis.title.text
+        written = (None, _WIDE_VALUE_TITLE, ", ".join(str(t.name) for t in on_axis))
+        if title not in written or len(named) > _MAX_NAMED_AXIS_SERIES:
+            continue
+        parts = []
+        for trace in named:
+            ink = series_text_colour(_own_colour(trace) or "", mode)
+            label = _series_label(trace)
+            parts.append(f"<span style='color:{ink}'>{label}</span>" if ink else label)
+        axis.title.text = " · ".join(parts)
+
+
 def style_series_figure(
     fig: go.Figure,
     visu_type: str,
@@ -1093,10 +1173,12 @@ def style_series_figure(
     - lines at the palette's width, a dot on each point of a short series, in
       a ring of the surface colour (``markers`` the author set wins); the line
       shape stays as drawn (no smoothing);
-    - bars beside a line are see-through and drawn first, under the line,
-      which also takes a higher ``zorder``: plotly.js draws a right-hand axis's
-      traces over the left one's, so a line on the left axis disappeared
-      behind bars on the right one;
+    - bars beside a line are see-through and drawn first, under the line;
+      a line on the left over bars on the right takes a higher ``zorder``
+      (plotly.js draws a right-hand axis's traces over the left one's, so
+      that line disappeared behind the bars);
+    - with two y axes, each wears its series' colour
+      (``colour_axes_by_series``), and a rate on the right starts at zero;
     - one tooltip per x listing every series (``x unified``), each line
       "name: value" (kept as px wrote it when the author chose hover data);
     - the legend in a row over the plot, without a title for column names;
@@ -1135,11 +1217,21 @@ def style_series_figure(
         for trace in bars:
             if trace.marker.opacity is None and trace.opacity is None:
                 trace.marker.opacity = COMBO_BAR_OPACITY
-            if trace.zorder is None:
-                trace.zorder = 0
-        for trace in drawn_over:
-            if trace.zorder is None:
-                trace.zorder = 1
+
+        # Only bars on a right-hand axis need ``zorder`` to sit under a line on
+        # the left one (an overlaying axis is drawn on top, so bars on the left
+        # already are). plotly.js 2.35 draws no axis line once traces carry a
+        # zorder, so it is set only where it is needed.
+        def on_right(trace: Any) -> bool:
+            return trace.yaxis not in (None, "y")
+
+        if any(on_right(t) for t in bars) and any(not on_right(t) for t in drawn_over):
+            for trace in bars:
+                if trace.zorder is None:
+                    trace.zorder = 0
+            for trace in drawn_over:
+                if trace.zorder is None:
+                    trace.zorder = 1
         if fig.layout.bargap is None:
             # Slimmer bars: a block as wide as its slot outweighs the line.
             fig.layout.bargap = COMBO_BAR_GAP
@@ -1211,6 +1303,13 @@ def style_series_figure(
                 axis.zeroline = False
         elif axis.gridcolor is None:
             axis.gridcolor = chrome["grid"]
+        if axis.overlaying and formats and formats[0].endswith("%"):
+            # A rate measured from zero: 14.4-15.4% drawn full height made a
+            # one-point change look like a collapse.
+            if axis.range is None and axis.rangemode is None and axis.autorange is None:
+                axis.rangemode = "tozero"
+    if secondary:
+        colour_axes_by_series(fig, by_axis, mode)
     xaxis = fig.layout.xaxis
     if xaxis.showgrid is None:
         xaxis.showgrid = False

@@ -542,8 +542,14 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
         no_grid = categories or any(t.get("type") == "heatmap" for t in on_axis)
         # Category names are what the reader reads: label ink, medium weight.
         names = {"color": palette["label"], "weight": _EMPHASIS_WEIGHT} if categories else {}
+        own_tick = (axis.get("tickfont") or {}).get("color")
+        series_ink = bool(own_tick) and axis.get("linecolor") == own_tick
+        if series_ink:
+            # A series-coloured axis (``colour_axes_by_series``): its ink is
+            # what pairs it with its series, the preset's grey would lose it.
+            names = {**names, "color": own_tick}
         axis.update(
-            showline=False,
+            showline=series_ink,
             zeroline=False,
             ticks="",
             showgrid=not no_grid,
@@ -555,7 +561,9 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
         )
         title = axis.get("title")
         if isinstance(title, dict) and title.get("text"):
-            axis["title"] = {**title, "font": {"size": 11, "color": palette["tick"]}, "standoff": 8}
+            own_title = (title.get("font") or {}).get("color") if series_ink else None
+            ink = own_title or palette["tick"]
+            axis["title"] = {**title, "font": {"size": 11, "color": ink}, "standoff": 8}
         layout[key] = axis
     # A figure with no explicit axis blocks still gets the look on its first pair.
     for letter in ("x", "y"):
