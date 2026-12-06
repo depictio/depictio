@@ -128,6 +128,24 @@ If you are defining a `Table` type data collection, you need to provide the foll
 - **Description**: Additional arguments for processing data frames.
 - **Required**: No
 
+For an Excel workbook (`format: xlsx` or `xls`), `polars_kwargs: {sheet_name: Countries}` names the
+one sheet the collection reads; without it, the workbook's first sheet is read. One collection holds
+one sheet, so a workbook of several sheets is several collections, each with its own `sheet_name`.
+`sheet_id` counts from 1 and works too; `sheet_id: 0` and lists of sheets return several tables at
+once and are refused. In the web UI, dropping a workbook lists its sheets, with a column preview of
+each, and creates one collection per sheet you tick.
+
+```yaml
+- data_collection_tag: countries
+  config:
+    type: table
+    metatype: Metadata
+    scan: {mode: single, scan_parameters: {filename: funding.xlsx}}
+    dc_specific_properties:
+      format: xlsx
+      polars_kwargs: {sheet_name: Countries}
+```
+
 ##### `workflows.data_collections.config.dc_specific_properties.keep_columns`
 - **Type**: List
 - **Description**: Specifies which columns to retain in the dataset.

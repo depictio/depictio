@@ -98,7 +98,8 @@ export interface BuilderWildcard {
   regex: string;
 }
 
-/** Reader options of a csv/tsv table (polars `read_csv` arguments). */
+/** Reader options of a table: polars `read_csv` arguments for csv/tsv, and
+ *  `sheet_name` (the one sheet read) for an Excel workbook. */
 export interface BuilderReaderOptions {
   has_header?: boolean;
   skip_rows?: number;
@@ -106,10 +107,14 @@ export interface BuilderReaderOptions {
   null_values?: string[];
   quote_char?: string;
   decimal_comma?: boolean;
+  sheet_name?: string;
 }
 
-/** The table formats reader options apply to. */
+/** The table formats the text reader options apply to. */
 export const READER_FORMATS: ReadonlySet<string> = new Set(['csv', 'tsv']);
+
+/** The table formats read from a workbook: `sheet_name` is their only option. */
+export const EXCEL_FORMATS: ReadonlySet<string> = new Set(['xls', 'xlsx']);
 
 /** A table read from a SpatialData store (a capability-gated table format). */
 export const SPATIALDATA_FORMAT = 'spatialdata';
@@ -481,7 +486,7 @@ export function initialBuilderState(): BuilderState {
 // ── Capabilities ────────────────────────────────────────────────────────────
 
 /** The table formats every server reads. */
-const CORE_TABLE_FORMATS: readonly string[] = ['csv', 'tsv', 'parquet', 'feather', 'xlsx'];
+const CORE_TABLE_FORMATS: readonly string[] = ['csv', 'tsv', 'parquet', 'feather', 'xls', 'xlsx'];
 
 /** What the page assumes until the server says what it builds, or when it
  *  cannot: the v1 builder (the six core types, the core table formats, no
@@ -1414,15 +1419,20 @@ function describedColumns(
   return kept.length ? Object.fromEntries(kept.map(([column, text]) => [column, text.trim()])) : null;
 }
 
-/** The reader options as sent: csv/tsv only, defaults and blanks dropped,
- *  and only the options the server allows when it says which. */
+/** The reader options as sent: csv/tsv (and the sheet of a workbook), defaults
+ *  and blanks dropped, and only the options the server allows when it says which. */
 function normalizeReaderOptions(
   reader: BuilderReaderOptions | null | undefined,
   format: string,
   allowed?: readonly string[] | null,
 ): BuilderReaderOptions | null {
-  if (!reader || !READER_FORMATS.has(format.trim().toLowerCase())) return null;
+  const fmt = format.trim().toLowerCase();
   const ok = (key: keyof BuilderReaderOptions) => !allowed || allowed.includes(key);
+  if (reader && EXCEL_FORMATS.has(fmt)) {
+    const sheet = blankToNull(reader.sheet_name);
+    return sheet && ok('sheet_name') ? { sheet_name: sheet } : null;
+  }
+  if (!reader || !READER_FORMATS.has(fmt)) return null;
   const out: BuilderReaderOptions = {};
   if (reader.has_header === false && ok('has_header')) out.has_header = false;
   if (

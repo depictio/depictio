@@ -208,6 +208,46 @@ class TestReaderOptions:
         _properties(template)["format"] = "xlsx"
         assert "csv and tsv files only" in _refusal(template)
 
+    # ── the sheet of a workbook ──
+
+    @pytest.mark.parametrize("fmt", ["xlsx", "xls"])
+    def test_a_workbook_table_names_its_sheet(self, fmt):
+        template = build_template(project(self._table(fmt, sheet_name="Countries", skip_rows=1)))
+        # The sheet only: no separator, and no text option a workbook cannot take.
+        assert _properties(template)["polars_kwargs"] == {"sheet_name": "Countries"}
+        assert validate_inline_template(template, remote=False) == []
+
+    def test_a_workbook_without_a_sheet_reads_its_first(self):
+        template = build_template(project(self._table("xlsx")))
+        assert "polars_kwargs" not in _properties(template)
+
+    def test_a_text_table_does_not_take_a_sheet(self):
+        template = build_template(project(self._table("csv", sheet_name="Countries")))
+        assert _properties(template)["polars_kwargs"] == {"separator": ";"}
+        _properties(template)["polars_kwargs"] = {"sheet_name": "Countries"}
+        assert "xls and xlsx files only" in _refusal(template)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"sheet_name": 2}, "sheet_name has the wrong type"),
+            ({"sheet_name": " "}, "name of one sheet"),
+            ({"sheet_name": ["A", "B"]}, "sheet_name has the wrong type"),
+            ({"sheet_name": "A", "skip_rows": 1}, "an Excel table takes sheet_name"),
+            # polars' other sheet selectors return several frames: not offered.
+            ({"sheet_id": 0}, "not sheet_id"),
+        ],
+    )
+    def test_the_rules_a_workbook_keeps(self, kwargs, message):
+        template = build_template(project(self._table("xlsx")))
+        _properties(template)["polars_kwargs"] = kwargs
+        assert message in _refusal(template)
+
+    def test_the_server_offers_the_option(self):
+        from depictio.project_builder.capabilities import capabilities
+
+        assert "sheet_name" in capabilities("server", None)["reader_options"]
+
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [

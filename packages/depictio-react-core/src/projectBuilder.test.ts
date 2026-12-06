@@ -1169,6 +1169,30 @@ describe('table options', () => {
     expect(normalizeDcDraft(csv, { capabilities: fallbackBuilderCapabilities() }).props).not.toHaveProperty('reader');
   });
 
+  it('sends the sheet of a workbook, and no text option with it', () => {
+    const workbook = (format: string, reader: object): BuilderDcDraft => ({
+      ...table('t'),
+      props: { kind: 'table', format, reader } as BuilderDcDraft['props'],
+    });
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: ' Funders ', skip_rows: 3 })).props).toEqual({
+      kind: 'table',
+      format: 'xlsx',
+      reader: { sheet_name: 'Funders' },
+    });
+    expect(normalizeDcDraft(workbook('xls', { sheet_name: 'Old' })).props).toMatchObject({
+      reader: { sheet_name: 'Old' },
+    });
+    // No sheet named: the workbook's first, nothing to send.
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: ' ' })).props).not.toHaveProperty('reader');
+    // A csv has no sheets; a server that does not list the option gets none.
+    expect(normalizeDcDraft(workbook('csv', { sheet_name: 'x' })).props).not.toHaveProperty('reader');
+    const limited = capabilities({ reader_options: ['separator'] });
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: 'x' }), { capabilities: limited }).props).not.toHaveProperty(
+      'reader',
+    );
+    expect(fallbackBuilderCapabilities().table_formats).toContain('xls');
+  });
+
   it('sends a SpatialData table with its store elements and nothing a text table has', () => {
     const dc: BuilderDcDraft = {
       tag: 'spots',

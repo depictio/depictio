@@ -26,7 +26,11 @@ _STRICT = ConfigDict(extra="forbid")
 
 
 class ReaderOptions(BaseModel):
-    """How a csv/tsv file is read (polars ``scan_csv`` options), beyond its separator."""
+    """How a table file is read, beyond its separator.
+
+    The csv/tsv options are polars ``scan_csv`` ones; ``sheet_name`` is the sheet
+    of an Excel workbook (``read_excel``) and the only option an Excel table takes.
+    """
 
     model_config = _STRICT
     has_header: bool | None = None
@@ -35,6 +39,7 @@ class ReaderOptions(BaseModel):
     null_values: list[str] | None = Field(default=None, max_length=50)
     quote_char: str | None = Field(default=None, max_length=1)
     decimal_comma: bool | None = None
+    sheet_name: str | None = Field(default=None, min_length=1, max_length=255)
 
     def polars_kwargs(self) -> dict[str, Any]:
         return {
@@ -328,13 +333,17 @@ def scan_block(dc: DcDraft) -> dict[str, Any]:
 def _table_properties(
     fmt: str, separator: str | None, reader: ReaderOptions | None = None
 ) -> dict[str, Any]:
-    """``format`` and, for a text table, the reader options as ``polars_kwargs``."""
+    """``format`` and, for a table that has them, the reader options as ``polars_kwargs``."""
     properties: dict[str, Any] = {"format": fmt}
+    options = reader.polars_kwargs() if reader else {}
+    sheet = options.pop("sheet_name", None)
     if fmt in ("csv", "tsv"):
         kwargs = {"separator": separator} if separator else {}
-        kwargs.update(reader.polars_kwargs() if reader else {})
+        kwargs.update(options)
         if kwargs:
             properties["polars_kwargs"] = kwargs
+    elif fmt in ("xls", "xlsx") and sheet:
+        properties["polars_kwargs"] = {"sheet_name": sheet}
     return properties
 
 

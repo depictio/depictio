@@ -527,10 +527,17 @@ def _build_polars_kwargs(
     custom_separator: str | None,
     compression: str,
     has_header: bool,
+    sheet_name: str | None = None,
 ) -> dict[str, Any]:
     """Mirror dash/api_calls._build_polars_kwargs — kept here so the API
-    side has no Dash dependency."""
+    side has no Dash dependency.
+
+    ``sheet_name`` picks the one sheet of an Excel workbook a collection reads
+    (``pl.read_excel`` takes the first sheet without it).
+    """
     polars_kwargs: dict[str, Any] = {}
+    if file_format in ("xls", "xlsx") and sheet_name and sheet_name.strip():
+        polars_kwargs["sheet_name"] = sheet_name
     if file_format in ("csv", "tsv"):
         if separator == "custom" and custom_separator:
             polars_kwargs["separator"] = custom_separator
@@ -578,8 +585,10 @@ def _validate_coord_columns_in_file(
         elif fmt == "feather":
             columns = pl.scan_ipc(file_path).collect_schema().names()
         else:
-            # xls/xlsx — fall back to a header read; rare path
-            columns = list(pl.read_excel(file_path).columns)
+            # xls/xlsx — fall back to a header read; rare path. The sheet the
+            # collection reads, not the workbook's first.
+            excel_kwargs = {k: v for k, v in polars_kwargs.items() if k == "sheet_name"}
+            columns = list(pl.read_excel(file_path, **excel_kwargs).columns)
     except Exception as exc:
         # Log full context server-side, return a sanitized message to the client
         # so we don't leak temp filesystem paths.
@@ -845,6 +854,7 @@ def _create_dc_from_upload(
     current_user,
     lat_column: str | None = None,
     lon_column: str | None = None,
+    sheet_name: str | None = None,
 ) -> dict:
     """Create a basic-project data collection from an uploaded file.
 
@@ -877,7 +887,7 @@ def _create_dc_from_upload(
         logger.debug(f"Wrote {len(file_bytes)} bytes to {temp_file_path}")
 
         polars_kwargs = _build_polars_kwargs(
-            file_format, separator, custom_separator, compression, has_header
+            file_format, separator, custom_separator, compression, has_header, sheet_name
         )
         if lat_column and lon_column:
             _validate_coord_columns_in_file(
