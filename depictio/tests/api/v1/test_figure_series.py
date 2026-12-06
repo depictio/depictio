@@ -528,7 +528,9 @@ class TestSeriesLook:
         bars, line = fig.data
         # Bars first and under the line, see-through; the line takes the next colour.
         assert bars.type == "bar" and line.type == "scatter"
-        assert bars.zorder < line.zorder
+        # The right-hand axis is drawn on top already: no zorder, which would
+        # stop plotly.js drawing the axis lines.
+        assert bars.zorder is None and line.zorder is None
         assert 0 < bars.marker.opacity < 1
         palette = [c.upper() for c in _palette()]
         assert _colour(bars) == palette[0] and _colour(line) == palette[1]
@@ -632,6 +634,97 @@ class TestSeriesLook:
         # whole numbers in [0, 1] are no rate.
         assert axis_number_format([[1.5, 12.25]]) is None
         assert axis_number_format([[0, 1, 1]]) is None
+
+
+class TestAxesWearTheirSeries:
+    """With two y axes, each one shows which series it measures."""
+
+    @staticmethod
+    def _contrast(ink: str, theme: str) -> float:
+        from depictio.models import palettes
+        from depictio.models.palettes.ui_hues import contrast
+
+        return contrast(ink, palettes.chrome(theme)["surface"])
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    @pytest.mark.parametrize("fast", [False, True])
+    def test_one_series_per_axis(self, theme, fast):
+        from depictio.api.v1.services.figure.figure_builder import (
+            AXIS_TEXT_CONTRAST,
+            series_text_colour,
+        )
+        from depictio.models.palettes.ui_hues import hex_to_oklch
+
+        kwargs = {"x": "year", "y": "applications", "y2": "success_rate"}
+        if fast:
+            plan = plan_aggregation("bar", kwargs)
+            assert plan is not None
+            fig = build_aggregated_figure(YEARLY.lazy(), plan, theme=theme)
+        else:
+            fig = create_figure_from_data(YEARLY, "bar", kwargs, theme=theme)
+        bars, line = fig.data
+        for axis, trace in ((fig.layout.yaxis, bars), (fig.layout.yaxis2, line)):
+            ink = series_text_colour(_colour(trace), theme)
+            assert axis.title.font.color == ink
+            assert axis.tickfont.color == ink
+            assert axis.linecolor == ink and axis.showline is True
+            # The series' hue, readable as text on the page.
+            assert self._contrast(ink, theme) >= AXIS_TEXT_CONTRAST
+            assert hex_to_oklch(ink)[2] == pytest.approx(hex_to_oklch(_colour(trace))[2], abs=6)
+
+    def test_several_series_on_one_axis_are_named_in_its_title(self):
+        fig = create_figure_from_data(
+            YEARLY,
+            "bar",
+            {"x": "year", "y": ["applications", "europe"], "y2": "success_rate"},
+        )
+        main = fig.layout.yaxis
+        # No one series owns the ticks: they stay in the theme's ink.
+        assert main.tickfont.color is None and main.linecolor is None
+        title = main.title.text
+        assert "applications" in title and "europe" in title and " · " in title
+        assert title.count("<span style='color:#") == 2
+        # The right-hand axis still wears its single series.
+        assert fig.layout.yaxis2.tickfont.color is not None
+
+    def test_one_axis_keeps_the_theme_ink(self):
+        fig = create_figure_from_data(YEARLY, "line", {"x": "year", "y": ["europe", "asia"]})
+        assert fig.layout.yaxis.tickfont.color is None
+        assert fig.layout.yaxis.title.font.color is None
+
+    def test_a_rate_on_the_right_starts_at_zero(self):
+        fig = create_figure_from_data(
+            YEARLY, "bar", {"x": "year", "y": "applications", "y2": "success_rate"}
+        )
+        assert fig.layout.yaxis2.rangemode == "tozero"
+
+    @pytest.mark.parametrize("style", ["default", "minimal"])
+    def test_figure_styles_keep_the_series_ink(self, style):
+        import json
+
+        from depictio.api.v1.services.figure.style_presets import apply_figure_style
+
+        fig = create_figure_from_data(
+            YEARLY, "bar", {"x": "year", "y": "applications", "y2": "success_rate"}
+        )
+        ink = fig.layout.yaxis2.tickfont.color
+        styled = apply_figure_style(json.loads(fig.to_json()), style)
+        y2 = styled["layout"]["yaxis2"]
+        assert y2["tickfont"]["color"] == ink
+        assert y2["title"]["font"]["color"] == ink
+
+    def test_a_named_axis_title_is_kept(self):
+        fig = create_figure_from_data(
+            YEARLY,
+            "bar",
+            {
+                "x": "year",
+                "y": ["applications", "europe"],
+                "y2": "success_rate",
+                "labels": {"value": "Count"},
+            },
+        )
+        assert fig.layout.yaxis.title.text == "Count"
 
 
 class TestHierarchyLook:
