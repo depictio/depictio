@@ -175,3 +175,29 @@ class TestSankeyAggregation:
         )
         assert out["step_options"]["kingdom"] == ["Archaea", "Bacteria"]
         assert out["row_count"] < out["input_rows"]
+
+    def test_total_flow_order_is_pinned_on_the_canvas(self):
+        """Plotly ignores the node array's order: positions carry the sort."""
+        out = _sankey_result_from_frame(
+            self._frame(),
+            step_cols=["kingdom", "phylum"],
+            value_col=None,
+            sort_mode="total_flow",
+            min_link_value=0,
+            step_filters={},
+        )
+        trace = out["figure"]["data"][0]
+        assert trace["arrangement"] == "snap"
+        node = trace["node"]
+        assert len(node["x"]) == len(node["y"]) == out["node_count"]
+        assert all(0.001 <= v <= 0.999 for v in node["x"] + node["y"])
+        for step_index in (0, 1):
+            members = [i for i, n in enumerate(out["nodes"]) if n["step_index"] == step_index]
+            # One column per step.
+            assert len({node["x"][i] for i in members}) == 1
+            # The nodes run top to bottom in sort order (largest first).
+            ys = [node["y"][i] for i in members]
+            assert ys == sorted(ys)
+        assert node["x"][0] < node["x"][-1]
+        kingdoms = [n["label"] for n in out["nodes"] if n["step_index"] == 0]
+        assert kingdoms == ["Bacteria", "Archaea"]

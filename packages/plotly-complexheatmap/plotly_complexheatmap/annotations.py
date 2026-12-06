@@ -532,7 +532,10 @@ class HeatmapAnnotation:
         sz = cfg.get("size")
         if tp == "categorical":
             return CategoricalTrack(
-                name=name, values=list(vals), colors=cfg.get("colors"), which=which,
+                name=name,
+                values=list(vals),
+                colors=cfg.get("colors"),
+                which=which,
                 size=sz or HeatmapAnnotation._categorical_size(which),
             )
         if tp == "bar":

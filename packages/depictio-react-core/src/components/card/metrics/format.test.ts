@@ -8,6 +8,7 @@ import {
   formatNumber,
   formatSecondary,
   hexWithAlpha,
+  otherShareOf,
   breakdownSegmentColor,
   rankTint,
   readableColumn,
@@ -228,5 +229,17 @@ describe('readableColumn', () => {
   it('leaves a name the author already wrote for readers', () => {
     expect(readableColumn('Reads mapped')).toBe('Reads mapped');
     expect(readableColumn('QC_pass')).toBe('QC_pass');
+  });
+});
+
+describe('otherShareOf', () => {
+  it('drops a remainder that would print as 0%', () => {
+    expect(otherShareOf(0.998)).toBe(0);
+    expect(otherShareOf(1)).toBe(0);
+  });
+
+  it('keeps a remainder that shows', () => {
+    expect(otherShareOf(0.99)).toBeCloseTo(0.01);
+    expect(otherShareOf(0.6)).toBeCloseTo(0.4);
   });
 });
