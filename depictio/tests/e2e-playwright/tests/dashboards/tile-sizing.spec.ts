@@ -186,7 +186,8 @@ test.describe("Tile sizing", () => {
     // chose, however little prose it holds.
     await page.goto(`/dashboard/${id}`);
     const inViewer = await tileHeight(page, componentId);
-    expect(inViewer).toBe(storedHeight! * 104 - 4);
+    // A stored row is 100px plus the 12px grid gap; the last row has no gap.
+    expect(inViewer).toBe(storedHeight! * 112 - 12);
 
     // And the editor still agrees with itself after a reload.
     await page.goto(`/dashboard-edit/${id}`);
