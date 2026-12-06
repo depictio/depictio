@@ -38,7 +38,7 @@ import { InSplitPanelContext } from './AdvancedVizExtras';
 import { namedColumns } from './namedColumns';
 import { withRanksInOrder } from './phylo/view';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
-import { inkStructure, withSequentialScale } from './heatmapInk';
+import { inkStructure, recolourMissingCells, withSequentialScale } from './heatmapInk';
 import {
   heatmapValueLabel,
   prettifyName,
@@ -452,7 +452,10 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
         ? groupStrip.colours
         : columnCategoryColors(categorySource, strip, ownColours?.[strip]),
     );
-    const inked = inkStructure(recoloured, PLOT_CHROME[isDark ? 'dark' : 'light'].muted);
+    const chrome = PLOT_CHROME[isDark ? 'dark' : 'light'];
+    // No-data cells in the scheme's neutral border grey: off both ends of
+    // either ramp (light runs light = low, dark runs light = high).
+    const inked = recolourMissingCells(inkStructure(recoloured, chrome.muted), chrome.hover_border);
     // Cells on their own scale have no midpoint: the shared sequential ramp,
     // unless the component names a scale or z-scores the cells (which do).
     const onOwnScale = normalize === 'none' || normalize === 'log1p';
