@@ -687,6 +687,35 @@ class TestAxesWearTheirSeries:
         # The right-hand axis still wears its single series.
         assert fig.layout.yaxis2.tickfont.color is not None
 
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    @pytest.mark.parametrize("style", [None, "default", "minimal"])
+    def test_a_title_naming_several_series_reads(self, theme, style):
+        import json
+        import re
+
+        from depictio.api.v1.services.figure.figure_builder import AXIS_TEXT_CONTRAST
+        from depictio.api.v1.services.figure.style_presets import apply_figure_style
+        from depictio.models import palettes
+
+        fig = create_figure_from_data(
+            YEARLY,
+            "bar",
+            {"x": "year", "y": ["applications", "europe"], "y2": "success_rate"},
+            theme=theme,
+        )
+        figure = json.loads(fig.to_json())
+        if style:
+            figure = apply_figure_style(figure, style, theme=theme)
+        title = figure["layout"]["yaxis"]["title"]
+        # The text between the names is title ink, not the faint tick grey.
+        base = title["font"]["color"]
+        assert base == palettes.chrome(theme)["text"]
+        assert base != palettes.chrome(theme)["muted"]
+        names = re.findall(r"<span style='color:(#[0-9A-Fa-f]{6})'>", title["text"])
+        assert len(names) == 2
+        for ink in [base, *names]:
+            assert self._contrast(ink, theme) >= AXIS_TEXT_CONTRAST
+
     def test_one_axis_keeps_the_theme_ink(self):
         fig = create_figure_from_data(YEARLY, "line", {"x": "year", "y": ["europe", "asia"]})
         assert fig.layout.yaxis.tickfont.color is None
@@ -750,6 +779,35 @@ class TestHierarchyLook:
         assert trace.marker.line.width and trace.marker.line.color
         assert "%{percentRoot" in trace.hovertemplate and "amount" in trace.hovertemplate
         assert fig.layout.uniformtext.mode == "hide"
+
+    @pytest.mark.parametrize("visu", ["sunburst", "treemap"])
+    def test_no_axis_margins_around_a_figure_without_axes(self, visu):
+        kwargs = {"path": ["continent", "country"], "values": "amount"}
+        margin = create_figure_from_data(APPS, visu, kwargs).layout.margin
+        assert (margin.l, margin.r, margin.t, margin.b) == (8, 8, 28, 8)
+
+    @pytest.mark.parametrize("trace", ["Pie", "Icicle", "Funnelarea", "Treemap", "Sunburst"])
+    def test_every_axis_free_kind_gets_the_tight_margins(self, trace):
+        import plotly.graph_objects as go
+
+        from depictio.api.v1.services.figure.figure_builder import default_margin
+
+        fig = go.Figure(getattr(go, trace)())
+        assert default_margin(fig) == {"l": 8, "r": 8, "t": 28, "b": 8}
+        fig.add_trace(go.Scatter())
+        assert default_margin(fig)["b"] == 40
+
+    def test_a_titled_treemap_keeps_room_for_its_title(self):
+        fig = create_figure_from_data(
+            APPS,
+            "treemap",
+            {"path": ["continent", "country"], "values": "amount", "title": "Funding"},
+        )
+        assert fig.layout.margin.b == 8 and fig.layout.margin.t >= 40
+
+    def test_a_chart_with_axes_keeps_the_axis_margins(self):
+        fig = create_figure_from_data(APPS, "bar", {"x": "year", "y": "submitted"})
+        assert fig.layout.margin.b == 40 and fig.layout.margin.l == 50
 
     def test_treemap_shows_the_value(self):
         fig = create_figure_from_data(

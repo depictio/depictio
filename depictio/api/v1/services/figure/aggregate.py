@@ -339,13 +339,17 @@ def build_aggregated_figure(
         # px applies the template itself; the graph_objects paths must do it here.
         fig.update_layout(template=template, title=plan.style.get("title"))
         _apply_axis_style(fig, plan)
+    from depictio.api.v1.services.figure.figure_builder import (
+        default_margin,
+        make_room_for_title_and_legend,
+    )
+
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin={"l": 50, "r": 20, "t": 40, "b": 40},
+        margin=default_margin(fig),
         uirevision="persistent",
     )
-    from depictio.api.v1.services.figure.figure_builder import make_room_for_title_and_legend
 
     make_room_for_title_and_legend(fig)
     # The margins above are a floor, not a ceiling. Fixed, they clip whatever
