@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="920" viewBox="0 0 1640 920">
+  <rect width="1640" height="920" fill="#ffffff"/>
+  <text x="40.0" y="52.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="25" fill="#1e1e1e" text-anchor="start" font-weight="normal">Figure builder: several series, two axes, hierarchies</text>
+  <text x="40.0" y="78.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="start" font-weight="normal">What the author picks in the form, and the figure the server draws from it, styled by default wherever the author set nothing.</text>
+  <text x="40.0" y="130.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">Several Y columns</text>
+  <text x="40.0" y="152.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Bar, Line, Scatter, Area</text>
+  <rect x="40.0" y="170.0" width="490.0" height="120.0" rx="6" fill="#f1f3f5"/>
+  <path d="M39.6,169.2 C203.7,170.3 366.3,170.8 529.3,170.4" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.9,169.9 C201.8,168.7 366.6,170.4 530.2,169.8" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.1,170.1 C529.6,208.4 529.5,251.3 529.9,289.9" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.5,170.4 C530.7,208.9 528.6,251.5 530.7,290.0" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.4,290.4 C367.2,290.5 204.7,290.3 39.4,290.5" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M529.5,289.6 C365.4,288.5 204.8,288.5 40.8,290.1" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.9,289.4 C39.4,249.9 40.4,209.1 40.1,169.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.0,289.8 C39.5,249.5 40.9,211.1 40.2,170.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="56.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Chart</text>
+  <text x="170.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">Line</text>
+  <text x="56.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">X</text>
+  <text x="170.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">year</text>
+  <text x="56.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Y axis</text>
+  <text x="170.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">applications, funded</text>
+  <path d="M285.5,296.8 C286.8,309.7 283.4,320.8 284.2,333.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M284.3,296.8 C286.4,307.6 283.4,322.4 284.5,333.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M285.2,334.2 C287.2,330.7 290.0,325.8 292.1,321.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M285.4,334.4 C283.0,330.1 281.5,326.2 278.6,322.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="297.0" y="320.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">one series per column</text>
+  <rect x="40.0" y="340.0" width="490.0" height="300.0" rx="6" fill="#ffffff"/>
+  <path d="M39.6,339.3 C202.3,340.8 366.0,339.5 530.5,339.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.4,340.6 C204.9,339.3 367.4,339.8 530.3,339.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.7,340.7 C528.7,438.8 530.4,541.6 530.5,640.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.2,340.5 C529.1,438.5 528.5,540.0 529.7,640.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M530.7,639.8 C367.2,639.3 202.4,639.5 40.8,639.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M529.6,640.4 C367.7,639.0 202.4,638.6 39.3,640.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.3,639.4 C39.1,538.9 41.3,440.0 39.6,339.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.3,639.5 C40.3,539.9 40.4,440.3 40.2,339.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M70.1,365.9 C75.7,365.7 82.1,365.9 88.1,365.9" fill="none" stroke="#4dabf7" stroke-width="3" stroke-linecap="round"/>
+  <text x="94.0" y="370.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="start" font-weight="normal">applications</text>
+  <path d="M190.0,366.0 C195.7,366.3 201.9,366.0 208.0,366.0" fill="none" stroke="#f08c00" stroke-width="3" stroke-linecap="round"/>
+  <text x="214.0" y="370.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="start" font-weight="normal">funded</text>
+  <path d="M99.8,389.6 C99.3,449.3 101.1,507.2 100.6,565.7" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M100.5,390.6 C100.3,449.1 99.7,506.7 100.5,566.1" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M99.7,566.5 C229.5,565.9 359.8,566.6 490.0,566.3" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M100.0,566.6 C228.9,565.9 359.4,564.9 490.3,565.8" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M130.0,571.9 C130.1,570.2 130.0,568.0 130.0,565.9" fill="none" stroke="#1e1e1e" stroke-width="1.2" stroke-linecap="round"/>
+  <text x="130.0" y="588.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">2020</text>
+  <path d="M230.2,571.9 C230.4,569.7 230.0,568.1 229.9,566.1" fill="none" stroke="#1e1e1e" stroke-width="1.2" stroke-linecap="round"/>
+  <text x="230.0" y="588.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">2021</text>
+  <path d="M330.2,571.8 C330.2,570.0 329.7,568.0 330.0,565.9" fill="none" stroke="#1e1e1e" stroke-width="1.2" stroke-linecap="round"/>
+  <text x="330.0" y="588.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">2022</text>
+  <path d="M430.1,572.1 C430.2,569.7 430.1,567.9 430.0,565.8" fill="none" stroke="#1e1e1e" stroke-width="1.2" stroke-linecap="round"/>
+  <text x="430.0" y="588.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11" fill="#5c5c5c" text-anchor="middle" font-weight="normal">2023</text>
+  <path d="M130.0,490.3 C163.1,482.7 197.4,473.3 230.4,465.7" fill="none" stroke="#4dabf7" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M229.7,466.1 C263.7,460.6 297.0,453.5 330.0,448.0" fill="none" stroke="#4dabf7" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M330.1,448.1 C363.4,439.2 396.0,429.3 429.9,420.3" fill="none" stroke="#4dabf7" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="130.0" cy="490.0" r="3.5" fill="#4dabf7" stroke="#4dabf7" stroke-width="1"/>
+  <circle cx="230.0" cy="466.0" r="3.5" fill="#4dabf7" stroke="#4dabf7" stroke-width="1"/>
+  <circle cx="330.0" cy="448.0" r="3.5" fill="#4dabf7" stroke="#4dabf7" stroke-width="1"/>
+  <circle cx="430.0" cy="420.0" r="3.5" fill="#4dabf7" stroke="#4dabf7" stroke-width="1"/>
+  <path d="M130.3,550.3 C163.4,545.8 196.1,541.2 229.7,535.8" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M229.7,535.7 C263.8,531.9 297.3,527.9 330.2,524.0" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M330.3,524.0 C363.7,521.5 397.0,517.7 429.7,513.9" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="130.0" cy="550.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="230.0" cy="536.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="330.0" cy="524.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="430.0" cy="514.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <text x="285.0" y="626.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="middle" font-weight="normal">palette in order · legend in one row above · <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.6">x unified</tspan> hover</text>
+  <text x="575.0" y="130.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">Secondary Y axis</text>
+  <text x="575.0" y="152.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">y2</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">y2_type</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">y2_agg</tspan> on Bar, Line, Scatter</text>
+  <rect x="575.0" y="170.0" width="490.0" height="120.0" rx="6" fill="#f1f3f5"/>
+  <path d="M575.6,170.8 C738.5,169.0 900.2,169.7 1065.6,170.5" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.8,170.8 C737.7,168.9 902.0,169.0 1064.5,169.8" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1064.2,169.9 C1066.0,210.5 1065.4,251.4 1065.6,290.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1065.0,170.1 C1064.3,211.0 1064.0,251.5 1065.0,290.8" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1065.6,289.7 C902.5,289.1 738.3,290.3 575.3,290.0" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1064.2,290.5 C902.1,290.6 738.3,289.9 574.4,289.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.5,289.3 C575.3,248.7 574.7,209.8 575.8,169.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.3,290.0 C574.7,249.6 576.3,210.7 575.2,170.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="591.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Chart</text>
+  <text x="705.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">Bar · Y applications</text>
+  <text x="591.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Secondary Y</text>
+  <text x="705.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">success_rate</text>
+  <text x="591.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">drawn as</text>
+  <text x="705.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">line · per X: mean</text>
+  <path d="M820.5,295.9 C818.5,308.8 820.1,321.4 819.4,334.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M820.2,296.0 C821.1,308.5 820.6,320.2 819.4,334.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M819.9,333.8 C821.9,329.4 825.2,324.8 826.3,322.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M819.9,334.2 C818.6,330.8 815.4,325.4 813.4,321.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="832.0" y="320.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">own type, own statistic, right axis</text>
+  <rect x="575.0" y="340.0" width="490.0" height="300.0" rx="6" fill="#ffffff"/>
+  <path d="M574.9,340.0 C736.8,339.4 900.5,339.3 1065.2,340.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.3,340.5 C738.1,339.5 901.1,339.3 1064.8,339.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1065.2,340.5 C1065.7,440.4 1065.2,541.5 1064.7,640.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1064.5,339.4 C1065.2,440.5 1064.7,540.5 1064.2,639.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1064.8,640.4 C901.8,639.3 738.7,641.3 574.3,639.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1064.7,639.6 C902.6,639.6 738.9,639.4 574.8,639.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.9,640.5 C576.0,538.5 575.7,438.7 574.7,340.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M574.7,639.2 C576.5,539.3 575.2,438.9 574.7,339.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M605.0,366.1 C610.8,365.9 616.9,365.9 623.1,366.1" fill="none" stroke="#4dabf7" stroke-width="3" stroke-linecap="round"/>
+  <text x="629.0" y="370.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="start" font-weight="normal">applications</text>
+  <path d="M725.0,366.1 C730.9,366.0 736.7,366.3 742.9,366.0" fill="none" stroke="#f08c00" stroke-width="3" stroke-linecap="round"/>
+  <text x="749.0" y="370.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="start" font-weight="normal">success rate</text>
+  <path d="M645.3,389.7 C644.9,453.2 644.7,516.5 644.9,579.9" fill="none" stroke="#1864ab" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M645.3,390.2 C644.3,452.4 644.0,516.0 644.9,580.3" fill="none" stroke="#1864ab" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M995.3,389.6 C995.5,454.3 995.3,516.2 995.0,580.5" fill="none" stroke="#a35200" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M995.5,389.7 C994.0,454.2 994.6,515.8 994.8,579.6" fill="none" stroke="#a35200" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M644.8,580.0 C762.5,580.2 879.2,579.3 994.9,580.2" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M645.0,579.9 C760.8,580.4 879.1,580.2 994.5,580.4" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <rect x="667" y="450" width="50" height="130" fill="#4dabf7" fill-opacity="0.6"/>
+  <rect x="757" y="470" width="50" height="110" fill="#4dabf7" fill-opacity="0.6"/>
+  <rect x="847" y="430" width="50" height="150" fill="#4dabf7" fill-opacity="0.6"/>
+  <rect x="937" y="488" width="50" height="92" fill="#4dabf7" fill-opacity="0.6"/>
+  <path d="M692.2,456.2 C721.6,453.0 751.5,450.1 782.0,446.1" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M782.2,446.0 C811.5,452.2 841.3,459.4 872.1,465.7" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M871.9,466.4 C902.4,456.2 932.6,446.0 961.7,435.7" fill="none" stroke="#f08c00" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="692.0" cy="456.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="782.0" cy="446.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="872.0" cy="466.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <circle cx="962.0" cy="436.0" r="3.5" fill="#f08c00" stroke="#f08c00" stroke-width="1"/>
+  <text x="637.0" y="394.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#1864ab" text-anchor="end" font-weight="normal">2k</text>
+  <text x="637.0" y="489.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#1864ab" text-anchor="end" font-weight="normal">1k</text>
+  <text x="637.0" y="584.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#1864ab" text-anchor="end" font-weight="normal">0</text>
+  <text x="1003.0" y="394.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#a35200" text-anchor="start" font-weight="normal">40%</text>
+  <text x="1003.0" y="489.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#a35200" text-anchor="start" font-weight="normal">20%</text>
+  <text x="1003.0" y="584.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="11.5" fill="#a35200" text-anchor="start" font-weight="normal">0%</text>
+  <text x="605.0" y="485.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1864ab" text-anchor="middle" transform="rotate(-90 605.0 485.0)">Applications</text>
+  <text x="1045.0" y="485.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#a35200" text-anchor="middle" transform="rotate(90 1045.0 485.0)">Success rate</text>
+  <text x="820.0" y="626.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="middle" font-weight="normal">each axis wears its series' colour · a rate starts at 0</text>
+  <text x="1110.0" y="130.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">Sunburst and treemap</text>
+  <text x="1110.0" y="152.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">listed under Advanced</text>
+  <rect x="1110.0" y="170.0" width="490.0" height="120.0" rx="6" fill="#f1f3f5"/>
+  <path d="M1110.1,170.5 C1274.9,171.5 1436.0,170.7 1599.4,170.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1110.4,169.6 C1272.8,168.9 1438.1,168.9 1600.0,169.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.4,169.4 C1598.8,211.3 1599.5,248.8 1599.4,290.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.4,170.5 C1600.8,210.1 1601.1,250.7 1600.3,289.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.5,289.6 C1435.9,291.3 1272.7,288.7 1109.5,290.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.7,290.6 C1437.6,290.7 1273.4,291.6 1110.7,289.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1109.8,289.9 C1111.6,249.8 1108.9,208.8 1110.0,170.1" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1110.4,290.1 C1108.7,250.1 1108.5,210.2 1109.3,169.8" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1126.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Chart</text>
+  <text x="1240.0" y="202.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">Treemap</text>
+  <text x="1126.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Levels</text>
+  <text x="1240.0" y="232.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">1. continent  2. country</text>
+  <text x="1126.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Size by</text>
+  <text x="1240.0" y="262.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">funding</text>
+  <path d="M1355.4,296.7 C1356.3,309.4 1355.2,322.7 1355.5,333.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1355.8,295.9 C1356.9,308.3 1355.6,321.7 1355.7,333.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1354.7,333.8 C1357.4,330.1 1360.0,325.7 1361.6,321.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1354.6,333.8 C1353.0,329.5 1350.0,325.3 1348.7,321.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1367.0" y="320.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">ordered levels, outermost first</text>
+  <rect x="1110.0" y="340.0" width="490.0" height="300.0" rx="6" fill="#ffffff"/>
+  <path d="M1110.7,339.8 C1273.1,339.6 1435.9,338.5 1600.0,339.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1109.9,339.5 C1273.9,338.7 1437.8,341.0 1599.6,339.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.0,340.7 C1599.9,438.5 1599.5,539.9 1600.2,639.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.5,339.5 C1599.4,440.2 1598.7,539.8 1599.4,639.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.4,640.6 C1436.6,641.1 1272.2,639.1 1110.4,640.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.6,640.5 C1436.9,639.3 1272.2,639.6 1110.0,640.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1109.7,640.1 C1109.2,538.5 1109.3,440.6 1109.5,340.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1110.2,640.0 C1109.9,540.3 1110.4,439.3 1109.5,339.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="1124.0" y="354.0" width="251.1" height="26.0" rx="4" fill="#4dabf7" fill-opacity="1.0"/>
+  <text x="1132.0" y="372.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="start" font-weight="bold">Europe</text>
+  <rect x="1124.0" y="382.0" width="251.1" height="83.4" rx="4" fill="#a5d8ff" fill-opacity="1.0"/>
+  <text x="1132.0" y="400.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">FRA</text>
+  <rect x="1124.0" y="468.4" width="251.1" height="72.6" rx="4" fill="#a5d8ff" fill-opacity="1.0"/>
+  <text x="1132.0" y="486.4" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">DEU</text>
+  <rect x="1124.0" y="544.0" width="251.1" height="51.0" rx="4" fill="#a5d8ff" fill-opacity="1.0"/>
+  <text x="1132.0" y="562.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">ITA</text>
+  <rect x="1378.1" y="354.0" width="135.6" height="26.0" rx="4" fill="#f08c00" fill-opacity="1.0"/>
+  <text x="1386.1" y="372.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="start" font-weight="bold">Asia</text>
+  <rect x="1378.1" y="382.0" width="135.6" height="126.6" rx="4" fill="#ffd8a8" fill-opacity="1.0"/>
+  <text x="1386.1" y="400.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">JPN</text>
+  <rect x="1378.1" y="511.6" width="135.6" height="83.4" rx="4" fill="#ffd8a8" fill-opacity="1.0"/>
+  <text x="1386.1" y="529.6" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">IND</text>
+  <rect x="1516.7" y="354.0" width="66.3" height="26.0" rx="4" fill="#40c057" fill-opacity="1.0"/>
+  <text x="1524.7" y="372.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="start" font-weight="bold">Africa</text>
+  <rect x="1516.7" y="382.0" width="66.3" height="213.0" rx="4" fill="#b2f2bb" fill-opacity="1.0"/>
+  <text x="1524.7" y="400.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#1e1e1e" text-anchor="start" font-weight="normal">EGY</text>
+  <text x="1355.0" y="626.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="middle" font-weight="normal">one palette colour per branch, tinted per depth</text>
+  <rect x="40.0" y="690.0" width="1560.0" height="200.0" rx="6" fill="#fff9db"/>
+  <path d="M39.7,690.1 C560.8,690.8 1079.2,689.3 1600.2,690.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.4,690.0 C559.9,691.2 1080.1,689.4 1600.7,690.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.5,690.2 C1599.9,756.6 1599.8,821.9 1600.4,890.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.3,689.5 C1600.2,757.8 1599.3,822.1 1600.8,890.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.0,890.4 C1079.6,888.6 558.9,890.9 39.8,890.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.4,889.9 C1081.2,888.8 559.1,889.0 39.4,890.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.5,889.6 C40.6,822.7 39.6,757.7 40.7,689.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.4,889.7 C40.0,824.0 40.5,756.8 39.8,689.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="66.0" y="724.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="16" fill="#1e1e1e" text-anchor="start" font-weight="bold"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14.1">figure_builder.py</tspan> styles the figure, only where the author set nothing</text>
+  <text x="66.0" y="746.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">style_series_figure</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">style_hierarchy_figure</tspan>; the aggregated path too</text>
+  <path d="M67.4,781.8 C69.9,784.2 70.8,786.5 71.9,787.8" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M70.8,788.2 C76.5,782.2 76.6,777.9 81.1,775.5" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="92.0" y="788.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14.5" fill="#1e1e1e" text-anchor="start" font-weight="bold">Series palette</text>
+  <text x="92.0" y="814.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">the repo palette in order, light and dark,</text>
+  <text x="92.0" y="836.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">2.5px lines, markers on short series</text>
+  <path d="M578.6,782.7 C581.7,783.9 583.0,783.9 583.9,787.4" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M584.3,786.7 C585.4,782.5 591.8,780.6 592.5,775.5" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="604.0" y="788.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14.5" fill="#1e1e1e" text-anchor="start" font-weight="bold">Axes coloured by their series</text>
+  <text x="604.0" y="814.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">an axis with one series wears its colour,</text>
+  <text x="604.0" y="836.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">text deepened to 4.5:1 contrast on the page</text>
+  <path d="M1091.9,782.2 C1090.9,784.0 1092.8,785.3 1096.3,786.7" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M1094.7,787.3 C1099.6,782.9 1100.5,781.1 1105.9,774.4" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1116.0" y="788.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14.5" fill="#1e1e1e" text-anchor="start" font-weight="bold">Tight margins</text>
+  <text x="1116.0" y="814.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">no axes (sunburst, treemap): tight margins,</text>
+  <text x="1116.0" y="836.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">a treemap with no path bar: no top margin</text>
+  <text x="66.0" y="876.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="start" font-weight="normal">A title or colour the author set is kept.</text>
+</svg>
