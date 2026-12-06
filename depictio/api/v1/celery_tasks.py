@@ -3095,6 +3095,125 @@ def compute_coverage_track(payload: dict) -> dict:
     }
 
 
+# The renderer's node padding as a fraction of the plot height, assumed when
+# the positions are computed without one: 26px on a plot ~370px tall. Plotly
+# scales the nodes to fill the busiest column less its pads, so a stack laid
+# out for one pad only fits a plot whose pad is close to it. The live renderer
+# re-fits ``y`` once it knows its own height (``fitSankeyNodeY`` in
+# packages/depictio-react-core).
+SANKEY_PAD_FRACTION = 0.07
+
+# d3-sankey's cap: the pads of the longest column take at most this share of
+# the height, whatever ``node.pad`` asks for.
+_SANKEY_MAX_PADDED_SPACE = 2 / 3
+
+
+def _sankey_node_positions(
+    node_rows: list[dict],
+    n_steps: int,
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    pad_fraction: float = SANKEY_PAD_FRACTION,
+) -> tuple[list[float], list[float]]:
+    """Explicit ``node.x`` / ``node.y`` that pin the sort order on the canvas.
+
+    Plotly lays a Sankey out itself and pays no attention to the order of the
+    node array, so ordering the nodes alone left ``sort_mode`` without effect.
+    Each step gets a column, evenly spaced; within a step the nodes stack top
+    to bottom in sort order. ``x`` stays inside (0.001, 0.999): Plotly ignores
+    a position of exactly 0. ``arrangement: "snap"`` still lets a reader drag
+    them.
+
+    ``y`` is the node's centre, and the stack follows Plotly's own sizing, or
+    a pinned column runs off the plot: a node's height is ``value * k`` with
+    ``k = min over columns of (1 - (n - 1) * pad) / column total`` (the
+    busiest column fills the height less its pads), and Plotly only ever
+    pushes an overlapping pinned node *down*. So every column stacks its
+    nodes at that height and spreads what is left of the height evenly
+    between them: the busiest column then runs exactly from 0 to 1 with
+    ``pad_fraction`` between its nodes, the others with at least that.
+
+    Mirrored by ``sankeyNodePositions`` in packages/depictio-static-core/src/
+    sankey.ts (fixture parity) and, from the trace alone, by ``fitSankeyNodeY``
+    in packages/depictio-react-core.
+    """
+    n = len(node_rows)
+    incoming = [0.0] * n
+    outgoing = [0.0] * n
+    for s_i, t_i, v in zip(sources, targets, values):
+        outgoing[s_i] += v
+        incoming[t_i] += v
+    node_value = [max(incoming[i], outgoing[i]) for i in range(n)]
+
+    by_step: dict[int, list[int]] = {}
+    for i, row in enumerate(node_rows):
+        by_step.setdefault(int(row["step_index"]), []).append(i)
+
+    lo, span = 0.001, 0.998
+    xs = [0.0] * n
+    for step_index, members in by_step.items():
+        x = lo + span * step_index / (n_steps - 1) if n_steps > 1 else 0.5
+        for i in members:
+            xs[i] = x
+    ys = _sankey_stack_y(list(by_step.values()), node_value, pad_fraction)
+    return xs, ys
+
+
+def _sankey_stack_y(
+    columns: list[list[int]], node_value: list[float], pad_fraction: float
+) -> list[float]:
+    """Node centres, column by column, for a pad of ``pad_fraction`` of the height."""
+    ys = [0.5] * len(node_value)
+    longest = max((len(c) for c in columns), default=0)
+    pad = pad_fraction
+    if longest > 1:
+        pad = min(pad, _SANKEY_MAX_PADDED_SPACE / (longest - 1))
+    scales = [
+        (1.0 - pad * (len(c) - 1)) / total
+        for c in columns
+        if (total := sum(node_value[i] for i in c)) > 0
+    ]
+    scale = min(scales) if scales else 0.0
+    for members in columns:
+        heights = [node_value[i] * scale for i in members]
+        count = len(members)
+        slack = 1.0 - sum(heights)
+        gap = slack / (count - 1) if count > 1 else 0.0
+        cursor = 0.0 if count > 1 else slack / 2
+        for i, h in zip(members, heights):
+            ys[i] = min(0.999, max(0.001, cursor + h / 2))
+            cursor += h + gap
+    return ys
+
+
+def _sankey_drop_unlinked(
+    node_rows: list[dict],
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    link_labels: list[str],
+) -> tuple[list[dict], list[int], list[int], list[float], list[str]]:
+    """Drop the links Plotly drops (value not > 0) and the nodes no link is left on.
+
+    Plotly removes such a node before it reads ``node.x`` / ``node.y``, and
+    indexes those arrays by the nodes it kept: one unlinked node (a category
+    whose flow sums to 0, a value every link of which ``min_link_value``
+    removed) hands every later node the position of the one after it, so a
+    pinned column runs off the plot. Without them, the arrays line up.
+    """
+    keep_links = [k for k, v in enumerate(values) if v > 0]
+    linked = sorted({sources[k] for k in keep_links} | {targets[k] for k in keep_links})
+    remap = {old: new for new, old in enumerate(linked)}
+    return (
+        [node_rows[i] for i in linked],
+        [remap[sources[k]] for k in keep_links],
+        [remap[targets[k]] for k in keep_links],
+        [values[k] for k in keep_links],
+        [link_labels[k] for k in keep_links],
+    )
+
+
 def _sankey_result_from_frame(
     df,
     *,
@@ -3240,6 +3359,14 @@ def _sankey_result_from_frame(
         values.append(float(row["value"]))
         link_labels.append(f"{row['source_value']} → {row['target_value']}")
 
+    node_rows, sources, targets, values, link_labels = _sankey_drop_unlinked(
+        node_rows, sources, targets, values, link_labels
+    )
+
+    # Plotly ignores the order of the node array, so the sort order is pinned
+    # with explicit positions (see `_sankey_node_positions`).
+    node_x, node_y = _sankey_node_positions(node_rows, len(step_cols), sources, targets, values)
+
     # Plotly figure — minimal layout, renderer adds template / dark mode.
     fig_dict = {
         "data": [
@@ -3248,6 +3375,8 @@ def _sankey_result_from_frame(
                 "arrangement": "snap",
                 "node": {
                     "label": [n["label"] for n in node_rows],
+                    "x": node_x,
+                    "y": node_y,
                     "pad": 14,
                     "thickness": 18,
                 },

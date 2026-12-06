@@ -936,9 +936,9 @@ def _build_subsample(
 # --------------------------------------------------------------------------
 
 # Grid geometry, mirrored from packages/depictio-react-core/src/components/
-# autofit.ts: a span of n rows offers 104n - 4 px.
+# autofit.ts: a span of n rows offers 112n - 12 px.
 _GRID_ROW_PX = 100
-_GRID_ROW_GAP_PX = 4
+_GRID_ROW_GAP_PX = 12
 # What a categorical figure spends before its first category: title, axis
 # labels, tick labels, margins.
 _DEMAND_CHROME_PX = 110
