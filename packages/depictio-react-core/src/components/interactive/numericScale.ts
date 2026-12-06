@@ -25,9 +25,15 @@ const MAX_DISCRETE_STOPS = 12;
 const MAX_DISCRETE_LABELS = 6;
 
 /**
- * Which of `count` discrete stops carry a caption: every n-th one, plus the
- * first and the last, so the bounds are always named. A stop the stride lands
- * on right before the last is dropped rather than drawn into it.
+ * Which of `count` discrete stops carry a caption: the first, the last and a
+ * few evenly spread between them (`round(j * last / (k - 1))`), so the bounds
+ * are always named and no two captions are next-door neighbours.
+ *
+ * Every n-th stop plus the last used to leave the last stride short: eight
+ * years captioned 2018, 2020, 2022, 2024 and 2025, the last two drawn into
+ * each other. Spreading the captions evenly keeps every gap within one stop of
+ * the others, and fewer captions are drawn when that is what keeps them at
+ * least two stops apart.
  */
 export function labelledStops(count: number, maxLabels: number = MAX_DISCRETE_LABELS): Set<number> {
   const out = new Set<number>();
@@ -37,13 +43,8 @@ export function labelledStops(count: number, maxLabels: number = MAX_DISCRETE_LA
     return out;
   }
   const last = count - 1;
-  const stride = Math.ceil(last / (Math.max(2, maxLabels) - 1));
-  for (let i = 0; i < last; i += stride) {
-    // Too close to the last caption to stand beside it.
-    if (i > 0 && last - i < stride / 2) continue;
-    out.add(i);
-  }
-  out.add(last);
+  const captions = Math.max(2, Math.min(maxLabels, Math.floor(last / 2) + 1));
+  for (let j = 0; j < captions; j += 1) out.add(Math.round((j * last) / (captions - 1)));
   return out;
 }
 

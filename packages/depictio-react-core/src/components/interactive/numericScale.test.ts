@@ -15,6 +15,31 @@ describe('labelledStops', () => {
       expect(out.has(count - 1)).toBe(true);
     }
   });
+
+  // Gaps between consecutive captions, in stops.
+  const gaps = (count: number) => {
+    const idx = [...labelledStops(count)].sort((a, b) => a - b);
+    return idx.slice(1).map((v, i) => v - idx[i]);
+  };
+
+  it.each([7, 8, 10, 12, 13, 20, 40])('keeps %i stops\' captions at least two apart, the last too', (count) => {
+    const g = gaps(count);
+    expect(Math.min(...g)).toBeGreaterThanOrEqual(2);
+    // Evenly spread: no gap more than one stop wider than another.
+    expect(Math.max(...g) - Math.min(...g)).toBeLessThanOrEqual(1);
+  });
+
+  it('never draws the caption before the last right beside it', () => {
+    // Eight years used to caption 2018, 2020, 2022, 2024 and 2025.
+    expect([...labelledStops(8)].sort((a, b) => a - b)).toEqual([0, 2, 5, 7]);
+    expect([...labelledStops(12)].sort((a, b) => a - b)).toEqual([0, 2, 4, 7, 9, 11]);
+    expect([...labelledStops(13)].sort((a, b) => a - b)).toEqual([0, 2, 5, 7, 10, 12]);
+    expect([...labelledStops(7)].sort((a, b) => a - b)).toEqual([0, 2, 4, 6]);
+  });
+
+  it('captions all six of six stops', () => {
+    expect(gaps(6)).toEqual([1, 1, 1, 1, 1]);
+  });
 });
 
 describe('buildNumericScale', () => {
