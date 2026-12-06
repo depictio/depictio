@@ -729,6 +729,72 @@ LABEL_POINTS: dict[str, tuple[float, float, float]] = {
 }
 
 
+#: The region each country belongs to, for a country map framing one
+#: (``geo_scope``: the keys of ``render._GEO_FRAMES`` other than ``world``).
+#: A region frame is a window, and the window shows neighbours: this table is
+#: what says which of them the map is *about*, so a Europe map colours and
+#: counts Europe, and Egypt or Israel in its window stay no-data grey.
+#:
+#: The UN M49 geoscheme, with the Americas split at Panama/Colombia (Central
+#: America, the Caribbean and Greenland are North America) and Western Asia
+#: under Asia, except where the Europe frame says otherwise: Russia, Turkey,
+#: Cyprus and the Caucasus (Georgia, Armenia, Azerbaijan) are European, as in
+#: the Council of Europe and European statistics; Israel, the Levant and North
+#: Africa are not. ``test_every_country_has_a_region`` holds every code to one.
+_REGIONS = {
+    "europe": """
+        ALA ALB AND ARM AUT AZE BEL BGR BIH BLR CHE CYP CZE DEU DNK ESP EST FIN FRA
+        FRO GBR GEO GGY GIB GRC HRV HUN IMN IRL ISL ITA JEY LIE LTU LUX LVA MCO MDA
+        MKD MLT MNE NLD NOR POL PRT ROU RUS SJM SMR SRB SVK SVN SWE TUR UKR VAT XKX
+    """,
+    "africa": """
+        AGO ATF BDI BEN BFA BWA CAF CIV CMR COD COG COM CPV DJI DZA EGY ERI ESH ETH
+        GAB GHA GIN GMB GNB GNQ IOT KEN LBR LBY LSO MAR MDG MLI MOZ MRT MUS MWI MYT
+        NAM NER NGA REU RWA SDN SEN SHN SLE SOM SSD STP SWZ SYC TCD TGO TUN TZA UGA
+        ZAF ZMB ZWE
+    """,
+    "asia": """
+        AFG ARE BGD BHR BRN BTN CHN HKG IDN IND IRN IRQ ISR JOR JPN KAZ KGZ KHM KOR
+        KWT LAO LBN LKA MAC MDV MMR MNG MYS NPL OMN PAK PHL PRK PSE QAT SAU SGP SYR
+        THA TJK TKM TLS TWN UZB VNM YEM
+    """,
+    "north america": """
+        ABW AIA ATG BES BHS BLM BLZ BMU BRB CAN CRI CUB CUW CYM DMA DOM GLP GRD GRL
+        GTM HND HTI JAM KNA LCA MAF MEX MSR MTQ NIC PAN PRI SLV SPM SXM TCA TTO USA
+        VCT VGB VIR
+    """,
+    "south america": """
+        ARG BOL BRA BVT CHL COL ECU FLK GUF GUY PER PRY SGS SUR URY VEN
+    """,
+    "oceania": """
+        ASM AUS CCK COK CXR FJI FSM GUM HMD KIR MHL MNP NCL NFK NIU NRU NZL PCN PLW
+        PNG PYF SLB TKL TON TUV UMI VUT WLF WSM
+    """,
+    "antarctica": "ATA",
+}
+
+#: ISO3 -> region (``_REGIONS`` inverted).
+COUNTRY_REGION: dict[str, str] = {
+    code: region for region, codes in _REGIONS.items() for code in codes.split()
+}
+
+#: The regions a ``geo_scope`` can name.
+REGIONS: tuple[str, ...] = tuple(_REGIONS)
+
+
+def in_scope(iso3: str | None, geo_scope: str) -> bool:
+    """Whether ``iso3`` belongs to the map ``geo_scope`` frames.
+
+    Every country belongs to the world (and to a scope that names no region);
+    under a region, only that region's countries do.
+    """
+    if iso3 is None:
+        return False
+    if geo_scope not in _REGIONS:
+        return True
+    return COUNTRY_REGION.get(iso3) == geo_scope
+
+
 def country_name(iso3: str) -> str:
     """English short name of an ISO3 code (the code itself when unknown)."""
     return _NAMES.get(iso3, iso3)

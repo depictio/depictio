@@ -1211,6 +1211,7 @@ def _render_country_map(
         GEO_RESOLUTION,
         WORLD_OUTLINE_ISO3,
         country_name,
+        in_scope,
         resolve_locations,
     )
 
@@ -1233,6 +1234,7 @@ def _render_country_map(
         "unmatched_total": 0,
         "undrawn_locations": [],
         "undrawn_total": 0,
+        "out_of_scope_total": 0,
     }
     if locations_column not in df.columns:
         data_info["error"] = f"Column '{locations_column}' not found"
@@ -1242,6 +1244,13 @@ def _render_country_map(
     name_col = _free_name(df, "country")
     raw_values = df[locations_column].tolist()
     iso3, unmatched = resolve_locations(raw_values, location_mode)
+    # A region scope is about its own countries: the rest of its window (Egypt
+    # and Israel under Europe) stays no-data grey, with no value, no colour and
+    # no share of any count, legend or colour range. The world takes them all.
+    out_of_scope = {code for code in iso3 if code is not None and not in_scope(code, geo_scope)}
+    data_info["out_of_scope_total"] = len(out_of_scope)
+    if out_of_scope:
+        iso3 = [None if code in out_of_scope else code for code in iso3]
     data_info["unmatched_total"] = len(unmatched)
     data_info["unmatched_locations"] = unmatched[:_UNMATCHED_LIST_MAX]
     # Matched, but with no shape on the outline Plotly draws on (Gibraltar,
@@ -1260,7 +1269,12 @@ def _render_country_map(
     displayed_count = len(matched)
     data_info["displayed_count"] = displayed_count
     if displayed_count == 0:
-        text = "No country matched" if unmatched else "No valid data found"
+        if unmatched:
+            text = "No country matched"
+        elif out_of_scope:
+            text = "No country in this region"
+        else:
+            text = "No valid data found"
         return _empty_country_figure(theme, text), data_info
 
     # Rows per country when nothing says what to draw; an explicit value column

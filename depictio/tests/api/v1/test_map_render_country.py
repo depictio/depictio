@@ -735,3 +735,99 @@ def test_ordinals():
         "101st",
         "111th",
     ]
+
+
+def _europe_and_neighbours() -> pd.DataFrame:
+    """European countries (Russia, Turkey, Cyprus included) and the Europe
+    frame's non-European neighbours, Egypt with the largest value by far."""
+    return pd.DataFrame(
+        {
+            "country": ["FRA", "FRA", "DEU", "TUR", "RUS", "CYP", "EGY", "EGY", "ISR", "MAR"],
+            "v": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 9000.0, 9000.0, 70.0, 80.0],
+            "field": ["Life", "Life", "Physics", "Life", "Physics", "Life"] + ["Social"] * 4,
+        }
+    )
+
+
+class TestRegionScope:
+    """A region scope colours and counts that region's countries only; its
+    window's neighbours stay no-data grey. The world counts everyone."""
+
+    def test_every_country_has_a_region(self):
+        from depictio.api.v1.services.map.countries import (
+            _NAMES,
+            COUNTRY_REGION,
+            LABEL_POINTS,
+        )
+
+        assert set(LABEL_POINTS) <= set(COUNTRY_REGION)
+        assert set(_NAMES) == set(COUNTRY_REGION)
+
+    def test_every_region_scope_is_a_region(self):
+        from depictio.api.v1.services.map.countries import REGIONS
+        from depictio.api.v1.services.map.render import _GEO_FRAMES
+
+        assert set(_GEO_FRAMES) - {"world"} <= set(REGIONS)
+
+    @pytest.mark.parametrize(
+        ("code", "region"),
+        [
+            ("RUS", "europe"),
+            ("TUR", "europe"),
+            ("CYP", "europe"),
+            ("GEO", "europe"),
+            ("ISR", "asia"),
+            ("LBN", "asia"),
+            ("EGY", "africa"),
+            ("MAR", "africa"),
+            ("GRL", "north america"),
+            ("PAN", "north america"),
+            ("COL", "south america"),
+            ("AUS", "oceania"),
+        ],
+    )
+    def test_regions(self, code: str, region: str):
+        from depictio.api.v1.services.map.countries import COUNTRY_REGION
+
+        assert COUNTRY_REGION[code] == region
+
+    def test_europe_draws_only_europe_in_colour(self):
+        fig, info = render_map(
+            _europe_and_neighbours(), _trigger(color_column="v", geo_scope="europe")
+        )
+        trace = _trace(fig)
+        assert set(trace.locations) == {"FRA", "DEU", "TUR", "RUS", "CYP"}
+        # Egypt, Israel and Morocco are not drawn with a value: the geo's land
+        # colour (no data) shows through, and they carry no hover.
+        assert info["displayed_count"] == 6
+        assert info["matched_countries"] == 5
+        assert info["out_of_scope_total"] == 3
+        assert info["unmatched_total"] == 0
+        # Egypt's 18000 does not stretch the colour range or its ticks.
+        assert max(trace.z) == 60.0
+        assert max(fig.layout.coloraxis.colorbar.tickvals) <= 60.0
+        assert "EGY" not in info["labelled_countries"]
+
+    def test_europe_legend_counts_only_europe(self):
+        fig, info = render_map(
+            _europe_and_neighbours(),
+            _trigger(color_column="field", choropleth_aggregation="mode", geo_scope="europe"),
+        )
+        names = {t.name for t in _fills(fig)}
+        assert names == {"Life · 3", "Physics · 2"}
+        assert "Social" not in (info["color_discrete_map"] or {})
+        assert info["matched_countries"] == 5
+
+    def test_world_counts_every_country(self):
+        fig, info = render_map(_europe_and_neighbours(), _trigger(color_column="v"))
+        assert {"EGY", "ISR", "MAR"} <= set(_trace(fig).locations)
+        assert info["displayed_count"] == 10
+        assert info["matched_countries"] == 8
+        assert info["out_of_scope_total"] == 0
+
+    def test_nothing_in_the_region(self):
+        df = pd.DataFrame({"country": ["EGY", "ISR"], "v": [1.0, 2.0]})
+        fig, info = render_map(df, _trigger(color_column="v", geo_scope="europe"))
+        assert info["displayed_count"] == 0
+        assert not _fills(fig)
+        assert fig.layout.annotations[0].text == "No country in this region"
