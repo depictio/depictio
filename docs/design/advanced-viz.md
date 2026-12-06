@@ -966,7 +966,8 @@ reasons and the roles no column fills, never the evidence of a pickable shape ma
 `value` optional role (the config's `value_col`, previously YAML only). `complex_heatmap` reads
 either a matrix or a long list: `long_row_column` / `long_col_column` / `long_value_column` /
 `long_aggregation` (`mean|sum|count|first`) make `compute_complex_heatmap` pivot before it
-resolves value columns (`services/advanced_viz/heatmap_long.py`; a pair with no line reads as 0,
+resolves value columns (`services/advanced_viz/heatmap_long.py`; a pair with no line stays null
+and is drawn as a grey "no data" cell (a count of 0 under `count`),
 `count` needs no value, row annotations ride along as the first value per row, an axis of the long list picked as one
 is dropped). Switching the table shape in the builder unsets the matrix's `value_columns` /
 `value_columns_pattern` (they name no column of the pivot) and restores them on the way back. A long table (two

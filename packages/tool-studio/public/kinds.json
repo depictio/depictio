@@ -324,7 +324,7 @@
       "expected_shape": {
         "examples": [
           {
-            "description": "One line per funder and country: two categorical columns and a numeric one. A pair with no line reads as 0.",
+            "description": "One line per funder and country: two categorical columns and a numeric one. A pair with no line is drawn as no data.",
             "filename": "complex_heatmap_long_example.csv",
             "header": [
               "funder",

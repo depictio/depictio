@@ -1125,7 +1125,8 @@ class ComplexHeatmapConfig(_BaseVizConfig):
         default="mean",
         description=(
             "Long-format input: how lines sharing a (row, column) pair combine into "
-            "one cell. A pair with no line reads as 0."
+            "one cell. A pair with no line has no value and is drawn as no data "
+            "(a count of 0 under `count`)."
         ),
     )
     normalize: Literal["none", "row_z", "col_z", "log1p"] = Field(default="none")

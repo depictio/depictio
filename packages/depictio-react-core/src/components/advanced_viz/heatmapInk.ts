@@ -13,6 +13,17 @@ const LIBRARY_INK = new Set(['#444444', '#333333']);
 
 const isInk = (c: unknown): boolean => typeof c === 'string' && LIBRARY_INK.has(c.toLowerCase());
 
+/**
+ * The trace plotly-complexheatmap adds over the cells that hold no value: a
+ * one-colour heatmap in the chrome's neutral grey, hovered as "no data". It is
+ * not a value heatmap, so nothing that restyles or reads the value scale may
+ * touch it.
+ */
+export function isMissingCellsTrace(trace: unknown): boolean {
+  const meta = (trace as Trace | null)?.meta as Trace | undefined;
+  return !!meta && typeof meta === 'object' && meta.complexheatmap === 'missing';
+}
+
 /** An evenly spaced Plotly colourscale from a ramp's stops. */
 export function rampToColorscale(ramp: readonly string[]): Array<[number, string]> {
   const last = ramp.length - 1;
@@ -29,7 +40,7 @@ export function withSequentialScale<T>(data: T[], ramp: readonly string[]): T[] 
   const scale = rampToColorscale(ramp);
   return data.map((trace) => {
     const t = trace as unknown as Trace;
-    if (!t || typeof t !== 'object' || t.type !== 'heatmap') return trace;
+    if (!t || typeof t !== 'object' || t.type !== 'heatmap' || isMissingCellsTrace(t)) return trace;
     return { ...t, colorscale: scale } as unknown as T;
   });
 }

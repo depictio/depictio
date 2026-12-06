@@ -318,3 +318,38 @@ class TestPerAxisClustering:
         )
         overridden.to_plotly()
         assert sorted(shared._row_labels) == sorted(overridden._row_labels)
+
+
+class TestMissingCells:
+    """A NaN cell is "no data": unpainted by the value trace, filled by its own."""
+
+    @staticmethod
+    def _matrix() -> pd.DataFrame:
+        return pd.DataFrame(
+            {"a": [1.0, 2.0, np.nan], "b": [3.0, np.nan, 5.0], "c": [0.5, 1.5, 2.5]},
+            index=["r1", "r2", "r3"],
+        )
+
+    def test_value_trace_keeps_nan_and_overlay_covers_it(self) -> None:
+        from plotly_complexheatmap.heatmap import MISSING_CELLS_META
+
+        fig = ComplexHeatmap(self._matrix(), cluster_rows=True, cluster_cols=True, missing_color="#123456").to_plotly()
+        values, overlay = fig.data[0], fig.data[1]
+        z = np.asarray(values.z, dtype=float)
+        assert np.isnan(z).sum() == 2
+        assert values.hoverongaps is False
+        assert overlay.meta == MISSING_CELLS_META
+        oz = np.asarray(overlay.z, dtype=float)
+        assert np.array_equal(np.isfinite(oz), np.isnan(z))
+        assert overlay.colorscale[0][1] == "#123456"
+        assert overlay.showscale is False
+        assert "no data" in overlay.hovertemplate
+
+    def test_no_overlay_without_missing_cells(self, small_df: pd.DataFrame) -> None:
+        fig = ComplexHeatmap(small_df, cluster_rows=False, cluster_cols=False).to_plotly()
+        assert not any(getattr(t, "meta", None) for t in fig.data)
+
+    def test_split_panels_each_get_their_overlay(self) -> None:
+        fig = ComplexHeatmap(self._matrix(), split_rows_by=["A", "A", "B"], cluster_rows=False).to_plotly()
+        overlays = [t for t in fig.data if getattr(t, "meta", None)]
+        assert len(overlays) == 2

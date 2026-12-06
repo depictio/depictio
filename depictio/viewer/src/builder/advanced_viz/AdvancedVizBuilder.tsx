@@ -1183,7 +1183,7 @@ const AdvancedVizBuilder: React.FC = () => {
             {longHeatmap ? (
               <Text size="xs" c="dimmed">
                 One line per row/column pair, e.g. funder, country, success rate. The table
-                is pivoted to a matrix before clustering; a pair with no line reads as 0.
+                is pivoted to a matrix before clustering; a pair with no line is drawn as no data.
               </Text>
             ) : null}
           </Stack>

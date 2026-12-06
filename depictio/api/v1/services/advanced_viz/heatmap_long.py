@@ -92,8 +92,10 @@ def pivot_long_to_wide(
     for part of the matrix.
 
     Lines sharing a (row, column) pair combine with ``aggregation``. A pair with
-    no line reads as 0 (a missing cell cannot be clustered). Rows keep their
-    order of first appearance.
+    no line stays null: it has no value, and drawing it as 0 would claim one (a
+    0 % success rate where nobody applied). The heatmap clusters around such a
+    hole and paints it as "no data". ``count`` is the exception: no line is a
+    count of 0. Rows keep their order of first appearance.
 
     Raises ``ValueError`` naming the missing column or the unusable value.
     """
@@ -150,9 +152,12 @@ def pivot_long_to_wide(
     value_columns = [c for c in wide.columns if c != _CELL_ROW]
     if not value_columns:
         raise ValueError("long-format heatmap: no (row, column) pair left to draw")
-    wide = wide.with_columns(
-        [pl.col(c).fill_nan(0.0).fill_null(0.0).cast(pl.Float64) for c in value_columns]
-    )
+    # NaN (a mean over NaN lines) and null both mean "no value": one null.
+    counted = aggregation == "count" or value_column is None
+    cells_out = [pl.col(c).cast(pl.Float64).fill_nan(None) for c in value_columns]
+    if counted:
+        cells_out = [e.fill_null(0.0) for e in cells_out]
+    wide = wide.with_columns(cells_out)
     if carry:
         extras = lines.group_by(_CELL_ROW, maintain_order=True).agg(
             [pl.col(c).drop_nulls().first().alias(c) for c in carry]

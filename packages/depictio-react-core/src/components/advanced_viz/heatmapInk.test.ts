@@ -18,6 +18,11 @@ describe('withSequentialScale', () => {
     expect(heat.z).toEqual([[1]]);
   });
 
+  it('leaves the "no data" overlay in its own grey', () => {
+    const grey = { type: 'heatmap', colorscale: [[0, '#DEE2E6']], meta: { complexheatmap: 'missing' } };
+    expect(withSequentialScale([grey], ramp)[0]).toBe(grey);
+  });
+
   it('leaves other traces and a ramp too short to draw alone', () => {
     const line = { type: 'scatter', line: { color: '#444444' } };
     expect(withSequentialScale([line], ramp)[0]).toBe(line);
