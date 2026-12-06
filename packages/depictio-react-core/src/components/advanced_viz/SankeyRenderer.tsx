@@ -6,6 +6,7 @@ import {
   useMantineTheme,
 } from '@mantine/core';
 import Plot from './LegendAwarePlot';
+import { fitSankeyTraces } from './sankeyFit';
 import {
   VizControlGroup,
   VizFullRow,
@@ -36,7 +37,6 @@ import {
 } from './hierarchyColors';
 import { pinnedPalette } from './phylo/palette';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
-import { fitSankeyTraces } from './sankeyFit';
 import { usePersistedVizControl } from './usePersistedVizControl';
 
 interface SankeyConfig {
