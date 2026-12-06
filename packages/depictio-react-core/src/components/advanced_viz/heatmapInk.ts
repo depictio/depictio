@@ -13,6 +13,27 @@ const LIBRARY_INK = new Set(['#444444', '#333333']);
 
 const isInk = (c: unknown): boolean => typeof c === 'string' && LIBRARY_INK.has(c.toLowerCase());
 
+/** An evenly spaced Plotly colourscale from a ramp's stops. */
+export function rampToColorscale(ramp: readonly string[]): Array<[number, string]> {
+  const last = ramp.length - 1;
+  return ramp.map((c, i) => [last > 0 ? i / last : 0, c]);
+}
+
+/**
+ * Cells on their own scale (a rate, a count) have no midpoint to diverge from,
+ * so the heatmap wears the shared sequential ramp of the scheme on show instead
+ * of the library's teal-grey-orange one. Only heatmap traces are touched.
+ */
+export function withSequentialScale<T>(data: T[], ramp: readonly string[]): T[] {
+  if (ramp.length < 2) return data;
+  const scale = rampToColorscale(ramp);
+  return data.map((trace) => {
+    const t = trace as unknown as Trace;
+    if (!t || typeof t !== 'object' || t.type !== 'heatmap') return trace;
+    return { ...t, colorscale: scale } as unknown as T;
+  });
+}
+
 export function inkStructure<T>(data: T[], ink: string): T[] {
   return data.map((trace) => {
     const t = trace as unknown as Trace;

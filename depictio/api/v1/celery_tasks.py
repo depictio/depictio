@@ -1387,13 +1387,15 @@ def _fold_tail_categories(
     return keep, folded
 
 
-def _heatmap_scale_kind(colorscale: Any) -> str:
+def _heatmap_scale_kind(colorscale: Any, normalize: str | None = None) -> str:
     """``diverging`` or ``sequential``: which ends the heatmap's colour scale uses.
 
-    No scale named means the library default, the shared diverging ramp.
+    No scale named means the shared default: the sequential ramp for cells on
+    their own scale (``normalize`` of ``none`` or ``log1p``: a success rate has
+    no midpoint to diverge from), the diverging ramp for z-scores, which do.
     """
     if not colorscale or not isinstance(colorscale, str):
-        return "diverging"
+        return "sequential" if normalize in ("none", "log1p") else "diverging"
     import plotly.colors as _pc
 
     diverging = {n.lower() for n in dir(_pc.diverging) if not n.startswith("_")}
@@ -1885,7 +1887,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
         # the heatmap's own scale; numeric columns are left untouched (library
         # auto-picks bars).
         _theme = payload.get("theme") or "light"
-        _STABLE_PALETTE = track_palette(_heatmap_scale_kind(colorscale), _theme)
+        _STABLE_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         # Load the UNFILTERED annotation columns once via a lazy scan so the
         # universe stays invariant under sidebar filtering. Cheap — single
         # column read, no materialisation beyond unique().
@@ -1936,7 +1938,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
             pinned=track_pins(
                 payload.get("category_colors"),
                 anno_universes,
-                _heatmap_scale_kind(colorscale),
+                _heatmap_scale_kind(colorscale, normalize),
                 _theme,
             ),
         )
@@ -1968,7 +1970,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # habitat → Set1 across PCoA + UpSet + heatmap.
     if col_annotations_map and isinstance(col_annotations_map, dict):
         _theme = payload.get("theme") or "light"
-        _COL_PALETTE = track_palette(_heatmap_scale_kind(colorscale), _theme)
+        _COL_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         col_annotation_colors = payload.get("col_annotation_colors") or {}
         # Universes first, palette second: values are ranked over every
         # annotation together (same reason as the row strips above), so no
@@ -1981,7 +1983,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
         # Pins: the per-annotation `col_annotation_colors` and the dashboard's
         # `category_colors` (the former wins); both are screened against the
         # scale's ends.
-        _scale_kind = _heatmap_scale_kind(colorscale)
+        _scale_kind = _heatmap_scale_kind(colorscale, normalize)
         col_pins = track_pins(payload.get("category_colors"), col_universes, _scale_kind, _theme)
         col_override_pins = track_pins(col_annotation_colors, col_universes, _scale_kind, _theme)
         for name, pins in col_override_pins.items():

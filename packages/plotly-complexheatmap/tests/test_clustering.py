@@ -125,3 +125,27 @@ class TestDendrogramTraces:
         # For left orientation, x values should be ≤ 0 (root on left)
         for tr in traces:
             assert all(x <= 0 for x in tr.x)
+
+
+class TestConstantRowsWithAngularMetrics:
+    """A constant row has no correlation; it must not cost the axis its tree."""
+
+    def _matrix(self) -> np.ndarray:
+        rng = np.random.default_rng(3)
+        m = rng.random((8, 5))
+        m[2] = 0.0  # a row with no value in any column
+        m[6] = 0.0
+        return m
+
+    def test_correlation_links_every_row(self) -> None:
+        Z = compute_linkage(self._matrix(), method="ward", metric="correlation")
+        assert Z.shape == (7, 4)
+        assert np.isfinite(Z).all()
+
+    def test_cosine_links_every_row(self) -> None:
+        Z = compute_linkage(self._matrix(), method="average", metric="cosine")
+        assert Z.shape == (7, 4)
+
+    def test_dendrogram_orders_all_rows(self) -> None:
+        dn = compute_dendrogram(self._matrix(), method="complete", metric="correlation")
+        assert sorted(dn.leaf_order.tolist()) == list(range(8))
