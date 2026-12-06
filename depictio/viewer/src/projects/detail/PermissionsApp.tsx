@@ -342,7 +342,7 @@ const VisibilityControl: React.FC<{
       />
       {notes.map(([v, reason]) => (
         <Text key={v} size="xs" c="dimmed" data-testid={`project-visibility-${v}-unavailable`}>
-          {VISIBILITY_LABEL[v]}: {reason}
+          {reason}
         </Text>
       ))}
     </Stack>

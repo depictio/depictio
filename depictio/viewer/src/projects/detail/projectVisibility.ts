@@ -52,14 +52,14 @@ export function unavailableReason(
 ): string | null {
   if (target === current) return null;
   if (target === 'instance' && ctx.publicMode) {
-    return 'This instance is public: anyone can get a guest account, so every signed-in account means everyone. Choose Public or Private.';
+    return 'Instance is not offered on a public instance: anyone can get a guest account there, so every signed-in account means everyone.';
   }
   if (target === 'public' && !ctx.publicMode) {
     if (ctx.singleUserMode) {
-      return 'Single-user instance: there is nobody else to open the project to.';
+      return 'Public is not offered on a single-user instance: there is nobody else to open the project to.';
     }
     if (!ctx.anonymousPublicEnabled) {
-      return 'Not enabled on this instance: an administrator must allow public projects (DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED).';
+      return 'Public projects are not enabled on this instance: an administrator must allow them (DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED).';
     }
   }
   return null;
