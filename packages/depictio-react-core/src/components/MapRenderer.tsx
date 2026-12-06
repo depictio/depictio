@@ -33,6 +33,8 @@ import ComponentSkeleton from './ComponentSkeleton';
 import { useReportLoadStatus } from './DashboardLoadingProvider';
 import GroupStatusBadge from './GroupStatusBadge';
 import type { GroupRenderState } from '../selectionGroups';
+import { TileSubtitle, TileTitleRow } from './chrome/ComponentInfo';
+import { titleCarriesDescription } from './chrome/descriptionText';
 import { collapseMapAttribution } from './map/collapseMapAttribution';
 import { ensureGeoTopojson, hasGeoSubplot } from './map/geoAssets';
 import { leftOffTotal, parseLeftOff } from './map/leftOff';
@@ -807,6 +809,11 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   const Shell = bare ? Box : Paper;
   // `Box` takes no Paper props; keep the bordered card for the grid path only.
   const shellProps = bare ? {} : { p: 'sm' as const, withBorder: true, radius: 'md' as const };
+  // A titled map carries its description in its header, as a figure does: the
+  // chrome leaves its toolbar icon out then (`titleCarriesDescription`).
+  const infoDescription = titleCarriesDescription('map', metadata)
+    ? String(metadata.description).trim()
+    : '';
 
   return (
     <Shell
@@ -819,15 +826,33 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         flexDirection: 'column',
       }}
     >
-      {metadata.title && !bare && (
-        // The title leads the row: `dc-tile-head` (see FigureRenderer).
-        <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
-          <Text fw={600} size="sm">
-            {metadata.title}
-          </Text>
-          {annotations.badges}
-          {groupBadge}
-        </Group>
+      {metadata.title && !bare && infoDescription ? (
+        // Title, info icon and a one-line subtitle, as a figure draws them.
+        <Stack gap={2} mb="xs" className="dc-tile-head">
+          <TileTitleRow
+            title={metadata.title as string}
+            description={infoDescription}
+            badges={
+              <>
+                {annotations.badges}
+                {groupBadge}
+              </>
+            }
+          />
+          <TileSubtitle description={infoDescription} />
+        </Stack>
+      ) : (
+        metadata.title &&
+        !bare && (
+          // The title leads the row: `dc-tile-head` (see FigureRenderer).
+          <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
+            <Text fw={600} size="sm">
+              {metadata.title}
+            </Text>
+            {annotations.badges}
+            {groupBadge}
+          </Group>
+        )
       )}
       {unmatched && <UnmatchedLocations {...unmatched} bare={bare} />}
       {showInitialLoader && <ComponentSkeleton variant="block" />}
@@ -837,7 +862,13 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         </Stack>
       )}
       {figure && (
-        <div ref={plotRef} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <div
+          ref={plotRef}
+          style={{ flex: 1, minHeight: 0, position: 'relative' }}
+          // A country map lays its legend out under the map, not over it: the
+          // chrome styles leave it as drawn (see glass.css).
+          data-geo-map={isGeo || undefined}
+        >
           {holding && (
             <div style={{ position: 'absolute', inset: 0, zIndex: 2 }}>
               <ComponentSkeleton variant="block" />

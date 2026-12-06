@@ -18,9 +18,15 @@ import { Stack, Text, useMantineColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 import {
   assignColors,
+  categoriesByCount,
+  categoryChip,
   collapseMapAttribution,
+  countryCategoryLegend,
   countryColorscale,
   countryGeoLayout,
+  countryScaleLegend,
+  noDataLegendTrace,
+  valueTicks,
   ensureGeoTopojson,
   fetchDataCollectionPreview,
   plotChrome,
@@ -189,13 +195,16 @@ const MapPreview: React.FC = () => {
       const { locations, categories } = modeByCountry(rows, locationsColumn, config.color_column);
       if (!locations.length) return null;
       const colors = assignColors(categories, { scheme });
-      const order = [...new Set(categories)].sort((x, y) => x.localeCompare(y));
+      const counts = new Map<string, number>();
+      for (const cat of categories) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+      const order = categoriesByCount(counts);
       return {
-        data: order.map((cat) => {
+        data: [
+          ...order.map((cat) => {
           const locs = locations.filter((_, i) => categories[i] === cat);
           return {
             type: 'choropleth',
-            name: cat,
+            name: categoryChip(cat, counts.get(cat) ?? 0),
             locations: locs,
             z: locs.map(() => 1),
             locationmode,
@@ -206,20 +215,15 @@ const MapPreview: React.FC = () => {
             showscale: false,
             showlegend: true,
             marker: { opacity, line },
-            hovertemplate: `%{location}<br>${config.color_column}: ${cat}<extra></extra>`,
+            hovertemplate: `<b>%{location}</b><br>${config.color_column}: <b>${cat}</b><extra></extra>`,
           };
-        }) as unknown as Plotly.Data[],
+          }),
+          noDataLegendTrace(scheme),
+        ] as unknown as Plotly.Data[],
         layout: {
           ...layout,
           showlegend: true,
-          legend: {
-            orientation: 'h',
-            x: 0.5,
-            xanchor: 'center',
-            y: 0,
-            yanchor: 'top',
-            font: { size: 11 },
-          },
+          legend: countryCategoryLegend(scheme, config.color_column),
         } as Partial<Plotly.Layout>,
       };
     }
@@ -231,6 +235,16 @@ const MapPreview: React.FC = () => {
       config.choropleth_aggregation,
     );
     if (!locations.length) return null;
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    const ticks = valueTicks(lo, hi, values.every((v) => Number.isInteger(v)));
+    const scale = countryScaleLegend(
+      scheme,
+      config.color_column ?? 'Rows',
+      ticks.tickvals,
+      config.value_format || ticks.tickFormat,
+    );
+    const hoverFormat = config.value_format || ticks.hoverFormat;
     return {
       data: [
         {
@@ -240,17 +254,12 @@ const MapPreview: React.FC = () => {
           locationmode,
           colorscale: countryColorscale(config.color_continuous_scale, scheme),
           marker: { opacity, line },
-          colorbar: {
-            thickness: 10,
-            len: 0.5,
-            outlinewidth: 0,
-            ticks: '',
-            tickfont: { size: 10, color: chrome.muted },
-            ...(config.value_format ? { tickformat: config.value_format } : {}),
-          },
+          colorbar: scale.colorbar,
+          hovertemplate: `<b>%{location}</b><br>${config.color_column ?? 'Rows'}: <b>%{z:${hoverFormat}}</b><extra></extra>`,
         },
+        noDataLegendTrace(scheme),
       ] as unknown as Plotly.Data[],
-      layout,
+      layout: { ...layout, showlegend: true, legend: scale.legend } as Partial<Plotly.Layout>,
     };
   }, [
     isCountry,

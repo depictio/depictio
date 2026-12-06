@@ -180,5 +180,6 @@ def test_freeze_country_map_keeps_its_region_and_categories() -> None:
     geo = out["figure"]["layout"]["geo"]
     assert geo["projection"]["type"] == "conic conformal"
     assert geo["resolution"] == 50
-    assert [t["name"] for t in out["figure"]["data"]] == ["A", "B"]
+    # Chips by countries covered, then the grey that has no data.
+    assert [t["name"] for t in out["figure"]["data"]] == ["A · 2", "B · 1", "No data"]
     assert out["metadata"]["undrawn_locations"] == []
