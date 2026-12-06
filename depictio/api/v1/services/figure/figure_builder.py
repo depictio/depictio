@@ -1331,8 +1331,10 @@ def style_series_figure(
 AXES_MARGIN = {"l": 50, "r": 20, "t": 40, "b": 40}
 #: Margins around a figure with no axes (treemap, sunburst, icicle, pie, funnel
 #: area): nothing to label below or beside it, so the axis margins were dead
-#: space under the tiles. The top keeps room for a plot title when there is one.
-AXIS_FREE_MARGIN = {"l": 8, "r": 8, "t": 28, "b": 8}
+#: space under the tiles. The tile header names the figure, so without a plot
+#: title the top is as tight as the sides (``AXIS_FREE_TITLE_MARGIN_T`` with one;
+#: a treemap, see ``default_margin``, none at all).
+AXIS_FREE_MARGIN = {"l": 8, "r": 8, "t": 8, "b": 8}
 #: Top margin of an axis-free figure that carries a plot title.
 AXIS_FREE_TITLE_MARGIN_T = 40
 #: Trace types drawn without cartesian axes.
@@ -1340,11 +1342,20 @@ AXIS_FREE_TRACE_TYPES = frozenset({"treemap", "sunburst", "icicle", "pie", "funn
 
 
 def default_margin(fig: go.Figure) -> dict[str, int]:
-    """The default margins for ``fig``: tight when no trace has axes."""
+    """The default margins for ``fig``: tight when no trace has axes.
+
+    A treemap without its path bar gets no top margin at all: plotly pads the
+    root of the tree like any parent (``marker.pad.t``, the header strip of a
+    branch), an empty strip at the top of the plot that already parts the
+    tiles from the tile header. A visible path bar is drawn in the top margin
+    once a reader zooms in, so it keeps the margin.
+    """
     if fig.data and all(t.type in AXIS_FREE_TRACE_TYPES for t in fig.data):
         margin = dict(AXIS_FREE_MARGIN)
         if fig.layout.title.text:
             margin["t"] = AXIS_FREE_TITLE_MARGIN_T
+        elif all(t.type == "treemap" and t.pathbar.visible is False for t in fig.data):
+            margin["t"] = 0
         return margin
     return dict(AXES_MARGIN)
 
@@ -1544,6 +1555,12 @@ def style_hierarchy_figure(
             trace.marker.depthfade = False
         if trace.marker.pad.t is None:
             trace.marker.pad = {"t": 22, "l": 3, "r": 3, "b": 3}
+        # The path bar is drawn in the top margin once a reader zooms in, so
+        # it needed a margin that stood empty over the tiles until then: a
+        # band under the tile header. Clicking a zoomed branch's header zooms
+        # back out, so the bar adds nothing a reader needs.
+        if trace.pathbar.visible is None:
+            trace.pathbar.visible = False
         # A size most tiles fit: the uniform text hides a label rather than
         # shrinking it, and at plotly's 12px a third of the leaves went blank.
         if trace.insidetextfont.size is None:
