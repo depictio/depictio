@@ -38,8 +38,14 @@ import { InSplitPanelContext } from './AdvancedVizExtras';
 import { namedColumns } from './namedColumns';
 import { withRanksInOrder } from './phylo/view';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
-import { inkStructure } from './heatmapInk';
-import { PLOT_CHROME } from '../../palettes.generated';
+import { inkStructure, recolourMissingCells, withSequentialScale } from './heatmapInk';
+import {
+  heatmapValueLabel,
+  prettifyName,
+  refineHeatmap,
+  withTickInk,
+} from './heatmapReadability';
+import { DEFAULT_PALETTE_ID, PALETTES, PLOT_CHROME } from '../../palettes.generated';
 import { usePersistedVizControl } from './usePersistedVizControl';
 import { demandForPx } from './contentDemand';
 import { heatmapDemandPx } from './heatmapDemand';
@@ -51,6 +57,9 @@ const HEATMAP_CHROME_PX = 130;
 const COL_DENDROGRAM_PX = 70;
 /** One column-annotation strip. */
 const ANNOTATION_BAND_PX = 22;
+
+type ClusterMethod = 'ward' | 'single' | 'complete' | 'average';
+type ClusterMetric = 'euclidean' | 'correlation' | 'cosine';
 
 interface ComplexHeatmapConfig {
   /** Deprecated/unused: data comes from the component's resolved dc_id
@@ -85,6 +94,19 @@ interface ComplexHeatmapConfig {
   cluster_cols?: boolean;
   cluster_method?: 'ward' | 'single' | 'complete' | 'average';
   cluster_metric?: 'euclidean' | 'correlation' | 'cosine';
+  /** Per-axis overrides of the shared method / distance. Null or absent keeps
+   *  the shared value, so a heatmap saved before them clusters as it did. */
+  row_cluster_method?: ClusterMethod | null;
+  row_cluster_metric?: ClusterMetric | null;
+  col_cluster_method?: ClusterMethod | null;
+  col_cluster_metric?: ClusterMetric | null;
+  /** Long-format input: the table holds one line per (row, column) pair and
+   *  the worker pivots it to a matrix before clustering. Needs the row and
+   *  column columns; the value column is optional with `count`. */
+  long_row_column?: string | null;
+  long_col_column?: string | null;
+  long_value_column?: string | null;
+  long_aggregation?: 'mean' | 'sum' | 'count' | 'first';
   normalize?: 'none' | 'row_z' | 'col_z' | 'log1p';
   colorscale?: string | null;
   /** Shortest a row may be drawn (px) when the tile asks the grid for height.
@@ -107,6 +129,24 @@ interface Props {
  *  would cluster each cut on its own, so the groups annotate the columns
  *  instead, in the groups' colours. */
 const GROUP_STRIP = 'Group';
+
+const CLUSTER_METHODS: { value: ClusterMethod; label: string }[] = [
+  { value: 'ward', label: 'Ward' },
+  { value: 'single', label: 'Single' },
+  { value: 'complete', label: 'Complete' },
+  { value: 'average', label: 'Average' },
+];
+const CLUSTER_METRICS: { value: ClusterMetric; label: string }[] = [
+  { value: 'euclidean', label: 'Euclidean' },
+  { value: 'correlation', label: 'Correlation' },
+  { value: 'cosine', label: 'Cosine' },
+];
+
+/** The select value standing for "no override: use the shared choice". */
+const SAME_AS_SHARED = 'shared';
+/** A per-axis select's value as the config stores it: null for the shared one. */
+const axisChoice = <T extends string>(v: string | null): T | null =>
+  v && v !== SAME_AS_SHARED ? (v as T) : null;
 
 /** Index prefix of the constraints a split panel adds to the dashboard's
  *  filters (see `valueConstraint` in splitPanels.ts). */
@@ -145,22 +185,55 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
 
   // Tier-2 controls — change any of these and a new Celery task is
   // dispatched (cache-keyed so repeats are instant).
-  const [clusterRows, setClusterRows] = usePersistedVizControl<boolean>(
+  // null: the author set nothing, and the worker decides (on, except for an
+  // ordered axis of a long list such as years, which keeps its own order).
+  const [clusterRows, setClusterRows] = usePersistedVizControl<boolean | null>(
     metadata,
     'cluster_rows',
-    true,
+    null,
   );
-  const [clusterCols, setClusterCols] = usePersistedVizControl<boolean>(
+  const [clusterCols, setClusterCols] = usePersistedVizControl<boolean | null>(
     metadata,
     'cluster_cols',
-    true,
+    null,
   );
+  // Which axes the worker clustered in the end, for the switches and the room
+  // the dendrograms take while the author's own choice is unset.
+  const [drawnClustering, setDrawnClustering] = useState<{ rows: boolean; cols: boolean } | null>(
+    null,
+  );
+  const clusterRowsOn = clusterRows ?? drawnClustering?.rows ?? true;
+  const clusterColsOn = clusterCols ?? drawnClustering?.cols ?? true;
   const [normalize, setNormalize] = usePersistedVizControl<
     NonNullable<ComplexHeatmapConfig['normalize']>
   >(metadata, 'normalize', 'none');
   const [clusterMethod, setClusterMethod] = usePersistedVizControl<
     NonNullable<ComplexHeatmapConfig['cluster_method']>
   >(metadata, 'cluster_method', 'ward');
+  const [clusterMetric, setClusterMetric] = usePersistedVizControl<
+    NonNullable<ComplexHeatmapConfig['cluster_metric']>
+  >(metadata, 'cluster_metric', 'euclidean');
+  // Per-axis choices: null means "same as the shared one" (the default).
+  const [rowClusterMethod, setRowClusterMethod] = usePersistedVizControl<ClusterMethod | null>(
+    metadata,
+    'row_cluster_method',
+    null,
+  );
+  const [rowClusterMetric, setRowClusterMetric] = usePersistedVizControl<ClusterMetric | null>(
+    metadata,
+    'row_cluster_metric',
+    null,
+  );
+  const [colClusterMethod, setColClusterMethod] = usePersistedVizControl<ClusterMethod | null>(
+    metadata,
+    'col_cluster_method',
+    null,
+  );
+  const [colClusterMetric, setColClusterMetric] = usePersistedVizControl<ClusterMetric | null>(
+    metadata,
+    'col_cluster_metric',
+    null,
+  );
   // Editable in the popover but deliberately not persisted through the Tier-2
   // channel: this is a column binding, and bindings are owned by the builder's
   // mapping. Routed through the override channel it would be stripped as
@@ -249,10 +322,27 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
       annotation_source_dc_tag: config.annotation_source_dc_tag ?? null,
       col_annotation_colors: config.col_annotation_colors ?? null,
       ...(annotationPins ? { category_colors: annotationPins } : {}),
-      cluster_rows: clusterRows,
-      cluster_cols: clusterCols,
+      // Sent only when chosen, so a heatmap nobody touched keeps its cache key
+      // and the worker keeps the say on an ordered axis.
+      ...(clusterRows != null ? { cluster_rows: clusterRows } : {}),
+      ...(clusterCols != null ? { cluster_cols: clusterCols } : {}),
       cluster_method: clusterMethod,
-      cluster_metric: config.cluster_metric ?? 'euclidean',
+      cluster_metric: clusterMetric,
+      // Per-axis overrides and the long-format mapping ride along only when
+      // set: the cache key hashes the whole payload, so an always-present null
+      // would recompute every heatmap cached before these existed.
+      ...(rowClusterMethod ? { row_cluster_method: rowClusterMethod } : {}),
+      ...(rowClusterMetric ? { row_cluster_metric: rowClusterMetric } : {}),
+      ...(colClusterMethod ? { col_cluster_method: colClusterMethod } : {}),
+      ...(colClusterMetric ? { col_cluster_metric: colClusterMetric } : {}),
+      ...(config.long_row_column && config.long_col_column
+        ? {
+            long_row_column: config.long_row_column,
+            long_col_column: config.long_col_column,
+            ...(config.long_value_column ? { long_value_column: config.long_value_column } : {}),
+            long_aggregation: config.long_aggregation ?? 'mean',
+          }
+        : {}),
       normalize,
       colorscale: config.colorscale ?? null,
       filter_metadata: filters,
@@ -267,6 +357,11 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
       if (cancelled) return;
       setFigure(result.figure);
       setDims({ rows: result.row_count, cols: result.col_count });
+      setDrawnClustering(
+        typeof result.cluster_rows === 'boolean' && typeof result.cluster_cols === 'boolean'
+          ? { rows: result.cluster_rows, cols: result.cluster_cols }
+          : null,
+      );
       setDrawnColumns(result.columns ?? []);
       setColAnnotationOptions(result.available_col_annotations ?? []);
       setColAnnotationConstant(result.constant_col_annotations ?? []);
@@ -326,6 +421,15 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
     clusterCols,
     normalize,
     clusterMethod,
+    clusterMetric,
+    rowClusterMethod,
+    rowClusterMetric,
+    colClusterMethod,
+    colClusterMetric,
+    config.long_row_column,
+    config.long_col_column,
+    config.long_value_column,
+    config.long_aggregation,
     config.index_column,
     JSON.stringify(config.value_columns),
     config.value_columns_pattern,
@@ -348,8 +452,90 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
         ? groupStrip.colours
         : columnCategoryColors(categorySource, strip, ownColours?.[strip]),
     );
-    return applyDataTheme(inkStructure(recoloured, PLOT_CHROME[isDark ? 'dark' : 'light'].muted), isDark, theme);
-  }, [figure, categorySource, config.col_annotation_colors, isDark, theme, groupStrip]);
+    const chrome = PLOT_CHROME[isDark ? 'dark' : 'light'];
+    // No-data cells in the scheme's neutral border grey: off both ends of
+    // either ramp (light runs light = low, dark runs light = high).
+    const inked = recolourMissingCells(inkStructure(recoloured, chrome.muted), chrome.hover_border);
+    // Cells on their own scale have no midpoint: the shared sequential ramp,
+    // unless the component names a scale or z-scores the cells (which do).
+    const onOwnScale = normalize === 'none' || normalize === 'log1p';
+    const scaled =
+      !config.colorscale && onOwnScale
+        ? withSequentialScale(inked, PALETTES[DEFAULT_PALETTE_ID].sequential[isDark ? 'dark' : 'light'])
+        : inked;
+    return scaled;
+  }, [figure, categorySource, config.col_annotation_colors, config.colorscale, normalize, isDark, groupStrip]);
+
+  // The plot's container, measured in steps so a drag-resize does not rebuild
+  // the figure on every pixel: how much room a cell has decides its label size
+  // and whether its value is written in it.
+  const [plotEl, setPlotEl] = useState<HTMLElement | null>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!plotEl) return undefined;
+    const measure = () => {
+      const { width, height } = plotEl.getBoundingClientRect();
+      setBox(width > 0 && height > 0 ? { width, height } : null);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(plotEl);
+    return () => observer.disconnect();
+  }, [plotEl]);
+  const plotSize = useMemo(
+    () => (box ? { width: Math.round(box.width / 16) * 16, height: Math.round(box.height / 16) * 16 } : null),
+    [box],
+  );
+  const isLong = Boolean(config.long_row_column && config.long_col_column);
+  const refined = useMemo(() => {
+    if (!figure || !plotData) return null;
+    const layout = figure.layout as Record<string, unknown>;
+    if (inSplit) return { data: plotData, layout };
+    const chrome = PLOT_CHROME;
+    return refineHeatmap(plotData as Trace[], layout, {
+      rowTitle: prettifyName(isLong ? config.long_row_column : config.index_column) || null,
+      colTitle: isLong ? prettifyName(config.long_col_column) : null,
+      valueLabel: heatmapValueLabel(
+        isLong ? config.long_value_column : null,
+        isLong ? config.long_aggregation : null,
+        normalize,
+      ),
+      valueName: isLong ? config.long_value_column : null,
+      normalize,
+      size: plotSize,
+      inkOnLightCell: chrome.light.text,
+      inkOnDarkCell: chrome.dark.text,
+    });
+  }, [
+    figure,
+    plotData,
+    inSplit,
+    isLong,
+    config.long_row_column,
+    config.long_col_column,
+    config.long_value_column,
+    config.long_aggregation,
+    config.index_column,
+    normalize,
+    plotSize,
+  ]);
+  const plotLayout = useMemo(() => {
+    if (!figure) return null;
+    const base = inSplit
+      ? withoutTickLabels(figure.layout)
+      : ((refined?.layout ?? figure.layout) as Record<string, unknown>);
+    const themed = applyLayoutTheme(
+      { ...base, width: undefined, height: undefined, autosize: true },
+      isDark,
+      theme,
+    );
+    return inSplit ? themed : withTickInk(themed, refined?.axes, PLOT_CHROME[isDark ? 'dark' : 'light'].text);
+  }, [figure, refined, inSplit, isDark, theme]);
+  const themedData = useMemo(
+    () => (refined ? applyDataTheme(refined.data, isDark, theme) : null),
+    [refined, isDark, theme],
+  );
 
   // Whether the groups reached the columns, for the dispatch's "not grouped"
   // badge: the server leaves out a strip with fewer than two values.
@@ -386,7 +572,13 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   );
 
   const annotationOptions = useMemo(() => {
-    const valueSet = new Set(valueColumns);
+    // The axes of a long list are not per-row categories (the worker drops them).
+    const valueSet = new Set([
+      ...valueColumns,
+      ...(config.long_row_column && config.long_col_column
+        ? [config.long_row_column, config.long_col_column, config.long_value_column]
+        : []),
+    ]);
     const opts: string[] = [];
     if (schema) {
       for (const col of Object.keys(schema)) {
@@ -398,7 +590,15 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
     // Always include current selections even if schema-fetch failed.
     for (const c of rowAnnotationCols) if (!opts.includes(c)) opts.push(c);
     return withRanksInOrder(opts);
-  }, [schema, config.index_column, valueColumns, rowAnnotationCols]);
+  }, [
+    schema,
+    config.index_column,
+    valueColumns,
+    rowAnnotationCols,
+    config.long_row_column,
+    config.long_col_column,
+    config.long_value_column,
+  ]);
 
   // What the column-annotation picker shows selected: the requested columns
   // that the server could actually paint. A template names the fields worth
@@ -421,7 +621,7 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   const minCellPx = config.min_cell_px;
   const maxRows = config.max_rows;
   const bandsPx =
-    (clusterCols ? COL_DENDROGRAM_PX : 0) + drawnColAnnotations.length * ANNOTATION_BAND_PX;
+    (clusterColsOn ? COL_DENDROGRAM_PX : 0) + drawnColAnnotations.length * ANNOTATION_BAND_PX;
   const contentDemand = useMemo(
     () =>
       demandForPx(heatmapDemandPx(drawnRows, HEATMAP_CHROME_PX + bandsPx, minCellPx), {
@@ -448,12 +648,27 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
   // for them: the split compares what its panels publish to tell whether the
   // grouping said anything, and the configured columns are the same on every
   // panel, so publishing them first would cancel the split.
+  // A long list has no row-id column and its drawn columns are values of the
+  // column column, not columns of the table: the sample is of its own lines.
+  const longCols = useMemo(
+    () =>
+      config.long_row_column && config.long_col_column
+        ? [config.long_row_column, config.long_col_column, config.long_value_column].filter(
+            (c): c is string => Boolean(c),
+          )
+        : null,
+    [config.long_row_column, config.long_col_column, config.long_value_column],
+  );
   const previewCols = useMemo(
-    () => [
-      config.index_column,
-      ...(inSplit && drawnColumns && drawnColumns.length > 0 ? drawnColumns : valueColumns).slice(0, 12),
-    ],
-    [config.index_column, valueColumns, inSplit, drawnColumns],
+    () =>
+      longCols ?? [
+        config.index_column,
+        ...(inSplit && drawnColumns && drawnColumns.length > 0 ? drawnColumns : valueColumns).slice(
+          0,
+          12,
+        ),
+      ],
+    [longCols, config.index_column, valueColumns, inSplit, drawnColumns],
   );
   const previewReady = !inSplit || drawnColumns !== null;
   useEffect(() => {
@@ -512,27 +727,68 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
             label="Clustering method"
             value={clusterMethod}
             onChange={(v) => v && setClusterMethod(v as typeof clusterMethod)}
-            data={[
-              { value: 'ward', label: 'Ward' },
-              { value: 'single', label: 'Single' },
-              { value: 'complete', label: 'Complete' },
-              { value: 'average', label: 'Average' },
-            ]}
+            data={CLUSTER_METHODS}
+          />
+          <VizSelect
+            label="Distance"
+            value={clusterMetric}
+            onChange={(v) => v && setClusterMetric(v as typeof clusterMetric)}
+            data={CLUSTER_METRICS}
           />
           <VizSwitch
-            checked={clusterRows}
+            checked={clusterRowsOn}
             onChange={(e) => setClusterRows(e.currentTarget.checked)}
             label="Cluster rows"
           />
           <VizSwitch
-            checked={clusterCols}
+            checked={clusterColsOn}
             onChange={(e) => setClusterCols(e.currentTarget.checked)}
             label="Cluster columns"
           />
         </VizControlGroup>
+        <VizControlGroup title="Per-axis clustering">
+          <VizSelect
+            label="Row method"
+            value={rowClusterMethod ?? SAME_AS_SHARED}
+            onChange={(v) => setRowClusterMethod(axisChoice<ClusterMethod>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METHODS]}
+            disabled={!clusterRowsOn}
+          />
+          <VizSelect
+            label="Row distance"
+            value={rowClusterMetric ?? SAME_AS_SHARED}
+            onChange={(v) => setRowClusterMetric(axisChoice<ClusterMetric>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METRICS]}
+            disabled={!clusterRowsOn}
+          />
+          <VizSelect
+            label="Column method"
+            value={colClusterMethod ?? SAME_AS_SHARED}
+            onChange={(v) => setColClusterMethod(axisChoice<ClusterMethod>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METHODS]}
+            disabled={!clusterColsOn}
+          />
+          <VizSelect
+            label="Column distance"
+            value={colClusterMetric ?? SAME_AS_SHARED}
+            onChange={(v) => setColClusterMetric(axisChoice<ClusterMetric>(v))}
+            data={[{ value: SAME_AS_SHARED, label: 'Same as above' }, ...CLUSTER_METRICS]}
+            disabled={!clusterColsOn}
+          />
+        </VizControlGroup>
       </>
     ),
-    [normalize, clusterMethod, clusterRows, clusterCols],
+    [
+      normalize,
+      clusterMethod,
+      clusterMetric,
+      rowClusterMethod,
+      rowClusterMetric,
+      colClusterMethod,
+      colClusterMetric,
+      clusterRowsOn,
+      clusterColsOn,
+    ],
   );
 
   const controls = useMemo(
@@ -602,31 +858,26 @@ const ComplexHeatmapRenderer: React.FC<Props> = ({ metadata, filters, refreshTic
       empty={dims != null && (dims.rows === 0 || dims.cols === 0)}
       dataRows={dataRows ?? undefined}
       dataColumns={previewCols}
+      // The matrix as drawn. Without it the frame echoes the 200-row sample the
+      // data popover holds, which reads as if the table had 200 rows.
+      echo={dims ? `${dims.rows.toLocaleString()} rows \u00d7 ${dims.cols.toLocaleString()} columns` : undefined}
     >
       {figure ? (
+        <div style={{ width: '100%', height: '100%' }}>
         <Plot
-          data={plotData as any}
+          data={(themedData ?? []) as any}
           // plotly-complexheatmap bakes an explicit width/height into its
           // figure layout (sized for its own jupyter/standalone use case);
           // strip them so the chart fills the chrome panel responsively.
           // applyLayoutTheme retints every axis / colorbar / legend / title
           // baked at server-render time so the dark/light flip is total.
-          layout={
-            applyLayoutTheme(
-              {
-                ...(inSplit ? withoutTickLabels(figure.layout) : (figure.layout as Record<string, unknown>)),
-                width: undefined,
-                height: undefined,
-                autosize: true,
-              },
-              isDark,
-              theme,
-            ) as any
-          }
+          layout={plotLayout as any}
           useResizeHandler
           style={{ width: '100%', height: '100%' }}
           config={{ displaylogo: false, responsive: true } as any}
+          onInitialized={(_figure: unknown, graphDiv: HTMLElement) => setPlotEl(graphDiv)}
         />
+        </div>
       ) : null}
     </AdvancedVizFrame>
   );

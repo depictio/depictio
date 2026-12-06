@@ -87,6 +87,15 @@ def test_scale_kind_follows_the_named_colorscale() -> None:
     assert _heatmap_scale_kind("Viridis") == "sequential"
 
 
+def test_unnamed_scale_is_sequential_unless_cells_are_centred() -> None:
+    """A rate on its own scale has no midpoint; z-scores do."""
+    assert _heatmap_scale_kind(None, "none") == "sequential"
+    assert _heatmap_scale_kind(None, "log1p") == "sequential"
+    assert _heatmap_scale_kind(None, "row_z") == "diverging"
+    assert _heatmap_scale_kind(None, "col_z") == "diverging"
+    assert _heatmap_scale_kind("RdBu_r", "none") == "diverging"
+
+
 def test_counts_rank_the_commonest_values_onto_the_first_slots() -> None:
     universes = {"a": ["alpha", "beta", "gamma"]}
     counts = {"a": {"alpha": 1, "beta": 50, "gamma": 7}}

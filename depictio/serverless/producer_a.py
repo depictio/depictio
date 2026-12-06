@@ -1777,12 +1777,35 @@ def celery_compute_request(
             "row_annotation_cols": list(config.get("row_annotation_cols") or []),
             "col_annotations": config.get("col_annotations") or None,
             "col_annotation_colors": config.get("col_annotation_colors") or None,
-            "cluster_rows": bool(config.get("cluster_rows", True)),
-            "cluster_cols": bool(config.get("cluster_cols", True)),
+            # None is "not set": the task decides (an ordered axis of a long list
+            # stays in its order), as for the live renderer.
+            "cluster_rows": config.get("cluster_rows"),
+            "cluster_cols": config.get("cluster_cols"),
             "cluster_method": config.get("cluster_method") or "ward",
             "cluster_metric": config.get("cluster_metric") or "euclidean",
             "normalize": config.get("normalize") or "none",
             "colorscale": config.get("colorscale") or None,
+            # Sent only when set, as the live renderer does: the same payload
+            # shape means the same figure, and the pivot / per-axis clustering
+            # run in the one task both hosts dispatch.
+            **{
+                key: config[key]
+                for key in (
+                    "row_cluster_method",
+                    "row_cluster_metric",
+                    "col_cluster_method",
+                    "col_cluster_metric",
+                    "long_row_column",
+                    "long_col_column",
+                    "long_value_column",
+                )
+                if config.get(key)
+            },
+            **(
+                {"long_aggregation": config["long_aggregation"]}
+                if config.get("long_row_column") and config.get("long_aggregation")
+                else {}
+            ),
         }
 
     if kind in ("upset", "upset_plot"):

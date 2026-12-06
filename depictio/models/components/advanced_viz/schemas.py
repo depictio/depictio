@@ -1149,7 +1149,9 @@ _OPTIONAL_ROLES: dict[AdvancedVizKind, dict[str, frozenset[str]]] = {
         "sample": _STRING,
         "category": _STRING,
     },
-    "sankey": {},
+    # The weight of each flow; without it every row counts as 1. The builder
+    # offers it as a plain optional role (`value_col`).
+    "sankey": {"value": _NUMERIC},
     "pr_benchmark": {
         "support": _NUMERIC,
         "category": _STRING,
@@ -1847,6 +1849,28 @@ def _measure_columns(dc_schema: dict[str, str]) -> list[str]:
     return out
 
 
+def _long_heatmap_columns(dc_schema: dict[str, str]) -> tuple[str, str, str] | None:
+    """``(row, column, value)`` of a long table the heatmap can pivot, else None.
+
+    A long table is one line per (row, column) pair: two categorical columns that
+    name the axes and a numeric column that fills the cell (funder, country,
+    success rate). Schema order is kept, so the first two String columns are
+    the proposed axes and the first measurement the value; the builder lets the
+    author re-point them. Coordinates (``position``, ``lat``) are not values.
+    """
+    strings = [c for c, d in dc_schema.items() if _is_string(d)]
+    if len(strings) < 2:
+        return None
+    values = [
+        c
+        for c, d in dc_schema.items()
+        if d in _NUMERIC and not _POSITIONAL_RE.match(_normalize_name(c))
+    ]
+    if not values:
+        return None
+    return strings[0], strings[1], values[0]
+
+
 def _numeric_pairs(dc_schema: dict[str, str]) -> list[tuple[str, str, str]]:
     """Coordinate pairs among the numeric columns, as ``(stem, first, second)``.
 
@@ -1893,8 +1917,16 @@ def _gate_reason(
     if min_float is not None:
         float_cols = [c for c, d in dc_schema.items() if d in _FLOAT]
         if len(float_cols) < min_float:
+            if kind == "complex_heatmap" and _long_heatmap_columns(dc_schema) is not None:
+                return None  # a long table the heatmap pivots: the gate is met
+            suffix = (
+                " or a long table (2 categorical columns and 1 numeric)"
+                if kind == "complex_heatmap"
+                else ""
+            )
             return (
-                f"needs a wide numeric matrix ({min_float}+ float columns, has {len(float_cols)})"
+                f"needs a wide numeric matrix ({min_float}+ float columns, has "
+                f"{len(float_cols)}){suffix}"
             )
         if all(_STAT_LIKE_FLOAT_RE.match(_normalize_name(c)) for c in float_cols):
             return "the float columns are statistics, not a sample matrix"
@@ -1925,7 +1957,12 @@ def _apply_structural_gates(
     if min_float is not None:
         float_cols = [c for c, d in dc_schema.items() if d in _FLOAT]
         if len(float_cols) < min_float:
-            score *= _GATE_PENALTY
+            if kind == "complex_heatmap" and _long_heatmap_columns(dc_schema) is not None:
+                # Pivoted to a matrix by the long-format input: pickable, never
+                # announced (two categorical columns and a number fit any table).
+                score = _STRUCTURAL_ONLY_SCORE
+            else:
+                score *= _GATE_PENALTY
         elif float_cols and all(_STAT_LIKE_FLOAT_RE.match(_normalize_name(c)) for c in float_cols):
             # Structurally a wide matrix but semantically a stats table.
             score *= _GATE_PENALTY
@@ -2080,6 +2117,31 @@ def _shape_scatter(dc_schema: dict[str, str], draft: _Draft) -> None:
     draft.score, draft.match, draft.reasons = score, "shape", reasons
     draft.role_candidates["x"] = _front(draft.role_candidates.get("x", []), first)
     draft.role_candidates["y"] = _front(draft.role_candidates.get("y", []), second)
+
+
+def _shape_heatmap_long(dc_schema: dict[str, str], draft: _Draft) -> None:
+    """complex_heatmap: below the wide-matrix floor, a long table is read by pivoting it."""
+    if _count_dtypes(dc_schema, _FLOAT) >= _MIN_FLOAT_COLS["complex_heatmap"]:
+        return
+    long_cols = _long_heatmap_columns(dc_schema)
+    if long_cols is None:
+        return
+    row, col, value = long_cols
+    draft.match = "shape"
+    draft.reasons = [f"long table: {row} (rows) x {col} (columns), cells from {value}"]
+    # What the builder's long-format pickers start from (the config's
+    # `long_row_column` / `long_col_column` / `long_value_column`).
+    strings = [c for c, d in dc_schema.items() if _is_string(d)]
+    draft.role_candidates["long_row"] = _front(strings, row)
+    draft.role_candidates["long_col"] = _front([c for c in strings if c != row], col)
+    draft.role_candidates["long_value"] = _front(
+        [
+            c
+            for c, d in dc_schema.items()
+            if d in _NUMERIC and not _POSITIONAL_RE.match(_normalize_name(c))
+        ],
+        value,
+    )
 
 
 def _shape_parallel(dc_schema: dict[str, str], draft: _Draft) -> None:
@@ -2237,6 +2299,8 @@ def _score_kind(
         _shape_scatter(dc_schema, draft)
     elif kind == "parallel_coordinates":
         _shape_parallel(dc_schema, draft)
+    elif kind == "complex_heatmap":
+        _shape_heatmap_long(dc_schema, draft)
     elif kind == "profile":
         _shape_profile(dc_schema, draft, named)
     elif kind == "embedding":
@@ -2408,6 +2472,9 @@ _KIND_ROLE_DESCRIPTIONS: dict[AdvancedVizKind, dict[str, str]] = {
         "y": "Curve height: signal, coverage, or frequency.",
         "lower": "Optional lower bound of the confidence ribbon.",
         "upper": "Optional upper bound of the confidence ribbon.",
+    },
+    "sankey": {
+        "value": "Optional numeric weight: each flow sums this column. Empty counts one per row.",
     },
     "signal_matrix": {
         "region_id": "One matrix row per region (peak, gene, interval).",
@@ -3130,6 +3197,98 @@ _OPTIONAL_ROLES["stacked_taxonomy"] = _OPTIONAL_ROLES["stacked_bar"]
 _KIND_ROLE_DESCRIPTIONS["stacked_taxonomy"] = _KIND_ROLE_DESCRIPTIONS["stacked_bar"]
 
 
+def _wide_heatmap_example() -> dict[str, Any]:
+    """A small matrix: one row per gene, one numeric column per sample (8, the gate's floor)."""
+    samples = [f"sample_{i}" for i in range(1, 9)]
+    genes = ["TP53", "BRCA1", "EGFR", "MYC", "KRAS"]
+    rows = [
+        [gene, *[round(1 + ((g * 7 + s * 3) % 10) * 0.5, 1) for s in range(len(samples))]]
+        for g, gene in enumerate(genes)
+    ]
+    return {
+        "id": "matrix",
+        "label": "A matrix",
+        "description": (
+            "One row per item, one numeric column per sample: the table already is the heatmap."
+        ),
+        "filename": "complex_heatmap_matrix_example.csv",
+        "header": ["gene", *samples],
+        "rows": rows,
+    }
+
+
+#: What a table must look like for a kind, with a small example the builder turns
+#: into a downloadable CSV (generated client-side from these rows). Only the
+#: kinds whose input is not obvious from a column role carry one: a user with a
+#: spreadsheet cannot guess that a Sankey wants steps as columns, or that a
+#: heatmap can read either a matrix or a long list of pairs. ``examples[*].rows``
+#: are literal cells; the client writes them as-is.
+EXPECTED_SHAPES: dict[str, dict[str, Any]] = {
+    "sankey": {
+        "summary": (
+            "One line per flow. Two or more categorical columns are the steps, read "
+            "left to right; an optional numeric column weights each flow (otherwise "
+            "every line counts as 1)."
+        ),
+        "examples": [
+            {
+                "id": "flows",
+                "label": "Steps and a weight",
+                "description": (
+                    "Three step columns (funder, career stage, outcome) and a count of "
+                    "applications on each line."
+                ),
+                "filename": "sankey_example.csv",
+                "header": ["funder", "career_stage", "outcome", "applications"],
+                "rows": [
+                    ["Research Council", "Early career", "Funded", 14],
+                    ["Research Council", "Early career", "Rejected", 52],
+                    ["Research Council", "Established", "Funded", 31],
+                    ["Research Council", "Established", "Rejected", 66],
+                    ["Foundation", "Early career", "Funded", 9],
+                    ["Foundation", "Early career", "Rejected", 21],
+                    ["Foundation", "Established", "Funded", 12],
+                    ["Foundation", "Established", "Rejected", 18],
+                ],
+            }
+        ],
+    },
+    "complex_heatmap": {
+        "summary": (
+            "Either a matrix (one row per item, one numeric column per sample, 8 or "
+            "more) or a long list with one line per row/column pair, which the "
+            'builder pivots for you: choose "Long list" under Table shape, then pick the '
+            "row, column and value columns."
+        ),
+        "examples": [
+            {
+                "id": "long",
+                "label": "A long list (pivoted for you)",
+                "description": (
+                    "One line per funder and country: two categorical columns and a "
+                    "numeric one. A pair with no line is drawn as no data."
+                ),
+                "filename": "complex_heatmap_long_example.csv",
+                "header": ["funder", "country", "success_rate"],
+                "rows": [
+                    ["Research Council", "France", 0.31],
+                    ["Research Council", "Germany", 0.27],
+                    ["Research Council", "Spain", 0.18],
+                    ["Foundation", "France", 0.12],
+                    ["Foundation", "Germany", 0.22],
+                    ["Foundation", "Spain", 0.09],
+                    ["Industry", "France", 0.41],
+                    ["Industry", "Germany", 0.35],
+                    ["Charity", "Spain", 0.15],
+                    ["Charity", "Germany", 0.19],
+                ],
+            },
+            _wide_heatmap_example(),
+        ],
+    },
+}
+
+
 def kind_descriptors() -> list[dict[str, Any]]:
     """Every advanced-viz kind as the builder's picker consumes it.
 
@@ -3155,6 +3314,9 @@ def kind_descriptors() -> list[dict[str, Any]]:
             # what makes adding it safe for a snapshot read by an older
             # client.
             "legacy": bool(meta.get("legacy", False)),
+            # What the table must look like, with example rows the builder
+            # offers as a CSV download; null for kinds whose roles say it all.
+            "expected_shape": EXPECTED_SHAPES.get(kind),
         }
         for kind, meta in KIND_METADATA.items()
     ]
