@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  bottomMarginPx,
   cellValueFontSize,
   formatCellValue,
   formatCompact,
@@ -264,6 +265,40 @@ describe('refineHeatmap', () => {
     const heat = out.data.find((t: any) => t.type === 'heatmap') as any;
     expect(heat.z).toBe((f.data[1] as any).z);
     expect(heat.x).toBe((f.data[1] as any).x);
+  });
+});
+
+describe('bottom margin', () => {
+  // Measured in a headless Plotly render of a country x year map (13 years,
+  // 12px labels, a 12px "Year" title): labels end 32px under the axis at 45
+  // degrees and 24px upright, the title takes the next ~17px. A flat 96px
+  // left 47px (tilted) to 63px (upright) of blank figure under the title.
+  it('holds the labels and the title and little more', () => {
+    expect(bottomMarginPx(4, 12, -45, true)).toBe(55);
+    expect(bottomMarginPx(4, 12, 0, true)).toBe(38);
+    expect(bottomMarginPx(4, 12, -45, false)).toBe(37);
+  });
+
+  it('reaches as far as a turned label does', () => {
+    expect(bottomMarginPx(20, 12, -90, false)).toBe(Math.ceil(4 + 20 * 12 * 0.6 + 4));
+    expect(bottomMarginPx(0, 12, -90, true)).toBe(3 + 15 + 4);
+  });
+
+  it('sizes the bottom band of a titled map to its year labels', () => {
+    const f = figure(13, 3);
+    f.layout.xaxis2.ticktext = Array.from({ length: 13 }, (_, i) => `${2013 + i}`);
+    // Too narrow for upright labels: they stay tilted.
+    const out = refineHeatmap(f.data, f.layout, { ...opts, size: { width: 500, height: 400 } });
+    const layout = out.layout as any;
+    expect(layout.xaxis2.tickangle).toBe(-45);
+    expect(layout.margin.b).toBe(55);
+    expect(layout.margin.b).toBeLessThan(96);
+  });
+
+  it('keeps the library margin of an untitled map when it is larger', () => {
+    const f = figure();
+    const out = refineHeatmap(f.data, f.layout, { ...opts, colTitle: null });
+    expect((out.layout as any).margin.b).toBe(110);
   });
 });
 

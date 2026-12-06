@@ -222,6 +222,36 @@ export interface RefineOptions {
   inkOnDarkCell: string;
 }
 
+/** Plotly's distance from the axis line to its tick labels (tick + pad), px. */
+const TICK_LABEL_OFFSET_PX = 4;
+/** Room an axis title of `font.size` 12 takes under the labels: Plotly's ~3px
+ *  offset plus a line of text. */
+const AXIS_TITLE_BAND_PX = 3 + Math.ceil(12 * 1.2);
+/** Air under the last line of the band. */
+const BOTTOM_GAP_PX = 4;
+
+/**
+ * The bottom margin a heatmap's column labels need, plus their title when
+ * there is one: a label of `chars` characters at `fontPx` is a box
+ * `chars * 0.6em` long and one line tall; turned by `tickangle` it reaches
+ * `|sin| * length + |cos| * fontPx` below the axis.
+ */
+export function bottomMarginPx(
+  chars: number,
+  fontPx: number,
+  tickangle: unknown,
+  titled: boolean,
+): number {
+  const angle = (Math.abs(Number(tickangle) || 0) * Math.PI) / 180;
+  const labels =
+    chars > 0
+      ? TICK_LABEL_OFFSET_PX +
+        Math.abs(Math.sin(angle)) * chars * fontPx * 0.6 +
+        Math.abs(Math.cos(angle)) * fontPx
+      : 0;
+  return Math.ceil(labels + (titled ? AXIS_TITLE_BAND_PX : 0) + BOTTOM_GAP_PX);
+}
+
 /**
  * The figure with readable labels, titles, colour bar, hover and cell values.
  * Returns the inputs untouched when the figure is not one plain heatmap (a
@@ -296,7 +326,16 @@ export function refineHeatmap(
   // The right band holds the row labels, their title and the colour bar.
   const labelPx = Math.ceil(longestRow * rowSize * 0.6);
   margin.r = Math.max(margin.r ?? 0, labelPx + (rowTitle ? 28 : 0) + 84);
-  if (colTitle) margin.b = Math.max(margin.b ?? 0, 96);
+  // The bottom band holds the column labels at the size and angle just set,
+  // and their title under them. A flat 96px left ~50-80px of blank figure
+  // under a row of four-digit years.
+  const bottomPx = bottomMarginPx(
+    xAxis.showticklabels === false ? 0 : longestCol,
+    colSize,
+    xAxis.tickangle,
+    Boolean(colTitle),
+  );
+  margin.b = colTitle ? bottomPx : Math.max(margin.b ?? 0, bottomPx);
 
   // Colour bar: named, formatted ticks, slim.
   const valueTitle =
