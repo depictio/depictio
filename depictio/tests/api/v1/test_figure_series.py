@@ -182,7 +182,7 @@ class TestSecondaryAxis:
         )
         assert [t.type for t in fig.data] == ["bar", "scatter"]
         line = fig.data[1]
-        assert line.yaxis == "y2" and line.mode == "lines"
+        assert line.yaxis == "y2" and line.mode.startswith("lines")
         assert line.name == "Success rate"
         axis = fig.layout.yaxis2
         assert axis.overlaying == "y" and axis.side == "right"
@@ -207,7 +207,8 @@ class TestSecondaryAxis:
         fig = create_figure_from_data(
             APPS, "line", {"x": "year", "y": "rate", "y2": "submitted", "y2_type": "bar"}
         )
-        bars = fig.data[-1]
+        # Drawn first, under the line (`TestSeriesLook`).
+        bars = fig.data[0]
         assert bars.type == "bar" and bars.yaxis == "y2"
         totals = APPS.group_by("year").agg(pl.col("submitted").sum()).sort("year")
         assert list(bars.y) == totals["submitted"].to_list()
@@ -457,3 +458,234 @@ class TestHierarchy:
     @pytest.mark.parametrize("visu", ["sunburst", "treemap"])
     def test_not_on_the_aggregation_fast_path(self, visu):
         assert plan_aggregation(visu, {"path": ["continent", "country"]}) is None
+
+
+# ---------------------------------------------------------------------------
+# The default look (styling the author did not set)
+# ---------------------------------------------------------------------------
+
+#: One row per year: the counts are in the thousands, the rate a fraction.
+YEARLY = pl.DataFrame(
+    {
+        "year": [2019, 2020, 2021, 2022, 2023],
+        "europe": [3100, 3200, 3350, 3700, 3850],
+        "asia": [950, 1010, 980, 1150, 1270],
+        "africa": [160, 170, 175, 190, 210],
+        "applications": [5200, 5450, 5500, 6100, 6500],
+        "success_rate": [0.144, 0.150, 0.154, 0.151, 0.149],
+    }
+)
+
+
+def _palette(theme: str = "light") -> list[str]:
+    from depictio.models import palettes
+
+    return palettes.categorical(None, theme)
+
+
+def _colour(trace) -> str:
+    return (trace.marker.color if trace.type == "bar" else trace.line.color).upper()
+
+
+class TestSeriesLook:
+    def test_several_lines(self):
+        fig = create_figure_from_data(
+            YEARLY, "line", {"x": "year", "y": ["europe", "asia", "africa"]}
+        )
+        # The theme's categorical palette, in order.
+        assert [_colour(t) for t in fig.data] == [c.upper() for c in _palette()[:3]]
+        for trace in fig.data:
+            assert trace.line.width == pytest.approx(2.5)
+            assert trace.line.shape in (None, "linear")
+            # Five points: a dot on each, ringed in the surface colour.
+            assert trace.mode == "lines+markers"
+            assert trace.marker.line.width
+        assert fig.layout.hovermode == "x unified"
+        assert fig.data[0].hovertemplate.startswith("%{fullData.name}")
+        legend = fig.layout.legend
+        assert legend.orientation == "h" and legend.yanchor == "bottom" and legend.y > 1
+        assert not legend.title.text
+        # Light grid on y only, thousands in full, one tick per year.
+        assert fig.layout.yaxis.gridcolor and fig.layout.xaxis.showgrid is False
+        assert fig.layout.yaxis.tickformat == ","
+        assert fig.layout.xaxis.dtick == 1
+
+    def test_dark_theme_takes_the_dark_palette(self):
+        fig = create_figure_from_data(
+            YEARLY, "line", {"x": "year", "y": ["europe", "asia"]}, theme="dark"
+        )
+        assert [_colour(t) for t in fig.data] == [c.upper() for c in _palette("dark")[:2]]
+
+    @pytest.mark.parametrize("fast", [False, True])
+    def test_bars_and_a_rate_line_on_the_right(self, fast):
+        kwargs = {"x": "year", "y": "applications", "y2": "success_rate"}
+        if fast:
+            plan = plan_aggregation("bar", kwargs)
+            assert plan is not None
+            fig = build_aggregated_figure(YEARLY.lazy(), plan)
+        else:
+            fig = create_figure_from_data(YEARLY, "bar", kwargs)
+        bars, line = fig.data
+        # Bars first and under the line, see-through; the line takes the next colour.
+        assert bars.type == "bar" and line.type == "scatter"
+        assert bars.zorder < line.zorder
+        assert 0 < bars.marker.opacity < 1
+        palette = [c.upper() for c in _palette()]
+        assert _colour(bars) == palette[0] and _colour(line) == palette[1]
+        # Both axes titled after their columns; the right one has no grid of its own.
+        assert fig.layout.yaxis.title.text == "applications"
+        assert fig.layout.yaxis2.title.text == "success_rate"
+        assert fig.layout.yaxis2.showgrid is False
+        assert fig.layout.yaxis.tickformat == ","
+        assert fig.layout.yaxis2.tickformat.endswith("%")
+        assert fig.layout.yaxis2.hoverformat == ".1%"
+        assert fig.layout.hovermode == "x unified"
+        assert fig.layout.legend.orientation == "h" and fig.layout.legend.y > 1
+
+    def test_a_line_on_the_left_is_drawn_over_bars_on_the_right(self):
+        # plotly.js draws an overlaying axis's traces over the main one's: the
+        # line disappeared behind the bars. Bars first, the line above them.
+        fig = create_figure_from_data(
+            YEARLY,
+            "line",
+            {"x": "year", "y": "success_rate", "y2": "applications", "y2_type": "bar"},
+        )
+        assert [t.type for t in fig.data] == ["bar", "scatter"]
+        bars, line = fig.data
+        assert bars.yaxis == "y2" and line.yaxis in (None, "y")
+        assert line.zorder > bars.zorder
+        # Colours keep the series order, not the drawing order.
+        palette = [c.upper() for c in _palette()]
+        assert _colour(line) == palette[0] and _colour(bars) == palette[1]
+
+    def test_lines_coloured_by_a_column(self):
+        long = YEARLY.unpivot(
+            index="year", on=["europe", "asia"], variable_name="continent", value_name="apps"
+        )
+        fig = create_figure_from_data(
+            long, "line", {"x": "year", "y": "apps", "color": "continent"}
+        )
+        assert fig.layout.hovermode == "x unified"
+        assert fig.layout.legend.orientation == "h"
+        # The legend names the column the colours stand for.
+        assert fig.layout.legend.title.text == "continent"
+
+    def test_author_choices_win(self):
+        fig = create_figure_from_data(
+            YEARLY,
+            "line",
+            {
+                "x": "year",
+                "y": ["europe", "asia"],
+                "color_discrete_sequence": ["#111111", "#222222"],
+                "markers": False,
+                "line_shape": "spline",
+                "hover_data": ["applications"],
+            },
+        )
+        assert [_colour(t) for t in fig.data] == ["#111111", "#222222"]
+        assert all(t.mode == "lines" for t in fig.data)
+        assert all(t.line.shape == "spline" for t in fig.data)
+        assert "applications" in fig.data[0].hovertemplate
+
+    def test_a_title_sits_above_the_legend_row(self):
+        fig = create_figure_from_data(
+            YEARLY,
+            "bar",
+            {"x": "year", "y": "applications", "y2": "success_rate", "title": "Applications"},
+        )
+        title = fig.layout.title
+        assert title.yref == "container" and title.y == 1 and title.yanchor == "top"
+        assert fig.layout.margin.t >= 80
+
+    def test_no_value_labels_on_bars_under_a_line(self):
+        import json
+
+        from depictio.api.v1.services.figure.annotations import apply_annotations
+
+        fig = create_figure_from_data(
+            YEARLY, "bar", {"x": "year", "y": "applications", "y2": "success_rate"}
+        )
+        marked = apply_annotations(
+            json.loads(fig.to_json()), None, figure_style="default", theme="light"
+        )
+        assert not any(t.get("texttemplate") for t in marked["data"])
+        plain = create_figure_from_data(YEARLY, "bar", {"x": "year", "y": "applications"})
+        marked = apply_annotations(
+            json.loads(plain.to_json()), None, figure_style="default", theme="light"
+        )
+        assert marked["data"][0].get("texttemplate")
+
+    def test_a_single_series_keeps_its_look(self):
+        fig = create_figure_from_data(YEARLY, "line", {"x": "year", "y": "europe"})
+        assert fig.layout.hovermode is None and fig.layout.legend.orientation is None
+
+    def test_number_formats(self):
+        from depictio.api.v1.services.figure.figure_builder import axis_number_format
+
+        assert axis_number_format([[0.12, 0.18]]) == (".0%", ".1%")
+        assert axis_number_format([[0.144, 0.154]]) == (".1%", ".1%")
+        assert axis_number_format([[1200, 5300]]) == (",", ",.2~f")
+        assert axis_number_format([[12000, 53000]]) == ("~s", ",.2~f")
+        assert axis_number_format([[600, 700], [500, 400]], stacked=True)[0] == ","
+        # Small numbers keep plotly's ticks (`~s` would write 0.5 as 500m), and
+        # whole numbers in [0, 1] are no rate.
+        assert axis_number_format([[1.5, 12.25]]) is None
+        assert axis_number_format([[0, 1, 1]]) is None
+
+
+class TestHierarchyLook:
+    @pytest.mark.parametrize("visu", ["sunburst", "treemap"])
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_one_palette_colour_per_branch(self, visu, theme):
+        fig = create_figure_from_data(
+            APPS,
+            visu,
+            {"path": ["continent", "country"], "values": "amount"},
+            theme=theme,
+        )
+        trace = fig.data[0]
+        colours = dict(zip(trace.ids, trace.marker.colors))
+        palette = [c.upper() for c in _palette(theme)]
+        # Branches in the order of their names, every level below a tint of it.
+        assert colours["Asia"].upper() == palette[0]
+        assert colours["Europe"].upper() == palette[1]
+        assert colours["Europe/FR"].upper() not in palette
+        # A missing level is a remainder: grey, not a palette colour.
+        assert colours[HIERARCHY_MISSING_LABEL].upper() not in palette
+        assert len(trace.insidetextfont.color) == len(trace.ids)
+        assert trace.marker.line.width and trace.marker.line.color
+        assert "%{percentRoot" in trace.hovertemplate and "amount" in trace.hovertemplate
+        assert fig.layout.uniformtext.mode == "hide"
+
+    def test_treemap_shows_the_value(self):
+        fig = create_figure_from_data(
+            APPS, "treemap", {"path": ["continent", "country"], "values": "amount"}
+        )
+        assert "%{value" in fig.data[0].texttemplate
+
+    def test_a_colour_column_keeps_px_colours(self):
+        fig = create_figure_from_data(
+            APPS, "sunburst", {"path": ["continent", "country"], "color": "continent"}
+        )
+        assert "continent" in fig.data[0].hovertemplate
+
+    def test_dashboard_colours_follow_the_first_level(self):
+        from depictio.api.v1.services.figure.figure_builder import merge_category_colors
+
+        kwargs = merge_category_colors(
+            {"continent": {"Europe": "#123456"}},
+            {"path": ["continent", "country"]},
+        )
+        fig = create_figure_from_data(APPS, "sunburst", kwargs)
+        colours = dict(zip(fig.data[0].ids, fig.data[0].marker.colors))
+        assert colours["Europe"] == "#123456"
+
+
+class TestColourOverridesWithSeveralY:
+    def test_several_y_columns_take_no_colour_override(self):
+        from depictio.api.v1.services.figure.figure_builder import draws_series_per_column
+
+        assert draws_series_per_column({"y": ["submitted", "granted"]})
+        assert not draws_series_per_column({"y": ["submitted"]})
+        assert not draws_series_per_column({"y": "submitted"})

@@ -345,6 +345,9 @@ def build_aggregated_figure(
         margin={"l": 50, "r": 20, "t": 40, "b": 40},
         uirevision="persistent",
     )
+    from depictio.api.v1.services.figure.figure_builder import make_room_for_title_and_legend
+
+    make_room_for_title_and_legend(fig)
     # The margins above are a floor, not a ceiling. Fixed, they clip whatever
     # doesn't fit: a bar chart over long category names ("Candidatus_Sacchari-
     # bacteria") rotates its ticks, needs far more than 40px below the plot, and
@@ -922,6 +925,7 @@ def _build_groupby(
     from depictio.api.v1.services.figure.figure_builder import (
         add_secondary_axis,
         label_wide_series,
+        style_series_figure,
     )
 
     kwargs = _px_kwargs(plan, template)
@@ -933,6 +937,15 @@ def _build_groupby(
         if secondary is None:
             return None
         add_secondary_axis(fig, secondary, plan.visu_type, kwargs, plan.secondary, reduced=True)
+    # The px path's default look of several series (`style_series_figure`):
+    # same colours, legend, axes and tooltip whichever path drew the bars.
+    style_series_figure(
+        fig,
+        plan.visu_type,
+        kwargs,
+        theme=plan.theme,
+        secondary=any(t.yaxis not in (None, "y") for t in fig.data),
+    )
     if render_stats is not None:
         render_stats["rows_displayed"] = frame.height
         render_stats["sampled"] = False
