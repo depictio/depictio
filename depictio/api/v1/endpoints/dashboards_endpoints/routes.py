@@ -9936,18 +9936,25 @@ async def export_dashboard_family_as_yaml(
             "Use the parent dashboard ID for family export.",
         )
 
-    # Check permissions (read access)
+    # Check permissions (read access): same rule as export_dashboard_as_yaml
     project_id = main_dashboard.get("project_id")
     if project_id:
         project = projects_collection.find_one({"_id": ObjectId(project_id)})
         is_public = project.get("is_public", False) if project else False
         project_name = project.get("name", "") if project else ""
+        if not is_public and not check_project_permission(project_id, current_user, "viewer"):
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
     else:
         is_public = main_dashboard.get("is_public", False)
         project_name = ""
-
-    if not is_public and current_user is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
+        if not is_public:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
 
     # Get all child tabs
     child_tabs = list(
