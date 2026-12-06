@@ -24,6 +24,28 @@ export function isMissingCellsTrace(trace: unknown): boolean {
   return !!meta && typeof meta === 'object' && meta.complexheatmap === 'missing';
 }
 
+/**
+ * The no-data cells painted `colour`, the neutral of the scheme on show.
+ *
+ * The compute paints them once, in whichever theme its request named (the
+ * worker draws light unless told otherwise, and a cached result serves both
+ * schemes), so on a dark surface they came out a bright light grey: the top of
+ * the dark ramp, which runs light = high. The renderer knows the scheme on
+ * show, so it repaints them here.
+ */
+export function recolourMissingCells<T>(data: T[], colour: string): T[] {
+  return data.map((trace) => {
+    if (!isMissingCellsTrace(trace)) return trace;
+    return {
+      ...(trace as unknown as Trace),
+      colorscale: [
+        [0, colour],
+        [1, colour],
+      ],
+    } as unknown as T;
+  });
+}
+
 /** An evenly spaced Plotly colourscale from a ramp's stops. */
 export function rampToColorscale(ramp: readonly string[]): Array<[number, string]> {
   const last = ramp.length - 1;
