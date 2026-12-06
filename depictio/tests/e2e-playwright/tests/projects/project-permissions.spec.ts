@@ -13,7 +13,9 @@
  *     segmented control; Classic (?chrome=base) keeps the ag-grid with one
  *     checkbox column per role. The helpers below drive whichever renders.
  *   - Delete = per-row trash ActionIcon (title "Remove user").
- *   - Visibility toggle opens a confirm modal ("Make Public"/"Make Private").
+ *   - Visibility is a Private | Instance | Public segmented control. Opening
+ *     a project wider asks for confirmation ("Make Instance"); closing it is
+ *     immediate.
  *
  * Runs for admins in standard AND single-user mode; skipped in public mode
  * (temporary users cannot manage permissions).
@@ -21,7 +23,6 @@
 
 import { test, expect, getAuthMode } from "@fixtures/auth";
 import { credentials } from "@fixtures/credentials";
-import { clickMantineSwitch } from "@fixtures/ui";
 
 // Seeded Iris reference project (same id the Cypress suite targeted).
 const IRIS_PROJECT_ID = "646b0f3c1e4a2d7f8e5b8c9a";
@@ -33,6 +34,19 @@ type Page = import("@playwright/test").Page;
 type Role = "Owner" | "Editor" | "Viewer";
 
 /** Which chrome style renders: Glass (default) or Classic (`base`). */
+/** The visibility position the segmented control shows. */
+async function shownVisibility(page: Page): Promise<string> {
+  return page
+    .locator("[data-testid='project-visibility-control'] input:checked")
+    .inputValue();
+}
+
+async function expectVisibility(page: Page, value: string): Promise<void> {
+  await expect
+    .poll(() => shownVisibility(page), { timeout: 10_000 })
+    .toBe(value);
+}
+
 async function isGlass(page: Page): Promise<boolean> {
   return page.evaluate(() => document.documentElement.dataset.chrome === "glass");
 }
@@ -118,7 +132,10 @@ test.describe("Project Permissions", () => {
   });
 
   test("admin sees management controls enabled", async ({ page }) => {
-    await expect(page.locator("[data-testid='project-visibility-switch']")).toBeEnabled();
+    // Private and Instance are offered on every multi-user instance.
+    const control = page.locator("[data-testid='project-visibility-control']");
+    await expect(control.locator("input[value='private']")).toBeEnabled();
+    await expect(control.locator("input[value='instance']")).toBeEnabled();
     await expect(page.locator("[data-testid='permissions-add-user-input']")).toBeVisible();
     // Add button is disabled until an email is typed.
     await expect(page.locator("[data-testid='permissions-add-user-btn']")).toBeDisabled();
@@ -176,27 +193,42 @@ test.describe("Project Permissions", () => {
     await removeIfPresent(page);
   });
 
-  test("visibility toggle opens the confirm modal and cancel keeps state", async ({
-    page,
-  }) => {
-    const visibilitySwitch = page.locator("[data-testid='project-visibility-switch']");
-    // The switch enables only once the current user + project have loaded
+  test("opening the project wider asks first and cancel keeps state", async ({ page }) => {
+    const control = page.locator("[data-testid='project-visibility-control']");
+    // The control enables only once the current user + project have loaded
     // and the canManage gate passes.
-    await expect(visibilitySwitch).toBeEnabled({ timeout: 15_000 });
-    const wasChecked = await visibilitySwitch.isChecked();
+    await expect(control.locator("input[value='instance']")).toBeEnabled({ timeout: 15_000 });
+    const was = await shownVisibility(page);
+    test.skip(was === "public", "Project is public; no wider position to ask for.");
 
-    await clickMantineSwitch(page, "project-visibility-switch");
+    // Closing a project is immediate, so start from Private.
+    if (was === "instance") {
+      await page.locator("[data-testid='project-visibility-private']").click();
+      await expectVisibility(page, "private");
+    }
+
+    await page.locator("[data-testid='project-visibility-instance']").click();
     await expect(page.getByText("Change Project Visibility")).toBeVisible({
       timeout: 10_000,
     });
     // The confirm button names the target state.
     await expect(page.locator("[data-testid='confirm-visibility-btn']")).toContainText(
-      wasChecked ? /Make Private/ : /Make Public/,
+      /Make Instance/,
     );
 
     // Cancel: no change is persisted.
     await page.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByText("Change Project Visibility")).toBeHidden();
-    expect(await visibilitySwitch.isChecked()).toBe(wasChecked);
+    await expectVisibility(page, "private");
+
+    // Leave the project as it was found.
+    if (was === "instance") {
+      await page.locator("[data-testid='project-visibility-instance']").click();
+      await page.locator("[data-testid='confirm-visibility-btn']").click();
+      await expect(page.getByText("Change Project Visibility")).toBeHidden({
+        timeout: 10_000,
+      });
+      await expectVisibility(page, "instance");
+    }
   });
 });
