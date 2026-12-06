@@ -208,6 +208,35 @@ class TestSankeyAggregation:
         kingdoms = [n["label"] for n in out["nodes"] if n["step_index"] == 0]
         assert kingdoms == ["Bacteria", "Archaea"]
 
+    @pytest.mark.parametrize("sort_mode", ["total_flow", "alphabetical", "input"])
+    def test_a_category_without_flow_has_no_node(self, sort_mode):
+        """Plotly drops a node whose links all carry 0, then reads ``node.x`` /
+        ``node.y`` by the nodes it kept: left in, it shifted every later pinned
+        position by one and ran a column off the plot."""
+        df = pl.DataFrame(
+            {
+                "continent": ["Europe", "Asia", "Unknown", "Europe", "Asia"],
+                "scheme": ["Advanced", "Synergy", "Synergy", "Synergy", "Advanced"],
+                "budget": [5.0, 2.0, 0.0, 3.0, 1.0],
+            }
+        )
+        out = _sankey_result_from_frame(
+            df,
+            step_cols=["continent", "scheme"],
+            value_col="budget",
+            sort_mode=sort_mode,
+            min_link_value=0,
+            step_filters={},
+        )
+        labels = [n["label"] for n in out["nodes"]]
+        assert "Unknown" not in labels
+        trace = out["figure"]["data"][0]
+        assert len(trace["node"]["label"]) == len(trace["node"]["y"]) == out["node_count"] == 4
+        assert all(v > 0 for v in trace["link"]["value"])
+        assert max(trace["link"]["source"] + trace["link"]["target"]) == 3
+        # The step pickers still offer it.
+        assert "Unknown" in out["step_options"]["continent"]
+
 
 def _plotly_boxes(columns, node_value, ys, pad):
     """Plotly's sizing of pinned nodes, then its push-down of overlaps."""

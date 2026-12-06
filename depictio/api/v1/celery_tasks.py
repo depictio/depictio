@@ -3187,6 +3187,33 @@ def _sankey_stack_y(
     return ys
 
 
+def _sankey_drop_unlinked(
+    node_rows: list[dict],
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    link_labels: list[str],
+) -> tuple[list[dict], list[int], list[int], list[float], list[str]]:
+    """Drop the links Plotly drops (value not > 0) and the nodes no link is left on.
+
+    Plotly removes such a node before it reads ``node.x`` / ``node.y``, and
+    indexes those arrays by the nodes it kept: one unlinked node (a category
+    whose flow sums to 0, a value every link of which ``min_link_value``
+    removed) hands every later node the position of the one after it, so a
+    pinned column runs off the plot. Without them, the arrays line up.
+    """
+    keep_links = [k for k, v in enumerate(values) if v > 0]
+    linked = sorted({sources[k] for k in keep_links} | {targets[k] for k in keep_links})
+    remap = {old: new for new, old in enumerate(linked)}
+    return (
+        [node_rows[i] for i in linked],
+        [remap[sources[k]] for k in keep_links],
+        [remap[targets[k]] for k in keep_links],
+        [values[k] for k in keep_links],
+        [link_labels[k] for k in keep_links],
+    )
+
+
 def _sankey_result_from_frame(
     df,
     *,
@@ -3331,6 +3358,10 @@ def _sankey_result_from_frame(
         targets.append(seen[tk])
         values.append(float(row["value"]))
         link_labels.append(f"{row['source_value']} → {row['target_value']}")
+
+    node_rows, sources, targets, values, link_labels = _sankey_drop_unlinked(
+        node_rows, sources, targets, values, link_labels
+    )
 
     # Plotly ignores the order of the node array, so the sort order is pinned
     # with explicit positions (see `_sankey_node_positions`).

@@ -208,9 +208,21 @@ export function sankeyFromColumns(
     linkLabels.push(`${l.sourceValue} → ${l.targetValue}`);
   }
 
+  // Plotly drops a link whose value is not > 0 and a node no link is left
+  // on, then reads `node.x` / `node.y` by the nodes it kept: one such node
+  // shifts every later pinned position by one. Drop them here, as the server
+  // does (`_sankey_drop_unlinked`).
+  const kept = sankeyDropUnlinked(nodeRows, sources, targets, values, linkLabels);
+
   // Plotly ignores the order of the node array, so the sort order is pinned
   // with explicit positions (see `sankeyNodePositions`).
-  const { x: nodeX, y: nodeY } = sankeyNodePositions(nodeRows, stepCols.length, sources, targets, values);
+  const { x: nodeX, y: nodeY } = sankeyNodePositions(
+    kept.nodeRows,
+    stepCols.length,
+    kept.sources,
+    kept.targets,
+    kept.values,
+  );
 
   // Plotly figure — minimal layout, renderer adds template / dark mode.
   const figDict = {
@@ -219,36 +231,67 @@ export function sankeyFromColumns(
         type: 'sankey',
         arrangement: 'snap',
         node: {
-          label: nodeRows.map((n) => n.label),
+          label: kept.nodeRows.map((n) => n.label),
           x: nodeX,
           y: nodeY,
           pad: 14,
           thickness: 18,
         },
         link: {
-          source: sources,
-          target: targets,
-          value: values,
-          label: linkLabels,
+          source: kept.sources,
+          target: kept.targets,
+          value: kept.values,
+          label: kept.linkLabels,
         },
       },
     ],
     layout: { font: { size: 12 }, margin: { l: 8, r: 8, t: 24, b: 8 } },
   };
 
-  const totalFlow = values.reduce<number>((acc, v) => acc + v, 0);
+  const totalFlow = kept.values.reduce<number>((acc, v) => acc + v, 0);
 
   return {
     figure: figDict,
-    nodes: nodeRows,
+    nodes: kept.nodeRows,
     step_cols: stepCols,
-    node_count: nodeRows.length,
-    link_count: values.length,
+    node_count: kept.nodeRows.length,
+    link_count: kept.values.length,
     total_flow: totalFlow,
     row_count: sel.length,
     // Rows before the step filters; the flow above aggregates all of them.
     input_rows: inputRows,
     step_options: stepOptions,
+  };
+}
+
+/**
+ * The links Plotly keeps (value > 0) and the nodes they touch, re-indexed —
+ * the port of `_sankey_drop_unlinked` (depictio/api/v1/celery_tasks.py).
+ */
+export function sankeyDropUnlinked<T>(
+  nodeRows: readonly T[],
+  sources: readonly number[],
+  targets: readonly number[],
+  values: readonly number[],
+  linkLabels: readonly string[],
+): { nodeRows: T[]; sources: number[]; targets: number[]; values: number[]; linkLabels: string[] } {
+  const keepLinks: number[] = [];
+  values.forEach((v, k) => {
+    if (v > 0) keepLinks.push(k);
+  });
+  const linked = new Set<number>();
+  for (const k of keepLinks) {
+    linked.add(sources[k]);
+    linked.add(targets[k]);
+  }
+  const order = [...linked].sort((a, b) => a - b);
+  const remap = new Map<number, number>(order.map((old, i) => [old, i]));
+  return {
+    nodeRows: order.map((i) => nodeRows[i]),
+    sources: keepLinks.map((k) => remap.get(sources[k]) as number),
+    targets: keepLinks.map((k) => remap.get(targets[k]) as number),
+    values: keepLinks.map((k) => values[k]),
+    linkLabels: keepLinks.map((k) => linkLabels[k]),
   };
 }
 
