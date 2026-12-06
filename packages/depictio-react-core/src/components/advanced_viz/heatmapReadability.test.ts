@@ -171,6 +171,11 @@ describe('zRows', () => {
     ]);
     expect(zRows({ z: { dtype: 'f8', bdata } }, 4, 2)).toBeNull();
   });
+  it('reads a cell with no value as NaN, not 0', () => {
+    const rows = zRows({ z: [[1, null]] }, 2, 1) as number[][];
+    expect(rows[0][0]).toBe(1);
+    expect(Number.isNaN(rows[0][1])).toBe(true);
+  });
 });
 
 describe('refineHeatmap', () => {
@@ -223,6 +228,34 @@ describe('refineHeatmap', () => {
     const out = refineHeatmap(two, f.layout, opts);
     expect(out.data).toBe(two);
     expect(out.layout).toBe(f.layout);
+  });
+
+  it('writes no value into a cell with no data and hovers it as "no data"', () => {
+    const f = figure();
+    const heat = f.data[1] as any;
+    heat.z[0][1] = null;
+    const overlay = {
+      type: 'heatmap',
+      x: heat.x,
+      y: heat.y,
+      z: heat.z.map((row: unknown[]) => row.map((v) => (v === null ? 1 : null))),
+      customdata: heat.customdata,
+      colorscale: [
+        [0, '#DEE2E6'],
+        [1, '#DEE2E6'],
+      ],
+      hovertemplate: 'row: %{customdata[0]}<br>col: %{customdata[1]}<br>no data<extra></extra>',
+      meta: { complexheatmap: 'missing' },
+    };
+    const out = refineHeatmap([...f.data, overlay], f.layout, opts);
+    // Refined, not left alone as a split: the overlay is not a second value heatmap.
+    const text = out.data[out.data.length - 1] as any;
+    expect(text.mode).toBe('text');
+    expect(text.text).toHaveLength(11);
+    expect(text.text).not.toContain('0%');
+    const grey = out.data.find((t: any) => t.meta?.complexheatmap === 'missing') as any;
+    expect(grey.hovertemplate).toContain('no data');
+    expect(grey.colorscale).toBe(overlay.colorscale);
   });
 
   it('does not touch the cell order', () => {

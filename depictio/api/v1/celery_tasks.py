@@ -1888,6 +1888,10 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "col_cluster_method": col_cluster_method,
         "col_cluster_metric": col_cluster_metric,
         "normalize": normalize_for_lib,
+        # A cell with no value (a pair a long list never names) is drawn in the
+        # chrome's neutral border grey, on the theme in view, so it reads as
+        # empty rather than as a value at the scale's middle.
+        "missing_color": palettes.chrome(payload.get("theme") or "light")["hover_border"],
     }
     if row_annotation_cols:
         # Stable categorical colour map per annotation column — keyed on the

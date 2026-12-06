@@ -12,6 +12,7 @@
  * colour scale on the trace): nothing here is a literal colour.
  */
 import { decodeBdata, isPlotlyTypedArray } from '../../plotlyData';
+import { isMissingCellsTrace } from './heatmapInk';
 
 type Trace = Record<string, any>;
 type Layout = Record<string, any>;
@@ -196,7 +197,11 @@ export function zRows(trace: Trace, nx: number, ny: number): number[][] | null {
     return Array.from({ length: ny }, (_, r) => flat.slice(r * nx, (r + 1) * nx));
   }
   if (Array.isArray(z) && z.every((row) => Array.isArray(row))) {
-    return (z as unknown[][]).map((row) => row.map(Number));
+    // A cell with no value arrives as null, which Number() would read as 0 and
+    // write a "0" in: it stays NaN, so it gets no text.
+    return (z as unknown[][]).map((row) =>
+      row.map((v) => (v === null || v === undefined || v === '' ? NaN : Number(v))),
+    );
   }
   return null;
 }
@@ -227,7 +232,11 @@ export function refineHeatmap(
   layout: Layout,
   opts: RefineOptions,
 ): { data: Trace[]; layout: Layout; axes?: { x: string; y: string } } {
-  const heatmaps = data.filter((t) => t && (t.type === 'heatmap' || t.type === 'heatmapgl'));
+  // The "no data" overlay paints the value heatmap's holes; it is not a second
+  // value heatmap.
+  const heatmaps = data.filter(
+    (t) => t && (t.type === 'heatmap' || t.type === 'heatmapgl') && !isMissingCellsTrace(t),
+  );
   if (heatmaps.length !== 1) return { data, layout };
   const hm = heatmaps[0];
   const xs = numbers(hm.x);
@@ -309,7 +318,13 @@ export function refineHeatmap(
     (format === 'percent' ? '.1%' : '.3~g') +
     '}</b><extra></extra>';
 
-  const out: Trace[] = data.map((t) => (t === hm ? { ...hm, colorbar, hovertemplate } : t));
+  const out: Trace[] = data.map((t) => {
+    if (t === hm) return { ...hm, colorbar, hovertemplate };
+    if (isMissingCellsTrace(t)) {
+      return { ...t, hovertemplate: '%{customdata[0]} · %{customdata[1]}: <i>no data</i><extra></extra>' };
+    }
+    return t;
+  });
 
   // Values in the cells, in whichever ink reads on the cell they sit on.
   const digits = format === 'percent' && (room.pitchX ?? 0) >= 52 ? 1 : 0;

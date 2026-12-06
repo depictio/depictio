@@ -3266,7 +3266,7 @@ EXPECTED_SHAPES: dict[str, dict[str, Any]] = {
                 "label": "A long list (pivoted for you)",
                 "description": (
                     "One line per funder and country: two categorical columns and a "
-                    "numeric one. A pair with no line reads as 0."
+                    "numeric one. A pair with no line is drawn as no data."
                 ),
                 "filename": "complex_heatmap_long_example.csv",
                 "header": ["funder", "country", "success_rate"],

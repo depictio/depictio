@@ -41,22 +41,20 @@ export function compactNumber(v: number): string {
 export type FlowFormat = 'raw' | 'fraction' | 'count';
 
 // A unit that is a money symbol with a magnitude prefix: "M€" is millions of
-// euros. The value is rolled into the unit on display ("8 300 M€" is "8.3 Md€")
+// euros. The value is rolled into the unit on display ("8 300 M€" is "8.3 B€")
 // instead of stacking an SI prefix on top of it ("8.3 k M€").
 const MONEY = /^(Md|[kMGB])?([\u20ac$\u00a3])$/;
 const PREFIX_FACTOR: Record<string, number> = { '': 1, k: 1e3, M: 1e6, G: 1e9, B: 1e9, Md: 1e9 };
 
-/** Scale steps by currency: the euro says "Md" for 1e9 (French), the others "B". */
-function moneySteps(symbol: string): Array<[number, string]> {
-  const billion = symbol === '\u20ac' ? 'Md' : 'B';
-  return [
-    [1e12, 'T'],
-    [1e9, billion],
-    [1e6, 'M'],
-    [1e3, 'k'],
-    [1, ''],
-  ];
-}
+// Scale steps for every currency. The UI is English, so 1e9 is "B" (B€ too);
+// "Md" is still read back as a unit prefix, never written.
+const MONEY_STEPS: Array<[number, string]> = [
+  [1e12, 'T'],
+  [1e9, 'B'],
+  [1e6, 'M'],
+  [1e3, 'k'],
+  [1, ''],
+];
 
 /** `{factor, symbol}` of a prefixed money unit ("M€" gives 1e6 and "€"), else null. */
 export function parseMoneyUnit(unit: string): { factor: number; symbol: string } | null {
@@ -70,13 +68,13 @@ function roundedBody(x: number): string {
   return String(Number(x.toFixed(1)));
 }
 
-/** A value in a money unit, scaled so it reads in 1 to 999: 8300 "M€" gives "8.3 Md€". */
+/** A value in a money unit, scaled so it reads in 1 to 999: 8300 "M€" gives "8.3 B€". */
 export function formatMoney(v: number, unit: string): string | null {
   const parsed = parseMoneyUnit(unit);
   if (!parsed) return null;
   const base = v * parsed.factor;
   const a = Math.abs(base);
-  const steps = moneySteps(parsed.symbol);
+  const steps = MONEY_STEPS;
   const [div, prefix] = steps.find(([d]) => a >= d) ?? steps[steps.length - 1];
   const body = a < 1 && a > 0 ? String(Number(base.toFixed(2))) : roundedBody(base / div);
   return `${body} ${prefix}${parsed.symbol}`;

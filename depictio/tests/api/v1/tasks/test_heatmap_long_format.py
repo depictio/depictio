@@ -45,14 +45,32 @@ def test_pivot_makes_one_row_per_funder_and_one_column_per_country() -> None:
     assert wide.height == 3
 
 
-def test_pivot_averages_lines_sharing_a_pair_and_reads_a_gap_as_zero() -> None:
+def test_pivot_averages_lines_sharing_a_pair_and_leaves_a_gap_empty() -> None:
     wide, _ = pivot_long_to_wide(
         _lines(), row_column="funder", col_column="country", value_column="rate"
     )
     by_funder = {r["funder"]: r for r in wide.iter_rows(named=True)}
     assert by_funder["B"]["fr"] == pytest.approx(0.2)  # mean of 0.1 and 0.3
-    assert by_funder["A"]["es"] == 0.0  # no line for the pair
+    # No line for the pair: no value, not a 0 the data never said.
+    assert by_funder["A"]["es"] is None
     assert by_funder["C"]["de"] == pytest.approx(0.9)
+
+
+def test_a_nan_cell_is_as_empty_as_a_missing_pair() -> None:
+    lines = pl.DataFrame(
+        {"r": ["a", "a", "b"], "c": ["x", "y", "x"], "v": [1.0, float("nan"), 2.0]}
+    )
+    wide, _ = pivot_long_to_wide(lines, row_column="r", col_column="c", value_column="v")
+    by_row = {r["r"]: r for r in wide.iter_rows(named=True)}
+    assert by_row["a"]["y"] is None
+    assert by_row["b"]["y"] is None
+
+
+def test_a_count_of_no_line_is_zero() -> None:
+    wide, _ = pivot_long_to_wide(
+        _lines(), row_column="funder", col_column="country", value_column=None, aggregation="count"
+    )
+    assert wide.filter(pl.col("funder") == "A")["es"].item() == 0.0
 
 
 @pytest.mark.parametrize(
@@ -311,3 +329,61 @@ def test_a_matrix_only_value_list_left_from_the_matrix_shape_is_reported() -> No
         _resolve_heatmap_value_columns(
             out, ["sample_1", "sample_2"], None, excluded={index}, long_format=True
         )
+
+
+def test_a_missing_pair_is_drawn_as_no_data_not_as_zero(monkeypatch) -> None:
+    """End to end through the library: the value trace holds no number for the
+    gap (so no cell text, no colour), and a grey overlay says "no data"."""
+    import base64
+    import math
+
+    import numpy as np
+    import plotly_complexheatmap
+
+    from depictio.api.v1 import celery_tasks
+    from depictio.models import palettes
+
+    real = plotly_complexheatmap.ComplexHeatmap
+    monkeypatch.setattr(
+        "depictio.api.v1.db.deltatables_collection",
+        SimpleNamespace(find_one=lambda *_a, **_k: {"delta_table_location": "s3://x/y"}),
+    )
+    monkeypatch.setattr(
+        "depictio.api.v1.deltatables_utils.load_deltatable_lite", lambda **_k: _lines()
+    )
+    oid = "0" * 24
+    result = celery_tasks.compute_complex_heatmap.run(
+        {
+            "wf_id": oid,
+            "dc_id": oid,
+            "long_row_column": "funder",
+            "long_col_column": "country",
+            "long_value_column": "rate",
+            "theme": "dark",
+        }
+    )
+    assert plotly_complexheatmap.ComplexHeatmap is real
+    traces = [t for t in result["figure"]["data"] if t.get("type") == "heatmap"]
+    values = next(t for t in traces if "value:" in str(t.get("hovertemplate")))
+    overlay = next(t for t in traces if t.get("meta") == {"complexheatmap": "missing"})
+
+    def cell(trace: dict, row: str, col: str) -> float:
+        z = trace["z"]
+        if isinstance(z, dict):  # Plotly 6 ships z as a base64 typed array
+            flat = np.frombuffer(base64.b64decode(z["bdata"]), dtype=np.dtype(z["dtype"]))
+            z = flat.reshape([int(n) for n in str(z["shape"]).split(",")])
+        z = np.asarray(z, dtype=float)
+        r = [cd[0][0] for cd in trace["customdata"]].index(row)
+        c = [cd[1] for cd in trace["customdata"][0]].index(col)
+        return float(z[r][c])
+
+    assert math.isnan(cell(values, "A", "es"))
+    assert cell(values, "C", "de") == pytest.approx(0.9)
+    # No cell text anywhere on the value trace, so the gap carries no label.
+    assert not values.get("text") and not values.get("texttemplate")
+    assert values.get("hoverongaps") is False
+    assert cell(overlay, "A", "es") == 1.0
+    assert math.isnan(cell(overlay, "C", "de"))
+    assert "no data" in overlay["hovertemplate"]
+    grey = palettes.chrome("dark")["hover_border"]
+    assert overlay["colorscale"] == [[0.0, grey], [1.0, grey]]
