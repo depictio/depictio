@@ -48,6 +48,7 @@ interface MapConfig {
   locations_column?: string;
   location_mode?: string;
   geo_scope?: string;
+  geo_projection?: string;
   choropleth_aggregation?: string;
   color_continuous_scale?: string;
   value_format?: string;
@@ -183,7 +184,7 @@ const MapPreview: React.FC = () => {
     const layout = {
       autosize: true,
       margin: { l: 0, r: 0, t: 4, b: 4 },
-      geo: countryGeoLayout(config.geo_scope, scheme),
+      geo: countryGeoLayout(config.geo_scope, scheme, config.geo_projection),
       paper_bgcolor: 'rgba(0,0,0,0)',
       font: { color: chrome.text },
     } as Partial<Plotly.Layout>;
@@ -269,6 +270,7 @@ const MapPreview: React.FC = () => {
     config.locations_column,
     config.location_mode,
     config.geo_scope,
+    config.geo_projection,
     config.color_continuous_scale,
     config.value_format,
     config.color_column,

@@ -932,6 +932,7 @@ export { collapseMapAttribution } from './components/map/collapseMapAttribution'
 export { ensureGeoTopojson } from './components/map/geoAssets';
 export {
   GEO_FRAMES,
+  GEO_PROJECTIONS,
   GEO_RESOLUTION,
   categoriesByCount,
   categoryChip,
@@ -939,6 +940,7 @@ export {
   countryColorscale,
   countryGeoLayout,
   countryScaleLegend,
+  geoFrame,
   noDataColor,
   noDataLegendTrace,
   valueTicks,

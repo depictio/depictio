@@ -1795,6 +1795,7 @@ class DashboardDataLite(BaseModel):
                     "featureidkey": "id",
                     "location_mode": "iso3",
                     "geo_scope": "world",
+                    "geo_projection": "auto",
                     "placement": "grid",
                     "floating_initial_state": "compact",
                 }
@@ -2335,6 +2336,7 @@ class DashboardDataLite(BaseModel):
                     "featureidkey": "id",
                     "location_mode": "iso3",
                     "geo_scope": "world",
+                    "geo_projection": "auto",
                     "geojson_data": None,
                     "geojson_url": None,
                     "geojson_dc_id": None,
