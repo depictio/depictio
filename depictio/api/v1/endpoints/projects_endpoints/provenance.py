@@ -26,6 +26,9 @@ SERVER_OWNED_PROJECT_FIELDS: tuple[str, ...] = (
     # Internal read-only access (#1526): an owner's choice, through its own
     # route. An imported or re-created project arrives without it.
     "internal_anonymous_read",
+    # The "Public" visibility (anyone, without an account): written with
+    # `is_public` by `PUT /projects/{id}/visibility` only.
+    "anonymous_read",
 )
 
 

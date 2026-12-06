@@ -28,6 +28,16 @@ What the reader may then see is decided by ``depictio.api.v1.permissions``: the
 projects whose owner set ``Project.internal_anonymous_read`` and nothing else
 (not ``is_public``, not the ``"*"`` wildcard), at viewer level.
 
+**The public scope.** On an instance that also sets
+``DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED``, a token-less request that
+is not an internal one (any address, any host name) becomes the same principal
+with the *public* scope: it reads only the projects whose owner chose the
+"Public" visibility (``Project.anonymous_read`` with ``is_public``), through
+the same ``READ_ROUTES`` and never through ``EXPORT_ROUTES``. A request a page on
+another site made (``Sec-Fetch-Site``) is refused here too. An internal reader
+reads both its own projects and the public ones. The scope is a byte of the id
+(``permissions.reader_scope``), so a shim carrying only the id keeps it.
+
 The reader is never stored. Its id is an ObjectId with a fixed prefix
 (``permissions.INTERNAL_READER_ID_PREFIX``) followed by a keyed hash of the
 client address and the browser's random session id
@@ -53,17 +63,26 @@ from pydantic import Field
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.permissions import (
+    ANONYMOUS_READ_FLAG,
     INTERNAL_READ_FLAG,
     INTERNAL_READER_ID_PREFIX,
+    READER_SCOPE_INTERNAL,
+    READER_SCOPE_PUBLIC,
+    anonymous_public_projects_active,
     is_internal_reader,
     is_internal_reader_id,
+    reader_project_query,
+    reader_scope,
+    scope_byte,
 )
 from depictio.models.models.users import User
 
 __all__ = [
+    "ANONYMOUS_READ_FLAG",
     "EXPORT_ROUTES",
     "INTERNAL_READ_FLAG",
     "READER_EMAIL",
+    "PUBLIC_READER_EMAIL",
     "READ_ROUTES",
     "SESSION_HEADER",
     "InternalReader",
@@ -73,9 +92,11 @@ __all__ = [
     "internal_access_active",
     "is_internal_reader",
     "is_internal_reader_id",
+    "public_reader_active",
     "reader_for_request",
     "reader_id",
     "reader_rate_scope",
+    "readonly_offer",
     "relayed_by_untrusted_proxy",
     "resolve_client_ip",
 ]
@@ -87,6 +108,7 @@ _SESSION_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 #: Shown wherever a user's email is: never a real mailbox, never stored.
 READER_EMAIL = "internal-reader@depictio.internal"
+PUBLIC_READER_EMAIL = "public-reader@depictio.internal"
 
 #: ``User.password`` must look like a bcrypt hash; this one matches no password
 #: (it is not a valid hash), and the reader never reaches a password check.
@@ -104,6 +126,8 @@ class InternalReader(User):
     client_ip: str = Field(default="", exclude=True)
     #: Whether the request carried a well-formed session id.
     has_session: bool = Field(default=False, exclude=True)
+    #: ``"internal"`` (from an allowed network) or ``"public"`` (from anywhere).
+    reader_scope: str = Field(default=READER_SCOPE_INTERNAL, exclude=True)
 
 
 # ---------------------------------------------------------------------------
@@ -276,6 +300,11 @@ def internal_access_active() -> bool:
     return True
 
 
+def public_reader_active() -> bool:
+    """Whether a token-less visitor from anywhere may read the "Public" projects."""
+    return anonymous_public_projects_active()
+
+
 def exports_enabled() -> bool:
     """Whether internal readers may also take offline copies."""
     return internal_access_active() and bool(
@@ -444,13 +473,13 @@ def _session_id(request: Request) -> str:
     return raw if _SESSION_RE.fullmatch(raw) else ""
 
 
-def reader_id(client_ip: str, session: str) -> ObjectId:
-    """The reader's id for this address and session: fixed prefix + keyed hash."""
+def reader_id(client_ip: str, session: str, scope: str = READER_SCOPE_INTERNAL) -> ObjectId:
+    """The reader's id for this address and session: fixed prefix, scope byte, keyed hash."""
     key = str(settings.auth.internal_api_key).encode()
     digest = hmac.new(
-        key, f"internal-reader|{client_ip}|{session}".encode(), hashlib.sha256
+        key, f"{scope}-reader|{client_ip}|{session}".encode(), hashlib.sha256
     ).digest()
-    return ObjectId(INTERNAL_READER_ID_PREFIX + digest[:7])
+    return ObjectId(INTERNAL_READER_ID_PREFIX + scope_byte(scope) + digest[:6])
 
 
 def _route_key(request: Request) -> tuple[str, str] | None:
@@ -464,33 +493,56 @@ def _route_key(request: Request) -> tuple[str, str] | None:
     return module, name
 
 
-def route_admits_reader(request: Request) -> bool:
-    """Whether the routed endpoint is one the reader may reach."""
+def route_admits_reader(request: Request, scope: str = READER_SCOPE_INTERNAL) -> bool:
+    """Whether the routed endpoint is one the reader may reach.
+
+    A public reader never reaches the export routes: an offline copy of a
+    public project is the pre-built public download (#1480), when offered.
+    """
     key = _route_key(request)
     if key is None:
         return False
     if key in READ_ROUTES:
         return True
-    return key in EXPORT_ROUTES and exports_enabled()
+    return scope == READER_SCOPE_INTERNAL and key in EXPORT_ROUTES and exports_enabled()
+
+
+def _public_client_ip(request: Request) -> str | None:
+    """The address a public reader is counted by, or ``None`` to refuse it.
+
+    No network or host requirement (the public projects are the internet's),
+    but a page on another site still never reads through a visitor's browser.
+    """
+    if not public_reader_active() or foreign_browser_request(request):
+        return None
+    return resolve_client_ip(request) or "unknown"
 
 
 def reader_for_request(request: Request | None) -> InternalReader | None:
-    """The internal reader for a token-less request, or ``None`` to refuse it."""
+    """The anonymous reader for a token-less request, or ``None`` to refuse it.
+
+    Internal first (it reads more); otherwise, where the instance opens
+    "Public" projects to everyone, the public reader.
+    """
     if request is None:
         return None
+    scope = READER_SCOPE_INTERNAL
     client_ip = client_ip_if_internal(request)
     if client_ip is None:
+        scope = READER_SCOPE_PUBLIC
+        client_ip = _public_client_ip(request)
+    if client_ip is None:
         return None
-    if not route_admits_reader(request):
+    if not route_admits_reader(request, scope):
         logger.debug(
-            f"Internal read-only access: {request.method} {request.url.path} is not a "
-            "route the reader may use."
+            f"Anonymous read-only access ({scope}): {request.method} {request.url.path} "
+            "is not a route the reader may use."
         )
         return None
     session = _session_id(request)
     return InternalReader(
-        id=reader_id(client_ip, session),  # ty: ignore[invalid-argument-type]
-        email=READER_EMAIL,
+        id=reader_id(client_ip, session, scope),  # ty: ignore[invalid-argument-type]
+        email=READER_EMAIL if scope == READER_SCOPE_INTERNAL else PUBLIC_READER_EMAIL,
         password=_NO_PASSWORD,
         is_admin=False,
         is_anonymous=True,
@@ -498,6 +550,7 @@ def reader_for_request(request: Request | None) -> InternalReader | None:
         is_verified=False,
         client_ip=client_ip,
         has_session=bool(session),
+        reader_scope=scope,
     )
 
 
@@ -511,15 +564,41 @@ def reader_rate_scope(user: Any) -> str | None:
     if not is_internal_reader(user):
         return None
     ip = getattr(user, "client_ip", "") or ""
-    return f"internal-ip:{ip or 'unknown'}"
+    prefix = "public-ip" if reader_scope(user) == READER_SCOPE_PUBLIC else "internal-ip"
+    return f"{prefix}:{ip or 'unknown'}"
 
 
-def flagged_project_exists() -> bool:
-    """Whether any project lets internal readers in (for the SPA's offer)."""
+def flagged_project_exists(scope: str = READER_SCOPE_INTERNAL) -> bool:
+    """Whether any project lets a reader of ``scope`` in (for the SPA's offer)."""
     from depictio.api.v1.db import projects_collection
 
+    probe = ObjectId(INTERNAL_READER_ID_PREFIX + scope_byte(scope) + bytes(6))
     try:
-        return projects_collection.find_one({INTERNAL_READ_FLAG: True}, {"_id": 1}) is not None
+        return projects_collection.find_one(reader_project_query(probe), {"_id": 1}) is not None
     except Exception as exc:  # noqa: BLE001 - an offer is not worth a failed page
-        logger.warning(f"Internal read-only access: project lookup failed ({exc}).")
+        logger.warning(f"Anonymous read-only access: project lookup failed ({exc}).")
         return False
+
+
+def readonly_offer(request: Request | None) -> dict:
+    """What the sign-in page may offer this client without an account.
+
+    ``{"available", "exports", "scope"}``: ``scope`` is ``"internal"`` when the
+    request comes from an allowed internal network, ``"public"`` when the
+    instance opens "Public" projects to everyone, ``None`` otherwise.
+    ``available`` once a project is readable in that scope.
+    """
+    if request is not None and client_ip_if_internal(request) is not None:
+        available = flagged_project_exists(READER_SCOPE_INTERNAL)
+        return {
+            "available": available,
+            "exports": bool(available and exports_enabled()),
+            "scope": READER_SCOPE_INTERNAL,
+        }
+    if request is not None and _public_client_ip(request) is not None:
+        return {
+            "available": flagged_project_exists(READER_SCOPE_PUBLIC),
+            "exports": False,
+            "scope": READER_SCOPE_PUBLIC,
+        }
+    return {"available": False, "exports": False, "scope": None}

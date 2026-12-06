@@ -1244,6 +1244,9 @@ def prepare_docs_for_import(
                 doc["internal_anonymous_read"] = bool(
                     (existing_project or {}).get("internal_anonymous_read", False)
                 )
+                # So is the "Public" visibility (anyone without an account): it
+                # only ever reads together with `is_public`, below.
+                doc["anonymous_read"] = bool((existing_project or {}).get("anonymous_read", False))
                 if not keep_bundle_visibility:
                     doc["is_public"] = bool((existing_project or {}).get("is_public", False))
                 project_public = bool(doc.get("is_public", False))

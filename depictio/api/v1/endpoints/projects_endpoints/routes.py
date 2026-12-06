@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable
+from typing import Literal
 
 import boto3
 from bson import ObjectId
@@ -1789,28 +1790,140 @@ async def toggle_public_private(
         assert_project_unlocked(project_id)
     is_public_bool = is_public.lower() == "true"
 
-    projects_collection.update_one(
-        {"_id": ObjectId(project_id)},
-        {"$set": {"is_public": is_public_bool, "last_modified": utc_now_str()}},
-    )
-
-    # Visibility is project-driven: dashboards carry a derived `is_public`
-    # flag (read by listings and badges) that must follow the project.
-    cascade_counts = cascade_project_visibility(project_id, is_public_bool)
-
-    # A private project offers visitors no offline copy (#1480): its bundles are
-    # deleted. The owner's choice is kept, so making it public again offers
-    # them again only if it was (or the instance default) on.
+    # This older two-position switch never opens a project to visitors without
+    # an account: making it private also closes the "Public" position, and
+    # making it public leaves it as it was (closed, since private closed it).
+    fields: dict = {"is_public": is_public_bool}
     if not is_public_bool:
-        _drop_public_bundles(project_id)
-    else:
-        _schedule_public_bundles(project_id)
+        fields["anonymous_read"] = False
+    cascade_counts = _apply_project_visibility(project_id, fields)
 
     return {
         "success": True,
         "message": f"Project '{project['name']}' with ID '{project_id}' is now {'public' if is_public_bool else 'private'}.",
         **cascade_counts,
     }
+
+
+def _apply_project_visibility(project_id: str, fields: dict) -> dict:
+    """Write a project's visibility fields and follow them through.
+
+    Visibility is project-driven: dashboards carry a derived `is_public` flag
+    (read by listings and badges) that must follow the project. A private
+    project offers visitors no offline copy (#1480): its bundles are deleted.
+    The owner's choice is kept, so making it public again offers them again
+    only if it was (or the instance default) on.
+    """
+    is_public_bool = bool(fields["is_public"])
+    projects_collection.update_one(
+        {"_id": ObjectId(project_id)},
+        {"$set": {**fields, "last_modified": utc_now_str()}},
+    )
+    cascade_counts = cascade_project_visibility(project_id, is_public_bool)
+    if not is_public_bool:
+        _drop_public_bundles(project_id)
+    else:
+        _schedule_public_bundles(project_id)
+    return cascade_counts
+
+
+#: The three positions of a project's visibility.
+ProjectVisibility = Literal["private", "instance", "public"]
+
+
+def project_visibility(project: dict) -> ProjectVisibility:
+    """The position a stored project is in.
+
+    ``public`` on a public-mode instance is plain ``is_public`` (its anonymous
+    user already reads every public project); behind sign-in it also needs
+    ``anonymous_read``. Whether the instance currently lets visitors without an
+    account in is a separate question (``anonymous_public_projects_active``).
+    """
+    if project.get("is_public") is not True:
+        return "private"
+    if settings.auth.is_public_mode or project.get("anonymous_read") is True:
+        return "public"
+    return "instance"
+
+
+class ProjectVisibilityRequest(BaseModel):
+    """Move a project to one of the three visibility positions."""
+
+    visibility: ProjectVisibility
+    #: The owner read what "Public" means (anyone, without an account, reads
+    #: the project's dashboards and data). Required to move up to Public,
+    #: ignored otherwise.
+    acknowledged: bool = False
+
+
+@projects_endpoint_router.put("/{project_id}/visibility")
+async def set_project_visibility(
+    project_id: str,
+    request: ProjectVisibilityRequest,
+    current_user=Depends(get_current_user),
+):
+    """Set a project's visibility: Private, Instance or Public.
+
+    * ``private``: members only (``is_public`` off).
+    * ``instance``: every signed-in account (``is_public`` on, ``anonymous_read``
+      off). Not offered on a public-mode instance (409): anyone there can get a
+      guest account, so "signed in" does not narrow anything.
+    * ``public``: anyone, without an account (``is_public`` and
+      ``anonymous_read`` on). Behind sign-in this needs
+      ``DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED`` (404 while it is off,
+      also in single-user mode); on a public-mode instance it is what
+      ``is_public`` always meant. Moving up to it needs ``acknowledged`` (422).
+
+    Owner-gated like ``/toggle_public_private``: a sysadmin may change it on a
+    published (locked) project, anyone else meets the lock (409). Moving down
+    never needs the instance's switch, so an owner can always close a project
+    the instance once opened.
+    """
+    from depictio.api.v1.permissions import anonymous_public_projects_active
+
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    project = _async_get_project_from_id(PyObjectId(project_id), current_user, projects_collection)
+    if not _can_manage_project_sharing(project, current_user):
+        raise HTTPException(
+            status_code=403, detail="User does not have permission to update this project."
+        )
+    if not getattr(current_user, "is_admin", False):
+        assert_project_unlocked(project_id)
+
+    public_mode = settings.auth.is_public_mode
+    target = request.visibility
+    current = project_visibility(project)
+    if target == "instance" and public_mode:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This instance is in public mode: anyone can get a guest account, so a project "
+                "open to every signed-in account is open to everyone. Choose Public or Private."
+            ),
+        )
+    if target == "public" and current != "public":
+        if not public_mode and not anonymous_public_projects_active():
+            raise HTTPException(
+                status_code=404,
+                detail="Public projects (read without an account) are not enabled on this "
+                "instance.",
+            )
+        if not request.acknowledged:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Confirm that anyone, without an account, may read this project before "
+                    "making it public."
+                ),
+            )
+
+    fields = {"is_public": target != "private", "anonymous_read": target == "public"}
+    cascade_counts = _apply_project_visibility(project_id, fields)
+    logger.info(
+        f"Project {project_id} visibility {current} -> {target} (by user {current_user.id})"
+    )
+    return {"success": True, "visibility": target, **fields, **cascade_counts}
 
 
 def _drop_public_bundles(project_id: object) -> None:

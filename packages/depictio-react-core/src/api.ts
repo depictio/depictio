@@ -209,6 +209,11 @@ async function ensureFreshAccessToken(windowMs = REFRESH_WINDOW_MS): Promise<str
 // session id so two people behind one address do not share export jobs.
 
 const INTERNAL_READONLY_KEY = 'depictio:internal-readonly';
+const READONLY_SCOPE_KEY = 'depictio:readonly-scope';
+
+/** Which door the visitor came through: an internal network, or the
+ *  instance's "Public" projects. Only words on the page depend on it. */
+export type ReadonlyScope = 'internal' | 'public';
 
 /** Header carrying the internal read-only session id. */
 export const INTERNAL_SESSION_HEADER = 'X-Depictio-Internal-Session';
@@ -231,8 +236,22 @@ export function isInternalReadonly(): boolean {
   return internalReadonlySession() !== null;
 }
 
+/** The scope the visitor chose to browse in (see `ReadonlyScope`). */
+export function readonlyScope(): ReadonlyScope {
+  try {
+    return localStorage.getItem(READONLY_SCOPE_KEY) === 'public' ? 'public' : 'internal';
+  } catch {
+    return 'internal';
+  }
+}
+
 /** Start browsing read-only: a fresh random session id, kept until sign-in. */
-export function enterInternalReadonly(): void {
+export function enterInternalReadonly(scope: ReadonlyScope = 'internal'): void {
+  try {
+    localStorage.setItem(READONLY_SCOPE_KEY, scope);
+  } catch {
+    // Storage blocked: only the marker's wording depends on it.
+  }
   if (internalReadonlySession()) return;
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
@@ -248,6 +267,7 @@ export function enterInternalReadonly(): void {
 export function leaveInternalReadonly(): void {
   try {
     localStorage.removeItem(INTERNAL_READONLY_KEY);
+    localStorage.removeItem(READONLY_SCOPE_KEY);
   } catch {
     // ignore
   }
@@ -3965,6 +3985,9 @@ export interface ServerInfo {
     /** Owners may open a project to anonymous read-only visitors from the
      *  instance's internal networks (#1526). */
     internal_readonly?: boolean;
+    /** Owners may choose the "Public" visibility (anyone, without an
+     *  account) on this instance behind sign-in. */
+    anonymous_public_projects?: boolean;
   };
 }
 
@@ -5223,7 +5246,13 @@ export interface AuthStatusResponse {
    *  request came from an allowed internal network and some project is open to
    *  it; `exports` when such a visitor may also export. Older backends omit
    *  it: treat absent as unavailable. */
-  internal_readonly?: { available: boolean; exports: boolean };
+  internal_readonly?: {
+    available: boolean;
+    exports: boolean;
+    /** `internal`: from an allowed internal network (#1526); `public`: the
+     *  instance opens its "Public" projects to everyone. */
+    scope?: 'internal' | 'public' | null;
+  };
 }
 
 /** Session payload persisted to localStorage['local-store'] on successful auth.
@@ -5639,6 +5668,9 @@ export interface ProjectListEntry {
   /** Visitors from the instance's internal networks may read it without
    *  signing in (#1526). Written only by `setInternalAnonymousRead`. */
   internal_anonymous_read?: boolean;
+  /** With `is_public`: anyone, without an account, may read it (the "Public"
+   *  visibility). Written only by `setProjectVisibility`. */
+  anonymous_read?: boolean | null;
   /** Creation time, UTC "YYYY-MM-DD HH:MM:SS". */
   registration_time?: string;
   /** Last modification time, UTC. Empty when never edited since creation. */
@@ -7933,6 +7965,31 @@ export async function toggleProjectVisibility(
     { method: 'POST', },
   );
   if (!res.ok) await throwHttpError(res, 'Failed to toggle project visibility');
+}
+
+/** The three positions of a project's visibility: members only, every
+ *  signed-in account of the instance, or anyone without an account. */
+export type ProjectVisibility = 'private' | 'instance' | 'public';
+
+/** Move a project to one of the three visibility positions. Owners only;
+ *  moving up to `public` needs `acknowledged`. */
+export async function setProjectVisibility(
+  projectId: string,
+  visibility: ProjectVisibility,
+  acknowledged = false,
+): Promise<{
+  success: boolean;
+  visibility: ProjectVisibility;
+  is_public: boolean;
+  anonymous_read: boolean;
+}> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/visibility`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ visibility, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change project visibility');
+  return res.json();
 }
 
 export interface ProjectPermissionsInput {

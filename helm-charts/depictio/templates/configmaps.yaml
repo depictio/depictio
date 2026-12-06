@@ -67,6 +67,9 @@ data:
   # networks, proxies and hosts take a comma-separated string or a YAML list.
   DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED | default "false" | quote }}
   DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED | default "false" | quote }}
+  # "Public" projects behind sign-in: anyone, without an account, reads the
+  # projects whose owners chose the Public visibility. Off unless set.
+  DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED | default "false" | quote }}
   {{- range $name := list "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS" }}
   {{- with index $.Values.backend.env $name }}
   {{ $name }}: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}

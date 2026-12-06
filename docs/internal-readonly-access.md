@@ -15,14 +15,23 @@ It is **off by default** and needs three decisions:
 
 Without all three, nothing changes: a request without a token gets a 401 as before.
 
+![Internal read-only access: decisions and per-request checks](images/internal-readonly/internal-readonly_access.png)
+
+Opening a project to everyone, without an account and from any network, is a different
+decision: the **Public** visibility, described in
+[project-visibility.md](project-visibility.md). It reuses this reader with a public
+scope.
+
 ## What an internal reader can and cannot do
 
 An internal reader is a visitor without a token whose request comes from an allowed
 network. Such a visitor:
 
-- **sees only the projects whose owner opened them** (`internal_anonymous_read`). They
-  do not see public projects, projects shared with everyone (`"*"`), or any other
-  project. Lists (projects, dashboards) show the opened projects only;
+- **sees only the projects whose owner opened them** (`internal_anonymous_read`), plus
+  the projects whose visibility is **Public** where the instance allows those
+  (`DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED`). They do not see Instance projects
+  (every signed-in account), projects shared with everyone (`"*"`), or any other
+  project. Lists (projects, dashboards) show those projects only;
 - **reads at viewer level**: dashboards, their figures, tables and maps, filter values,
   data collection schemas and images;
 - **cannot write anything**: no save, edit, delete, comment, annotation, filter state,
@@ -118,11 +127,12 @@ From a machine on an internal network:
 
 ```bash
 curl -s https://depictio.intranet.example.org/depictio/api/v1/auth/me/optional | jq .internal_readonly
-# {"available": true, "exports": false}
+# {"available": true, "exports": false, "scope": "internal"}
 ```
 
 `available` is true only when this request qualifies **and** at least one project is
-open. Run the same request from outside: it must say `false`. Then open
+open. Run the same request from outside: it must say `false` (or `"scope": "public"`
+where the instance allows Public projects: that visitor reads those only). Then open
 `/projects/{id}/permissions` as a project owner, and turn on **Internal read-only
 access**. The switch asks for an explicit acknowledgement. Turning it off takes effect
 at once. Only owners (and administrators) may change it. Create, update and import

@@ -496,6 +496,13 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   `is_internal_reader[_id]` too, and a projection feeding `has_permission` must keep the flag.
   Refused: an untrusted peer sending a forwarding header, `Sec-Fetch-Site` cross/same-site.
   **Detail**: `docs/internal-readonly-access.md`
+- **Visibility in three positions**: Private (`is_public` off) / Instance (`is_public`) / Public
+  (`is_public` + server-owned `anonymous_read`), written together only by `PUT /projects/{id}/visibility`.
+  Behind sign-in, Public needs `DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED` (off): a token-less
+  request is then the #1526 reader with a *public* scope (id byte after the prefix,
+  `permissions.reader_scope`), Public projects only, never exports; an internal reader reads its own +
+  Public. Public mode: Public = `is_public` as before, Instance refused (409). Don't rename `is_public`;
+  the #1480 download stays keyed on it. **Detail**: `docs/project-visibility.md`
 - S3-compatible storage (bundled SeaweedFS `weed mini` locally, compose service `s3` with a
   `minio` network alias; any S3 endpoint in prod), Delta Lake format. Config prefix
   `DEPICTIO_S3_*` (`settings.s3`); legacy `DEPICTIO_MINIO_*` / `settings.minio` still accepted.

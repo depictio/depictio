@@ -134,7 +134,7 @@ const ProjectsApp: React.FC = () => {
   const readOnlyVisitor = !authLoading && !user && isInternalReadonly();
   const createDisabled = (isPublic && !user?.is_admin) || readOnlyVisitor;
   const createDisabledReason = readOnlyVisitor
-    ? 'Sign in to create a project: internal read-only access cannot change anything'
+    ? 'Sign in to create a project: read-only access without an account cannot change anything'
     : null;
 
   const exampleProject = EXAMPLE_PROJECT_IDS.map((id) =>

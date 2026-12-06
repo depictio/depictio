@@ -775,7 +775,7 @@ class TestNetworkGate:
         relay = _client("10.244.1.5", X_Forwarded_For=OUTSIDE, X_Real_IP=OUTSIDE)
         assert relay.get(f"{API}/projects/get/all").status_code == 401
         offer = relay.get(f"{API}/auth/me/optional").json()["internal_readonly"]
-        assert offer == {"available": False, "exports": False}
+        assert offer == {"available": False, "exports": False, "scope": None}
 
     def test_a_cross_site_page_gets_401(self, app_db):
         foreign = _client(Sec_Fetch_Site="cross-site", Origin="https://elsewhere.example")
@@ -859,11 +859,15 @@ class TestAuthStatus:
     def test_offered_to_an_internal_client(self, app_db):
         body = _client().get(f"{API}/auth/me/optional").json()
         assert body["user"] is None
-        assert body["internal_readonly"] == {"available": True, "exports": False}
+        assert body["internal_readonly"] == {
+            "available": True,
+            "exports": False,
+            "scope": "internal",
+        }
 
     def test_not_offered_outside(self, app_db):
         body = _client(OUTSIDE).get(f"{API}/auth/me/optional").json()
-        assert body["internal_readonly"] == {"available": False, "exports": False}
+        assert body["internal_readonly"] == {"available": False, "exports": False, "scope": None}
 
     def test_not_offered_without_a_flagged_project(self, app_db):
         app_db.projects.update_many({}, {"$set": {INTERNAL_READ_FLAG: False}})
@@ -873,7 +877,11 @@ class TestAuthStatus:
     def test_exports_advertised_when_on(self, app_db, monkeypatch):
         monkeypatch.setattr(settings.auth, "internal_anonymous_exports_enabled", True)
         body = _client().get(f"{API}/auth/me/optional").json()
-        assert body["internal_readonly"] == {"available": True, "exports": True}
+        assert body["internal_readonly"] == {
+            "available": True,
+            "exports": True,
+            "scope": "internal",
+        }
 
     def test_server_info_tells_owners_whether_they_may_open_a_project(self, app_db, monkeypatch):
         features = _client(OUTSIDE).get(f"{API}/utils/server-info").json()["features"]

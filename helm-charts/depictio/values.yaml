@@ -463,6 +463,13 @@ backend:
     # feature stays off, like an empty ALLOWED_NETWORKS.
     # DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS: "depictio.intranet.example.org"
 
+    # Project visibility "Public" on an instance behind sign-in: owners may let
+    # anyone, without an account and from any network, read a project
+    # (read-only, no exports). Off by default: the Permissions page then offers
+    # Private and Instance only. Ignored in public mode (a public project is
+    # already everyone's there). See docs/project-visibility.md.
+    DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED: "false"
+
     # Project migration (#1303). Receiving is on by default in the chart, off in
     # the code: inbound with no DEPICTIO_MIGRATION_INBOUND_SOURCES and no valid
     # invite code accepts nothing, and an invite can only be issued by an admin

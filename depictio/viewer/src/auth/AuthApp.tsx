@@ -107,14 +107,17 @@ export default function AuthApp() {
   }, [loading, status, view, wantsSignIn]);
 
   const providers = status?.sso_providers ?? [];
-  // Internal read-only access (#1526): the server offers it to this request
-  // (internal network, some project opened to it). Never beside a session.
+  // Read-only access without an account: the server offers it to this request,
+  // from an internal network (#1526) or, where the instance opens "Public"
+  // projects to everyone, from anywhere. Never beside a session.
   const internalOffer = Boolean(
     status?.internal_readonly?.available &&
       !status.user &&
       !status.is_public_mode &&
       !status.is_single_user_mode,
   );
+
+  const offerScope = status?.internal_readonly?.scope === 'public' ? 'public' : 'internal';
 
   const handleSuccess = () => window.location.assign(postAuthDestination());
 
@@ -215,7 +218,7 @@ export default function AuthApp() {
               </Button>
             </>
           )}
-          {internalOffer && <InternalReadonlyOption glass />}
+          {internalOffer && <InternalReadonlyOption glass scope={offerScope} />}
         </GlassAuthCard>
       );
     }
@@ -286,7 +289,7 @@ export default function AuthApp() {
               }
               onSuccess={handleSuccess}
             />
-            {internalOffer && <InternalReadonlyOption />}
+            {internalOffer && <InternalReadonlyOption scope={offerScope} />}
           </AuthCard>
         )}
       </div>

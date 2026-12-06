@@ -748,6 +748,20 @@ class AuthConfig(BaseSettings):
         "reports render, the HTML report. A file leaves the network boundary, so this is "
         "a second opt-in. Limited per address, failing closed.",
     )
+    # Project visibility in three positions: Private, Instance (every
+    # signed-in account) and Public (anyone, without an account). Behind
+    # sign-in, "Public" needs this switch: off, an owner cannot choose it and
+    # projects already Public are read by signed-in accounts only. Ignored in
+    # public mode (where `is_public` already means everyone) and single-user
+    # mode. See docs/project-visibility.md.
+    anonymous_public_projects_enabled: bool = Field(
+        default=False,
+        description="Let project owners choose the Public visibility on an instance behind "
+        "sign-in: anyone, without an account and from any network, reads such a project "
+        "read-only (its dashboards and data; no edits, comments, tokens or exports). Off by "
+        "default. Ignored in public mode, where a public project is already open to "
+        "everyone, and in single-user mode.",
+    )
     anonymous_user_email: str = Field(
         default="anonymous@depict.io",
         description="Default anonymous user email",

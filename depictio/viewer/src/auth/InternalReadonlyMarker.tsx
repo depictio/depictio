@@ -1,19 +1,32 @@
 import React from 'react';
 import { Affix, Badge, Button, Group, Paper, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { isInternalReadonly } from 'depictio-react-core';
+import { isInternalReadonly, readonlyScope } from 'depictio-react-core';
 
 import { rememberReturnTo } from './postAuthTarget';
 
+const COPY = {
+  internal: {
+    badge: 'Internal read-only access',
+    tip: 'You are browsing without an account from an internal network. Only the projects their owners opened to it are shown, and nothing can be changed.',
+  },
+  public: {
+    badge: 'Public read-only access',
+    tip: 'You are browsing without an account. Only the projects their owners made public are shown, and nothing can be changed.',
+  },
+} as const;
+
 /**
- * Always-visible marker for a visitor browsing read-only from an internal
- * network without an account (#1526). Not dismissible: it is the only sign
+ * Always-visible marker for a visitor browsing read-only without an account,
+ * from an internal network (#1526) or among the instance's public projects. Not dismissible: it is the only sign
  * that what they see is limited to the projects opened to the network, and
  * that nothing they do here is saved. Sign-in stays one click away.
  */
 const InternalReadonlyMarker: React.FC = () => {
   // Read once: entering or leaving the mode always navigates.
   const [active] = React.useState(isInternalReadonly);
+  const [scope] = React.useState(readonlyScope);
+  const copy = COPY[scope];
   if (!active || window.location.pathname.startsWith('/auth')) return null;
 
   const signIn = () => {
@@ -28,7 +41,7 @@ const InternalReadonlyMarker: React.FC = () => {
           <Tooltip
             multiline
             w={300}
-            label="You are browsing without an account from an internal network. Only the projects their owners opened to it are shown, and nothing can be changed."
+            label={copy.tip}
           >
             <Badge
               variant="light"
@@ -36,7 +49,7 @@ const InternalReadonlyMarker: React.FC = () => {
               leftSection={<Icon icon="mdi:shield-lock-outline" width={14} />}
               style={{ textTransform: 'none' }}
             >
-              Internal read-only access
+              {copy.badge}
             </Badge>
           </Tooltip>
           <Button size="compact-sm" variant="subtle" onClick={signIn} data-testid="internal-readonly-sign-in">

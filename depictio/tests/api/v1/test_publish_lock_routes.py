@@ -206,6 +206,8 @@ GUARDED: set[tuple[str, str]] = {
     (_PROJ, "set_public_offline_download"),
     # who may read the project without signing in, from the internal networks (#1526)
     (_PROJ, "set_internal_anonymous_read"),
+    # visibility in three positions (Private / Instance / Public), like the toggle
+    (_PROJ, "set_project_visibility"),
     # data collections and their data
     (_DC, "delete_datacollection"),
     (_DC, "update_data_collection_name"),

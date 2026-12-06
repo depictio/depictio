@@ -980,26 +980,21 @@ async def get_current_user_info_optional(
         # so the dialog can warn that an iframe snippet would be refused.
         "embed_enabled": bool(getattr(settings.fastapi, "embed_enabled", False)),
         "embed_framing_enabled": bool(getattr(settings.fastapi, "embed_allowed_origins", None)),
-        # Internal read-only access (#1526): whether THIS client, as it reaches
-        # the server, may browse the opted-in projects without signing in.
-        # Answered per request (the address decides), never the networks.
+        # Anonymous read-only access: whether THIS client, as it reaches the
+        # server, may browse without signing in, and in which scope:
+        # "internal" (an allowed internal network, #1526) or "public" (the
+        # instance opens "Public" projects to everyone). Answered per request
+        # (the address decides), never the networks.
         "internal_readonly": _internal_readonly_offer(request),
     }
 
 
 def _internal_readonly_offer(request: Request | None) -> dict:
-    """``{"available", "exports"}`` for this client: whether it may browse without
-    signing in (an allowed address and at least one opted-in project), and
-    whether it may also take offline copies."""
+    """``{"available", "exports", "scope"}`` for this client (see
+    ``internal_access.readonly_offer``)."""
     from depictio.api.v1 import internal_access
 
-    if internal_access.client_ip_if_internal(request) is None:
-        return {"available": False, "exports": False}
-    available = internal_access.flagged_project_exists()
-    return {
-        "available": available,
-        "exports": bool(available and internal_access.exports_enabled()),
-    }
+    return internal_access.readonly_offer(request)
 
 
 def _require_avatar_editor(user: Any) -> None:

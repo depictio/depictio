@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   Center,
+  Checkbox,
   Group,
   Loader,
   Modal,
@@ -18,6 +19,7 @@ import {
   Switch,
   Text,
   Title,
+  Tooltip,
   useMantineColorScheme,
   useMantineTheme,
 } from '@mantine/core';
@@ -61,7 +63,7 @@ import {
   listMyGroups,
   SHARE_CANDIDATE_MIN_QUERY,
   searchShareCandidates,
-  toggleProjectVisibility,
+  setProjectVisibility,
   updateProjectPermissions,
   useBrandAccents,
 } from 'depictio-react-core';
@@ -71,6 +73,7 @@ import type {
   MyGroup,
   PermissionsGroup,
   ProjectListEntry,
+  ProjectVisibility,
   ShareCandidate,
 } from 'depictio-react-core';
 
@@ -80,6 +83,18 @@ import { usePageTitle } from '../../branding';
 import { AccessOverview, GroupMembersPreview, useEffectiveAccess } from './AccessOverview';
 import { PublishedLockModal } from './PublishedLockControl';
 import { useMigrationUi } from '../../hooks/useMigrationUi';
+import { useServerInfo } from '../../hooks/useServerInfo';
+import {
+  VISIBILITY_LABEL,
+  VISIBILITY_ORDER,
+  needsAcknowledgement,
+  needsConfirmation,
+  showInternalReadonlyRow,
+  unavailableReason,
+  visibilityDescription,
+  visibilityOf,
+} from './projectVisibility';
+import type { VisibilityContext } from './projectVisibility';
 
 type Role = 'Owner' | 'Editor' | 'Viewer';
 const ROLES: Role[] = ['Owner', 'Editor', 'Viewer'];
@@ -220,25 +235,34 @@ function rowsToGroupPermissions(rows: GroupRow[]): {
   };
 }
 
-/** Big public/private state badge for the visibility-change confirm modal.
+/** Per position: the Mantine palette colour (classic chrome), the Iconify
+ *  icon (classic) and the lucide mark (glass). */
+const VISIBILITY_LOOK: Record<
+  ProjectVisibility,
+  { color: string; icon: string; Mark: typeof Lock }
+> = {
+  private: { color: 'violet', icon: 'mdi:lock', Mark: Lock },
+  instance: { color: 'teal', icon: 'mdi:account-group', Mark: Users },
+  public: { color: 'orange', icon: 'mdi:earth', Mark: Globe },
+};
+
+/** Big visibility state badge for the visibility-change confirm modal.
  *  Two side-by-side instances visualise the from→to transition. */
 const VisibilityCard: React.FC<{
-  kind: 'public' | 'private';
+  kind: ProjectVisibility;
   role: 'from' | 'to';
   glass?: boolean;
 }> = ({ kind, role, glass }) => {
-  const isPublic = kind === 'public';
-  const color = isPublic ? 'teal' : 'violet';
-  const icon = isPublic ? 'mdi:earth' : 'mdi:lock';
+  const { color, icon, Mark } = VISIBILITY_LOOK[kind];
+  const label = VISIBILITY_LABEL[kind];
   const isFrom = role === 'from';
   if (glass) {
-    const Mark = isPublic ? Globe : Lock;
     return (
       <div className="pm-vis" data-role={role}>
         <span className="pm-vis-label">{isFrom ? 'From' : 'To'}</span>
         <Mark size={28} strokeWidth={STROKE} aria-hidden />
         <Badge color="gray" size="md" className="gp-tag-plain">
-          {isPublic ? 'Public' : 'Private'}
+          {label}
         </Badge>
       </div>
     );
@@ -262,7 +286,7 @@ const VisibilityCard: React.FC<{
         <Stack gap={4} align="center">
           <Icon icon={icon} width={28} color={`var(--mantine-color-${color}-6)`} />
           <Badge color={color} variant="light" size="md" fw={600}>
-            {isPublic ? 'Public' : 'Private'}
+            {label}
           </Badge>
         </Stack>
       </Paper>
@@ -270,10 +294,71 @@ const VisibilityCard: React.FC<{
   );
 };
 
+/** The Private | Instance | Public control. A position the instance does not
+ *  offer is disabled, its reason in a tooltip and spelled out below. */
+const VisibilityControl: React.FC<{
+  value: ProjectVisibility;
+  current: ProjectVisibility;
+  ctx: VisibilityContext;
+  disabled: boolean;
+  onChange: (next: ProjectVisibility) => void;
+  glass?: boolean;
+}> = ({ value, current, ctx, disabled, onChange, glass }) => {
+  const reasons = VISIBILITY_ORDER.map((v) => [v, unavailableReason(v, current, ctx)] as const);
+  const notes = reasons.filter(([, reason]) => reason !== null);
+  return (
+    <Stack gap={4}>
+      <SegmentedControl
+        size="xs"
+        value={value}
+        onChange={(v) => onChange(v as ProjectVisibility)}
+        disabled={disabled}
+        aria-label="Project visibility"
+        data-testid="project-visibility-control"
+        data={reasons.map(([v, reason]) => {
+          const { icon, Mark } = VISIBILITY_LOOK[v];
+          const label = (
+            <Group gap={6} wrap="nowrap" justify="center" data-testid={`project-visibility-${v}`}>
+              {glass ? (
+                <Mark size={14} strokeWidth={STROKE} aria-hidden />
+              ) : (
+                <Icon icon={icon} width={14} />
+              )}
+              <span>{VISIBILITY_LABEL[v]}</span>
+            </Group>
+          );
+          return {
+            value: v,
+            disabled: reason !== null,
+            label: reason ? (
+              <Tooltip label={reason} multiline w={280} withArrow>
+                {label}
+              </Tooltip>
+            ) : (
+              label
+            ),
+          };
+        })}
+      />
+      {notes.map(([v, reason]) => (
+        <Text key={v} size="xs" c="dimmed" data-testid={`project-visibility-${v}-unavailable`}>
+          {VISIBILITY_LABEL[v]}: {reason}
+        </Text>
+      ))}
+    </Stack>
+  );
+};
+
 const PermissionsApp: React.FC = () => {
   const accent = useBrandAccents();
   const projectId = readProjectIdFromPath();
-  const { user } = useCurrentUser();
+  const { user, isPublicMode, isSingleUserMode } = useCurrentUser();
+  const { info: serverInfo } = useServerInfo();
+  const visibilityCtx: VisibilityContext = {
+    publicMode: isPublicMode,
+    singleUserMode: isSingleUserMode,
+    anonymousPublicEnabled: serverInfo?.features?.anonymous_public_projects === true,
+  };
   const migrationUi = useMigrationUi();
   const publicDownloadUi = usePublicDownloadEnabled();
   const publicDownloadDefault = usePublicDownloadDefault();
@@ -304,10 +389,10 @@ const PermissionsApp: React.FC = () => {
 
   const [mobileOpened, { toggle: toggleMobile }] = useDisclosure(false);
   const [desktopOpened, { toggle: toggleDesktop }] = useDisclosure(true);
-  // Pending public/private flip awaiting modal confirmation. Mirrors the
-  // Dash flow (`make-project-public-modal`): toggling the Switch only opens
-  // the modal; the API call fires on confirm.
-  const [pendingPublic, setPendingPublic] = useState<boolean | null>(null);
+  // Pending move up (Private -> Instance -> Public) awaiting the modal's
+  // confirmation; moving down applies at once (`requestVisibility`).
+  const [pendingVisibility, setPendingVisibility] = useState<ProjectVisibility | null>(null);
+  const [visibilityAck, setVisibilityAck] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   // Lock / unlock editing (admins): the switch only opens the confirmation.
   const [lockModalOpen, setLockModalOpen] = useState(false);
@@ -698,21 +783,18 @@ const PermissionsApp: React.FC = () => {
     }
   };
 
-  const confirmToggleVisibility = async () => {
-    if (!projectId || pendingPublic === null) return;
-    const nextPublic = pendingPublic;
+  const applyVisibility = async (next: ProjectVisibility, acknowledged: boolean) => {
+    if (!projectId) return;
     setVisibilityBusy(true);
     try {
-      await toggleProjectVisibility(projectId, nextPublic);
+      await setProjectVisibility(projectId, next, acknowledged);
       notifications.show({
         color: 'teal',
-        title: nextPublic ? 'Project is now public' : 'Project is now private',
-        message: nextPublic
-          ? 'Anyone signed in can view this project.'
-          : 'Only listed members can view this project.',
+        title: `Project is now ${VISIBILITY_LABEL[next].toLowerCase()}`,
+        message: visibilityDescription(next, visibilityCtx),
         autoClose: 2500,
       });
-      setPendingPublic(null);
+      setPendingVisibility(null);
       refresh();
     } catch (err) {
       notifications.show({
@@ -723,6 +805,24 @@ const PermissionsApp: React.FC = () => {
     } finally {
       setVisibilityBusy(false);
     }
+  };
+
+  /** Moving up opens the confirmation (Public: with an acknowledgement);
+   *  moving down applies at once. */
+  const requestVisibility = (next: ProjectVisibility) => {
+    const current = visibilityOf(project, visibilityCtx);
+    if (next === current || unavailableReason(next, current, visibilityCtx)) return;
+    if (needsConfirmation(current, next)) {
+      setVisibilityAck(false);
+      setPendingVisibility(next);
+    } else {
+      void applyVisibility(next, false);
+    }
+  };
+
+  const confirmVisibility = () => {
+    if (pendingVisibility === null) return;
+    void applyVisibility(pendingVisibility, visibilityAck);
   };
 
   const colDefs = useMemo<ColDef<UserRow>[]>(
@@ -900,7 +1000,9 @@ const PermissionsApp: React.FC = () => {
     [canManage, rows, groupRows, allGroups],
   );
 
-  const shownPublic = pendingPublic !== null ? pendingPublic : Boolean(project?.is_public);
+  const storedVisibility = visibilityOf(project, visibilityCtx);
+  const shownVisibility = pendingVisibility ?? storedVisibility;
+  const shownPublic = shownVisibility !== 'private';
   // The visitors' offline copy (#1480): read from the stored project, so a
   // pending visibility flip does not move it until it is confirmed.
   const publicDownloadProps = project
@@ -920,7 +1022,8 @@ const PermissionsApp: React.FC = () => {
     : null;
   // Internal read-only access (#1526): the row hides itself while the
   // instance does not offer it, unless the project still has it on.
-  const internalReadonlyProps = project
+  const internalReadonlyProps =
+    project && showInternalReadonlyRow(storedVisibility, project.internal_anonymous_read === true)
     ? {
         projectId: projectId ?? '',
         projectName: project.name,
@@ -931,7 +1034,17 @@ const PermissionsApp: React.FC = () => {
           setProject((prev) => (prev ? { ...prev, internal_anonymous_read: enabled } : prev)),
       }
     : null;
-  const VisMark = shownPublic ? Globe : Lock;
+  const VisMark = VISIBILITY_LOOK[shownVisibility].Mark;
+  const visibilityControl = (variantGlass: boolean) => (
+    <VisibilityControl
+      value={shownVisibility}
+      current={storedVisibility}
+      ctx={visibilityCtx}
+      disabled={!canManage || visibilityBusy}
+      onChange={requestVisibility}
+      glass={variantGlass}
+    />
+  );
 
   // Editing lock (#1303), beside visibility: visibility says who may view,
   // the lock whether anyone, owners included, may change the content.
@@ -966,20 +1079,12 @@ const PermissionsApp: React.FC = () => {
             <VisMark size={20} strokeWidth={STROKE} aria-hidden />
           </span>
           <div className="pm-visibility-body">
-            <div className="pm-visibility-title">{shownPublic ? 'Public' : 'Private'}</div>
+            <div className="pm-visibility-title">{VISIBILITY_LABEL[shownVisibility]}</div>
             <div className="pm-visibility-text">
-              {shownPublic
-                ? 'Anyone signed in can view this project.'
-                : 'Only listed members can view this project.'}
+              {visibilityDescription(shownVisibility, visibilityCtx)}
             </div>
+            <Box mt={10}>{visibilityControl(true)}</Box>
           </div>
-          <Switch
-            checked={shownPublic}
-            onChange={(e) => setPendingPublic(e.currentTarget.checked)}
-            disabled={!canManage || visibilityBusy}
-            aria-label="Public project"
-            data-testid="project-visibility-switch"
-          />
         </div>
         {showEditing && (
         <div className="pm-visibility" data-testid="project-editing-row">
@@ -1265,40 +1370,27 @@ const PermissionsApp: React.FC = () => {
                     Roles & Permissions
                   </Title>
                 </Group>
-                <Switch
-                  label={
-                    (pendingPublic !== null ? pendingPublic : project.is_public)
-                      ? 'Public'
-                      : 'Private'
-                  }
-                  checked={
-                    pendingPublic !== null
-                      ? pendingPublic
-                      : Boolean(project.is_public)
-                  }
-                  // Switch color reflects the *off* (private) state in
-                  // Mantine — Mantine swaps to `color` only when checked
-                  // (= public). For the unchecked private state we set
-                  // a violet thumb via styles to match the Dash badge.
-                  color={accent.secondary}
-                  styles={{
-                    track: !(pendingPublic !== null
-                      ? pendingPublic
-                      : project.is_public)
-                      ? {
-                          backgroundColor: 'var(--mantine-color-violet-6)',
-                          borderColor: 'var(--mantine-color-violet-6)',
-                        }
-                      : undefined,
-                  }}
-                  onChange={(e) => setPendingPublic(e.currentTarget.checked)}
-                  disabled={!canManage || visibilityBusy}
-                  data-testid="project-visibility-switch"
-                />
+                <Badge
+                  color={VISIBILITY_LOOK[shownVisibility].color}
+                  variant="light"
+                  leftSection={<Icon icon={VISIBILITY_LOOK[shownVisibility].icon} width={14} />}
+                  data-testid="project-visibility-badge"
+                >
+                  {VISIBILITY_LABEL[shownVisibility]}
+                </Badge>
               </Group>
               <Text size="sm" c="dimmed">
                 {project.name}
               </Text>
+              <Stack gap={4} mt="xs">
+                <Text size="sm" fw={500}>
+                  Visibility
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {visibilityDescription(shownVisibility, visibilityCtx)}
+                </Text>
+                {visibilityControl(false)}
+              </Stack>
               {showEditing && (
               <Switch
                 mt="xs"
@@ -1501,61 +1593,80 @@ const PermissionsApp: React.FC = () => {
   const modals = (
     <>
       <Modal
-        opened={pendingPublic !== null}
+        opened={pendingVisibility !== null}
         onClose={() => {
-          if (!visibilityBusy) setPendingPublic(null);
+          if (!visibilityBusy) setPendingVisibility(null);
         }}
         title={<Text fw={600}>Change Project Visibility</Text>}
         centered
         size="md"
       >
-        <Stack gap="lg">
-          <Group justify="center" gap="md" wrap="nowrap">
-            <VisibilityCard kind={project?.is_public ? 'public' : 'private'} role="from" glass={glass} />
-            {glass ? (
-              <ArrowRight size={24} strokeWidth={STROKE} color="var(--gl-faint)" aria-hidden />
-            ) : (
-              <Icon
-                icon="mdi:arrow-right-bold"
-                width={28}
-                color="var(--mantine-color-dimmed)"
-              />
+        {pendingVisibility !== null && (
+          <Stack gap="lg">
+            <Group justify="center" gap="md" wrap="nowrap">
+              <VisibilityCard kind={storedVisibility} role="from" glass={glass} />
+              {glass ? (
+                <ArrowRight size={24} strokeWidth={STROKE} color="var(--gl-faint)" aria-hidden />
+              ) : (
+                <Icon
+                  icon="mdi:arrow-right-bold"
+                  width={28}
+                  color="var(--mantine-color-dimmed)"
+                />
+              )}
+              <VisibilityCard kind={pendingVisibility} role="to" glass={glass} />
+            </Group>
+            <Text size="sm" ta="center" c="dimmed">
+              {visibilityDescription(pendingVisibility, visibilityCtx)}
+            </Text>
+            {needsAcknowledgement(storedVisibility, pendingVisibility) && (
+              <>
+                <Alert variant="light" color="yellow" icon={<TriangleAlert size={18} />}>
+                  Anyone on the internet can open its dashboards and read the data behind
+                  them, without an account and without being identified. They cannot change
+                  anything, comment or export. Do not make public a project holding data that
+                  not everyone may see.
+                </Alert>
+                <Checkbox
+                  checked={visibilityAck}
+                  onChange={(e) => setVisibilityAck(e.currentTarget.checked)}
+                  label="I understand that anyone, without an account, can read this project."
+                  data-testid="project-visibility-ack"
+                />
+              </>
             )}
-            <VisibilityCard kind={pendingPublic ? 'public' : 'private'} role="to" glass={glass} />
-          </Group>
-          <Text size="sm" ta="center" c="dimmed">
-            {pendingPublic
-              ? 'Anyone signed in will be able to view this project.'
-              : 'Only listed members will be able to view this project.'}
-          </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button
-              variant="default"
-              onClick={() => setPendingPublic(null)}
-              disabled={visibilityBusy}
-            >
-              Cancel
-            </Button>
-            <Button
-              color={glass ? undefined : pendingPublic ? 'teal' : 'violet'}
-              leftSection={
-                glass ? (
-                  pendingPublic ? <Globe size={16} strokeWidth={STROKE} /> : <Lock size={16} strokeWidth={STROKE} />
-                ) : (
-                  <Icon
-                    icon={pendingPublic ? 'mdi:earth' : 'mdi:lock'}
-                    width={16}
-                  />
-                )
-              }
-              onClick={confirmToggleVisibility}
-              loading={visibilityBusy}
-              data-testid="confirm-visibility-btn"
-            >
-              {pendingPublic ? 'Make Public' : 'Make Private'}
-            </Button>
-          </Group>
-        </Stack>
+            <Group justify="flex-end" gap="xs">
+              <Button
+                variant="default"
+                onClick={() => setPendingVisibility(null)}
+                disabled={visibilityBusy}
+              >
+                Cancel
+              </Button>
+              <Button
+                color={glass ? undefined : VISIBILITY_LOOK[pendingVisibility].color}
+                leftSection={
+                  glass ? (
+                    React.createElement(VISIBILITY_LOOK[pendingVisibility].Mark, {
+                      size: 16,
+                      strokeWidth: STROKE,
+                    })
+                  ) : (
+                    <Icon icon={VISIBILITY_LOOK[pendingVisibility].icon} width={16} />
+                  )
+                }
+                onClick={confirmVisibility}
+                loading={visibilityBusy}
+                disabled={
+                  needsAcknowledgement(storedVisibility, pendingVisibility) && !visibilityAck
+                }
+                data-testid="confirm-visibility-btn"
+              >
+                Make {VISIBILITY_LABEL[pendingVisibility]}
+              </Button>
+            </Group>
+          </Stack>
+        )}
       </Modal>
       {isAdmin && projectId && (
         <PublishedLockModal
