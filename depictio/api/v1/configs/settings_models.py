@@ -713,8 +713,9 @@ class AuthConfig(BaseSettings):
         default=False,
         description="Let token-less visitors from internal_anonymous_allowed_networks read "
         "the projects whose owner opted in (Project.internal_anonymous_read), read-only. "
-        "Off by default; needs a non-empty internal_anonymous_allowed_networks. Ignored in "
-        "public and single-user mode.",
+        "Off by default; needs a non-empty internal_anonymous_allowed_networks and a non-empty "
+        "internal_anonymous_allowed_hosts (either one empty: the feature stays off). Ignored "
+        "in public and single-user mode.",
     )
     internal_anonymous_trusted_proxies: list[str] | str = Field(
         default_factory=list,
@@ -735,10 +736,10 @@ class AuthConfig(BaseSettings):
         default_factory=list,
         description="Host names internal visitors reach the instance by (the Host header, "
         "port ignored), comma-separated in DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS. "
-        "When set, a request addressed to any other name is not an internal reader. This "
-        "is what defeats DNS rebinding (a foreign page whose name was re-pointed at the "
-        "instance, read from a browser on the internal network); set it unless every "
-        "door to the API routes by host name. Empty: any host.",
+        "Required when internal_anonymous_enabled is on (e.g. 'depictio.intranet.example.org'): "
+        "a request addressed to any other name is not an internal reader. This is what "
+        "defeats DNS rebinding (a foreign page whose name was re-pointed at the instance, "
+        "read from a browser on the internal network). Empty: the feature stays off.",
     )
     internal_anonymous_exports_enabled: bool = Field(
         default=False,

@@ -28,9 +28,10 @@ backend:
     # their X-Forwarded-For is believed; an address they relay without
     # naming a client is never admitted.
     DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES: "10.244.0.0/16"
-    # The name internal visitors use. A request addressed to any other name
-    # is not an internal reader: a foreign page that re-pointed its own name
-    # at the instance (DNS rebinding) gets nothing.
+    # Required: the name internal visitors use (the internal ingress host
+    # below). A request addressed to any other name is not an internal
+    # reader: a foreign page that re-pointed its own name at the instance
+    # (DNS rebinding) gets nothing. Left empty, the feature stays off.
     DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS: "depictio.intranet.example.org"
     # Offline copies and report renders for internal readers: a second,
     # separate decision. Off here.

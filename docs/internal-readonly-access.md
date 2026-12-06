@@ -7,7 +7,8 @@ wiki, a colleague who has no account.
 
 It is **off by default** and needs three decisions:
 
-1. **The administrator turns it on** for the instance and lists the internal networks.
+1. **The administrator turns it on** for the instance and lists the internal networks
+   and the host names internal visitors use.
 2. **A project owner opens a project** to it, on the project's Permissions page.
 3. **The visitor chooses to browse read-only** on the sign-in page. Signing in stays
    available.
@@ -46,10 +47,12 @@ as long as the visitor browses this way. The marker has a **Sign in** button.
 | `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED` | `false` | Master switch. Ignored in public and single-user mode. |
 | `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS` | empty | The visitors' networks as CIDRs, comma-separated (`10.20.0.0/16,192.168.40.0/24`). Empty keeps the feature off. |
 | `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES` | empty | Every reverse proxy between those visitors and the API, as CIDRs. Only these proxies' `X-Forwarded-For` / `X-Real-IP` headers are believed. Empty: none. |
-| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS` | empty | The host names internal visitors use (the `Host` header). When set, a request addressed to any other name is not admitted. Recommended; see DNS rebinding below. |
+| `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS` | empty | **Required.** The host names internal visitors use (the `Host` header, port ignored), comma-separated (`depictio.intranet.example.org`). A request addressed to any other name is not admitted. Empty keeps the feature off: it is what stops DNS rebinding (see below). |
 | `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED` | `false` | Also allow offline copies and report renders. |
 
 The server refuses to start if a network is malformed, or covers every address (`/0`).
+An empty `..._ALLOWED_NETWORKS` or `..._ALLOWED_HOSTS` does not stop it: the feature
+stays off (a missing host list is logged as an error).
 
 ### 2. Address resolution: get the trusted proxies right
 
@@ -142,11 +145,11 @@ the door, close the project or turn the feature off.
 | A client outside forges `X-Forwarded-For` / `X-Real-IP` | Headers are read only from trusted proxies, rightmost untrusted hop first. Left-hand entries are the client's own word and are skipped. |
 | Infrastructure rewrites source addresses into an allowed range | Documented above. A trusted proxy's own address is never admitted. Allowed networks must exclude node, pod and load-balancer ranges. |
 | A proxy missing from `..._TRUSTED_PROXIES` relays everyone from its own (internal) address | A peer that is not trusted and sends a forwarding header is refused, so the bundled nginx left out of the list admits nobody. Only a relay that adds no header at all (an L4 load balancer with SNAT) is judged by its address: see above. |
-| A misconfiguration opens everything | `/0` and malformed networks stop the server. An empty network list keeps the feature off. It is ignored in public and single-user mode. |
+| A misconfiguration opens everything | `/0` and malformed networks stop the server. An empty network list or an empty host list keeps the feature off. It is ignored in public and single-user mode. |
 | The reader reads more than intended | Permissions recognise the reader by its id. It gets the opened projects at viewer level only: never `is_public`, `"*"` or role lists. Code paths that skip the central helpers apply the same rule: dashboard listing, genome browser tracks, signed image URLs. |
 | A new route lets the reader in by accident | Routes are default-deny. The reader exists only on routes listed in `depictio/api/v1/internal_access.py`. A test checks that each listed route exists and that none changes project content. |
 | A stale or forged token is downgraded to the reader | A request carrying any token never becomes the reader: an invalid token is a 401. No token can resolve to a reader id. |
-| A foreign web page reads the instance through an internal browser (DNS rebinding) | Set `..._ALLOWED_HOSTS`, or route by host name only (Ingress host rules). A rebound name then gets nothing. |
+| A foreign web page reads the instance through an internal browser (DNS rebinding) | `..._ALLOWED_HOSTS` is required: a request for any other name never becomes the reader, so a rebound name gets nothing, whatever routes in front of the API. Without it the feature stays off. |
 | A foreign web page reads the instance through an internal browser (cross-origin) | The reader needs no credential, so a relaxed CORS policy (`DEPICTIO_FASTAPI_CORS_ALLOWED_ORIGINS=*` with credentials off) would let any page read it. A request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` therefore never becomes the reader, whatever CORS allows. |
 | A foreign web page triggers exports through an internal browser (CSRF) | Exports need the `X-Depictio-Internal-Session` header. A cross-origin request with that header needs a CORS preflight, which the API refuses. |
 | Exports exhaust the workers, or one visitor sees another's export | Exports are limited per resolved address, not per header, and fail closed. Jobs belong to the visitor's address plus a random session id from their browser. Another session or address gets a 404. |

@@ -4,8 +4,8 @@ An instance behind single sign-on can let colleagues on the internal network
 open selected projects without signing in. Three things must all hold for a
 request to get in, and each one fails closed:
 
-1. **The instance opted in**: ``DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED`` and a
-   non-empty ``..._ALLOWED_NETWORKS``. Ignored in public and single-user mode,
+1. **The instance opted in**: ``DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED``, a
+   non-empty ``..._ALLOWED_NETWORKS`` and a non-empty ``..._ALLOWED_HOSTS``. Ignored in public and single-user mode,
    which answer token-less requests their own way.
 2. **The request comes from an allowed network**: the client address is the
    TCP peer, unless that peer is a trusted proxy (``..._TRUSTED_PROXIES``), whose
@@ -15,9 +15,9 @@ request to get in, and each one fails closed:
    nobody vouches for: the bundled nginx when the trusted proxies were left
    out). A malformed header refuses the request, and so does an address that
    is itself a trusted proxy. A request the browser marks as made by a page on
-   another site (``Sec-Fetch-Site``) is refused whatever CORS allows. With
-   ``..._ALLOWED_HOSTS`` set, the request must also name the instance by one
-   of those hosts (DNS rebinding).
+   another site (``Sec-Fetch-Site``) is refused whatever CORS allows. The
+   request must also name the instance by one of ``..._ALLOWED_HOSTS`` (DNS
+   rebinding): the list is required, and an empty one keeps the feature off.
 3. **The route is a read listed here** (``READ_ROUTES``, plus ``EXPORT_ROUTES``
    when ``..._EXPORTS_ENABLED``). Every other route keeps answering a
    token-less request with 401, so a route added later never lets the reader
@@ -242,14 +242,38 @@ def _configured_networks(field: str) -> tuple[_IPNetwork, ...] | None:
         return None
 
 
+def _configured_hosts() -> frozenset[str]:
+    """The host names internal visitors may address, lowercased."""
+    raw = getattr(settings.auth, "internal_anonymous_allowed_hosts", None) or []
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    return frozenset(h for h in (str(e).strip().lower().rstrip(".") for e in raw) if h)
+
+
+#: Whether the missing host list was already reported (once per process: the
+#: check runs on every token-less request).
+_missing_hosts_reported = False
+
+
 def internal_access_active() -> bool:
     """Whether the instance offers internal read-only access at all."""
+    global _missing_hosts_reported
     auth = settings.auth
     if not bool(getattr(auth, "internal_anonymous_enabled", False)):
         return False
     if auth.is_public_mode or auth.is_single_user_mode:
         return False
-    return bool(_configured_networks("internal_anonymous_allowed_networks"))
+    if not _configured_networks("internal_anonymous_allowed_networks"):
+        return False
+    if not _configured_hosts():
+        if not _missing_hosts_reported:
+            _missing_hosts_reported = True
+            logger.error(
+                "Internal read-only access: internal_anonymous_allowed_hosts is empty "
+                "(DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS is required); refusing."
+            )
+        return False
+    return True
 
 
 def exports_enabled() -> bool:
@@ -338,16 +362,13 @@ def _request_host(request: Request) -> str | None:
 def host_allowed(request: Request) -> bool:
     """Whether the request names the instance by one of its internal host names.
 
-    No list configured: any host (the ingress is expected to route by name).
-    Otherwise a request for any other name, or for none, is refused: a page
-    that re-pointed its own name at the instance (DNS rebinding) reads it as
-    that name, not as the instance's.
+    A request for any other name, or for none, is refused, and so is every
+    request when no list is configured: a page that re-pointed its own name at
+    the instance (DNS rebinding) reads it as that name, not as the instance's.
     """
-    allowed = settings.auth.internal_anonymous_allowed_hosts or []
-    if not allowed:
-        return True
+    allowed = _configured_hosts()
     host = _request_host(request)
-    return host is not None and host in {str(h).lower() for h in allowed}
+    return bool(allowed) and host is not None and host in allowed
 
 
 #: Headers a proxy adds to say whom it relays. A browser never sends them.

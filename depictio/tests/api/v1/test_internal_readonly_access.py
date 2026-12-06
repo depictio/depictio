@@ -49,6 +49,8 @@ INTERNAL_NET = "10.0.0.0/8"
 PROXY_NET = "172.16.5.0/24"
 INSIDE = "10.1.2.3"
 INSIDE_2 = "10.9.9.9"
+#: The Host TestClient sends; the fixture's required ..._ALLOWED_HOSTS entry.
+TEST_HOST = "testserver"
 OUTSIDE = "203.0.113.5"
 PROXY = "172.16.5.7"
 SESSION = "a" * 32
@@ -88,7 +90,9 @@ def feature(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth, "internal_anonymous_allowed_networks", [INTERNAL_NET])
     monkeypatch.setattr(auth, "internal_anonymous_trusted_proxies", [PROXY_NET])
     monkeypatch.setattr(auth, "internal_anonymous_exports_enabled", False)
-    monkeypatch.setattr(auth, "internal_anonymous_allowed_hosts", [])
+    # Required: TestClient addresses the app as "testserver", and so does
+    # _request below unless a test names another host.
+    monkeypatch.setattr(auth, "internal_anonymous_allowed_hosts", [TEST_HOST])
     monkeypatch.setattr(auth, "public_mode", False)
     monkeypatch.setattr(auth, "unauthenticated_mode", False)
     monkeypatch.setattr(auth, "single_user_mode", False)
@@ -100,6 +104,8 @@ def _request(peer: str | None, headers: dict[str, str] | list | None = None) -> 
         raw = [(k.lower().encode(), v.encode()) for k, v in headers]
     else:
         raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    if not any(name == b"host" for name, _ in raw):
+        raw.append((b"host", TEST_HOST.encode()))
     scope: dict[str, Any] = {
         "type": "http",
         "method": "GET",
@@ -295,6 +301,7 @@ class TestClientAddress:
         [
             {"internal_anonymous_enabled": False},
             {"internal_anonymous_allowed_networks": []},
+            {"internal_anonymous_allowed_hosts": []},
             {"public_mode": True},
             {"single_user_mode": True},
             # changed at runtime to something the validator would refuse
@@ -1195,12 +1202,15 @@ class TestAllowedHosts:
     )
     def test_only_the_listed_names(self, feature, monkeypatch, host, admitted):
         monkeypatch.setattr(feature, "internal_anonymous_allowed_hosts", [self.HOST])
-        request = _request(INSIDE, {"Host": host} if host else {})
+        request = _request(INSIDE, {"Host": host or ""})
         assert (internal_access.client_ip_if_internal(request) == INSIDE) is admitted
 
-    def test_no_list_means_any_host(self, feature):
-        request = _request(INSIDE, {"Host": "whatever.example"})
-        assert internal_access.client_ip_if_internal(request) == INSIDE
+    def test_no_list_refuses_every_host(self, feature, monkeypatch):
+        monkeypatch.setattr(feature, "internal_anonymous_allowed_hosts", [])
+        for host in (TEST_HOST, "whatever.example"):
+            request = _request(INSIDE, {"Host": host})
+            assert internal_access.host_allowed(request) is False
+            assert internal_access.client_ip_if_internal(request) is None
 
     def test_end_to_end(self, app_db, monkeypatch):
         from depictio.api.main import app
