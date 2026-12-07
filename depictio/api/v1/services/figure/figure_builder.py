@@ -1498,6 +1498,49 @@ def hierarchy_node_colours(
     return colours
 
 
+#: Corner radius of a treemap tile, the radius bars use too.
+_HIERARCHY_CORNER_RADIUS_PX = 6
+
+
+def _hierarchy_texttemplates(trace: Any, visu_type: str, value_format: str) -> str | list[str]:
+    """A label per node: a branch names itself and its share, a leaf its name.
+
+    A treemap's branch is its header strip, one line: the name and the total.
+    A leaf tile is the name over its value. A sunburst's branch ring is wide
+    enough for the name over its share of the whole; an outer slice keeps the
+    name alone, the room a narrow wedge has.
+    """
+    ids = list(trace.ids) if trace.ids is not None else []
+    parent_of = dict(zip(ids, list(trace.parents) if trace.parents is not None else []))
+    # A node is drawn as a branch only when its children are drawn too: below
+    # `maxdepth` a node with children is the outermost ring, a leaf to the eye.
+    max_depth = trace.maxdepth if isinstance(trace.maxdepth, int) and trace.maxdepth > 0 else None
+
+    def depth(node: Any) -> int:
+        level, seen = 1, set()
+        while parent_of.get(node) and node not in seen:
+            seen.add(node)
+            node = parent_of[node]
+            level += 1
+        return level
+
+    has_children = {p for p in parent_of.values() if p}
+    parents = {node for node in has_children if max_depth is None or depth(node) < max_depth}
+    # The value under the name, smaller and paler: the name is read first.
+    small = "<span style='font-size:0.8em;font-weight:400;fill-opacity:0.72'>"
+    if visu_type == "treemap":
+        branch = f"<b>%{{label}}</b>   {small}%{{value:{value_format}}}</span>"
+        leaf = f"<b>%{{label}}</b><br>{small}%{{value:{value_format}}}</span>"
+    else:
+        branch = (
+            f"<b>%{{label}}</b><br>{small}%{{value:{value_format}}} · %{{percentRoot:.0%}}</span>"
+        )
+        leaf = f"<b>%{{label}}</b><br>{small}%{{value:{value_format}}}</span>"
+    if not ids:
+        return leaf
+    return [branch if node in parents else leaf for node in ids]
+
+
 def style_hierarchy_figure(
     fig: go.Figure, visu_type: str, kwargs: dict[str, Any], *, theme: str = "light"
 ) -> bool:
@@ -1536,16 +1579,12 @@ def style_hierarchy_figure(
             trace.insidetextfont.color = [_ink_on(c) for c in colours]
 
     if trace.marker.line.width is None:
-        trace.marker.line.width = 1 if visu_type == "sunburst" else 1.5
+        trace.marker.line.width = 2.5 if visu_type == "sunburst" else 2
         trace.marker.line.color = chrome["surface"]
 
     value_format = _hierarchy_value_format(trace.values)
     if trace.texttemplate is None and trace.textinfo is None:
-        trace.texttemplate = (
-            f"<b>%{{label}}</b><br>%{{value:{value_format}}}"
-            if visu_type == "treemap"
-            else "%{label}"
-        )
+        trace.texttemplate = _hierarchy_texttemplates(trace, visu_type, value_format)
     if visu_type == "treemap":
         if trace.root.color is None:
             trace.root.color = "rgba(0,0,0,0)"
@@ -1554,7 +1593,13 @@ def style_hierarchy_figure(
         if trace.marker.depthfade is None:
             trace.marker.depthfade = False
         if trace.marker.pad.t is None:
-            trace.marker.pad = {"t": 22, "l": 3, "r": 3, "b": 3}
+            trace.marker.pad = {"t": 24, "l": 4, "r": 4, "b": 4}
+        if trace.marker.cornerradius is None:
+            trace.marker.cornerradius = _HIERARCHY_CORNER_RADIUS_PX
+        # A tile's name sits in its middle, as a slice's does; the branch
+        # headers keep their strip along the top.
+        if trace.textposition is None:
+            trace.textposition = "middle center"
         # The path bar is drawn in the top margin once a reader zooms in, so
         # it needed a margin that stood empty over the tiles until then: a
         # band under the tile header. Clicking a zoomed branch's header zooms

@@ -831,7 +831,43 @@ class TestHierarchyLook:
         fig = create_figure_from_data(
             APPS, "treemap", {"path": ["continent", "country"], "values": "amount"}
         )
-        assert "%{value" in fig.data[0].texttemplate
+        assert all("%{value" in t for t in fig.data[0].texttemplate)
+
+    @pytest.mark.parametrize("visu", ["sunburst", "treemap"])
+    def test_a_branch_and_a_leaf_are_labelled_apart(self, visu):
+        """A branch carries its total on one line (treemap header) or its share
+        (sunburst ring); a leaf its name over its value. Both show the value."""
+        fig = create_figure_from_data(
+            APPS, visu, {"path": ["continent", "country"], "values": "amount"}
+        )
+        trace = fig.data[0]
+        templates = dict(zip(trace.ids, trace.texttemplate))
+        branch, leaf = templates["Europe"], templates["Europe/FR"]
+        assert branch != leaf
+        assert "%{value" in branch and "%{value" in leaf
+        assert "<br>" in leaf
+        if visu == "sunburst":
+            assert "%{percentRoot" in branch
+
+    def test_below_maxdepth_a_node_is_labelled_as_a_leaf(self):
+        """With ``maxdepth`` the outer ring shown is drawn as leaves, though its
+        nodes have children further down."""
+        fig = create_figure_from_data(
+            APPS,
+            "sunburst",
+            {"path": ["continent", "country", "year"], "values": "amount", "maxdepth": 2},
+        )
+        trace = fig.data[0]
+        templates = dict(zip(trace.ids, trace.texttemplate))
+        assert templates["Europe/FR"] != templates["Europe"]
+
+    def test_treemap_tiles_are_rounded_and_centred(self):
+        fig = create_figure_from_data(
+            APPS, "treemap", {"path": ["continent", "country"], "values": "amount"}
+        )
+        trace = fig.data[0]
+        assert trace.marker.cornerradius and trace.marker.cornerradius > 0
+        assert trace.textposition == "middle center"
 
     def test_a_colour_column_keeps_px_colours(self):
         fig = create_figure_from_data(
