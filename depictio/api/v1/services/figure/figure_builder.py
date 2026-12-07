@@ -796,6 +796,24 @@ def _place_secondary_bars(fig: go.Figure, trace: Any, positions: Any) -> None:
     trace.offset = 0
 
 
+def secondary_axis_pinned_colour(color_map: Any, column: str) -> str | None:
+    """The colour ``color_discrete_map`` names for the secondary series, if any.
+
+    The map may come as stored from the builder or YAML, a JSON string.
+    """
+    if isinstance(color_map, str) and color_map.strip():
+        import json
+
+        try:
+            color_map = json.loads(color_map)
+        except (json.JSONDecodeError, ValueError):
+            return None
+    if not isinstance(color_map, dict):
+        return None
+    colour = color_map.get(column)
+    return colour if isinstance(colour, str) and colour else None
+
+
 def add_secondary_axis(
     fig: go.Figure,
     plot_df: Any,
@@ -863,8 +881,12 @@ def add_secondary_axis(
     # The series takes the next colour of the figure's own sequence when one
     # is set (a brand colorway, a palette pick); otherwise the template's
     # colorway colours it by trace index, as it does every other trace.
+    # An entry of ``color_discrete_map`` for the column wins, the way it names
+    # the colour of a wide-form series: the success rate then keeps one colour
+    # on every tile that draws it, whatever else the tile draws first.
     sequence = kwargs.get("color_discrete_sequence")
-    colour = (
+    pinned = secondary_axis_pinned_colour(kwargs.get("color_discrete_map"), column)
+    colour = pinned or (
         sequence[len(fig.data) % len(sequence)]
         if isinstance(sequence, list) and sequence and isinstance(sequence[0], str)
         else None

@@ -590,6 +590,38 @@ class TestSeriesLook:
         assert all(t.line.shape == "spline" for t in fig.data)
         assert "applications" in fig.data[0].hovertemplate
 
+    def test_a_pinned_colour_names_the_secondary_series(self):
+        """The success rate keeps one colour whatever the tile draws before it."""
+        for y in ("applications", ["applications", "europe"]):
+            fig = create_figure_from_data(
+                YEARLY,
+                "bar",
+                {
+                    "x": "year",
+                    "y": y,
+                    "y2": "success_rate",
+                    "y2_type": "line",
+                    "color_discrete_map": {"success_rate": "#F49E17", "europe": "#3B6FB6"},
+                },
+            )
+            line = next(t for t in fig.data if t.yaxis == "y2")
+            assert _colour(line).upper() == "#F49E17"
+
+    def test_a_pinned_colour_may_be_stored_as_json(self):
+        fig = create_figure_from_data(
+            YEARLY,
+            "bar",
+            {
+                "x": "year",
+                "y": "applications",
+                "y2": "success_rate",
+                "y2_type": "line",
+                "color_discrete_map": '{"success_rate": "#D41645"}',
+            },
+        )
+        line = next(t for t in fig.data if t.yaxis == "y2")
+        assert _colour(line).upper() == "#D41645"
+
     def test_a_title_sits_above_the_legend_row(self):
         fig = create_figure_from_data(
             YEARLY,
