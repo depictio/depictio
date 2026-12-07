@@ -22,6 +22,13 @@ from typing import Any
 
 import plotly.express as px
 
+from depictio.models.components.constants import (
+    SECONDARY_AXIS_AGGREGATIONS,
+    SECONDARY_AXIS_PARAMS,
+    SECONDARY_AXIS_TYPES,
+    SECONDARY_AXIS_VISU_TYPES,
+)
+
 # Supported chart types mapped to their px functions
 PX_FUNCTIONS: dict[str, Any] = {
     "scatter": px.scatter,
@@ -87,6 +94,10 @@ _parameter_cache: dict[str, set[str]] = {}
 def get_px_parameters(visu_type: str) -> set[str]:
     """Get valid parameter names for a plotly express function.
 
+    The figure builder's own series keys (``y2``, ``y2_type``, ``y2_agg``) count
+    as parameters of the visualisations that draw a secondary axis: they are
+    not px's, but a figure declaring them is valid.
+
     Args:
         visu_type: Chart type (scatter, line, bar, etc.)
 
@@ -102,8 +113,45 @@ def get_px_parameters(visu_type: str) -> set[str]:
 
     sig = inspect.signature(func)
     params = set(sig.parameters.keys())
+    if visu_type in SECONDARY_AXIS_VISU_TYPES:
+        params |= set(SECONDARY_AXIS_PARAMS)
     _parameter_cache[visu_type] = params
     return params
+
+
+def _series_value_errors(visu_type: str, dict_kwargs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Values of the multi-series keys that no figure can draw.
+
+    Only the keys this layer defines are checked (``y2_type``, ``y2_agg``) plus
+    the shape of ``y``, ``y2`` and ``path``: a list where one column is meant
+    would otherwise reach px and fail at render time.
+    """
+    errors: list[dict[str, Any]] = []
+
+    def error(key: str, msg: str) -> None:
+        errors.append({"loc": ("dict_kwargs", key), "msg": msg, "type": "value_error"})
+
+    # px reads a list ``y`` in wide form on every cartesian constructor; the
+    # builder offers it on ``MULTI_Y_VISU_TYPES`` only, but a YAML elsewhere is
+    # still a figure px draws.
+    y = dict_kwargs.get("y")
+    if isinstance(y, list) and not all(isinstance(c, str) and c for c in y):
+        error("y", "'y' must list column names.")
+    y2 = dict_kwargs.get("y2")
+    if y2 not in (None, "") and not isinstance(y2, str):
+        error("y2", "'y2' takes one column name.")
+    y2_type = dict_kwargs.get("y2_type")
+    if y2_type not in (None, "") and y2_type not in SECONDARY_AXIS_TYPES:
+        error("y2_type", f"'y2_type' must be one of {list(SECONDARY_AXIS_TYPES)}.")
+    y2_agg = dict_kwargs.get("y2_agg")
+    if y2_agg not in (None, "") and y2_agg not in SECONDARY_AXIS_AGGREGATIONS:
+        error("y2_agg", f"'y2_agg' must be one of {list(SECONDARY_AXIS_AGGREGATIONS)}.")
+    path = dict_kwargs.get("path")
+    if path not in (None, "", []) and not (
+        isinstance(path, list) and all(isinstance(c, str) and c for c in path)
+    ):
+        error("path", "'path' must list column names, outermost level first.")
+    return errors
 
 
 def get_common_parameters() -> set[str]:
@@ -194,6 +242,7 @@ def validate_dict_kwargs(
                     "type": "value_error",
                 }
             )
+    errors.extend(_series_value_errors(visu_type, dict_kwargs))
 
     if raise_on_error and errors:
         from pydantic import ValidationError

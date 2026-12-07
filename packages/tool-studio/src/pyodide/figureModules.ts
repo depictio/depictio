@@ -59,6 +59,9 @@ const VERBATIM = [
   'depictio/api/v1/services/multiqc/themes.py',
   'depictio/cli/cli/utils/mantine_templates.py',
   'depictio/models/models/branding.py',
+  // The figure kinds and series keys the builder and parameter discovery share
+  // with the model layer (several y columns, secondary axis, hierarchies).
+  'depictio/models/components/constants.py',
   // The shared plot palette (colours, CVD helpers, UI hues) and its JSON source,
   // read by palettes/__init__.py through importlib.resources.
   'depictio/models/palettes/__init__.py',
