@@ -656,8 +656,22 @@ def label_wide_series(fig: go.Figure, kwargs: dict[str, Any]) -> None:
     label in the legend; an unlabelled "value" axis takes the series' names
     (a few of them) and the "variable" legend title goes. The trace keeps the
     column as its ``legendgroup``, which is what the serverless binder reads.
+
+    A single series (``y`` one column, no colour column) takes the colour
+    ``color_discrete_map`` names for its column, as a wide-form series does:
+    px reads that map only through a colour column, and a map turns the
+    brand's colorway off (``merge_dashboard_brand_theme``), so the series
+    would otherwise fall back to the template's first colour.
     """
     y = kwargs.get("y")
+    if isinstance(y, str) and not kwargs.get("color"):
+        colour = secondary_axis_pinned_colour(kwargs.get("color_discrete_map"), y)
+        if colour:
+            for trace in fig.data:
+                if trace.type == "bar":
+                    trace.marker.color = colour
+                elif trace.type == "scatter":
+                    trace.update(line={"color": colour}, marker={"color": colour})
     if not isinstance(y, list):
         return
     labels = kwargs.get("labels") if isinstance(kwargs.get("labels"), dict) else {}
