@@ -1,0 +1,59 @@
+# Internal read-only access (#1526): an instance behind single sign-on that
+# also lets visitors from the organisation's internal networks read, without
+# signing in, the projects whose owners opened them to it.
+#
+#   helm upgrade --install depictio helm-charts/depictio \
+#     -f values.yaml -f examples/values-internal-readonly.yaml
+#
+# Two doors, one instance:
+#   - the public ingress (`ingress:`) as before: SSO for everyone;
+#   - an internal ingress (`extraIngresses:`) on an internal ingress class,
+#     i.e. an ingress controller behind an internal load balancer, that only
+#     the internal networks reach.
+# The API decides by address either way; the internal door only makes sure
+# the address it sees is the visitor's. Read docs/internal-readonly-access.md
+# before turning this on.
+
+backend:
+  env:
+    DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED: "true"
+    # The visitors' networks: office, VPN. Never the cluster's node, pod or
+    # load-balancer ranges, or anything relayed through them would count as
+    # internal. A comma-separated string or a YAML list of CIDRs.
+    DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS:
+      - 10.20.0.0/16
+      - 192.168.40.0/24
+    # Every proxy between those visitors and the API: the internal ingress
+    # controller's pods and the viewer's nginx (the pod network here). Only
+    # their X-Forwarded-For is believed; an address they relay without
+    # naming a client is never admitted.
+    DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES: "10.244.0.0/16"
+    # Required: the name internal visitors use (the internal ingress host
+    # below). A request addressed to any other name is not an internal
+    # reader: a foreign page that re-pointed its own name at the instance
+    # (DNS rebinding) gets nothing. Left empty, the feature stays off.
+    DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS: "depictio.intranet.example.org"
+    # Offline copies and report renders for internal readers: a second,
+    # separate decision. Off here.
+    DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED: "false"
+
+extraIngresses:
+  - name: internal
+    # An ingress controller only internal networks reach. Its Service should
+    # keep client addresses (externalTrafficPolicy: Local, or the PROXY
+    # protocol), so X-Forwarded-For carries the visitor, not a node.
+    ingressClassName: nginx-internal
+    annotations:
+      # Belt and braces: the controller refuses anyone else outright.
+      nginx.ingress.kubernetes.io/whitelist-source-range: "10.20.0.0/16,192.168.40.0/24"
+    hosts:
+      - host: depictio.intranet.example.org
+        paths:
+          - path: /
+            pathType: Prefix
+            service:
+              name: depictio-viewer
+              port: 80
+    tls:
+      - hosts: [depictio.intranet.example.org]
+        secretName: depictio-intranet-tls

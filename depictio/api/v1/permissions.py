@@ -11,7 +11,20 @@ multiqc, events, screenshots, ...) should build its Mongo predicate with
 - a user's effective role is the HIGHEST of their direct role
   (``permissions.owners/editors/viewers``) and any role granted to a group
   they belong to (``permissions.group_owners/group_editors/group_viewers``);
-- ``is_public`` and the ``"*"`` viewers wildcard grant a viewer floor.
+- ``is_public`` and the ``"*"`` viewers wildcard grant a viewer floor;
+- the internal reader (#1526, a token-less visitor from an allowed internal
+  network) reads ONLY projects flagged ``internal_anonymous_read``, at viewer
+  level: ``is_public``, the ``"*"`` wildcard and every role list mean nothing
+  to it. It is recognised by its id (see ``is_internal_reader_id``), so a shim
+  that carries only the caller's id (``SimpleNamespace(id=...)``) gets the
+  same answer as the principal itself;
+- the public reader (a token-less visitor from anywhere, on an instance that
+  enables ``DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED``) is the same
+  principal with another scope byte in its id: it reads ONLY projects whose
+  owner chose the "Public" visibility (``anonymous_read`` and ``is_public``
+  both true). An internal reader reads those too. With the switch off, neither
+  reads them. ``is_internal_reader`` answers for both scopes: every guard that
+  keeps the internal reader out of writes keeps the public one out as well.
 
 Group membership is resolved live from the ``groups`` collection
 (``get_user_group_ids``) — it is never denormalized onto users or tokens, so
@@ -25,6 +38,119 @@ from typing import Any
 from bson import ObjectId
 
 LEVELS: dict[str, int] = {"viewer": 0, "editor": 1, "owner": 2}
+
+#: The project flag an owner sets to let internal readers in (#1526).
+INTERNAL_READ_FLAG = "internal_anonymous_read"
+
+#: Every internal reader's id starts with these five bytes: an ObjectId whose
+#: timestamp reads 0xffffff15 (the year 2106), so no id minted by a server or
+#: a driver today has it. The other seven bytes are a keyed hash of the
+#: visitor's address and session (``internal_access.reader_id``).
+INTERNAL_READER_ID_PREFIX = bytes.fromhex("ffffff1526")
+
+#: The project flag behind the "Public" visibility on an instance behind
+#: single sign-on: anyone, without an account, reads it. Written only by
+#: ``PUT /projects/{id}/visibility``, always together with ``is_public``.
+ANONYMOUS_READ_FLAG = "anonymous_read"
+
+#: The byte after the prefix says which kind of anonymous reader an id is.
+READER_SCOPE_INTERNAL = "internal"
+READER_SCOPE_PUBLIC = "public"
+_SCOPE_BYTES: dict[str, int] = {READER_SCOPE_INTERNAL: 0x01, READER_SCOPE_PUBLIC: 0x02}
+
+#: A predicate no document satisfies.
+_MATCH_NOTHING: dict = {"_id": {"$in": []}}
+
+
+def is_internal_reader_id(value: Any) -> bool:
+    """Whether ``value`` is the id of an internal reader (never a stored user)."""
+    if value is None:
+        return False
+    try:
+        oid = value if isinstance(value, ObjectId) else ObjectId(str(value))
+    except Exception:
+        return False
+    return oid.binary.startswith(INTERNAL_READER_ID_PREFIX)
+
+
+def is_internal_reader(user: Any) -> bool:
+    """Whether ``user`` is the internal read-only principal (or a shim of it)."""
+    if user is None:
+        return False
+    if getattr(user, "is_internal_reader", False) is True:
+        return True
+    return is_internal_reader_id(getattr(user, "id", None))
+
+
+def reader_scope(user_or_id: Any) -> str | None:
+    """``"internal"`` or ``"public"`` for an anonymous reader (or its id), else ``None``.
+
+    An id with the prefix and an unknown scope byte is the internal scope: the
+    narrower network-bound one was the only reader before the public scope came.
+    """
+    value = getattr(user_or_id, "id", user_or_id)
+    if not is_internal_reader_id(value):
+        return None
+    oid = value if isinstance(value, ObjectId) else ObjectId(str(value))
+    scope_byte = oid.binary[len(INTERNAL_READER_ID_PREFIX)]
+    if scope_byte == _SCOPE_BYTES[READER_SCOPE_PUBLIC]:
+        return READER_SCOPE_PUBLIC
+    return READER_SCOPE_INTERNAL
+
+
+def scope_byte(scope: str) -> bytes:
+    """The id byte that marks a reader of ``scope``."""
+    return bytes([_SCOPE_BYTES[scope]])
+
+
+def anonymous_public_projects_active() -> bool:
+    """Whether "Public" projects are readable without an account on this instance.
+
+    Only behind sign-in: public mode already lets everyone read ``is_public``
+    projects through its own anonymous user, and single-user mode makes every
+    visitor the administrator.
+    """
+    from depictio.api.v1.configs.config import settings
+
+    auth = settings.auth
+    if auth.is_public_mode or auth.is_single_user_mode:
+        return False
+    return bool(getattr(auth, "anonymous_public_projects_enabled", False))
+
+
+def _public_clause() -> dict:
+    return {ANONYMOUS_READ_FLAG: True, "is_public": True}
+
+
+def reader_project_query(user_or_id: Any) -> dict:
+    """The projects an anonymous reader may read (viewer level), as a predicate."""
+    scope = reader_scope(user_or_id)
+    public_on = anonymous_public_projects_active()
+    if scope == READER_SCOPE_INTERNAL:
+        if public_on:
+            return {"$or": [{INTERNAL_READ_FLAG: True}, _public_clause()]}
+        return {INTERNAL_READ_FLAG: True}
+    if scope == READER_SCOPE_PUBLIC and public_on:
+        return _public_clause()
+    return dict(_MATCH_NOTHING)
+
+
+def reader_may_read(doc: dict | None, user_or_id: Any) -> bool:
+    """Whether an anonymous reader may read the project ``doc`` (viewer level)."""
+    if not doc:
+        return False
+    scope = reader_scope(user_or_id)
+    public = (
+        doc.get(ANONYMOUS_READ_FLAG) is True
+        and doc.get("is_public") is True
+        and anonymous_public_projects_active()
+    )
+    if scope == READER_SCOPE_INTERNAL:
+        return doc.get(INTERNAL_READ_FLAG) is True or public
+    if scope == READER_SCOPE_PUBLIC:
+        return public
+    return False
+
 
 # permission level -> (direct permission arrays, group permission arrays)
 # cumulative: requiring "editor" also accepts owners, etc.
@@ -86,6 +212,10 @@ def build_access_query(
     if level not in LEVELS:
         raise ValueError(f"Unknown permission level: {level!r} (expected one of {list(LEVELS)})")
 
+    # Before the admin check: a reader is never one, whatever a shim says.
+    if is_internal_reader(user):
+        return reader_project_query(user) if level == "viewer" else dict(_MATCH_NOTHING)
+
     if getattr(user, "is_admin", False):
         return {}
 
@@ -135,6 +265,9 @@ def resolve_effective_role(
     """
     if doc is None:
         return None
+
+    if is_internal_reader(user):
+        return "viewer" if reader_may_read(doc, user) else None
 
     if getattr(user, "is_admin", False):
         return "owner"

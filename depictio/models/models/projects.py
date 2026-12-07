@@ -42,6 +42,17 @@ class Project(MongoModel):
     # decides: the instance's default (`static_export.public_download_default`)
     # then applies. Has no effect on a private project.
     public_offline_download: bool | None = None
+    # Token-less visitors from the instance's internal networks may read this
+    # project, read-only (#1526). Server-owned: written only by
+    # `PUT /projects/{id}/internal_anonymous_read`, by an owner. Has no effect
+    # unless the instance enables internal read-only access.
+    internal_anonymous_read: bool = False
+    # The "Public" visibility behind sign-in: anyone, without an account, reads
+    # this project. Server-owned, always written with `is_public` by
+    # `PUT /projects/{id}/visibility`; read only together with `is_public` and
+    # only where `DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED` is on.
+    # None/False: no anonymous reader (the "Instance" or "Private" positions).
+    anonymous_read: bool | None = None
     hash: str | None = None
     # Creation timestamp, UTC, "%Y-%m-%d %H:%M:%S".
     registration_time: str = Field(default_factory=utc_now_str)

@@ -144,6 +144,8 @@ async def server_info(
     newer release exists, which is operator information, so everyone else gets
     ``null``.
     """
+    from depictio.api.v1.internal_access import internal_access_active
+    from depictio.api.v1.permissions import anonymous_public_projects_active
     from depictio.api.v1.services.version_check import public_block
 
     user = None
@@ -187,6 +189,13 @@ async def server_info(
                 settings.notebook_export.enabled and settings.notebook_export.report_editor
             ),
             "usage_stats": settings.usage_stats.enabled,
+            # Internal read-only access (#1526): owners may open a project to
+            # it. Whether *this* client qualifies is /auth/me/optional's answer.
+            "internal_readonly": internal_access_active(),
+            # Owners may choose the "Public" visibility (anyone, without an
+            # account) on this instance behind sign-in. A public-mode instance
+            # needs no switch: its public projects are everyone's already.
+            "anonymous_public_projects": anonymous_public_projects_active(),
         },
     }
 

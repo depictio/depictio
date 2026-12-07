@@ -201,6 +201,78 @@ async function ensureFreshAccessToken(windowMs = REFRESH_WINDOW_MS): Promise<str
   return next ?? access;
 }
 
+// ── Internal read-only access (#1526) ───────────────────────────────────────
+// On an instance behind single sign-on, a visitor from an allowed internal
+// network may browse the projects their owners opened to it without signing
+// in. The server decides who qualifies (by address) and what it may read; the
+// browser only remembers that the visitor chose this, and sends a random
+// session id so two people behind one address do not share export jobs.
+
+const INTERNAL_READONLY_KEY = 'depictio:internal-readonly';
+const READONLY_SCOPE_KEY = 'depictio:readonly-scope';
+
+/** Which door the visitor came through: an internal network, or the
+ *  instance's "Public" projects. Only words on the page depend on it. */
+export type ReadonlyScope = 'internal' | 'public';
+
+/** Header carrying the internal read-only session id. */
+export const INTERNAL_SESSION_HEADER = 'X-Depictio-Internal-Session';
+
+const INTERNAL_SESSION_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** The visitor's internal read-only session id, or null when they are not
+ *  browsing that way. */
+export function internalReadonlySession(): string | null {
+  try {
+    const raw = localStorage.getItem(INTERNAL_READONLY_KEY);
+    return raw && INTERNAL_SESSION_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The visitor browses read-only without an account (see above). */
+export function isInternalReadonly(): boolean {
+  return internalReadonlySession() !== null;
+}
+
+/** The scope the visitor chose to browse in (see `ReadonlyScope`). */
+export function readonlyScope(): ReadonlyScope {
+  try {
+    return localStorage.getItem(READONLY_SCOPE_KEY) === 'public' ? 'public' : 'internal';
+  } catch {
+    return 'internal';
+  }
+}
+
+/** Start browsing read-only: a fresh random session id, kept until sign-in. */
+export function enterInternalReadonly(scope: ReadonlyScope = 'internal'): void {
+  try {
+    localStorage.setItem(READONLY_SCOPE_KEY, scope);
+  } catch {
+    // Storage blocked: only the marker's wording depends on it.
+  }
+  if (internalReadonlySession()) return;
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    localStorage.setItem(INTERNAL_READONLY_KEY, id);
+  } catch {
+    // Storage blocked: the visitor lands on the sign-in page next time.
+  }
+}
+
+/** Stop browsing read-only (signing in, or the server no longer offers it). */
+export function leaveInternalReadonly(): void {
+  try {
+    localStorage.removeItem(INTERNAL_READONLY_KEY);
+    localStorage.removeItem(READONLY_SCOPE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Fetch wrapper that injects the Bearer token, proactively refreshes the
  * access token when it's near expiry, and on a 401 retries once with a freshly
@@ -230,6 +302,10 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
+  const internalSession = token ? null : internalReadonlySession();
+  if (internalSession && !headers.has(INTERNAL_SESSION_HEADER)) {
+    headers.set(INTERNAL_SESSION_HEADER, internalSession);
+  }
 
   const first = await fetch(url, { ...init, headers });
   if (first.status !== 401) return first;
@@ -237,7 +313,10 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   // Single retry: force a refresh, then re-issue.
   const refresh = typeof existing?.refresh_token === 'string' ? existing.refresh_token : null;
   if (!refresh) {
-    redirectToAuth();
+    // An internal reader meets a 401 on every route outside its read-only
+    // set (writes, comments, its own profile): an answer, not a lapsed
+    // session, so the page stays where it is.
+    if (!internalSession) redirectToAuth();
     return first;
   }
   const epoch = sessionEpoch;
@@ -3903,6 +3982,12 @@ export interface ServerInfo {
     static_export_public_download_default?: boolean;
     notebook_export?: boolean;
     report_editor?: boolean;
+    /** Owners may open a project to anonymous read-only visitors from the
+     *  instance's internal networks (#1526). */
+    internal_readonly?: boolean;
+    /** Owners may choose the "Public" visibility (anyone, without an
+     *  account) on this instance behind sign-in. */
+    anonymous_public_projects?: boolean;
   };
 }
 
@@ -5157,6 +5242,17 @@ export interface AuthStatusResponse {
    *  `DEPICTIO_FASTAPI_EMBED_ALLOWED_ORIGINS`). The origins themselves are not
    *  sent. False means an `<iframe>` of an embed is refused by its own CSP. */
   embed_framing_enabled?: boolean;
+  /** Internal read-only access (#1526), for this client: `available` when the
+   *  request came from an allowed internal network and some project is open to
+   *  it; `exports` when such a visitor may also export. Older backends omit
+   *  it: treat absent as unavailable. */
+  internal_readonly?: {
+    available: boolean;
+    exports: boolean;
+    /** `internal`: from an allowed internal network (#1526); `public`: the
+     *  instance opens its "Public" projects to everyone. */
+    scope?: 'internal' | 'public' | null;
+  };
 }
 
 /** Session payload persisted to localStorage['local-store'] on successful auth.
@@ -5347,6 +5443,7 @@ export function persistSession(session: SessionPayload): void {
   } catch (err) {
     console.error('Failed to persist auth session:', err);
   }
+  leaveInternalReadonly();
   announceSessionChange();
 }
 
@@ -5568,6 +5665,12 @@ export interface ProjectListEntry {
   /** The owner's choice; null/absent: the instance default
    *  (`features.static_export_public_download_default`). */
   public_offline_download?: boolean | null;
+  /** Visitors from the instance's internal networks may read it without
+   *  signing in (#1526). Written only by `setInternalAnonymousRead`. */
+  internal_anonymous_read?: boolean;
+  /** With `is_public`: anyone, without an account, may read it (the "Public"
+   *  visibility). Written only by `setProjectVisibility`. */
+  anonymous_read?: boolean | null;
   /** Creation time, UTC "YYYY-MM-DD HH:MM:SS". */
   registration_time?: string;
   /** Last modification time, UTC. Empty when never edited since creation. */
@@ -7864,6 +7967,31 @@ export async function toggleProjectVisibility(
   if (!res.ok) await throwHttpError(res, 'Failed to toggle project visibility');
 }
 
+/** The three positions of a project's visibility: members only, every
+ *  signed-in account of the instance, or anyone without an account. */
+export type ProjectVisibility = 'private' | 'instance' | 'public';
+
+/** Move a project to one of the three visibility positions. Owners only;
+ *  moving up to `public` needs `acknowledged`. */
+export async function setProjectVisibility(
+  projectId: string,
+  visibility: ProjectVisibility,
+  acknowledged = false,
+): Promise<{
+  success: boolean;
+  visibility: ProjectVisibility;
+  is_public: boolean;
+  anonymous_read: boolean;
+}> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/visibility`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ visibility, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change project visibility');
+  return res.json();
+}
+
 export interface ProjectPermissionsInput {
   project_id: string;
   permissions: {
@@ -9324,6 +9452,22 @@ export async function setPublicOfflineDownload(
     body: JSON.stringify({ enabled, acknowledged }),
   });
   if (!res.ok) await throwHttpDetailError(res, 'Failed to change the offline download');
+  return res.json();
+}
+
+/** Open a project to anonymous read-only visitors from the instance's internal
+ *  networks, or close it (#1526). Owners only; opening needs `acknowledged`. */
+export async function setInternalAnonymousRead(
+  projectId: string,
+  enabled: boolean,
+  acknowledged = false,
+): Promise<{ success: boolean; internal_anonymous_read: boolean }> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/internal_anonymous_read`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change internal read-only access');
   return res.json();
 }
 

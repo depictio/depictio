@@ -1238,6 +1238,15 @@ def prepare_docs_for_import(
                 doc["provenance"] = {"created_with_version": created, "imported_from": chain}
                 doc.pop("published_lock", None)
                 doc.pop("pending_owner_email", None)
+                # Internal read-only access (#1526) is this instance's owners'
+                # call, made for this instance's networks: a bundle never
+                # carries it in, and a re-import keeps the choice made here.
+                doc["internal_anonymous_read"] = bool(
+                    (existing_project or {}).get("internal_anonymous_read", False)
+                )
+                # So is the "Public" visibility (anyone without an account): it
+                # only ever reads together with `is_public`, below.
+                doc["anonymous_read"] = bool((existing_project or {}).get("anonymous_read", False))
                 if not keep_bundle_visibility:
                     doc["is_public"] = bool((existing_project or {}).get("is_public", False))
                 project_public = bool(doc.get("is_public", False))
