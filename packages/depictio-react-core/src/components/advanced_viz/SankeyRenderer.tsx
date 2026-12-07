@@ -35,6 +35,7 @@ import {
   unassignedGrey,
 } from './hierarchyColors';
 import { pinnedPalette } from './phylo/palette';
+import { laterStepPins } from './sankeyPins';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
 import { PLOT_CHROME } from '../../palettes.generated';
 import {
@@ -350,8 +351,16 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
       placeInStep.set(i, k);
       perStep.set(n.step_index, k + 1);
     });
+    // A later step whose column the dashboard pins (`category_colors`: a
+    // grant type, say) wears those colours rather than its lineage's, so a
+    // value is drawn in one colour on every tile and under every filter.
+    const pinnedColour = laterStepPins(result.step_cols, (col) =>
+      pinnedPalette(categorySource, null, col),
+    );
     const lineageColour = nodes.map((n, i) => {
       if (isUnassigned(n.label)) return remainderColour(n.label, isDark);
+      const pinned = pinnedColour(n.step_index, n.label);
+      if (pinned) return pinned;
       const root = nodes[findRoot(i)];
       if (!root || isUnassigned(root.label)) return remainderColour(root?.label, isDark);
       return lineageShade(rootColours.get(root.label), n.step_index, placeInStep.get(i) ?? 0, isDark);
@@ -364,7 +373,8 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     const isLoss = nodes.map((n) => isLossLabel(n.label));
     const nodeColors = nodes.map((n, i) => {
       if (isLoss[i]) return lossGrey;
-      return byStep ? (stepHues[n.step_index] ?? palette[0]) : lineageColour[i];
+      if (byStep) return pinnedColour(n.step_index, n.label) ?? stepHues[n.step_index] ?? palette[0];
+      return lineageColour[i];
     });
 
     function baseColorFor(src: number, tgt: number): string {
