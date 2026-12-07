@@ -307,7 +307,7 @@ const VisibilityControl: React.FC<{
   const reasons = VISIBILITY_ORDER.map((v) => [v, unavailableReason(v, current, ctx)] as const);
   const notes = reasons.filter(([, reason]) => reason !== null);
   return (
-    <Stack gap={4}>
+    <Stack gap={4} align="flex-start">
       <SegmentedControl
         size="xs"
         value={value}
