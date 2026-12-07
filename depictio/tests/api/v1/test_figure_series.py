@@ -607,6 +607,22 @@ class TestSeriesLook:
             line = next(t for t in fig.data if t.yaxis == "y2")
             assert _colour(line).upper() == "#F49E17"
 
+    def test_a_pinned_colour_names_a_single_series(self):
+        for visu in ("bar", "line"):
+            fig = create_figure_from_data(
+                YEARLY,
+                visu,
+                {
+                    "x": "year",
+                    "y": "applications",
+                    "y2": "success_rate",
+                    "y2_type": "line",
+                    "color_discrete_map": {"applications": "#18974C", "success_rate": "#F49E17"},
+                },
+            )
+            first = next(t for t in fig.data if t.yaxis in (None, "y"))
+            assert _colour(first) == "#18974C"
+
     def test_a_pinned_colour_may_be_stored_as_json(self):
         fig = create_figure_from_data(
             YEARLY,
