@@ -80,6 +80,10 @@ function useTargetRect(ids: readonly string[]): Found {
 
 const RING_PAD = 4;
 
+/** Least distance between the arrow and a corner of the card: the card's
+ *  `lg` radius (16px) plus half the arrow's width. */
+const ARROW_EDGE_INSET = 24;
+
 /** A target this large (the editor's whole canvas) leaves no room around it:
  *  it is ringed, and the card stands on its own. */
 function isLarge(rect: DOMRect): boolean {
@@ -248,6 +252,11 @@ const CoachCard: React.FC<CoachCardProps> = ({
         position={side}
         withArrow
         arrowSize={12}
+        // Follow the target, kept clear of the card's rounded corners: the
+        // default ("side", 5px from the edge) sat the arrow on the corner of a
+        // `-start` / `-end` card, outside its straight edge.
+        arrowPosition="center"
+        arrowOffset={ARROW_EDGE_INSET}
         offset={14}
         width={width}
         withinPortal
