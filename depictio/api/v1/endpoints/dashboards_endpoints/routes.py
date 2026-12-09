@@ -5351,6 +5351,12 @@ def dcs_being_ingested(tags: Collection[str]) -> Iterator[None]:
         _dc_tags_being_ingested.reset(token)
 
 
+# The DC types whose rows land in a delta table, so that a missing delta table means
+# "the run lacked the inputs". A `genomic_tracks` DC is a manifest table (one row per
+# track file); MultiQC and phylogeny DCs register none and are never judged on it.
+_DELTA_BACKED_DC_TYPES = frozenset({"table", "genomic_tracks"})
+
+
 def _is_unpopulated_optional_dc(dc: dict) -> bool:
     """An optional, delta-backed table that holds no data: the run lacked its inputs.
 
@@ -5358,7 +5364,8 @@ def _is_unpopulated_optional_dc(dc: dict) -> bool:
     (skipped at ingestion, not removed), so a reader that looks a DC up by tag
     must pass over it, or a `locus_from` naming it reads a table that is not there.
     """
-    if not dc.get("optional") or str((dc.get("config") or {}).get("type") or "").lower() != "table":
+    dc_type = str((dc.get("config") or {}).get("type") or "").lower()
+    if not dc.get("optional") or dc_type not in _DELTA_BACKED_DC_TYPES:
         return False
     if dc.get("data_collection_tag") in _dc_tags_being_ingested.get():
         return False
@@ -7927,7 +7934,8 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
       - No data_collection_tag (text/header) -> always kept.
       - DC tag did not resolve (dc_id unset) -> DC was removed by template
         conditionals / optional-file pruning -> absent -> DROP.
-      - DC present but declared `optional` AND a delta-backed Table AND has no
+      - DC present but declared `optional` AND delta-backed (a Table, or the manifest
+        of a genomic-tracks DC, which the genome-browser tile reads) AND has no
         deltatables record (processing skipped it, no data) AND not queued for
         ingestion (see `dcs_being_ingested`) -> DROP.
       - Otherwise KEEP. In particular a NON-optional DC is always kept so a genuine
@@ -7970,8 +7978,9 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
         return True
 
     # Stored config.type is normalised lower-case (e.g. "table"); MultiQC/phylogeny
-    # types don't register delta tables, so only delta-backed Table DCs are checked.
-    if not info.get("optional") or (info.get("type") or "").lower() != "table":
+    # types don't register delta tables, so only delta-backed DCs (tables and
+    # genomic-track manifests) are checked.
+    if not info.get("optional") or (info.get("type") or "").lower() not in _DELTA_BACKED_DC_TYPES:
         return True
     if info.get("ingesting"):
         return True
