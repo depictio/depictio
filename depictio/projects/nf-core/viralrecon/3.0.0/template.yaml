@@ -363,6 +363,7 @@ workflows:
       # ----------------------------------------------------------------
       - data_collection_tag: "tracks"
         description: "Genome-browser tracks of the run: called variants (VCF) and primer-trimmed alignments (BAM) of every sample, one row per file"
+        optional: true  # a tables-only results folder has no multiqc/summary_variants_metrics_mqc.csv: skipped, not an ingestion error
         config:
           type: "genomic_tracks"
           metatype: "Metadata"

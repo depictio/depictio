@@ -820,7 +820,7 @@
     },
     "nf-core/viralrecon/3.0.0": {
       "version": "2.5.0",
-      "content_hash": "ea1b7e2b9fdf1a911f9831c290c996df49b33833f43df0755e782ebf9d083a40",
+      "content_hash": "b3cb01581810de56a7b99dea57a78613c138e72756ebb5156e2b1c8bbf16cf9d",
       "catalog": {
         "ivar": "1.1.0",
         "mosdepth": "1.2.0",
