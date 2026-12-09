@@ -10,13 +10,20 @@
 # Generic, core-facility compatible — no sensitive metadata required.
 # Data collections use "Aggregated" metatype for time-series aggregation
 # across multiple sequencing runs.
+#
+# v2.5.0: optional per-sample metadata. Without --var METADATA_FILE=<sample sheet.csv>
+# nothing changes: the `metadata` and `summary_by_group` collections are pruned and
+# GROUP_COL stays `__no_group__`. With it, the sheet (one row per sample, id column
+# METADATA_ID_COL, `sample` by default) is ingested as `metadata`, linked to every
+# sample-keyed collection, and GROUP_COL (e.g. --var GROUP_COL=site; auto-detected
+# when omitted) colours the group-aware figures and adds a group filter.
 # ============================================================================
 
 # Template metadata (parsed and removed before Project model validation)
 template:
   template_id: "nf-core/viralrecon/3.0.0"
   description: "nf-core/viralrecon viral genome analysis template for amplicon sequencing (ivar variant caller)"
-  version: "2.4.1"
+  version: "2.5.0"
   variables:
     - name: "DATA_ROOT"
       description: "Root directory containing viralrecon pipeline output (multiqc/, variants/)"
@@ -27,6 +34,21 @@ template:
       from_params: {param: platform, equals: nanopore}
     - name: "TRACKS_URI"
       description: "s3:// or https:// folder holding the run's results, to read the genome-browser tracks (iVar VCF, primer-trimmed BAM) in place instead of uploading them from DATA_ROOT. Without it the `tracks` collection uploads whichever of those files DATA_ROOT holds."
+      required: false
+    - name: "METADATA_FILE"
+      description: "Path to a per-sample sheet (CSV, comma-separated, one row per sample), e.g. the --input samplesheet with extra columns such as site or condition. Optional. Without it no metadata collection is built and nothing is coloured per group."
+      required: false
+    - name: "METADATA_ID_COL"
+      description: "Sheet column holding the sample name (links join on it, it must match the run's sample names). Auto-detected as the first sheet column; defaults to 'sample'."
+      required: false
+    - name: "GROUP_COL"
+      description: "Sheet column that groups and colours samples in dashboards (e.g. site, condition). Auto-detected as the first column that splits the samples when omitted; '__no_group__' without METADATA_FILE."
+      required: false
+    - name: "GROUP_COL_DISPLAY"
+      description: "Auto-populated: title-cased GROUP_COL, for titles and filter labels."
+      required: false
+    - name: "ANNOTATION_COLS"
+      description: "Auto-populated: comma-separated list of the sheet's non-ID columns."
       required: false
   dashboards:
     - "dashboards/base.yaml"
@@ -80,6 +102,11 @@ template:
   # No reference.vars needed — DATA_ROOT is resolved by db_init to the
   # bundled project directory (/app/depictio/projects/nf-core/viralrecon/3.0.0).
   conditional:
+    # No sample sheet: the metadata collection, the copy of the summary that carries
+    # its group column and every link and dashboard tile bound to them go. The
+    # template then reads exactly as before v2.5.0.
+    - if_var_absent: "METADATA_FILE"
+      remove_dc_tags: ["metadata", "summary_by_group"]
     # nanopore/ARTIC runs call variants with clair3 (not ivar/bowtie2): coverage and
     # lineage live under artic_minion/. IS_NANOPORE is auto-set from the run's
     # params.json. When present:
@@ -255,6 +282,46 @@ workflows:
               "num_variants_snp": "Number of SNP variants called"
               "num_variants_indel": "Number of indel variants called"
               "num_variants_total": "Total number of variants called"
+              "lineage": "Pangolin lineage assignment"
+
+      # ----------------------------------------------------------------
+      # Optional per-sample metadata (only with --var METADATA_FILE=...).
+      # `summary_by_group` is the summary plus the GROUP_COL column, so the
+      # figures that colour by group read one table.
+      # ----------------------------------------------------------------
+      - data_collection_tag: "metadata"
+        optional: true
+        description: "Per-sample sheet (optional, provide via --var METADATA_FILE=...)"
+        config:
+          type: "Table"
+          metatype: "Metadata"
+          scan:
+            mode: "single"
+            scan_parameters:
+              filename: "{METADATA_FILE}"
+          dc_specific_properties:
+            format: "CSV"
+            polars_kwargs:
+              try_parse_dates: true
+            columns_description:
+              "sample": "Sample name, as in the run's summary. Every other column is passed through and can group the dashboard."
+
+      - data_collection_tag: "summary_by_group"
+        optional: true
+        description: "Per-sample summary metrics with the sheet's GROUP_COL column, for figures coloured by group"
+        config:
+          type: "Table"
+          metatype: "Aggregated"
+          source: "transformed"
+          transform:
+            recipe: "nf-core/viralrecon/summary_by_group.py"
+            params:
+              group_col: "{GROUP_COL}"
+              id_col: "{METADATA_ID_COL}"
+          dc_specific_properties:
+            format: "CSV"
+            columns_description:
+              "sample": "Sample identifier"
               "lineage": "Pangolin lineage assignment"
 
       - data_collection_tag: "variants_long"
@@ -744,4 +811,78 @@ links:
       resolver: "direct"
       target_field: "sample_id"
     description: "Open the genome tracks of the sample whose amplicon coverage is picked"
+    enabled: true
+
+  # Links 13-19: metadata -> the sample-keyed collections. A pick on the group
+  # (or sample) filter of the sample sheet narrows every tab. All are pruned with
+  # the `metadata` collection when METADATA_FILE is absent.
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "summary_metrics"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the run summary by the samples picked in the sample sheet"
+    enabled: true
+
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "variants_long"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the variants by the samples picked in the sample sheet"
+    enabled: true
+
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "pangolin_lineages"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the Pangolin lineages by the samples picked in the sample sheet"
+    enabled: true
+
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "nextclade_results"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the Nextclade results by the samples picked in the sample sheet"
+    enabled: true
+
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "multiqc_data"
+    target_type: "multiqc"
+    link_config:
+      resolver: "sample_mapping"
+      target_field: "sample_name"
+    description: "Filter MultiQC by the samples picked in the sample sheet"
+    enabled: true
+
+  - source_dc_tag: "metadata"
+    source_column: "{METADATA_ID_COL}"
+    target_dc_tag: "summary_by_group"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the grouped summary by the samples picked in the sample sheet"
+    enabled: true
+
+  # The run summary's own sample filters reach the grouped copy.
+  - source_dc_tag: "summary_metrics"
+    source_column: "sample"
+    target_dc_tag: "summary_by_group"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "sample"
+    description: "Filter the grouped summary by the samples picked in the run summary"
     enabled: true
