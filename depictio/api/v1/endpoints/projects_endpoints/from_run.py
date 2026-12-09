@@ -404,6 +404,9 @@ def _assert_data_collections_confined(config: dict[str, Any], root) -> None:
                 # "not mine": a different bucket, a foreign scheme, or an
                 # absolute path on this container's filesystem.
                 if root.relative_of(location) is None:
+                    if location.lower().startswith("https://") and _remote_url_allowed(location):
+                        # Read as a ``url`` scan, through the remote-fetch gateway.
+                        continue
                     raise HTTPException(
                         status_code=422,
                         detail=(
@@ -567,6 +570,17 @@ def _build_data_root(
     return root
 
 
+def _remote_url_allowed(url: str) -> bool:
+    """Whether the remote-fetch gateway accepts ``url`` (https, a public host)."""
+    from depictio.api.v1.remote_fetch import RemoteURLRejected, validate_remote_url
+
+    try:
+        validate_remote_url(url)
+    except RemoteURLRejected:
+        return False
+    return True
+
+
 def _assert_variables_confined(variables: dict[str, str], root) -> None:
     """Refuse a template variable whose value would read from outside the data root.
 
@@ -593,6 +607,11 @@ def _assert_variables_confined(variables: dict[str, str], root) -> None:
             escapes = True
         elif value.startswith("/") or "://" in value:
             escapes = root.relative_of(value) is None
+            if escapes and value.lower().startswith("https://") and _remote_url_allowed(value):
+                # A public https file is not the server's disk or another bucket:
+                # the same gateway as "Add data > One file URL" screens it (scheme,
+                # private addresses, the administrator's allow and deny lists).
+                escapes = False
         else:
             escapes = False
         if escapes:

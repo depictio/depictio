@@ -590,6 +590,7 @@ def _write_table_upload(
         current_user=current_user,
         write_mode="append" if mode == "append" else "overwrite",
         trigger="ui",
+        dc_for_specs=dc_dict,
         join_reports=joins,
     )
 
