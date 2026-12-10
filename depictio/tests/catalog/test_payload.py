@@ -12,6 +12,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from depictio.catalog.payload import (
+    MULTIQC_NO_FIXTURE,
     CatalogPayloadError,
     _aggregate,
     _inject,
@@ -21,8 +22,9 @@ from depictio.catalog.payload import (
     export_site_data,
     inline_logos,
     json_safe,
+    multiqc_module,
 )
-from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+from depictio.models.components.advanced_viz.catalog import Render, load_catalog_entries
 from depictio.models.components.advanced_viz.configs import VizConfig
 
 FLAGSHIP = "qiime2_alpha_diversity"
@@ -514,3 +516,74 @@ def test_a_coverage_track_gets_the_category_it_colours_by() -> None:
     [result] = [v for v in payload["data"]["compute"].values() if "summary" in v]
     assert result["columns"]["category"] == "compartment"
     assert set(result["rows"]["compartment"]) - {None} == {"A", "B"}
+
+
+def test_the_gallery_variant_names_a_figure_for_what_it_draws():
+    from depictio.catalog.payload import _render_meta
+
+    entry = next(e for e in load_catalog_entries() if e.id == "pangolin")
+    output = entry.outputs[0]
+    figure = next(i for i, r in enumerate(output.renders_as) if r.component == "figure")
+    meta = _render_meta(output.renders_as[figure], output, figure)
+    assert meta["_variant"] == "bar (count)"  # declared histogram, over a category
+    # The YAML snippet and the render a tile is built from keep the declared type.
+    assert "visu_type: histogram" in meta["_yaml"]
+    assert meta["_render"]["visu_type"] == "histogram"
+
+
+@pytest.mark.parametrize(
+    ("anchor", "module"),
+    [
+        ("fastqc_per_base_sequence_quality_plot", "fastqc"),
+        ("samtools-stats-dp", "samtools"),
+        ("ar_retained_plot", "adapterremoval"),
+        ("fiveprime_misinc_plot", "damageprofiler"),
+        ("length-distribution-Forward", "damageprofiler"),
+        ("lengthy_other_plot", "lengthy"),
+    ],
+)
+def test_a_multiqc_anchor_names_the_module_that_draws_it(anchor: str, module: str) -> None:
+    assert multiqc_module(anchor) == module
+
+
+def test_every_multiqc_output_previews_a_figure() -> None:
+    """The preview of a MultiQC section is its first plot, never a placeholder."""
+    entry = next(e for e in load_catalog_entries() if e.id == "multiqc")
+    for output in entry.outputs:
+        blob = build_payload(output, "light", entry)
+        for render in blob["renders"]:
+            if render["component_type"] != "multiqc":
+                continue
+            assert not render.get("_unsupported") and not render.get("_error"), output.id
+            assert blob["data"]["multiqc"][render["index"]]["figure"]["data"], output.id
+
+
+def test_a_multiqc_module_without_fixture_rows_says_so() -> None:
+    entry = next(e for e in load_catalog_entries() if e.id == "multiqc")
+    output = entry.outputs[0]
+    bare = output.model_copy(
+        update={"renders_as": [output.renders_as[0].model_copy(update={"section": "nosuchtool"})]}
+    )
+    render = build_payload(bare, "light", entry)["renders"][0]
+    assert render["_unsupported"] == MULTIQC_NO_FIXTURE
+    assert "not wired" not in render["_unsupported"]
+
+
+def test_a_text_render_shows_its_title_and_description_as_the_body() -> None:
+    entry = next(e for e in load_catalog_entries() if e.id == "multiqc")
+    output = entry.outputs[0].model_copy(
+        update={"renders_as": [Render(component="text", title="Note", description="**Read** me")]}
+    )
+    render = build_payload(output, "light", entry)["renders"][0]
+    assert render["title"] == "Note"
+    assert render["body"] == "**Read** me"
+    assert "_unsupported" not in render
+
+
+@pytest.mark.parametrize("component", ["image", "map"])
+def test_a_server_only_component_says_where_it_renders(component: str) -> None:
+    entry = next(e for e in load_catalog_entries() if e.id == "multiqc")
+    output = entry.outputs[0].model_copy(update={"renders_as": [Render(component=component)]})
+    render = build_payload(output, "light", entry)["renders"][0]
+    assert render["_unsupported"] == "Rendered on a Depictio server; not in the offline preview"
+    assert render["_yaml"]  # the spec is still there to copy
