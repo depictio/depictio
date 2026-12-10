@@ -17,6 +17,7 @@ are the ones the shipped seeds hold, which decide which columns meet.
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -27,8 +28,7 @@ import yaml
 # The CLI-only install has no API stack: skip the module there, like the other
 # tests that read the dashboard routes.
 pytest.importorskip("fastapi")
-
-from depictio.api.v1.endpoints.dashboards_endpoints import routes as dash_routes  # noqa: E402
+dash_routes = importlib.import_module("depictio.api.v1.endpoints.dashboards_endpoints.routes")
 
 AMPLISEQ = Path(__file__).resolve().parents[2] / "projects" / "nf-core" / "ampliseq"
 VERSIONS = ("2.18.0", "3.1.0")
