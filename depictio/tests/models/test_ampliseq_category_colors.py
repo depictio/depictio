@@ -24,7 +24,11 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from depictio.api.v1.endpoints.dashboards_endpoints import routes as dash_routes
+# The CLI-only install has no API stack: skip the module there, like the other
+# tests that read the dashboard routes.
+pytest.importorskip("fastapi")
+
+from depictio.api.v1.endpoints.dashboards_endpoints import routes as dash_routes  # noqa: E402
 
 AMPLISEQ = Path(__file__).resolve().parents[2] / "projects" / "nf-core" / "ampliseq"
 VERSIONS = ("2.18.0", "3.1.0")
