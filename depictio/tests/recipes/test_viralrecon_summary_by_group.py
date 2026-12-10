@@ -67,3 +67,17 @@ def test_without_a_group_col_the_picking_rule_chooses_one(tmp_path: Path) -> Non
     for params in (None, {"group_col": "__no_group__"}, {"group_col": "{GROUP_COL}"}):
         out = _run(tmp_path, params)
         assert "site" in out.columns, params
+
+
+def test_site_is_preferred_to_an_earlier_run_column(tmp_path: Path) -> None:
+    """A sheet listing `run` before `site`, both splitting the samples, groups by `site`."""
+    sheet = pl.DataFrame(
+        {
+            "sample": ["s1", "s2", "s3"],
+            "run": ["r1", "r1", "r2"],
+            "site": ["north", "south", "north"],
+        }
+    )
+    out = _run(tmp_path, None, sheet)
+    assert out.columns[-1] == "site"
+    assert "run" not in out.columns

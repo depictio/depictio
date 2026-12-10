@@ -17,13 +17,17 @@
 # METADATA_ID_COL, `sample` by default) is ingested as `metadata`, linked to every
 # sample-keyed collection, and GROUP_COL (e.g. --var GROUP_COL=site; auto-detected
 # when omitted) colours the group-aware figures and adds a group filter.
+# v2.6.0: the depth axis of Depth and breadth by group has an explicit range, Lineages
+# per group leaves the NA lineage out, the Variants texts no longer name the genome
+# browser (absent without the `tracks` collection), and an omitted GROUP_COL prefers
+# a `site` column to an earlier `run` one.
 # ============================================================================
 
 # Template metadata (parsed and removed before Project model validation)
 template:
   template_id: "nf-core/viralrecon/3.0.0"
   description: "nf-core/viralrecon viral genome analysis template for amplicon sequencing (ivar variant caller)"
-  version: "2.5.0"
+  version: "2.6.0"
   variables:
     - name: "DATA_ROOT"
       description: "Root directory containing viralrecon pipeline output (multiqc/, variants/)"
@@ -42,7 +46,7 @@ template:
       description: "Sheet column holding the sample name (links join on it, it must match the run's sample names). Auto-detected as the first sheet column; defaults to 'sample'."
       required: false
     - name: "GROUP_COL"
-      description: "Sheet column that groups and colours samples in dashboards (e.g. site, condition). Auto-detected as the first column that splits the samples when omitted; '__no_group__' without METADATA_FILE."
+      description: "Sheet column that groups and colours samples in dashboards (e.g. site, condition). Auto-detected when omitted: a `site` column that splits the samples, else the first column that does; '__no_group__' without METADATA_FILE."
       required: false
     - name: "GROUP_COL_DISPLAY"
       description: "Auto-populated: title-cased GROUP_COL, for titles and filter labels."

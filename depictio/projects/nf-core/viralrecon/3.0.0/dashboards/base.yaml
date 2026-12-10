@@ -1156,11 +1156,17 @@ tabs:
       # The dashed lines are the 80% breadth and 10x depth floors of the Verdict scatter above.
       grp = depictio_group_by[0] if depictio_group_by else '{GROUP_COL}'
       colors = depictio_group_kwargs.get('color_discrete_map') or depictio_category_colors.get('{GROUP_COL}') or {}
+      # Depth on a log axis, with the same explicit range as the Verdict scatter: left
+      # to itself, the axis follows the dashed 10x line and the points and stretches
+      # over orders of magnitude no sample reaches.
       d = df.filter(pl.col('coverage_median').is_not_null() & (pl.col('coverage_median') > 0) & pl.col('pct_genome_covered_10x').is_not_null())
+      low = min(d['coverage_median'].min() or 10, 10) / 2
+      top = max(d['coverage_median'].max() or 10, 10) * 2
       fig = px.scatter(d.to_pandas(), x='coverage_median', y='pct_genome_covered_10x', color=grp if grp in d.columns else None, color_discrete_map=colors, log_x=True, hover_data=['sample'], labels={'coverage_median': 'Median depth', 'pct_genome_covered_10x': 'Genome at 10x (%)', grp: '{GROUP_COL_DISPLAY}'})
       fig.add_hline(y=80, line_dash='dash', line_width=1, opacity=0.6, annotation_text='80%')
       fig.add_vline(x=10, line_dash='dash', line_width=1, opacity=0.6, annotation_text='10x')
       fig.update_traces(marker=dict(size=12))
+      fig.update_xaxes(range=[np.log10(low), np.log10(top)])
       fig.update_yaxes(range=[0, 105])
       fig.update_layout(margin=dict(t=10))
     selection_enabled: true
@@ -1495,7 +1501,7 @@ tabs:
   - name: Variant table
     icon: mdi:table
     color: gray
-    description: Every call with its support and annotation; a row click centres the genome browser on it
+    description: Every call with its support and annotation
     collapsed: true
   components:
   # The tab's intro: the method, with its link, and how to read the tab.
@@ -1505,9 +1511,7 @@ tabs:
       Every variant call ([iVar](https://andersen-lab.github.io/ivar/html/) by default) with its
       [snpEff](https://pcingola.github.io/SnpEff/) effect, one row per sample and mutation. A
       call at an allele frequency of 0.75 or more enters the consensus. Pick a dot or a table
-      row to open that position in the genome browser, which opens on the best supported call (the
-      highest allele frequency, then depth, intergenic calls last); the left panel narrows the calls
-      by gene, effect and support.
+      row to see its details; the left panel narrows the calls by gene, effect and support.
     tag: vr-var-intro
     index: var-intro
     layout: {x: 0, y: 0, w: 8, h: 1}
@@ -1868,7 +1872,7 @@ tabs:
     tag: vr-var-table
     index: var-table
     title: Variant calls
-    description: Pick a row to open its position in the genome browser.
+    description: Every call with its support and annotation. Pick a row to see its details.
     layout: {x: 0, y: 0, w: 8, h: 6}
 - title: Gene
   subtitle: Which mutations does this gene carry, and where do they sit?
@@ -2738,7 +2742,9 @@ tabs:
       # Samples per lineage within each group of the sample sheet: the eight largest lineages,
       # the rest folded into Other, in the family's lineage colours.
       grp = depictio_group_by[0] if depictio_group_by else '{GROUP_COL}'
-      d = df.filter(pl.col('lineage').is_not_null())
+      # A sample with no Pangolin call reads NA (no Pangolin output for it): left out, unlike
+      # Unassigned, which Pangolin did report.
+      d = df.filter(pl.col('lineage').is_not_null() & (pl.col('lineage') != 'NA'))
       top = d.group_by('lineage').agg(pl.len().alias('n')).sort(['n', 'lineage'], descending=[True, False])['lineage'].head(8).to_list()
       d = d.with_columns(pl.when(pl.col('lineage').is_in(top)).then(pl.col('lineage')).otherwise(pl.lit('Other')).alias('lineage'))
       d = d.group_by([grp, 'lineage']).agg(pl.len().alias('samples')) if grp in d.columns else d.group_by('lineage').agg(pl.len().alias('samples'))
