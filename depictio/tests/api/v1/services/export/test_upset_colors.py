@@ -127,3 +127,31 @@ def test_a_long_static_legend_goes_under_the_figure():
     assert out["font"]["size"] == 9
     few = {"data": [{"name": "Soil"}], "layout": {"legend": legend}}
     assert _static_upset_legend(few) == few
+
+
+def test_annotation_bars_never_take_a_set_colour():
+    """A bar on the annotation tracks' own axes keeps its colours, even one
+    drawn per point: only the intersection-size bars follow the sets."""
+    colors = {"Sediment": "#F288C0", "Soil": "#6495ED"}
+    layout = {"yaxis3": {"tickvals": [0, 1], "ticktext": ["Sediment", "Soil"]}}
+    filled = {
+        "type": "scatter",
+        "mode": "markers",
+        "x": [0, 1],
+        "y": [0, 1],
+        "hovertext": ["a", "b"],
+        "xaxis": "x3",
+        "yaxis": "y3",
+    }
+    sizes = {"type": "bar", "x": [0, 1], "y": [5, 4], "marker": {"color": ["#7F7F7F", "#7F7F7F"]}}
+    kingdom = {
+        "type": "bar",
+        "x": [0, 1],
+        "y": [1, 1],
+        "marker": {"color": ["#925FC4", "#925FC4"]},
+        "xaxis": "x2",
+        "yaxis": "y2",
+    }
+    out = colour_upset_sets([sizes, kingdom, filled], layout, colors)
+    assert out[0]["marker"]["color"] == ["#F288C0", "#6495ED"]
+    assert out[1] is kingdom
