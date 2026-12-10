@@ -7934,6 +7934,11 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
       - No data_collection_tag (text/header) -> always kept.
       - DC tag did not resolve (dc_id unset) -> DC was removed by template
         conditionals / optional-file pruning -> absent -> DROP.
+      - DC tag absent from the project's collections (while the project does list
+        some) -> the collection was never created, e.g. a seed dashboard whose
+        recipe collection was dropped for lack of data -> DROP. A DC the project
+        does hold, non-optional, is never hidden here. An empty `dc_meta` (project
+        unknown or without collections) says nothing, so nothing is dropped.
       - DC present but declared `optional` AND delta-backed (a Table, or the manifest
         of a genomic-tracks DC, which the genome-browser tile reads) AND has no
         deltatables record (processing skipped it, no data) AND not queued for
@@ -7946,6 +7951,8 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
     if not dc_tag:
         return True
     if not component.get("dc_id"):
+        return False
+    if dc_meta and dc_tag not in dc_meta:
         return False
 
     info = dc_meta.get(dc_tag, {})

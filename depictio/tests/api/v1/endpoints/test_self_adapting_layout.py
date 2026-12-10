@@ -424,3 +424,32 @@ def test_a_required_tracks_collection_is_kept_so_the_gap_stays_visible(monkeypat
     meta = {"tracks": {"type": "genomic_tracks", "optional": False, "ingesting": False}}
 
     assert _component_has_data(_tracks_component(), meta) is True
+
+
+# ---------------------------------------------------------------------------
+# _component_has_data — a collection the project does not hold at all
+# ---------------------------------------------------------------------------
+
+
+def test_a_tag_absent_from_a_populated_project_hides_the_component():
+    # A seed dashboard keeps its genome browser (`tracks`, static dc_id) although the
+    # project never got that collection: the id is set, the tag is not among the
+    # project's collections.
+    meta = {"variants_long": {"type": "table", "optional": False, "ingesting": False}}
+
+    assert _component_has_data(_tracks_component(), meta) is False
+
+
+def test_a_present_non_optional_collection_stays_visible_whatever_its_siblings():
+    meta = {
+        "variants_long": {"type": "table", "optional": False, "ingesting": False},
+        "tracks": {"type": "genomic_tracks", "optional": False, "ingesting": False},
+    }
+
+    assert _component_has_data(_tracks_component(), meta) is True
+
+
+def test_an_empty_dc_meta_drops_nothing():
+    # Project unknown or without collections (e.g. the ampliseq-base shell project):
+    # the map says nothing, so nothing is hidden on its account.
+    assert _component_has_data(_tracks_component(), {}) is True
