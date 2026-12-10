@@ -9,7 +9,11 @@ from fastapi import HTTPException
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import format_pydantic, logger
-from depictio.api.v1.endpoints.dashboards_endpoints.routes import save_dashboard
+from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
+    _filter_unresolved_components,
+    dcs_being_ingested,
+    save_dashboard,
+)
 from depictio.api.v1.endpoints.projects_endpoints.utils import _helper_create_project_beanie
 from depictio.api.v1.endpoints.user_endpoints.agent_config_utils import (
     _generate_agent_config,
@@ -681,6 +685,25 @@ async def create_dashboard_from_json(
         logger.info(
             f"Multi-DC dashboard: preserving {len(dashboard_data.get('stored_metadata', []))} "
             f"component DC IDs from JSON file"
+        )
+
+    # Self-adapting: a seed may reference a collection its project never got (e.g.
+    # viralrecon's `tracks`, dropped when the recipe finds no data). Drop those tiles
+    # so the viewer never asks for a collection that does not exist. The project is
+    # already created at this point, which `_build_dc_meta` needs. Nothing is
+    # ingested yet either: the collections the project does hold count as being
+    # ingested, so an optional one is not read as "empty" for lack of a delta table.
+    seed_tags: set[str] = set()
+    for c in dashboard_data.get("stored_metadata", []):
+        seed_tags.add(c.get("data_collection_tag") or "")
+        # A text tile's live values name their own collections.
+        for spec in (c.get("values") or {}).values():
+            if isinstance(spec, dict):
+                seed_tags.add(spec.get("dc") or "")
+    seed_tags.discard("")
+    with dcs_being_ingested(seed_tags):
+        _filter_unresolved_components(
+            dashboard_data, dashboard_data.get("project_id"), require_dc_id=False
         )
 
     # Convert dashboard data to the correct format
