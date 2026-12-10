@@ -198,8 +198,8 @@
       }
     },
     "nf-core/ampliseq/3.1.0": {
-      "version": "3.4.0",
-      "content_hash": "a851e7b67bbaf15221fb84b9f2dc0334d978e27dfb4bc9f94187c77970064a49",
+      "version": "3.4.1",
+      "content_hash": "f0a077ebc72b9cad06a93650708511298179d0df26522ec7a64c572796c2e0f5",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
