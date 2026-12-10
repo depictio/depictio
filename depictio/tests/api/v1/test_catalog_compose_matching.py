@@ -483,7 +483,7 @@ def _pangolin_figure():
 
 def test_a_histogram_over_a_category_is_offered_with_a_bar_label_and_the_same_figure():
     output, render = _pangolin_figure()
-    spec = _render_to_dict(render, output)
+    spec = _render_to_dict(render, output, output.renders_as.index(render))
     # The label says what the figure looks like; what it is built from is untouched.
     assert spec["display_kind"] == "bar (count)"
     assert spec["visu_type"] == "histogram"
