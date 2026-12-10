@@ -3,6 +3,34 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.9
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.9</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.8 → 1.24.9 [eb9b97c0d]
+* fix(upset): annotation tracks keep their category colours under per-set intersection colouring ([#1553](https://github.com/depictio/depictio/pull/1553)) [309756c9d]
+* Update CHANGELOG.md for v1.24.8 [4f43a15e8]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.8
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
