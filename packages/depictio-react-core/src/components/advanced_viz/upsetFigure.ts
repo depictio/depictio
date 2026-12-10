@@ -186,6 +186,20 @@ export function inkUpsetForDark(
   });
 }
 
+/** The axes pair a trace is drawn on, as one key. */
+function axesKey(t: Trace): string {
+  return `${String(t.xaxis ?? 'x')}|${String(t.yaxis ?? 'y')}`;
+}
+
+/** The axes of the intersection-size bars: plotly-upset adds them before every
+ *  annotation track, so they are the first vertical bar trace's. The annotation
+ *  tracks (stacked category bars) draw on their own axes and are never recoloured
+ *  by set. */
+function intersectionBarAxes(data: readonly Trace[]): string | null {
+  const first = data.find((t) => t.type === 'bar' && !isSetSizeBars(t));
+  return first ? axesKey(first) : null;
+}
+
 function colourAt(original: unknown, i: number): unknown {
   return Array.isArray(original) ? original[i] : original;
 }
@@ -230,6 +244,7 @@ export function colourUpsetSets(
     return name === undefined ? undefined : colors[name];
   };
   const columnSets = upsetColumnSets(data, layout);
+  const barAxes = intersectionBarAxes(data);
 
   return data.map((t) => {
     if (isSetSizeBars(t)) {
@@ -241,7 +256,7 @@ export function colourUpsetSets(
       return recoloured(t, (i) => setOfRow(ys[i]));
     }
     const perBar = Array.isArray((t.marker as { color?: unknown } | undefined)?.color);
-    if (t.type === 'bar' && (perBar || perSet)) {
+    if (t.type === 'bar' && axesKey(t) === barAxes && (perBar || perSet)) {
       const xs = values(t.x);
       return recoloured(t, (i) => {
         const sets = columnSets.get(Number(xs[i]));
