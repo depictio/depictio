@@ -3,6 +3,46 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.7
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.7</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: https METADATA_FILE from a run, and columns after a UI table replace ([#1538](https://github.com/depictio/depictio/pull/1538)) [95ad2e209]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.6 → 1.24.7 [fd795420f]
+* fix(dashboards): hide the genome browser and seed tiles bound to a collection the project does not hold ([#1544](https://github.com/depictio/depictio/pull/1544)) [4d1a8488e]
+* viralrecon 3.0.0 template 2.6.0: optional sample metadata, group colours, tracks optional ([#1547](https://github.com/depictio/depictio/pull/1547)) [d93a8db1a]
+* Seed: pin the ampliseq reference project and dashboards to template 2.18.0 ([#1546](https://github.com/depictio/depictio/pull/1546)) [b08248f6b]
+* fix(ampliseq 3.1.0): text tiles read primer_fwd / primer_rev, not FW_primer / RV_primer ([#1545](https://github.com/depictio/depictio/pull/1545)) [75f2962ad]
+* Catalog CLI and site: remote fallback, readable info, preview fixes ([#1518](https://github.com/depictio/depictio/pull/1518)) [1c71206e4]
+* fix(viewer): keep the coach card's arrow on the card's edge ([#1537](https://github.com/depictio/depictio/pull/1537)) [fbb5df07c]
+* fix(annotations): a link declared by tag makes its table eligible for Metadata ([#1521](https://github.com/depictio/depictio/pull/1521)) [18db4f3e5]
+* fix(cli): a project ingested from a template is Private unless --public ([#1516](https://github.com/depictio/depictio/pull/1516)) [733f94b9a]
+* feat(project-builder): the CLI builder writes project.yaml next to the data ([#1512](https://github.com/depictio/depictio/pull/1512)) [50449762b]
+* Update CHANGELOG.md for v1.24.6 [473b63703]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.6
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
