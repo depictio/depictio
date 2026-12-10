@@ -20139,9 +20139,7 @@
           "edam_operations": [],
           "find": {
             "path_glob": "**/input/samplesheet*.csv",
-            "path_glob_alt": [
-              "**/samplesheet*.csv"
-            ]
+            "path_glob_alt": []
           },
           "fixture": "samplesheet.tsv",
           "fixtureContent": "sample\tfasta\nsample_01\tassemblies/sample_01.contigs.fa.gz\nsample_02\tassemblies/sample_02.contigs.fa.gz\nsample_03\tassemblies/sample_03.contigs.fa.gz\n",
@@ -20150,7 +20148,7 @@
           "mode": "run/samplesheet",
           "name": "Samplesheet",
           "path_glob": "**/input/samplesheet*.csv",
-          "rawYaml": "id: funcscan_samplesheet\nname: Samplesheet\nmode: run/samplesheet\ndescription: >-\n  The nf-core/funcscan input sheet: one row per sample and the assembly it was\n  screened from. Two columns and no experimental factor, which is why the\n  cohort filters on this pipeline are built on the screening hub rather than on\n  the sheet.\nfind:\n  path_glob: \"**/input/samplesheet*.csv\"\n  path_glob_alt: [\"**/samplesheet*.csv\"]\n# no recipe \u2192 declare the columns:\nfixture: samplesheet.tsv # co-located bundled sample (grounds the preview)\ncolumns:\n  sample: String\n  fasta: String\nrenders_as:\n  - component: table\n    title: Input samplesheet\n    description: >-\n      Each row is a sample and the assembly it was screened from. It answers which\n      inputs the run used.\n\n      How to read: check that every expected sample is listed with its assembly path.\n",
+          "rawYaml": "id: funcscan_samplesheet\nname: Samplesheet\nmode: run/samplesheet\ndescription: >-\n  The nf-core/funcscan input sheet: one row per sample and the assembly it was\n  screened from. Two columns and no experimental factor, which is why the\n  cohort filters on this pipeline are built on the screening hub rather than on\n  the sheet.\nfind:\n  path_glob: \"**/input/samplesheet*.csv\"\n# no recipe \u2192 declare the columns:\nfixture: samplesheet.tsv # co-located bundled sample (grounds the preview)\ncolumns:\n  sample: String\n  fasta: String\nrenders_as:\n  - component: table\n    title: Input samplesheet\n    description: >-\n      Each row is a sample and the assembly it was screened from. It answers which\n      inputs the run used.\n\n      How to read: check that every expected sample is listed with its assembly path.\n",
           "renders_as": [
             {
               "aggregations": [],
