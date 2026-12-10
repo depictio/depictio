@@ -152,7 +152,7 @@ main_dashboard:
     body: |
       ### The run
       - ![](icon:mdi:source-branch) **Pipeline** nf-core/ampliseq 3.1.0
-      - ![](icon:mdi:dna) **Primers** {{param:FW_primer}} · {{param:RV_primer}}
+      - ![](icon:mdi:dna) **Primers** {{param:primer_fwd}} · {{param:primer_rev}}
       - ![](icon:mdi:tag-outline) **Taxonomy** {{param:dada_ref_taxonomy}}
       - ![](icon:mdi:filter-remove-outline) **Removed** {{param:exclude_taxa}}
     tag: am-ov-run

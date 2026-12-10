@@ -17,7 +17,7 @@
 template:
   template_id: "nf-core/ampliseq/3.1.0"
   description: "nf-core/ampliseq microbial community analysis template for 16S/ITS amplicon sequencing"
-  version: "3.4.0"
+  version: "3.4.1"
   variables:
     - name: "DATA_ROOT"
       description: "Root directory containing ampliseq pipeline output (multiqc/, qiime2/)"
@@ -118,7 +118,7 @@ template:
         group: "Software versions"
     groups:
       - group: "Cutadapt (primer trimming)"
-        key_patterns: ["FW_primer", "RV_primer", "retain_untrimmed", "cutadapt_*", "double_primer", "skip_cutadapt", "illumina_pe_its", "its_partial"]
+        key_patterns: ["primer_fwd", "primer_rev", "retain_untrimmed", "cutadapt_*", "double_primer", "skip_cutadapt", "illumina_pe_its", "its_partial"]
       - group: "DADA2 (denoising & filtering)"
         key_patterns: ["trunclenf", "trunclenr", "trunc_qmin", "trunc_rmin", "truncq", "max_ee", "min_len", "max_len", "ignore_empty_input_files", "ignore_failed_trimming", "ignore_failed_filtering", "sample_inference", "concatenate_reads", "illumina_novaseq", "binned_quality", "mergepairs_*", "dada_*"]
       - group: "Taxonomy"
@@ -140,8 +140,8 @@ template:
       - group: "Skipped steps"
         key_patterns: ["skip_*"]
     highlight:
-      - "FW_primer"
-      - "RV_primer"
+      - "primer_fwd"
+      - "primer_rev"
       - "trunc_qmin"
       - "trunc_rmin"
       - "max_ee"

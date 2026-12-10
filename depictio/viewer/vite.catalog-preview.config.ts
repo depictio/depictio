@@ -9,17 +9,37 @@
  * renderers read embedded payloads instead of fetching. Tool Studio uses the
  * same plugin with a shim that computes payloads instead of looking them up.
  */
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteSingleFile } from 'vite-plugin-singlefile';
+import fs from 'node:fs';
 import path from 'path';
 import { apiShimPlugin } from '../../packages/depictio-react-core/viteApiShim';
 
 const SHIM = path.resolve(__dirname, 'src/offline/mockApi.ts');
 
+/** The page is one file, so its tab icon cannot be a sibling `favicon.svg`:
+ *  inline the viewer's own (public/favicon.svg) as a data URI. */
+function inlineFavicon(): Plugin {
+  return {
+    name: 'catalog-preview-favicon',
+    // After Vite has rewritten the public path (`/favicon.svg` -> `./favicon.svg`).
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        const svg = fs.readFileSync(path.resolve(__dirname, 'public/favicon.svg'));
+        return html.replace(
+          /href="(?:\.?\/)?favicon\.svg"/,
+          `href="data:image/svg+xml;base64,${svg.toString('base64')}"`,
+        );
+      },
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [react(), apiShimPlugin(SHIM), viteSingleFile()],
+  plugins: [react(), apiShimPlugin(SHIM), inlineFavicon(), viteSingleFile()],
   build: {
     outDir: 'dist-catalog-preview',
     emptyOutDir: true,

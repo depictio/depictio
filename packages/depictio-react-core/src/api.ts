@@ -11223,6 +11223,10 @@ export interface CatalogRender {
   kind?: string;
   roles?: Record<string, string>;
   visu_type?: string;
+  /** figure (UI mode): what the chart looks like, for labels only ("bar (count)"
+   *  for a histogram over a category). Set by the server from the output's
+   *  column types; the figure itself is still built from `visu_type`. */
+  display_kind?: string;
   /** Column-valued kwargs are strings; `labels` maps column -> axis title. */
   dict_kwargs?: Record<string, unknown>;
   /** figure (UI mode): guide lines, fixed or at a statistic of the rows on

@@ -198,8 +198,8 @@
       }
     },
     "nf-core/ampliseq/3.1.0": {
-      "version": "3.4.0",
-      "content_hash": "a851e7b67bbaf15221fb84b9f2dc0334d978e27dfb4bc9f94187c77970064a49",
+      "version": "3.4.1",
+      "content_hash": "f0a077ebc72b9cad06a93650708511298179d0df26522ec7a64c572796c2e0f5",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
@@ -819,8 +819,8 @@
       }
     },
     "nf-core/viralrecon/3.0.0": {
-      "version": "2.4.1",
-      "content_hash": "e0997e69af73982c01052cb993154a37f853e2c999c9289c27bdcb810c4ac7f1",
+      "version": "2.6.0",
+      "content_hash": "561ba3963daef87377f31dbd208aa16079fa974cf22a6e4d2f097aeea3cc1449",
       "catalog": {
         "ivar": "1.1.0",
         "mosdepth": "1.2.0",

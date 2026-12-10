@@ -376,3 +376,80 @@ def test_an_optional_table_being_ingested_is_kept_without_any_lookup():
     meta = {"alpha": {"type": "table", "optional": True, "ingesting": True}}
 
     assert _component_has_data(component, meta) is True
+
+
+# ---------------------------------------------------------------------------
+# _component_has_data — an optional genomic-tracks collection
+# ---------------------------------------------------------------------------
+
+_TRACKS_DC_ID = "646b0f3c1e4a2d7f8e5b8cc7"
+
+
+class _DeltaTables:
+    """Stand-in for the deltatables collection: answers one lookup, with or without a record."""
+
+    def __init__(self, record):
+        self._record = record
+
+    def find_one(self, _query):
+        return self._record
+
+
+def _tracks_component():
+    return {"data_collection_tag": "tracks", "dc_id": _TRACKS_DC_ID, "component_type": "jbrowse"}
+
+
+def test_an_optional_tracks_collection_without_a_table_hides_the_genome_browser(monkeypatch):
+    import depictio.api.v1.db as db
+
+    monkeypatch.setattr(db, "deltatables_collection", _DeltaTables(None))
+    meta = {"tracks": {"type": "genomic_tracks", "optional": True, "ingesting": False}}
+
+    assert _component_has_data(_tracks_component(), meta) is False
+
+
+def test_an_optional_tracks_collection_with_a_table_keeps_the_genome_browser(monkeypatch):
+    import depictio.api.v1.db as db
+
+    monkeypatch.setattr(db, "deltatables_collection", _DeltaTables({"_id": "manifest"}))
+    meta = {"tracks": {"type": "genomic_tracks", "optional": True, "ingesting": False}}
+
+    assert _component_has_data(_tracks_component(), meta) is True
+
+
+def test_a_required_tracks_collection_is_kept_so_the_gap_stays_visible(monkeypatch):
+    import depictio.api.v1.db as db
+
+    monkeypatch.setattr(db, "deltatables_collection", _DeltaTables(None))
+    meta = {"tracks": {"type": "genomic_tracks", "optional": False, "ingesting": False}}
+
+    assert _component_has_data(_tracks_component(), meta) is True
+
+
+# ---------------------------------------------------------------------------
+# _component_has_data — a collection the project does not hold at all
+# ---------------------------------------------------------------------------
+
+
+def test_a_tag_absent_from_a_populated_project_hides_the_component():
+    # A seed dashboard keeps its genome browser (`tracks`, static dc_id) although the
+    # project never got that collection: the id is set, the tag is not among the
+    # project's collections.
+    meta = {"variants_long": {"type": "table", "optional": False, "ingesting": False}}
+
+    assert _component_has_data(_tracks_component(), meta) is False
+
+
+def test_a_present_non_optional_collection_stays_visible_whatever_its_siblings():
+    meta = {
+        "variants_long": {"type": "table", "optional": False, "ingesting": False},
+        "tracks": {"type": "genomic_tracks", "optional": False, "ingesting": False},
+    }
+
+    assert _component_has_data(_tracks_component(), meta) is True
+
+
+def test_an_empty_dc_meta_drops_nothing():
+    # Project unknown or without collections (e.g. the ampliseq-base shell project):
+    # the map says nothing, so nothing is hidden on its account.
+    assert _component_has_data(_tracks_component(), {}) is True

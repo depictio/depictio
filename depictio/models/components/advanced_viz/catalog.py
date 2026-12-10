@@ -24,6 +24,7 @@ is done by `depictio catalog validate` (a trusted CLI/CI context), not here.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from fnmatch import fnmatch
 from functools import lru_cache
@@ -1131,6 +1132,74 @@ def recipe_output_columns(recipe_ref: str, search_dir: Path | None = None) -> li
 
     module = load_recipe(recipe_ref, search_dir=search_dir)
     return list(module.OUTPUT_SCHEMA.keys())
+
+
+# Dtypes whose values are measured, not named: a histogram over one is a histogram.
+_MEASURED_DTYPE = re.compile(r"^(U?Int\d*|Float\d*|Decimal.*|Date.*|Time)$")
+
+
+def figure_shape(render, columns: dict[str, str] | None) -> tuple[str, str]:
+    """``(display kind, binding)`` of a UI-mode figure.
+
+    plotly's ``histogram`` on a categorical axis draws one bar per category, the
+    row count (or the sum of ``y``): a bar chart to the eye, so it is named for
+    what it shows. A ``bar`` with no ``y`` counts rows the same way. A numeric
+    axis, or a column whose type is not known, stays a histogram.
+    """
+    kwargs = {
+        k: v
+        for k, v in render.dict_kwargs.items()
+        if k in _FIGURE_COLUMN_KWARGS and isinstance(v, str)
+    }
+    kind = str(render.visu_type or ("code" if render.code else ""))
+    axis = "x" if "x" in kwargs else "y"
+    others = [f"{k}={v}" for k, v in kwargs.items() if k != axis]
+    if kind == "histogram" and axis in kwargs:
+        dtype = (columns or {}).get(kwargs[axis])
+        if dtype and not _MEASURED_DTYPE.match(dtype):
+            value_axis = "y" if axis == "x" else "x"
+            if value_axis in kwargs:
+                func = str(render.dict_kwargs.get("histfunc") or "sum")
+                others = [o for o in others if not o.startswith(f"{value_axis}=")]
+                return "bar (sum)", ", ".join(
+                    [f"{func} of {kwargs[value_axis]} by {kwargs[axis]}", *others]
+                )
+            return "bar (count)", ", ".join([f"count by {kwargs[axis]}", *others])
+    if kind == "bar" and "x" in kwargs and "y" not in kwargs:
+        return "bar (count)", ", ".join([f"count by {kwargs['x']}", *others])
+    return kind, " ".join(f"{k}={v}" for k, v in kwargs.items())
+
+
+def display_kind(render, columns: dict[str, str] | None = None) -> str:
+    """What a render looks like: its kind, with a figure named for what it draws."""
+    if render.component == "figure":
+        return figure_shape(render, columns)[0]
+    return str(render.kind or render.visu_type or "")
+
+
+@lru_cache(maxsize=512)
+def _recipe_dtypes(recipe: str, source_dir: Path | None) -> dict[str, str]:
+    from depictio.recipes import load_recipe
+
+    schema = load_recipe(recipe, search_dir=source_dir).OUTPUT_SCHEMA
+    return {name: str(dtype) for name, dtype in schema.items()}
+
+
+def output_columns(out: CatalogOutput) -> tuple[dict[str, str], str]:
+    """The output's bindable columns (name -> dtype), and where they come from.
+
+    Declared in the YAML when the file is read as is; otherwise the recipe's
+    ``OUTPUT_SCHEMA``. Empty when neither says (a MultiQC section, a figure in
+    code): a label that needs a dtype then falls back to the declared kind.
+    """
+    if out.columns:
+        return dict(out.columns), "declared"
+    if out.recipe:
+        try:
+            return dict(_recipe_dtypes(out.recipe, out._source_dir)), "from the recipe"
+        except Exception:  # noqa: BLE001 - columns are a courtesy, never a failure
+            return {}, ""
+    return {}, ""
 
 
 # Aggregations that are only meaningful on a numeric column. min/max/count/

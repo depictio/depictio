@@ -598,6 +598,8 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             scenario.template_id,
             "--project",
             project,
+            # A showcase is there to be opened.
+            "--public",
         ]
         for name, value in scenario.resolved_vars(args.root):
             argv += ["--var", f"{name}={value}"]
