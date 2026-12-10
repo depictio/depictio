@@ -80,6 +80,11 @@ async def _seed(project: dict | None, seed_path: Path = VARIANTS_SEED) -> dict:
             "depictio.api.v1.db.deltatables_collection",
             MagicMock(find_one=MagicMock(return_value=None)),
         ),
+        # Nor has any MultiQC report been parsed: an unknown record keeps the tile.
+        patch(
+            "depictio.api.v1.endpoints.dashboards_endpoints.routes._parsed_multiqc_report",
+            return_value=(None, None, True),
+        ),
         patch.object(db_init, "save_dashboard", side_effect=fake_save_dashboard),
     ):
         await db_init.create_dashboard_from_json(admin_user, str(seed_path), static_dc_id="")
@@ -120,3 +125,80 @@ async def test_seed_keeps_a_text_tile_whose_values_name_collections_of_the_proje
     assert len(data["stored_metadata"]) == len(seeded["stored_metadata"])
     findings = next(c for c in data["stored_metadata"] if c["index"] == "ov-findings")
     assert findings["values"]["n_mis"]["dc_id"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Every bundled seed keeps its tiles, bar the ones the project cannot back
+# ---------------------------------------------------------------------------
+
+
+def _reference_project_doc(dataset: str) -> dict:
+    """The project document `create_reference_project` stores, minus the database.
+
+    Same resolution as the seeding path: the template (or project.yaml), then the
+    static ids. Joins stay as declared: their result collections only appear once
+    the background processor has run them, after the dashboards are seeded.
+    """
+    from depictio.api.v1 import db_init_reference_datasets as ref
+
+    rel_path = ref.ReferenceDatasetRegistry.resolve_dataset_rel_path(dataset)
+    project_dir = REPO_ROOT / "depictio" / "projects" / rel_path
+    template_path, project_yaml = project_dir / "template.yaml", project_dir / "project.yaml"
+    if template_path.exists():
+        config = ref.ReferenceDatasetRegistry.resolve_template_for_init(
+            ref.get_config(str(template_path)), str(project_dir)
+        )
+    else:
+        config = ref._relocate_container_paths(ref.get_config(str(project_yaml)))
+    config = ref.ReferenceDatasetRegistry.inject_static_ids(config, dataset)
+    return {"_id": config["id"], **config}
+
+
+def _bundled_seeds() -> list[tuple[str, Path]]:
+    from depictio.api.v1.db_init_reference_datasets import STATIC_IDS, ReferenceDatasetRegistry
+
+    out = []
+    for dataset in ReferenceDatasetRegistry.DATASET_PATHS:
+        if dataset not in STATIC_IDS:
+            continue
+        rel_path = ReferenceDatasetRegistry.resolve_dataset_rel_path(dataset)
+        seeds = REPO_ROOT / "depictio" / "projects" / rel_path / ".db_seeds"
+        out += [(dataset, p) for p in sorted(seeds.glob("dashboard*.json"))]
+    return out
+
+
+# The one tile a bundled project cannot back: viralrecon's genome browser, whose
+# `tracks` collection the recipe drops when there is no data.
+EXPECTED_DROPS = {("viralrecon", "dashboard_variants.json"): {BROWSER}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dataset,seed_path", _bundled_seeds(), ids=lambda v: getattr(v, "name", v))
+async def test_bundled_seed_keeps_every_tile_the_project_backs(
+    dataset: str, seed_path: Path
+) -> None:
+    seeded = json.loads(seed_path.read_text())
+    project = _reference_project_doc(dataset)
+    assert seeded["project_id"]["$oid"] == str(project["_id"])
+
+    data = await _seed(project, seed_path)
+
+    kept = {c["index"] for c in data["stored_metadata"]}
+    expected_drops = EXPECTED_DROPS.get((dataset, seed_path.name), set())
+    assert {c["index"] for c in seeded["stored_metadata"]} - kept == expected_drops
+
+
+@pytest.mark.asyncio
+async def test_penguins_seed_reads_its_join_result_before_the_join_has_run() -> None:
+    # Every penguins tile reads `joined_penguins_complete`, a collection the join
+    # creates after the dashboards are seeded. It is declared by the project's join.
+    seed_path = SEEDS.parents[3] / "init" / "penguins" / ".db_seeds" / "dashboard.json"
+    seeded = json.loads(seed_path.read_text())
+    project = _reference_project_doc("penguins")
+    assert "joined_penguins_complete" not in {
+        dc["data_collection_tag"] for wf in project["workflows"] for dc in wf["data_collections"]
+    }
+
+    data = await _seed(project, seed_path)
+
+    assert len(data["stored_metadata"]) == len(seeded["stored_metadata"]) > 10

@@ -7924,10 +7924,24 @@ def _build_dc_meta(project_id: PyObjectId | None) -> dict[str, dict]:
                 entry["mqc_plots"] = plots
                 entry["mqc_general_stats"] = general_stats
             meta[tag] = entry
+    # A join's result is a collection of the project too, tagged `joined_<name>`. It is
+    # only registered once the join has run (after the reference dashboards are seeded,
+    # or whenever the CLI runs it), yet the project already declares it: a tile reading
+    # it is waiting for data, not bound to a collection that does not exist.
+    from depictio.api.v1.endpoints.joins_endpoints.service import JOINED_TAG_PREFIX
+
+    for join in proj.get("joins") or []:
+        if join.get("name"):
+            meta.setdefault(
+                f"{JOINED_TAG_PREFIX}{join['name']}",
+                {"type": "table", "metatype": "aggregate", "optional": False, "ingesting": False},
+            )
     return meta
 
 
-def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
+def _component_has_data(
+    component: dict, dc_meta: dict[str, dict], *, require_dc_id: bool = True
+) -> bool:
     """Whether a component's data collection is present in the project and populated.
 
     Self-adapting-dashboard gating (hide only *authorized* gaps):
@@ -7950,7 +7964,7 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
     dc_tag = component.get("data_collection_tag")
     if not dc_tag:
         return True
-    if not component.get("dc_id"):
+    if require_dc_id and not component.get("dc_id"):
         return False
     if dc_meta and dc_tag not in dc_meta:
         return False
@@ -8137,7 +8151,7 @@ def _data_bound_sections(components: list[dict]) -> set[tuple[str, str]]:
 
 
 def _filter_unresolved_components(
-    dashboard_dict: dict, project_id: PyObjectId | None = None
+    dashboard_dict: dict, project_id: PyObjectId | None = None, *, require_dc_id: bool = True
 ) -> None:
     """Drop components whose DC is absent or (optional &) unpopulated; prune their layout.
 
@@ -8156,6 +8170,10 @@ def _filter_unresolved_components(
 
     After pruning, the main grid (`right_panel_layout_data`) is re-compacted so a
     dropped component never leaves a half-width card alone on a row.
+
+    `require_dc_id=False` stops an unset `dc_id` from counting as an unresolved tag.
+    A bundled seed carries tag-only tiles (the conformance project's text tiles) that
+    nothing resolves before the viewer does; there the tag alone is judged.
     """
     components = dashboard_dict.get("stored_metadata")
     if not components:
@@ -8169,7 +8187,7 @@ def _filter_unresolved_components(
                 f"Hiding text tile (index='{component.get('index')}'): every line citing a "
                 "live value was removed, nothing else is left"
             )
-        elif _component_has_data(component, dc_meta):
+        elif _component_has_data(component, dc_meta, require_dc_id=require_dc_id):
             kept.append(component)
         else:
             dropped.append(component.get("index"))

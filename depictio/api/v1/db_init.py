@@ -702,7 +702,9 @@ async def create_dashboard_from_json(
                 seed_tags.add(spec.get("dc") or "")
     seed_tags.discard("")
     with dcs_being_ingested(seed_tags):
-        _filter_unresolved_components(dashboard_data, dashboard_data.get("project_id"))
+        _filter_unresolved_components(
+            dashboard_data, dashboard_data.get("project_id"), require_dc_id=False
+        )
 
     # Convert dashboard data to the correct format
     dashboard_data = DashboardData.from_mongo(dashboard_data)
