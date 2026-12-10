@@ -18,13 +18,12 @@ from types import ModuleType
 import pytest
 import yaml
 
-from depictio.api.v1.db_init_reference_datasets import STATIC_IDS
-from depictio.cli.cli.utils.templates import latest_template_version
+from depictio.api.v1.db_init_reference_datasets import STATIC_IDS, ReferenceDatasetRegistry
 from depictio.models.models.dashboards import DashboardDataLite
 
-# The version db_init seeds from (highest shipped version), so the guard follows a bump.
-_AMPLISEQ_DIR = Path(__file__).resolve().parents[3] / "depictio/projects/nf-core/ampliseq"
-PROJECT_DIR = _AMPLISEQ_DIR / (latest_template_version(_AMPLISEQ_DIR) or "")
+# The version db_init seeds from (pinned, else highest shipped), so the guard follows a bump.
+_PROJECTS_DIR = Path(__file__).resolve().parents[3] / "depictio/projects"
+PROJECT_DIR = _PROJECTS_DIR / ReferenceDatasetRegistry.resolve_dataset_rel_path("ampliseq")
 GENERATOR = PROJECT_DIR / "build_reference_dashboard.py"
 COMMITTED = PROJECT_DIR / "dashboards" / "reference_extended.yaml"
 
