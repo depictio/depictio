@@ -317,10 +317,12 @@ def test_lineages_sit_at_their_core_clades():
 
 
 def test_the_tree_of_life_wears_the_dashboards_kingdom_colours(client, api):
-    """`color_col: Kingdom` on the ampliseq overview: the tips take the colours
-    the dashboard pins for Kingdom (inherited from the main tab and laid over
-    by the tab's own), not the palette's next hues."""
-    meta = next(m for _, m in SEED_TILES if m.get("index") == "ov-tree")
+    """A tree of life coloured by Kingdom: the tips take the colours the dashboard
+    pins for Kingdom (inherited from the main tab and laid over by the tab's own),
+    not the palette's next hues. The ampliseq overview colours by phylum now, so
+    the tile is set to Kingdom here."""
+    seed = next(m for _, m in SEED_TILES if m.get("index") == "ov-tree")
+    meta = {**seed, "config": {**seed["config"], "color_col": "Kingdom"}}
     api.dashboard = {
         "inherited_category_colors": {"Kingdom": {"Archaea": "#111111", "Bacteria": "#222222"}},
         "category_colors": {"Kingdom": {"Bacteria": "#1098ad"}},
