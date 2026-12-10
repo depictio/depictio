@@ -22,6 +22,17 @@ main_dashboard:
   # Declared once here, read by every tab of the family: figures, advanced viz
   # and filter chips all colour a value the same way.
   category_colors:
+    # The groups come first: their pins are the palette's own colours, and the
+    # columns resolved after (Kingdom, Phylum) avoid them, so a composition bar
+    # split by group and stacked by phylum never draws one colour twice. The
+    # phyla the palette has no slot left for take its darker twins. A run
+    # grouped by another column colours its values with `auto`.
+    '{GROUP_COL}':
+      '*': auto
+      Groundwater: '#F68B33'
+      Riverwater: '#37ADA1'
+      Sediment: '#F288C0'
+      Soil: '#6495ED'
     Kingdom:
       '*': auto
       Bacteria: '#925FC4'
@@ -34,10 +45,6 @@ main_dashboard:
       '*': 'auto:rel_abundance'
       Other: '#adb5bd'
       Unclassified: '#868e96'
-    # After the taxa: auto columns resolve in this order, each avoiding the
-    # colours the earlier ones took, so the groups take the palette's darker
-    # twins and a composition bar never draws a group and a phylum alike.
-    '{GROUP_COL}': auto
   # Persistent: drawn in every tab's filter panel, picks kept across tabs. Bound
   # to the metadata DC, the source of every sample link in template.yaml. A run
   # without --metadata prunes it, and each tab keeps its own filters.
@@ -464,7 +471,7 @@ main_dashboard:
       metadata_dc_id: 646b0f3c1e4a2d7f8e5b8cdc
       metadata_dc_tag: phylogenetic_tree_metadata_canonical
       taxon_col: taxon
-      color_col: Kingdom
+      color_col: Phylum
       collapse_rank: Phylum
       top_n: 8
       size_by: abundance
@@ -475,7 +482,7 @@ main_dashboard:
     title: Tree of life
     description: >-
       Which lineages make up the community, and do the groups carry them in different shares? Each
-      tip is one of the eight largest phyla, coloured by kingdom, with a dot whose area is its mean
+      tip is one of the eight largest phyla, coloured by phylum, with a dot whose area is its mean
       share of a sample's reads. The strip of dots beside it gives the same share inside each
       {GROUP_COL_DISPLAY} group.
 

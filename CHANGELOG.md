@@ -3,6 +3,64 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.9
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.9</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.8 → 1.24.9 [eb9b97c0d]
+* fix(upset): annotation tracks keep their category colours under per-set intersection colouring ([#1553](https://github.com/depictio/depictio/pull/1553)) [309756c9d]
+* Update CHANGELOG.md for v1.24.8 [4f43a15e8]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.8
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.8</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.7 → 1.24.8 [76f4c3da3]
+* test(ampliseq): guard the shared filter panel of the reference seeds ([#1551](https://github.com/depictio/depictio/pull/1551)) [64db413c3]
+* ampliseq: habitat colours as on showcases, phylum colour on the Overview tree ([#1549](https://github.com/depictio/depictio/pull/1549)) [fec066d51]
+* fix(figure): cap glibc malloc arenas so the code-mode RLIMIT_AS cap holds on many-core hosts ([#1548](https://github.com/depictio/depictio/pull/1548)) [4d4ee8498]
+* Update CHANGELOG.md for v1.24.7 [c1e03d318]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.7
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
