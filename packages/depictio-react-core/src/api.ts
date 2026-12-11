@@ -4564,7 +4564,7 @@ export interface SaveComponentOptions {
  *  pixel height. */
 export const GRID_COLS = 8;
 export const GRID_ROW_HEIGHT = 100;
-export const GRID_ROW_GAP = 4;
+export const GRID_ROW_GAP = 12;
 
 /** Pixel height of a box `h` rows tall, gaps included. */
 export function gridBoxHeight(h: number): number {
@@ -4572,7 +4572,7 @@ export function gridBoxHeight(h: number): number {
 }
 
 /** Default grid box for a freshly-created component, in `DashboardGrid` units
- *  (`cols=8`, `rowHeight=100`, `margin=[12, 4]` at the lg breakpoint). Sizes
+ *  (`cols=8`, `rowHeight=100`, `margin=[12, 12]` at the lg breakpoint). Sizes
  *  track the seeded dashboards under
  *  depictio/projects/<project>/.db_seeds/dashboard*.json — small KPI tiles for
  *  cards, full-width tables, medium plots elsewhere.

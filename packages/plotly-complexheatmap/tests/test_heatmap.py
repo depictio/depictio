@@ -276,3 +276,35 @@ def test_empty_frame_does_not_divide_by_zero():
         frame, index_column="id", value_columns=["a", "b"], cluster_rows=False, cluster_cols=False
     ).to_plotly()
     assert fig is not None
+
+
+class TestBottomMargin:
+    """The bottom margin is the rotated column labels' extent, not a band of dead space."""
+
+    @staticmethod
+    def _heatmap(n_cols: int, label: str) -> ComplexHeatmap:
+        columns = [f"{label}{j:02d}" for j in range(n_cols)]
+        frame = pd.DataFrame(np.arange(5 * n_cols, dtype=float).reshape(5, n_cols), columns=columns)
+        return ComplexHeatmap(frame, cluster_rows=False, cluster_cols=False)
+
+    def test_upright_labels_reserve_their_length_and_a_small_gap(self) -> None:
+        # 25 columns: labels turn to -90 degrees. 12 characters at 10px Arial.
+        hm = self._heatmap(25, "sample_xx_")
+        _, bottom = hm._vertical_margins()
+        length = 12 * 10 * 0.55
+        assert length <= bottom <= length + 10
+        # The figure carries the same margin the density guards measured with.
+        assert hm.to_plotly().layout.margin.b == bottom
+
+    def test_slanted_labels_reserve_less_than_upright_ones(self) -> None:
+        slanted = self._heatmap(6, "sample_xx_")._vertical_margins()[1]
+        upright = self._heatmap(25, "sample_xx_")._vertical_margins()[1]
+        assert slanted < upright
+        # sin(45) * length + cos(45) * font size, plus the gap.
+        expected = 0.7071 * 12 * 10 * 0.55 + 0.7071 * 10
+        assert expected <= slanted <= expected + 8
+
+    def test_short_labels_keep_a_floor(self) -> None:
+        frame = pd.DataFrame(np.ones((3, 3)), columns=["a", "b", "c"])
+        _, bottom = ComplexHeatmap(frame, cluster_rows=False, cluster_cols=False)._vertical_margins()
+        assert bottom >= 16

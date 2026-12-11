@@ -196,13 +196,19 @@ export function useAutofitHeight(
  * a change here has to move with those props.
  */
 export const GRID_ROW_PX = 100;
-export const GRID_ROW_GAP_PX = 4;
+/**
+ * The gap between tiles, the same on both axes: a horizontal gutter wider than
+ * the vertical one read as tiles glued into rows.
+ */
+export const GRID_GAP_PX = 12;
+/** The vertical gap between rows, i.e. `GRID_GAP_PX`. Kept for its callers. */
+export const GRID_ROW_GAP_PX = GRID_GAP_PX;
 
 /**
  * How many rows a tile has to span to offer `height` px.
  *
  * n rows span n*GRID_ROW_PX plus the (n-1) gaps between them, so the room a
- * span of n offers is 104n - 4. Inverting that is the whole conversion — any
+ * span of n offers is 112n - 12. Inverting that is the whole conversion — any
  * padding added on top buys a few pixels of comfort at the price of a whole
  * empty row.
  */

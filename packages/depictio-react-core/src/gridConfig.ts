@@ -45,21 +45,54 @@ export function breakpointForWidth(width: number): GridBreakpoint {
 }
 
 /**
- * Rows per stored row on a read-only grid.
+ * Rows the grid draws per stored row.
  *
  * Text tiles and cards size themselves to their content, and rounding that up
  * to whole 100px rows left up to a row of blank under a tile — a framed card
  * a few pixels over two rows came out three rows tall, and prose reflowed on
- * a phone came out a row long. A read-only grid lays out in rows half as tall
- * with the same gap, so two of them span exactly one stored row: figures keep
- * their height to the pixel and fitted tiles stop within half a row of their
- * content. The editor keeps whole rows, the unit layouts are stored in.
+ * a phone came out a row long. The grid lays out in rows half as tall with the
+ * same gap, so two of them span exactly one stored row: figures keep their
+ * height to the pixel and fitted tiles stop within half a row of their
+ * content. The editor draws the same half rows, so a text tile is as tight
+ * there as for a reader, and converts back (`fromSplitRows`) before anything
+ * is stored: layouts are stored in whole rows.
  */
 export const ROW_SPLIT = 2;
 
-/** A stored layout in read-only rows (see `ROW_SPLIT`). */
+/** A stored layout in drawn rows (see `ROW_SPLIT`). */
 export function toSplitRows<T extends { y: number; h: number }>(layout: readonly T[]): T[] {
   return layout.map((l) => ({ ...l, y: l.y * ROW_SPLIT, h: l.h * ROW_SPLIT }));
+}
+
+/**
+ * A layout in drawn rows back in stored rows, the inverse of `toSplitRows`.
+ *
+ * A height rounds up (a tile resized to an odd number of half rows keeps the
+ * room it was given), a position down. Rounding can make two tiles that were
+ * stacked in half rows claim the same stored row, so each tile is placed, in
+ * the order the drawn layout stacks them, no higher than the bottom of the
+ * tiles above it that it shares a column with. The order of the drawn layout
+ * survives; nothing is packed upwards.
+ */
+export function fromSplitRows<T extends { x: number; y: number; w: number; h: number }>(
+  layout: readonly T[],
+): T[] {
+  const order = layout
+    .map((l, k) => ({ l, k }))
+    .sort((a, b) => a.l.y - b.l.y || a.l.x - b.l.x || a.k - b.k);
+  const placed: T[] = [];
+  const out = new Array<T>(layout.length);
+  for (const { l, k } of order) {
+    let y = Math.floor(l.y / ROW_SPLIT);
+    for (const p of placed) {
+      const xOverlap = !(p.x + p.w <= l.x || l.x + l.w <= p.x);
+      if (xOverlap && p.y + p.h > y) y = p.y + p.h;
+    }
+    const item = { ...l, y, h: Math.max(1, Math.ceil(l.h / ROW_SPLIT)) };
+    placed.push(item);
+    out[k] = item;
+  }
+  return out;
 }
 
 /** The geometry a layout item carries (react-grid-layout's `Layout`). */

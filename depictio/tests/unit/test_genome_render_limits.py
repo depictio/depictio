@@ -8,8 +8,14 @@
 """
 
 import polars as pl
+import pytest
 
-from depictio.api.v1.celery_tasks import _bin_coverage_frame, _sankey_result_from_frame
+from depictio.api.v1.celery_tasks import (
+    SANKEY_PAD_FRACTION,
+    _bin_coverage_frame,
+    _sankey_node_positions,
+    _sankey_result_from_frame,
+)
 from depictio.api.v1.region_scope import follows_region, scope_region_filters
 
 
@@ -175,3 +181,122 @@ class TestSankeyAggregation:
         )
         assert out["step_options"]["kingdom"] == ["Archaea", "Bacteria"]
         assert out["row_count"] < out["input_rows"]
+
+    def test_total_flow_order_is_pinned_on_the_canvas(self):
+        """Plotly ignores the node array's order: positions carry the sort."""
+        out = _sankey_result_from_frame(
+            self._frame(),
+            step_cols=["kingdom", "phylum"],
+            value_col=None,
+            sort_mode="total_flow",
+            min_link_value=0,
+            step_filters={},
+        )
+        trace = out["figure"]["data"][0]
+        assert trace["arrangement"] == "snap"
+        node = trace["node"]
+        assert len(node["x"]) == len(node["y"]) == out["node_count"]
+        assert all(0.001 <= v <= 0.999 for v in node["x"] + node["y"])
+        for step_index in (0, 1):
+            members = [i for i, n in enumerate(out["nodes"]) if n["step_index"] == step_index]
+            # One column per step.
+            assert len({node["x"][i] for i in members}) == 1
+            # The nodes run top to bottom in sort order (largest first).
+            ys = [node["y"][i] for i in members]
+            assert ys == sorted(ys)
+        assert node["x"][0] < node["x"][-1]
+        kingdoms = [n["label"] for n in out["nodes"] if n["step_index"] == 0]
+        assert kingdoms == ["Bacteria", "Archaea"]
+
+    @pytest.mark.parametrize("sort_mode", ["total_flow", "alphabetical", "input"])
+    def test_a_category_without_flow_has_no_node(self, sort_mode):
+        """Plotly drops a node whose links all carry 0, then reads ``node.x`` /
+        ``node.y`` by the nodes it kept: left in, it shifted every later pinned
+        position by one and ran a column off the plot."""
+        df = pl.DataFrame(
+            {
+                "continent": ["Europe", "Asia", "Unknown", "Europe", "Asia"],
+                "scheme": ["Advanced", "Synergy", "Synergy", "Synergy", "Advanced"],
+                "budget": [5.0, 2.0, 0.0, 3.0, 1.0],
+            }
+        )
+        out = _sankey_result_from_frame(
+            df,
+            step_cols=["continent", "scheme"],
+            value_col="budget",
+            sort_mode=sort_mode,
+            min_link_value=0,
+            step_filters={},
+        )
+        labels = [n["label"] for n in out["nodes"]]
+        assert "Unknown" not in labels
+        trace = out["figure"]["data"][0]
+        assert len(trace["node"]["label"]) == len(trace["node"]["y"]) == out["node_count"] == 4
+        assert all(v > 0 for v in trace["link"]["value"])
+        assert max(trace["link"]["source"] + trace["link"]["target"]) == 3
+        # The step pickers still offer it.
+        assert "Unknown" in out["step_options"]["continent"]
+
+
+def _plotly_boxes(columns, node_value, ys, pad):
+    """Plotly's sizing of pinned nodes, then its push-down of overlaps."""
+    k = min((1 - pad * (len(c) - 1)) / sum(node_value[i] for i in c) for c in columns)
+    boxes = {}
+    for c in columns:
+        floor = 0.0
+        for i in sorted(c, key=lambda i: ys[i]):
+            h = node_value[i] * k
+            top = max(ys[i] - h / 2, floor)
+            boxes[i] = (top, top + h)
+            floor = top + h + pad
+    return boxes
+
+
+class TestSankeyNodeFit:
+    """Six continents into four types: with the renderer's pad at 26px the
+    bottom continents of the old stack were pushed below a 420px tile."""
+
+    CONTINENTS = [120, 90, 60, 45, 25, 10]
+    SHARE = [0.4, 0.3, 0.2, 0.1]
+
+    def _flow(self):
+        rows = [{"step_index": 0}] * 6 + [{"step_index": 1}] * 4
+        sources, targets, values = [], [], []
+        for c, total in enumerate(self.CONTINENTS):
+            for t, share in enumerate(self.SHARE):
+                sources.append(c)
+                targets.append(6 + t)
+                values.append(total * share)
+        return rows, sources, targets, values
+
+    @pytest.mark.parametrize("pad", [SANKEY_PAD_FRACTION, 14 / 400, 26 / 376, 30 / 300])
+    def test_every_node_stays_on_the_plot(self, pad):
+        rows, sources, targets, values = self._flow()
+        xs, ys = _sankey_node_positions(rows, 2, sources, targets, values, pad)
+        node_value = self.CONTINENTS + [sum(self.CONTINENTS) * s for s in self.SHARE]
+        boxes = _plotly_boxes([list(range(6)), list(range(6, 10))], node_value, ys, pad)
+        for top, bottom in boxes.values():
+            assert top >= -1e-9
+            assert bottom <= 1 + 1e-9
+        # The busiest column runs top to bottom, one pad between its nodes.
+        assert boxes[0][0] == pytest.approx(0, abs=1e-9)
+        assert boxes[5][1] == pytest.approx(1, abs=1e-9)
+        assert boxes[1][0] - boxes[0][1] == pytest.approx(pad)
+        assert xs[:6] == [0.001] * 6 and xs[6:] == [0.999] * 4
+
+    def test_the_old_fixed_gap_overflowed(self):
+        """The regression this guards: a 0.02 gap left a 26px pad on a 376px
+        plot pushing the last continent below the bottom edge."""
+        rows, sources, targets, values = self._flow()
+        node_value = self.CONTINENTS + [sum(self.CONTINENTS) * s for s in self.SHARE]
+        total = sum(self.CONTINENTS)
+        room = 1 - 0.02 * 5
+        old, cursor = [], 0.0
+        for v in self.CONTINENTS:
+            share = v / total * room
+            old.append(0.001 + 0.998 * (cursor + share / 2))
+            cursor += share + 0.02
+        _, ys = _sankey_node_positions(rows, 2, sources, targets, values, 26 / 376)
+        ys = old + ys[6:]
+        boxes = _plotly_boxes([list(range(6)), list(range(6, 10))], node_value, ys, 26 / 376)
+        assert boxes[5][1] > 1.05

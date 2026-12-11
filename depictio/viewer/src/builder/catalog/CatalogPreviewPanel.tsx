@@ -98,12 +98,12 @@ const PREVIEW_BASE = '/depictio/api/v1/catalog/output';
 const GRID_COLS = 8;
 const GRID_ROW_HEIGHT = 100;
 const GRID_MARGIN_X = 12;
-const GRID_MARGIN_Y = 4;
+const GRID_MARGIN_Y = 12;
 // Empty room left below a card's tile inside the iframe.
 //
 // An iframe clips at its viewport edge no matter the z-index, and a metric
 // strip's tooltip (the Tukey five-number summary, a top-N breakdown) is taller
-// than the 204px a 2x2 card tile gets — so framed at exactly the tile size the
+// than the 212px a 2x2 card tile gets — so framed at exactly the tile size the
 // tooltip was cut in half with no way to reach the rest of it. The tile keeps
 // its real size; the headroom is transparent and only exists for what the tile
 // raises above itself.
@@ -602,7 +602,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
         * dashboard, not a banner. The frame reuses `defaultLayoutForType` —
         * the same function that writes the layout entry on add — and the
         * DashboardGrid geometry it is expressed in (cols=8, rowHeight=100,
-        * margin=[12, 4] at lg), so the box is arithmetic rather than a guess
+        * margin=[12, 12] at lg), so the box is arithmetic rather than a guess
         * and cannot drift from what lands on the grid.
         *
         * Width is CSS rather than a measured container: one column is
