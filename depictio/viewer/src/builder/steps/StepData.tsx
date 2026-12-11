@@ -69,14 +69,16 @@ const StepData: React.FC = () => {
   const [workflowsError, setWorkflowsError] = useState<string | null>(null);
   // Hand-added collections are each wrapped in a synthetic workflow
   // (`{tag}_workflow_{ts}`); asking for that is noise. The two-step workflow
-  // picker only appears once a project has more than one real workflow (a
-  // pipeline engine or catalog); otherwise one flat DC select is shown and the
-  // workflow id is stamped under the hood.
+  // picker appears as soon as a project has a real workflow (a pipeline engine
+  // or catalog), even a single one: the workflow is the level that owns the
+  // collections, and hiding it leaves nothing to say where they come from.
+  // Without one, a flat DC select is shown and the workflow id is stamped
+  // under the hood.
   const realWorkflowCount = useMemo(
     () => workflows.filter(isRealWorkflow).length,
     [workflows],
   );
-  const twoStep = realWorkflowCount > 1;
+  const twoStep = realWorkflowCount > 0;
 
   const [shape, setShape] = useState<{
     num_rows?: number;
