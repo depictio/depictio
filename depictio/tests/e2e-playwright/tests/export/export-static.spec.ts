@@ -344,9 +344,8 @@ test.describe("Static export (owner flows)", () => {
 
     const btn = page.locator("[data-testid='export-static-btn']");
 
-    // The action moved out of the header into the dashboard settings
-    // (SettingsDrawer.tsx, "Export static" section), so nothing is on screen
-    // until the settings are opened on that section.
+    // The action lives in the dashboard settings (SettingsDrawer.tsx, Export
+    // section), so nothing is on screen until the settings are opened on it.
     const settingsBtn = page.getByRole("button", { name: "Settings", exact: true });
     await expect(settingsBtn).toBeVisible({ timeout: 15_000 });
     await expect(btn).toHaveCount(0);
@@ -361,22 +360,27 @@ test.describe("Static export (owner flows)", () => {
     await expect(btn).toBeEnabled();
 
     // Light smoke only: the modal opens with the tier table and a confirm
-    // action — the API test above covers the actual export job.
-    // (ExportStaticModal.tsx: Mantine Modal titled "Export static dashboard",
-    // confirm button data-testid="confirm-export-static-btn" — enabled only
-    // once the preflight resolves, so assert visibility, not enablement.)
+    // action — the API test above covers the actual export job. It is the one
+    // export modal (NotebookExportModal.tsx) opened on its "Dashboard only"
+    // output; the confirm button (data-testid="confirm-export-static-btn") is
+    // enabled only once the preflight resolves, so assert visibility, not
+    // enablement.
     await btn.click();
-    // The drawer hands off to the modal instead of stacking under it
-    // (App.tsx closes it in the same click handler).
-    await expect(drawer).toBeHidden();
-    const modal = page
-      .getByRole("dialog")
-      .filter({ has: page.locator("[data-testid='confirm-export-static-btn']") });
+    const modal = page.locator("[data-testid='notebook-export-modal']");
     await expect(modal).toBeVisible({ timeout: 15_000 });
+    await expect(
+      modal.locator("[data-testid='export-format-static'][data-selected]"),
+    ).toBeVisible();
     await expect(modal).toContainText(/export/i);
     await expect(
       modal.locator("[data-testid='confirm-export-static-btn']"),
     ).toBeVisible();
+    // The same modal serves the other outputs: choosing one swaps the body
+    // and the primary action, it does not open another dialog.
+    await modal.locator("[data-testid='export-format-qmd']").click();
+    await expect(
+      modal.locator("[data-testid='confirm-export-static-btn']"),
+    ).toHaveCount(0);
   });
 });
 

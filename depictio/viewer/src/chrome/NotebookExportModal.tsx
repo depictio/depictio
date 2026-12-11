@@ -39,6 +39,9 @@ import {
 } from 'depictio-react-core';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
 import TileSummary, { type TileGroup, type TileStatus } from '../components/export/TileSummary';
+import StaticExportPanel from '../components/export/StaticExportPanel';
+import { useStaticExport } from '../components/export/useStaticExport';
+import { staticFileName } from '../components/export/staticExportView';
 import { usePublicCopyState } from '../components/publicDownload/PublicCopy';
 import {
   CopyModeControl,
@@ -53,15 +56,15 @@ import {
  * Export the dashboard: preflight first (what each tile becomes, with a reason
  * written for the reader), then the file.
  *
- * Three outputs, as three cards (#1480): the combined file (the rendered
+ * Four outputs, as four cards (#1480): the combined file (the rendered
  * report AND the interactive dashboard in one HTML, behind a "Report |
- * Dashboard" switch), the report alone, and the `.qmd` source. The `.qmd` is
- * generated text the reader renders themselves; the two rendered outputs are
- * that same document executed here — on a worker, over minutes, so they are
- * started, polled, then downloaded. A card this reader cannot have is dimmed
- * with the reason (no Quarto here, a copy whose code is not the project's...)
- * and the modal opens on the notebook instead. The dashboard alone is a link
- * under the cards, to its own modal.
+ * Dashboard" switch), the report alone, the dashboard alone (the serverless
+ * bundle), and the `.qmd` source. The `.qmd` is generated text the reader
+ * renders themselves; the other three are built here — on a worker, over
+ * minutes — so they are started, polled, then downloaded, the same way. A card
+ * this reader cannot have is dimmed with the reason (no Quarto here, a copy
+ * whose code is not the project's, not the project's owner...) and the modal
+ * opens on the notebook instead.
  */
 interface NotebookExportModalProps {
   opened: boolean;
@@ -72,10 +75,16 @@ interface NotebookExportModalProps {
   /** Whether the combined file is offered at all: false where the server has
    *  the static export switched off, and the choice is then not shown. */
   combinedOffered?: boolean;
+  /** Whether the report and the notebook are offered: false where the server
+   *  has the notebook export switched off, and only the bundle is then. */
+  notebookOffered?: boolean;
+  /** Whether the dashboard alone (the serverless bundle) is offered. */
+  staticOffered?: boolean;
+  /** Why this reader cannot build the dashboard alone (not the project's
+   *  owner, a past version on screen); the card is then dimmed with it. */
+  staticUnavailable?: string | null;
   /** Which output the modal opens on (the combined file by default). */
   initialOutput?: ExportChoice;
-  /** Opens the dashboard-only export (the static bundle's own modal). */
-  onExportDashboardOnly?: () => void;
   /** The reader may edit this dashboard's report: the link to the editor
    *  shows only then (the editor answers 404 to anyone else). */
   canEditReport?: boolean;
@@ -92,8 +101,8 @@ const TILE_STATUSES: Record<NotebookInclusion, TileStatus> = {
 };
 const TILE_ORDER: NotebookInclusion[] = ['code', 'api', 'omitted'];
 
-/** The combined file, the report alone, or the document. */
-export type ExportChoice = 'combined' | 'report' | 'qmd';
+/** The combined file, the report alone, the dashboard alone, or the document. */
+export type ExportChoice = 'combined' | 'report' | 'static' | 'qmd';
 
 const FORMATS: { value: ExportChoice; title: string; icon: string; hint: string }[] = [
   {
@@ -109,6 +118,12 @@ const FORMATS: { value: ExportChoice; title: string; icon: string; hint: string 
     hint: 'Rendered here as HTML, with a PDF if you want one.',
   },
   {
+    value: 'static',
+    title: 'Dashboard only',
+    icon: 'mdi:monitor-dashboard',
+    hint: 'The interactive dashboard alone, one HTML file that opens without a server.',
+  },
+  {
     value: 'qmd',
     title: 'Notebook',
     icon: 'mdi:notebook-outline',
@@ -119,6 +134,7 @@ const FORMATS: { value: ExportChoice; title: string; icon: string; hint: string 
 const PRIMARY_LABEL: Record<ExportChoice, string> = {
   combined: 'Build report + dashboard',
   report: 'Render report',
+  static: 'Build dashboard',
   qmd: 'Download notebook',
 };
 
@@ -214,7 +230,9 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
   getAnalysisState,
   initialOutput = 'combined',
   combinedOffered = true,
-  onExportDashboardOnly,
+  notebookOffered = true,
+  staticOffered = false,
+  staticUnavailable = null,
   canEditReport = false,
   viewRefusal = null,
 }) => {
@@ -224,13 +242,12 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
   // this modal is reached from "Your own view", so it opens on "My view"
   // unless the reader cannot build their own.
   const copyState = usePublicCopyState(opened ? dashboardId : null);
-  const publicCopy = copyState.copy?.report?.available ? copyState.copy : null;
   const [mode, setMode] = useState<CopyMode>('view');
-  const inCopy = mode === 'copy' && Boolean(publicCopy);
   const [state, setState] = useState<AnalysisState | null>(null);
   const [preflight, setPreflight] = useState<NotebookPreflight | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportChoice>(initialOutput);
+  const isStatic = format === 'static';
   const [defaultView, setDefaultView] = useState<CombinedDefaultView>('report');
   const [theme, setTheme] = useState<NotebookTheme>('paper');
   // Advanced: a PDF beside the HTML report (off by default).
@@ -241,6 +258,28 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
   const [job, setJob] = useState<NotebookRenderStatus | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+
+  // The dashboard alone: its own preflight (slow, so only once picked) and
+  // build, which the modal drives like the render below.
+  const staticExport = useStaticExport({
+    opened,
+    dashboardId,
+    title: dashboardTitle,
+    viewState: state,
+    wantPreflight: isStatic && mode === 'view',
+  });
+  // The ready copy a public project keeps: the report + dashboard file and its
+  // PDF for the report outputs, the dashboard file for the dashboard alone. A
+  // reader who may not build the bundle (an anonymous visitor, a viewer of the
+  // project) gets the copy whatever "My view" says.
+  const readyCopy = isStatic
+    ? copyState.copy
+    : copyState.copy?.report?.available
+      ? copyState.copy
+      : null;
+  const copyOnly = isStatic && staticExport.canBuild === false && Boolean(readyCopy);
+  const publicCopy = readyCopy;
+  const inCopy = (mode === 'copy' || copyOnly) && Boolean(publicCopy);
 
   useEffect(() => {
     if (!opened) return;
@@ -259,13 +298,15 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
   // notebook is always the view.
   useEffect(() => {
     if (opened && copyState.loaded) {
-      setMode(publicCopy && initialOutput !== 'qmd' && viewRefusal ? 'copy' : 'view');
+      const ready = initialOutput === 'static' ? copyState.copy : publicCopy;
+      setMode(ready && initialOutput !== 'qmd' && viewRefusal ? 'copy' : 'view');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, copyState.loaded]);
 
   // The preflight is for "My view" only: the ready copy needs none.
-  const wantPreflight = opened && copyState.loaded && mode === 'view' && Boolean(state);
+  const wantPreflight =
+    opened && notebookOffered && copyState.loaded && mode === 'view' && Boolean(state);
   useEffect(() => {
     if (!wantPreflight || !state || preflight) return;
     const controller = new AbortController();
@@ -376,11 +417,45 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
   const isCombined = format === 'combined';
   // Both rendered outputs run the same job; only what it produces differs.
   const isReport = format === 'report' || isCombined;
-  const handleDashboardOnly = () => {
-    onClose();
-    onExportDashboardOnly?.();
-  };
   const rendering = Boolean(job && job.status !== 'ready' && job.status !== 'error');
+
+  // What the run in front of the reader is, whichever worker it is on: the
+  // report render and the dashboard build read the same (queued or running,
+  // ready to download, failed).
+  const staticJob = staticExport.job;
+  const staticRunning = staticJob?.status === 'running';
+  const runStatus: 'running' | 'ready' | 'error' | null = isStatic
+    ? (staticJob?.status ?? null)
+    : job
+      ? job.status === 'ready' || job.status === 'error'
+        ? job.status
+        : 'running'
+      : null;
+  const running = runStatus === 'running';
+  const runLabel = isStatic
+    ? staticJob?.jobId
+      ? 'Building the file'
+      : 'Queued'
+    : job?.status === 'queued'
+      ? 'Queued'
+      : phaseLabel(job?.phase);
+  const runFilename = isStatic ? staticFileName(dashboardTitle, dashboardId) : job?.filename;
+  const runSize = isStatic ? staticJob?.size : job?.size;
+  const runFailure = isStatic ? staticJob?.reason : job?.reason;
+  const doneName = isStatic ? staticExport.downloaded : downloaded;
+  const shownError = isStatic ? staticExport.error : error;
+
+  // The dashboard build's clock (the render's is the poll effect's).
+  const staticStartedAt = staticJob?.startedAt;
+  useEffect(() => {
+    if (!staticRunning || !staticStartedAt) return;
+    setElapsed(0);
+    const tick = window.setInterval(
+      () => setElapsed(Math.round((Date.now() - staticStartedAt) / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(tick);
+  }, [staticRunning, staticStartedAt]);
 
   // Why a card cannot be chosen; nothing while the preflight is out.
   const unavailable: Record<ExportChoice, string | null> = {
@@ -395,9 +470,14 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           : preflight.combined_reason
             ? `Not here: ${preflight.combined_reason}.`
             : 'This server cannot produce it.')),
+    static: staticUnavailable,
     qmd: null,
   };
-  const formats = FORMATS.filter((f) => f.value !== 'combined' || combinedOffered);
+  const formats = FORMATS.filter((f) => {
+    if (f.value === 'static') return staticOffered;
+    if (f.value === 'combined') return notebookOffered && combinedOffered;
+    return notebookOffered;
+  });
 
   // The tiles, by tab in the dashboard's order.
   const tileGroups: TileGroup[] = [];
@@ -434,8 +514,9 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
     .filter(Boolean)
     .join(' · ');
   const pills = statePills(state);
-  const primaryDisabled =
-    !state || !preflight || Boolean(unavailable[format]) || (isReport && !renderAvailable);
+  const primaryDisabled = isStatic
+    ? !staticExport.preflight || running || Boolean(unavailable.static)
+    : !state || !preflight || Boolean(unavailable[format]) || (isReport && !renderAvailable);
 
   return (
     <Modal
@@ -452,7 +533,7 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           </ThemeIcon>
           <Stack gap={0}>
             <Text fw={600} lh={1.2}>
-              Export as a report
+              Export this dashboard
             </Text>
             <Text size="xs" c="dimmed" lh={1.3}>
               {dashboardTitle || 'This dashboard'}
@@ -475,7 +556,7 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
               <CopyModeControl
                 value={mode}
                 onChange={setMode}
-                viewDisabled={Boolean(viewRefusal)}
+                viewDisabled={Boolean(viewRefusal) || copyOnly}
               />
             </div>
           </Tooltip>
@@ -488,12 +569,15 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           <ReadyCopyPanel
             dashboardId={dashboardId}
             status={publicCopy}
-            files={readyFiles(publicCopy, format === 'report' ? 'pdf' : 'report')}
+            files={readyFiles(
+              publicCopy,
+              isStatic ? 'dashboard' : format === 'report' ? 'pdf' : 'report',
+            )}
           />
         ) : (
         <>
         <Stack gap={6}>
-          <SimpleGrid cols={{ base: 1, xs: formats.length }} spacing="sm">
+          <SimpleGrid cols={{ base: 1, xs: formats.length > 3 ? 2 : formats.length }} spacing="sm">
             {formats.map((f) => (
               <FormatCard
                 key={f.value}
@@ -561,19 +645,31 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           )}
         </Stack>
 
-        {error && (
+        {shownError && (
           <Alert color="red" title="Export failed" data-testid="notebook-export-error">
-            {error}
+            {/* Errors can be long multi-line hints: wrap, never truncate. */}
+            <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              {shownError}
+            </Text>
           </Alert>
         )}
 
-        {!preflight && !error && (
+        {isStatic && staticExport.canBuild === false && (
+          <Text size="sm" c="dimmed" data-testid="export-static-refused">
+            Building a file needs owner rights on this dashboard's project, or a signed-in
+            account on a project that offers its copies.
+          </Text>
+        )}
+
+        {isStatic && <StaticExportPanel state={staticExport} busy={running} />}
+
+        {!isStatic && notebookOffered && !preflight && !error && (
           <Center py="md">
             <Loader size="sm" />
           </Center>
         )}
 
-        {preflight && (
+        {!isStatic && preflight && (
           <Stack gap="xs">
             <Group justify="space-between" align="baseline" wrap="nowrap">
               <Text size="sm" fw={600}>
@@ -606,6 +702,7 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           </Stack>
         )}
 
+        {!isStatic && notebookOffered && (
         <Accordion variant="contained" radius="md" data-testid="notebook-export-advanced">
           <Accordion.Item value="appearance">
             <Accordion.Control icon={<Icon icon="mdi:palette-outline" width={18} />}>
@@ -661,39 +758,49 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
             </Accordion.Panel>
           </Accordion.Item>
         </Accordion>
+        )}
         </>
         )}
 
-        {job && rendering && (
+        {running && !inCopy && (
           <Alert color="blue" variant="light" data-testid="notebook-export-rendering">
             <Group gap="xs">
               <Loader size="xs" />
               <Text size="sm">
-                {job.status === 'queued' ? 'Queued' : phaseLabel(job.phase)} · {elapsedLabel(elapsed)}
+                {runLabel} · {elapsedLabel(elapsed)}
               </Text>
             </Group>
           </Alert>
         )}
 
-        {job?.status === 'error' && (
-          <Alert color="red" title="Render failed" data-testid="notebook-export-render-error">
-            {job.reason || 'The worker could not render this document.'}
+        {runStatus === 'error' && !inCopy && (
+          <Alert
+            color="red"
+            title={isStatic ? 'Build failed' : 'Render failed'}
+            data-testid="notebook-export-render-error"
+          >
+            <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              {runFailure ||
+                (isStatic
+                  ? 'The worker could not build this dashboard.'
+                  : 'The worker could not render this document.')}
+            </Text>
           </Alert>
         )}
 
-        {job?.status === 'ready' && !downloaded && (
+        {runStatus === 'ready' && !doneName && !inCopy && (
           <Alert color="teal" variant="light" data-testid="notebook-export-render-ready">
-            <code>{job.filename}</code> is ready
-            {job.size ? ` (${(job.size / 1e6).toFixed(1)} MB)` : ''}, built in{' '}
+            <code>{runFilename}</code> is ready
+            {runSize ? ` (${(runSize / 1e6).toFixed(1)} MB)` : ''}, built in{' '}
             {elapsedLabel(elapsed)}.
-            {job.pdf_error && ` The PDF could not be made: ${job.pdf_error}`}
+            {!isStatic && job?.pdf_error && ` The PDF could not be made: ${job.pdf_error}`}
           </Alert>
         )}
 
-        {downloaded && (
+        {doneName && (
           <Alert color="teal" variant="light" data-testid="notebook-export-done">
-            Downloaded <code>{downloaded}</code>.
-            {!isReport && (
+            Downloaded <code>{doneName}</code>.
+            {!isReport && !isStatic && (
               <>
                 {' '}
                 Set <code>DEPICTIO_API_URL</code> and <code>DEPICTIO_API_TOKEN</code> (a
@@ -703,38 +810,34 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           </Alert>
         )}
 
-        <Group justify="space-between" wrap="nowrap" gap="sm">
-          <Group gap="lg" style={{ minWidth: 0 }}>
-            {onExportDashboardOnly && !inCopy && (
-              <Anchor
-                component="button"
-                type="button"
-                size="xs"
-                onClick={handleDashboardOnly}
-                data-testid="export-dashboard-only"
-              >
-                The dashboard alone (offline HTML)…
-              </Anchor>
-            )}
-          </Group>
+        <Group justify="flex-end" wrap="nowrap" gap="sm">
           <Group gap="xs" wrap="nowrap">
             <Button variant="default" onClick={onClose}>
               Close
             </Button>
-            {inCopy ? null : isReport && job?.status !== 'ready' ? (
+            {inCopy ? null : (isReport || isStatic) && runStatus !== 'ready' ? (
               <Tooltip
-                label="Rendered on the server: about a minute or more. You can leave this open."
-                disabled={!isReport || Boolean(job) || !renderAvailable}
+                label="Built on the server: about a minute or more. You can leave this open."
+                disabled={Boolean(runStatus) || (isStatic ? !staticExport.preflight : !renderAvailable)}
                 zIndex={Z_LAYERS.tooltip}
               >
               <Button
-                leftSection={<Icon icon="mdi:file-document-outline" width={16} />}
-                onClick={handleRender}
-                loading={downloading || rendering}
+                leftSection={
+                  <Icon
+                    icon={isStatic ? 'mdi:monitor-dashboard' : 'mdi:file-document-outline'}
+                    width={16}
+                  />
+                }
+                onClick={isStatic ? staticExport.build : handleRender}
+                loading={isStatic ? running : downloading || rendering}
                 disabled={primaryDisabled}
-                data-testid="notebook-export-render"
+                data-testid={isStatic ? 'confirm-export-static-btn' : 'notebook-export-render'}
               >
-                {job?.status === 'error' ? 'Render again' : PRIMARY_LABEL[format]}
+                {runStatus === 'error'
+                  ? isStatic
+                    ? 'Build again'
+                    : 'Render again'
+                  : PRIMARY_LABEL[format]}
               </Button>
               </Tooltip>
             ) : (
@@ -752,12 +855,22 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
                 )}
                 <Button
                   leftSection={<Icon icon="mdi:download" width={16} />}
-                  onClick={isReport ? () => handleDownloadReport('html') : handleDownload}
-                  loading={downloading}
-                  disabled={!state || !preflight}
+                  onClick={
+                    isStatic
+                      ? staticExport.download
+                      : isReport
+                        ? () => handleDownloadReport('html')
+                        : handleDownload
+                  }
+                  loading={isStatic ? staticExport.downloading : downloading}
+                  disabled={isStatic ? false : !state || !preflight}
                   data-testid="notebook-export-download"
                 >
-                  {isCombined ? 'Download file' : isReport ? 'Download report' : PRIMARY_LABEL.qmd}
+                  {isCombined || isStatic
+                    ? 'Download file'
+                    : isReport
+                      ? 'Download report'
+                      : PRIMARY_LABEL.qmd}
                 </Button>
               </>
             )}

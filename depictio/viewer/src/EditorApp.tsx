@@ -192,7 +192,6 @@ import SectionsModal from './components/sections/SectionsModal';
 import { applySectionOp, groupWith, sectionsFor } from './components/sections/sectionMutations';
 import type { SectionKind, SectionOp } from './components/sections/sectionMutations';
 import { Sidebar, RunParametersHost, SettingsDrawer, TabIntro, TabModal, tabIntroShown } from './chrome';
-import ExportStaticModal from './chrome/ExportStaticModal';
 import type { HeaderAction } from './chrome/Header';
 import ShellHost from './chrome/shell/ShellHost';
 import DashboardLoadError from './chrome/DashboardLoadError';
@@ -2092,8 +2091,6 @@ const EditorApp: React.FC = () => {
   // so Settings > Export works from the editor too: it is where the author
   // customises the report.
   const computedColorScheme = useComputedColorScheme('light');
-  const [exportStaticOpened, { open: openExportStatic, close: closeExportStatic }] =
-    useDisclosure(false);
   const getAnalysisState = useCallback(
     () =>
       buildAnalysisState({
@@ -3331,20 +3328,10 @@ const EditorApp: React.FC = () => {
         }
         initialSection={settingsSection}
         dashboardId={dashboardId}
-        onExportStatic={() => {
-          closeSettings();
-          openExportStatic();
-        }}
+        staticExport
         getAnalysisState={getAnalysisState}
         previewing={false}
         canEditReport={!dashboard?.published_lock}
-      />
-      <ExportStaticModal
-        opened={exportStaticOpened}
-        onClose={closeExportStatic}
-        dashboardId={dashboardId ?? null}
-        dashboardTitle={dashboard?.title ?? null}
-        getAnalysisState={getAnalysisState}
       />
       {/* Opens on a dashboard's `params:` links. */}
       <RunParametersHost dashboard={dashboard} />
