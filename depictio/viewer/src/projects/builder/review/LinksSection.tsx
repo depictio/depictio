@@ -129,12 +129,18 @@ const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = 
       </Text>
     );
   }
-  const colour = check.status === 'full' ? 'green' : check.status === 'partial' ? 'yellow' : 'red';
+  const colour =
+    check.status === 'full' ? 'green' : check.status === 'partial' || check.unverified ? 'yellow' : 'red';
+  const unverified = Boolean(check.unverified);
+  const sample = check.sample ? `a sample of ${check.sample.read} of ${check.sample.total} files` : 'a sample of the files';
+  // Read from a sample, what the target lacks may be in a file not read: the count is "at least".
   const label =
-    check.status === 'none'
+    check.status === 'none' && !unverified
       ? 'No value in common'
-      : `${check.matched} of ${check.total} source values found in the target`;
-  const side = check.status === 'full' ? 'Found' : 'Not found';
+      : unverified
+        ? `At least ${check.matched} of ${check.total} source values found in the target`
+        : `${check.matched} of ${check.total} source values found in the target`;
+  const side = check.status === 'full' ? 'Found' : unverified ? 'Not verified' : 'Not found';
   return (
     <Group gap="xs" wrap="nowrap" style={{ opacity: pending ? 0.6 : 1, minWidth: 0 }} data-testid="builder-link-check" data-status={check.status}>
       <Badge size="xs" color={colour} variant="light" tt="none" style={{ flexShrink: 0 }} data-testid="builder-link-check-badge">
@@ -143,7 +149,7 @@ const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = 
       <Text size="xs" c="dimmed" ff="monospace" truncate>
         {side}: {listed(check.source_examples)}
         {check.target_examples?.length ? ` · target holds: ${listed(check.target_examples)}` : ''}
-        {check.sampled ? ' (sample of the files)' : ''}
+        {unverified ? ` (read from ${sample}: these may be in the files not read)` : check.sampled ? ` (${sample})` : ''}
       </Text>
     </Group>
   );
@@ -198,6 +204,7 @@ const SuggestedLinks: React.FC<{
                     {mapping ? ' (sample mapping)' : `.${s.target_field}`}
                   </Text>
                   <Text size="xs" c={s.matched === s.total ? 'green' : 'dimmed'} style={{ flexShrink: 0 }}>
+                    {s.partial ? '≥' : ''}
                     {s.matched}/{s.total}
                   </Text>
                 </Group>
