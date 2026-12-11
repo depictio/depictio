@@ -3,6 +3,36 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.12
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.12</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.11 → 1.24.12 [11e0ed8b7]
+* docs(ampliseq): the UpSet tile says it follows the group filter, not a sample pick ([#1562](https://github.com/depictio/depictio/pull/1562)) [94ecfcb0b]
+* fix(viewer): active-filter clear cross stays under the pointer; builder shows the workflow picker ([#1561](https://github.com/depictio/depictio/pull/1561)) [64c689cf6]
+* Codespace workshop-cli: DEPICTIO_VERSION 1.24.11, the version the workshop server runs ([#1559](https://github.com/depictio/depictio/pull/1559)) [9ff021fe2]
+* Update CHANGELOG.md for v1.24.11 [b0d1c98d4]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.11
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
