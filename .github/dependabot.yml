@@ -42,6 +42,23 @@ updates:
         patterns:
           - "*"
 
+  # JS workspace (pnpm-lock.yaml): SECURITY updates only. `open-pull-requests-limit: 0` turns the
+  # routine version PRs off while Dependabot security updates (a repo setting) still open PRs for
+  # advisories on this ecosystem, grouped and labelled as below. Transitive advisories that need
+  # an override are handled by hand (package.json `pnpm.overrides`), see docs/security-monitoring.md.
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/depictio/viewer"
+      - "/packages/*"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "fix(deps)"
+
   # Keep CI action versions current (e.g. the Node 20 -> 24 runner deprecation).
   - package-ecosystem: "github-actions"
     directory: "/"
