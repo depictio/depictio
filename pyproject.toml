@@ -78,8 +78,8 @@ server = [
   "plotly-complexheatmap==0.1.0",
   "plotly-upset==0.1.0",
   "psutil==7.2.2",
-  "pyjwt==2.13.0",
-  "pymongo==4.17.0",
+  "pyjwt==2.15.0",
+  "pymongo==4.18.3",
   "python-multipart==0.0.32",
   # Held at 5.2.1 (main's pin): redis-py 8.0 regressed the real-time pub/sub
   # event listener (connection_manager) — it starves the API event loop, so
