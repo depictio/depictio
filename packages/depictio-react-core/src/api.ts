@@ -7209,6 +7209,8 @@ export interface BuilderLinkSuggestion {
   target_examples: string[];
   /** The source is a metadata table. */
   metadata: boolean;
+  /** The target's values were read from a sample of its files: `matched` is a lower bound. */
+  partial?: boolean;
 }
 
 /** How many source values a link reaches in its target; `unchecked` says why not. */
@@ -7223,6 +7225,11 @@ export interface BuilderLinkCheck {
   reason?: string;
   /** Read from a sample of the files, rows or values. */
   sampled?: boolean;
+  /** The target was read from a sample: `matched` is a lower bound, and the
+   *  `source_examples` are values not verified there, not values known missing. */
+  unverified?: boolean;
+  /** Files read of the files matched, when the sample is of files. */
+  sample?: { read: number; total: number } | null;
 }
 
 /** One column of a collection as the files hold it (a bounded sample of all the
@@ -7251,6 +7258,8 @@ export interface BuilderColumnPair {
   total: number;
   source_examples: string[];
   target_examples: string[];
+  /** The target's values were read from a sample of its files: `matched` is a lower bound. */
+  partial?: boolean;
 }
 
 /** Response of POST /projects/builder/links_check. */

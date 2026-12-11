@@ -157,7 +157,9 @@ export const CompareColumns: React.FC<{
                     color={pair.matched === pair.total ? 'green' : 'yellow'}
                     tt="none"
                   >
+                    {pair.partial ? 'At least ' : ''}
                     {pair.matched} of {pair.total} values found
+                    {pair.partial ? ' (sample of the files)' : ''}
                   </Badge>
                   <Text size="xs" c="dimmed" ff="monospace">
                     {pair.source_examples.join(', ')}
@@ -181,6 +183,7 @@ export const CompareColumns: React.FC<{
                       source_examples: pair.source_examples,
                       target_examples: pair.target_examples,
                       metadata: false,
+                      partial: pair.partial,
                     })
                   }
                   data-testid="builder-compare-add"

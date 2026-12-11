@@ -9,9 +9,13 @@ draft, how many of its source values reach the target (``check_link``).
 The values come from a bounded sample of each collection's matched files
 (:data:`MAX_FILES` files, :data:`MAX_ROWS` rows each, :data:`MAX_KEPT` distinct
 values kept per column): a text or integer column of a table (a decimal or a
-long text is no identifier), a scan wildcard (``{sample}`` in the path is a
-column of the table, as ingestion makes it), and, for a MultiQC report, the
-sample names its plots are keyed by. Matching a MultiQC report is the link's
+long text is no identifier), and, for a MultiQC report, the sample names its
+plots are keyed by. A scan wildcard (``{sample}`` in the path is a column of the
+table, as ingestion makes it) is read from the file names, so from every matched
+path (up to :data:`MAX_PATHS`), without opening the files: its values are all
+there. A column read from a sample only is marked ``partial``: what it lacks may
+be in a file not read, so a link's check counts "at least" and does not call the
+values it did not see missing. Matching a MultiQC report is the link's
 own (``sample_matching.match_samples`` over ``sample_mapping.build_sample_mapping``).
 
 The comparisons are pure functions of already-read values (:class:`ColumnValues`,
@@ -40,6 +44,8 @@ from depictio.project_builder.roots import confine_rel
 
 # What is read of a collection.
 MAX_FILES = 20
+# File names a wildcard column is read from (no file is opened for it).
+MAX_PATHS = 5000
 MAX_ROWS = 5000
 # Distinct values kept per column, and sample names per MultiQC collection.
 MAX_KEPT = 2000
@@ -88,6 +94,13 @@ class ColumnValues:
     examples: list[str] = field(default_factory=list)
     floats: bool = False
     texts: bool = False
+    # Read from a sample of the files or rows: more values may be in what was not read.
+    partial: bool = False
+
+    @property
+    def incomplete(self) -> bool:
+        """Its values may not be all of the collection's (sampled files or rows, or capped)."""
+        return self.partial or self.capped
 
     @property
     def unique(self) -> bool:
@@ -149,6 +162,11 @@ class Collected:
     names: list[str] = field(default_factory=list)
     # Not all of it was read (files, rows or values past the bounds).
     sampled: bool = False
+    # Files matched, and files whose content was read (the first MAX_FILES).
+    files_total: int = 0
+    files_read: int = 0
+    # The sample names of a MultiQC collection come from some of its reports only.
+    names_partial: bool = False
     # Why nothing could be read of it.
     problem: str | None = None
 
@@ -270,6 +288,8 @@ class Suggestion:
     # The source is a metadata table, the end a link is meant to read from.
     metadata: bool
     unique: bool
+    # The target's values were read from a sample: the count is a lower bound.
+    partial: bool = False
 
     def key(self) -> tuple[Any, ...]:
         """Strongest first: metadata sources, then the share reached, the count, a key column."""
@@ -302,6 +322,24 @@ def _candidates(
                 direct_overlap(values.values, tvalues.values),
                 tvalues.unique,
             )
+
+
+def _target_incomplete(target: Collected, field_name: str) -> bool:
+    """The target's values for ``field_name`` may be more than were read: a value of the
+    source not found there is not known to be missing."""
+    if target.type == "multiqc":
+        return target.names_partial
+    column = target.columns.get(field_name)
+    return column.incomplete if column is not None else False
+
+
+def _sample_of(target: Collected, source: Collected, target_partial: bool, source_partial: bool):
+    """``{"read", "total"}`` files of the end that was only partly read, when files are the
+    reason (the target first: it is the one a missing value is judged against)."""
+    for end, partial in ((target, target_partial), (source, source_partial)):
+        if partial and end.files_total > end.files_read > 0:
+            return {"read": end.files_read, "total": end.files_total}
+    return None
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -341,6 +379,7 @@ def _best_pair(source: Collected, target: Collected, *, strict: bool) -> Suggest
                     overlap=overlap,
                     metadata=source.metadata,
                     unique=values.unique,
+                    partial=_target_incomplete(target, field_name),
                 )
                 best = (rank, suggestion)
     return best[1] if best else None
@@ -435,6 +474,7 @@ def check_link(link: LinkRef, collected: dict[str, Collected]) -> dict[str, Any]
             "files read."
         )
     resolver = link.resolver or ("sample_mapping" if target.type == "multiqc" else "direct")
+    field_name = ""
     if target.type == "multiqc":
         if not target.names:
             return unchecked(f"{target.tag}: no sample name could be read from its report.")
@@ -457,6 +497,12 @@ def check_link(link: LinkRef, collected: dict[str, Collected]) -> dict[str, Any]
         overlap = resolved_overlap(column.values, values.values, resolver, link.pattern)
     if overlap is None:
         return unchecked("Too many values to compare through this resolver.")
+    target_field = "sample_name" if target.type == "multiqc" else field_name
+    target_partial = _target_incomplete(target, target_field)
+    source_partial = column.incomplete
+    # A source value not found in a target read from a sample may be in a file not read:
+    # it is not verified, not missing, and the count is "at least".
+    unverified = target_partial and overlap.status != "full"
     return {
         "status": overlap.status,
         "matched": overlap.matched,
@@ -465,7 +511,9 @@ def check_link(link: LinkRef, collected: dict[str, Collected]) -> dict[str, Any]
         "target_examples": (overlap.target_unreached or overlap.target_reached)
         if overlap.status != "full"
         else overlap.target_reached,
-        "sampled": source.sampled or target.sampled or column.capped,
+        "sampled": target_partial or source_partial,
+        "unverified": unverified,
+        "sample": _sample_of(target, source, target_partial, source_partial),
     }
 
 
@@ -499,7 +547,11 @@ def collect(root: DataRoot, dc: DcDraft, files: list[str]) -> Collected:
     if not paths:
         out.problem = "no file matched yet."
         return out
+    out.files_total = len(paths)
+    out.files_read = min(len(paths), MAX_FILES)
     out.sampled = len(paths) > MAX_FILES
+    # The content is read from the first files only; the file names, all of them.
+    names_of = paths[:MAX_PATHS]
     paths = paths[:MAX_FILES]
     if dc.type == "multiqc":
         return _collect_names(root, out, paths)
@@ -511,31 +563,72 @@ def collect(root: DataRoot, dc: DcDraft, files: list[str]) -> Collected:
     pattern, wildcards = _wildcards(dc, root.is_remote)
     separator = _separator(dc)
     read = 0
+    failed: set[str] = set()
+    frames: dict[str, tuple[set[str], int]] = {}
     for rel in paths:
         try:
             frame = read_table_head(root, rel, max_rows=MAX_ROWS, separator=separator)
         except Exception as exc:  # noqa: BLE001 - one unreadable file must not cost the others
             logger.debug(f"link check: cannot read {rel}: {exc}")
+            failed.add(rel)
             continue
         if frame is None:
+            failed.add(rel)
             continue
         read += 1
-        if frame.height >= MAX_ROWS:
+        truncated = frame.height >= MAX_ROWS
+        if truncated:
             out.sampled = True
+        frames[rel] = (set(frame.columns), frame.height)
         for name in frame.columns:
             cells = frame[name].drop_nulls()
-            out.columns.setdefault(name, ColumnValues()).add(
-                cells.unique(maintain_order=True).to_list(), cells.len()
-            )
-        if wildcards:
-            for name, value in wildcard_values(pattern, wildcards, rel).items():
-                if name not in frame.columns:
-                    out.columns.setdefault(name, ColumnValues()).add([value], frame.height)
-                    if name not in out.wildcards:
-                        out.wildcards.append(name)
+            column = out.columns.setdefault(name, ColumnValues())
+            column.add(cells.unique(maintain_order=True).to_list(), cells.len())
+            column.partial = column.partial or truncated
     if read == 0:
         out.problem = "none of its files could be read as a table."
+        return out
+    # More files than were read: what their content holds is a sample.
+    if out.files_total > len(paths):
+        for column in out.columns.values():
+            column.partial = True
+    if wildcards:
+        _add_wildcards(out, pattern, wildcards, names_of, frames, failed, total=out.files_total)
     return out
+
+
+def _add_wildcards(
+    out: Collected,
+    pattern: str,
+    wildcards: list[dict[str, str]],
+    paths: list[str],
+    frames: dict[str, tuple[set[str], int]],
+    failed: set[str],
+    *,
+    total: int,
+) -> None:
+    """The scan wildcards as columns, from the file names of every path (no file is opened
+    for those not read): a table that holds the column itself keeps its own values."""
+    in_content = {name for names, _height in frames.values() for name in names}
+    for rel in paths:
+        if rel in failed:
+            continue
+        read_columns, height = frames.get(rel, (None, 1))
+        for name, value in wildcard_values(pattern, wildcards, rel).items():
+            # A file read that holds the column keeps its own values; a file not read
+            # stands for a row, unless the files read hold the column.
+            if (read_columns is not None and name in read_columns) or (
+                read_columns is None and name in in_content
+            ):
+                continue
+            out.columns.setdefault(name, ColumnValues()).add([value], height)
+            if name not in out.wildcards:
+                out.wildcards.append(name)
+    # The file names past the bound are not read either.
+    if total > len(paths):
+        out.sampled = True
+        for name in out.wildcards:
+            out.columns[name].partial = True
 
 
 def _collect_names(root: DataRoot, out: Collected, paths: list[str]) -> Collected:
@@ -551,8 +644,8 @@ def _collect_names(root: DataRoot, out: Collected, paths: list[str]) -> Collecte
         if found:
             read += 1
         names.update(n.strip() for n in found if not _SEQUENCE.match(n.strip()))
-    if len(names) > MAX_NAMES:
-        out.sampled = True
+    if len(names) > MAX_NAMES or out.files_total > len(paths):
+        out.sampled = out.names_partial = True
     out.names = sorted(names)[:MAX_NAMES]
     if read == 0:
         out.problem = "no sample name could be read from its report."
@@ -643,6 +736,7 @@ def compare_columns(
                         "total": overlap.total,
                         "source_examples": overlap.found,
                         "target_examples": overlap.target_reached,
+                        "partial": _target_incomplete(target, field_name),
                     },
                 )
             )
@@ -702,6 +796,7 @@ def check_links(
                 "source_examples": s.overlap.found,
                 "target_examples": s.overlap.target_reached,
                 "metadata": s.metadata,
+                "partial": s.partial,
             }
             for s in suggestions
         ],

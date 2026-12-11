@@ -554,3 +554,123 @@ class TestReadingTheFolder:
         collections = _collections(str(tmp_path))
         with pytest.raises(BuilderRefused):
             lc.check_links(root, [collections[0], collections[0]], [])
+
+
+# ── a collection of more files than are read ─────────────────────────────────
+
+SHEET_SAMPLES = [f"SAMPLE_{i}" for i in range(1, 49)]
+RUN_SAMPLES = SHEET_SAMPLES[:44]
+
+
+def _big_folder(tmp_path, *, with_sample_column=False):
+    """A 48-sample sheet and 44 nextclade files, one per sample (more than MAX_FILES)."""
+    (tmp_path / "samplesheet.csv").write_text(
+        "sample,site\n" + "".join(f"{s},Site\n" for s in SHEET_SAMPLES)
+    )
+    for sample in RUN_SAMPLES:
+        folder = tmp_path / "run_1" / "nextclade"
+        folder.mkdir(parents=True, exist_ok=True)
+        head = "sample,seqName\n" if with_sample_column else "seqName\n"
+        row = f"{sample},{sample}\n" if with_sample_column else f"{sample}\n"
+        (folder / f"{sample}.csv").write_text(head + row)
+    sheet = DcDraft(
+        tag="samplesheet",
+        type="table",
+        mode="single",
+        path="samplesheet.csv",
+        props=TableProps(format="csv"),
+    )
+    nextclade = DcDraft(
+        tag="nextclade",
+        type="table",
+        mode="recursive",
+        regex=r"nextclade/{sample}\.csv$",
+        wildcards=[WildcardDraft(name="sample", regex="[A-Za-z0-9_]+")],
+        props=TableProps(format="csv"),
+    )
+    return [
+        (sheet, ["samplesheet.csv"]),
+        (nextclade, [f"run_1/nextclade/{s}.csv" for s in RUN_SAMPLES]),
+    ]
+
+
+class TestMoreFilesThanAreRead:
+    def test_a_column_from_the_file_names_holds_every_file_not_the_first_twenty(self, tmp_path):
+        assert len(RUN_SAMPLES) > lc.MAX_FILES
+        root = LocalDataRoot(str(tmp_path))
+        collections = _big_folder(tmp_path)
+        links = [lc.LinkRef("samplesheet", "sample", "nextclade", "direct", "sample")]
+        answer = lc.check_links(root, collections, links, suggest=False)
+        check = answer["checks"][0]
+        assert (check["matched"], check["total"]) == (44, 48)
+        assert check["status"] == "partial"
+        # SAMPLE_45..48 have no file: they are missing, not "not verified".
+        assert check["source_examples"] == ["SAMPLE_45", "SAMPLE_46", "SAMPLE_47"]
+        assert check["unverified"] is False
+        assert check["sampled"] is False
+        assert check["sample"] is None
+
+    def test_the_wildcard_column_is_exact_while_the_content_stays_a_sample(self, tmp_path):
+        root = LocalDataRoot(str(tmp_path))
+        collected = lc.collect(root, *_big_folder(tmp_path)[1])
+        assert collected.columns["sample"].values == set(RUN_SAMPLES)
+        assert not collected.columns["sample"].incomplete
+        assert collected.columns["sample"].unique
+        assert collected.wildcards == ["sample"]
+        # seqName was read from the first MAX_FILES files only.
+        assert len(collected.columns["seqName"].values) == lc.MAX_FILES
+        assert collected.columns["seqName"].partial
+        assert (collected.files_total, collected.files_read) == (44, lc.MAX_FILES)
+
+    def test_a_column_the_files_hold_keeps_its_own_values(self, tmp_path):
+        root = LocalDataRoot(str(tmp_path))
+        collected = lc.collect(root, *_big_folder(tmp_path, with_sample_column=True)[1])
+        # Read from content (the wildcard does not replace it): the first files only.
+        assert len(collected.columns["sample"].values) == lc.MAX_FILES
+        assert collected.columns["sample"].partial
+
+    def test_a_content_column_read_from_a_sample_counts_at_least_and_does_not_call_a_miss(
+        self, tmp_path
+    ):
+        root = LocalDataRoot(str(tmp_path))
+        collections = _big_folder(tmp_path)
+        links = [lc.LinkRef("samplesheet", "sample", "nextclade", "direct", "seqName")]
+        check = lc.check_links(root, collections, links, suggest=False)["checks"][0]
+        # The first MAX_FILES samples are seen in the files read; the rest is not verified.
+        assert (check["matched"], check["total"]) == (lc.MAX_FILES, 48)
+        assert check["sampled"] is True
+        assert check["unverified"] is True
+        assert check["sample"] == {"read": lc.MAX_FILES, "total": 44}
+
+    def test_a_target_read_in_full_is_not_partial_in_the_suggestions(self, tmp_path):
+        root = LocalDataRoot(str(tmp_path))
+        links = [lc.LinkRef("samplesheet", "sample", "nextclade", "direct", "sample")]
+        suggestions = lc.check_links(root, _big_folder(tmp_path), links)["suggestions"]
+        assert all(s["partial"] is False for s in suggestions)
+
+    def test_more_paths_than_the_bound_make_the_wildcard_column_partial(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(lc, "MAX_PATHS", 30)
+        root = LocalDataRoot(str(tmp_path))
+        collected = lc.collect(root, *_big_folder(tmp_path)[1])
+        assert len(collected.columns["sample"].values) == 30
+        assert collected.columns["sample"].partial
+        assert collected.sampled
+
+    def test_a_multiqc_collection_of_more_reports_than_are_read_is_partial(self):
+        collected = lc.Collected(
+            tag="multiqc",
+            type="multiqc",
+            names=["S1"],
+            files_total=40,
+            files_read=20,
+            names_partial=True,
+        )
+        check = lc.check_link(
+            lc.LinkRef("sheet", "sample", "multiqc"),
+            {"sheet": _table("sheet", {"sample": ["S1", "S2"]}), "multiqc": collected},
+        )
+        assert (check["matched"], check["total"]) == (1, 2)
+        assert check["unverified"] is True
+        assert check["sample"] == {"read": 20, "total": 40}
