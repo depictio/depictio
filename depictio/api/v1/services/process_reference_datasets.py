@@ -69,7 +69,10 @@ class ReferenceDatasetProcessor:
                     CLI_config=self.CLI_config,
                     project_config=project,
                     mode="scan",
-                    workflow_name=workflow.name,
+                    # The tag, not the name: the scan and the process step select
+                    # the workflow by tag, and an nf-core workflow's is
+                    # ``nf-core/<name>``.
+                    workflow_name=workflow.workflow_tag,
                     data_collection_tag=None,  # Scan all DCs in workflow
                 )
             except Exception as e:
@@ -93,7 +96,7 @@ class ReferenceDatasetProcessor:
                     CLI_config=self.CLI_config,
                     project_config=project,
                     mode="process",
-                    workflow_name=workflow.name,
+                    workflow_name=workflow.workflow_tag,
                     data_collection_tag=dc_tag,
                     command_parameters={"overwrite": True},
                 )
