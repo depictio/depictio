@@ -7106,14 +7106,16 @@ def render_multiqc_endpoint(
 
             if not prerender_ready or build_running:
                 if not build_running:
-                    from depictio.api.celery_app import build_multiqc_prerender
+                    from depictio.api.celery_app import enqueue_multiqc_prerender_once
 
                     try:
-                        build_multiqc_prerender.delay(str(dc_id))
-                        logger.info(
-                            f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
-                            f"→ enqueued build_multiqc_prerender({dc_id})"
-                        )
+                        # The viewer re-polls every 1.5 s while it gets 202: only
+                        # the first poll enqueues (atomic marker, see celery_app).
+                        if enqueue_multiqc_prerender_once(str(dc_id), cache=cache):
+                            logger.info(
+                                f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
+                                f"→ enqueued build_multiqc_prerender({dc_id})"
+                            )
                     except Exception as exc:
                         logger.warning(
                             f"render_multiqc: failed to enqueue build task for dc={dc_id}: {exc}"
@@ -7208,7 +7210,7 @@ def render_multiqc_endpoint(
                             },
                         )
                     if dc_id and cache.get(rebuild_lock_key) is None:
-                        from depictio.api.celery_app import build_multiqc_prerender
+                        from depictio.api.celery_app import enqueue_multiqc_prerender_once
                         from depictio.api.v1.db import multiqc_prerender_collection
 
                         try:
@@ -7223,15 +7225,18 @@ def render_multiqc_endpoint(
                             # nobody started. Mark the ledger stale first, the
                             # same way an upload does, so the task rebuilds
                             # what we have just proved is missing.
-                            multiqc_prerender_collection.update_one(
-                                {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
-                            )
-                            build_multiqc_prerender.delay(str(dc_id))
-                            logger.info(
-                                f"render_multiqc cid={component_id} dc={dc_id}: "
-                                f"ready-but-missing figure → re-enqueued "
-                                f"build_multiqc_prerender({dc_id})"
-                            )
+                            if enqueue_multiqc_prerender_once(
+                                str(dc_id),
+                                cache=cache,
+                                before_enqueue=lambda: multiqc_prerender_collection.update_one(
+                                    {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
+                                ),
+                            ):
+                                logger.info(
+                                    f"render_multiqc cid={component_id} dc={dc_id}: "
+                                    f"ready-but-missing figure → re-enqueued "
+                                    f"build_multiqc_prerender({dc_id})"
+                                )
                         except Exception as exc:
                             logger.warning(
                                 f"render_multiqc: failed to re-enqueue build task "

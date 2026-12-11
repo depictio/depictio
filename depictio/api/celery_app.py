@@ -302,12 +302,117 @@ def _release_lock(cache, lock_key: str, owner: str | None) -> None:
         cache.delete(lock_key)
 
 
+# --- build_multiqc_prerender enqueue dedup -----------------------------------
+# The viewer re-polls ``POST /dashboards/render_multiqc`` every 1.5 s while it
+# gets 202, and every 202 used to ``.delay`` a new build task: a burst of 20
+# participants queued ~800 duplicates that each exited on the in-task lock but
+# flooded the Redis queue in front of the real tasks. The marker below is set
+# atomically (SET NX EX) at enqueue time, so only the first poll enqueues.
+#
+# Lifecycle: set at enqueue -> deleted by the task as soon as it holds the build
+# lock (from then on the lock itself says "build running") -> on build failure
+# re-set for a short cooldown (no retry storm, but not blocked for long).
+# TTL 300 s = the viewer's give-up delay (it stops polling after 300 s): a lost
+# message or a worker that died with the task still queued blocks the enqueue
+# for at most 5 min, then one new task is enqueued (the in-task lock still
+# dedups if the original finally runs). It is deliberately shorter than the 1200 s
+# build lock, which covers the *running* build.
+MULTIQC_PRERENDER_ENQUEUED_TTL_SECONDS = 300
+MULTIQC_PRERENDER_FAILURE_COOLDOWN_SECONDS = 60
+MULTIQC_PRERENDER_LOCK_TTL_SECONDS = 1200
+
+
+def _prerender_build_lock_key(dc_id) -> str:
+    return f"multiqc:prerender_build_lock:dc={dc_id}"
+
+
+def _prerender_enqueued_key(dc_id) -> str:
+    return f"multiqc:prerender_enqueued:dc={dc_id}"
+
+
+def enqueue_multiqc_prerender_once(dc_id: str, *, cache=None, before_enqueue=None) -> bool:
+    """Enqueue ``build_multiqc_prerender(dc_id)`` unless one is running or queued.
+
+    Returns True when this call enqueued the task, False when it was skipped
+    (build lock held, or another caller already claimed the enqueue marker).
+    ``before_enqueue`` runs only for the winning caller, just before ``.delay``.
+    If it or ``.delay`` raises, the marker is released and the error re-raised.
+    """
+    if cache is None:
+        from depictio.api.cache import get_cache
+
+        cache = get_cache()
+    dc_id = str(dc_id)
+    if cache.get(_prerender_build_lock_key(dc_id)) is not None:
+        return False
+    marker = _prerender_enqueued_key(dc_id)
+    if not cache.set_nx(marker, "enqueued", ttl=MULTIQC_PRERENDER_ENQUEUED_TTL_SECONDS):
+        return False
+    try:
+        if before_enqueue is not None:
+            before_enqueue()
+        build_multiqc_prerender.delay(dc_id)
+    except Exception:
+        try:
+            cache.delete(marker)
+        except Exception:  # noqa: BLE001 — TTL will expire it
+            pass
+        raise
+    return True
+
+
+def _warm_from_s3_prerender(
+    cache,
+    dc_id: str,
+    s3_locations: list,
+    module,
+    plot,
+    dataset,
+    *,
+    disk_persist: bool,
+) -> bool:
+    """Copy a figure's two themes from the CLI S3 prerender into Redis (+ disk).
+
+    True only when BOTH themes are on S3 (the keys embed the report set, so a
+    hit means the prerender matches the current reports). Any error -> False,
+    the caller then parses as before.
+    """
+    from depictio.api.v1.configs.logging_init import logger
+    from depictio.api.v1.services import multiqc_s3_prerender
+    from depictio.api.v1.services.multiqc.figures import (
+        MULTIQC_CACHE_TTL_SECONDS,
+        _generate_figure_cache_key,
+    )
+
+    try:
+        figures: dict[str, dict] = {}
+        for theme in ("light", "dark"):
+            key = _generate_figure_cache_key(
+                s3_locations, module, plot, dataset, theme, dc_id=dc_id
+            )
+            fig = multiqc_s3_prerender.read_figure(dc_id, key)
+            if fig is None:
+                return False
+            figures[key] = fig
+        for key, fig in figures.items():
+            cache.set(key, fig, ttl=MULTIQC_CACHE_TTL_SECONDS)
+            if disk_persist:
+                from depictio.api.v1.services import multiqc_prerender_store
+
+                multiqc_prerender_store.write_figure(dc_id, key, fig)
+        return True
+    except Exception as exc:  # noqa: BLE001 — fall back to the parse path
+        logger.warning(f"prewarm: S3 prerender probe failed for dc={dc_id}: {exc}")
+        return False
+
+
 def _warm_multiqc_components(
     components: list[dict],
     project_id,
     *,
     dedupe: bool = False,
     disk_persist: bool = False,
+    skip_if_build_locked: bool = False,
 ) -> dict:
     """Warm Redis caches for every MultiQC component in ``components``.
 
@@ -324,6 +429,15 @@ def _warm_multiqc_components(
     dict to ``multiqc_prerender_store`` so the next render survives a Redis
     flush. Disk writes are purely additive on top of Redis caching — failures
     don't stop the loop.
+
+    A figure whose CLI prerender is on S3 (``{dc_id}/prerender/``, same bare
+    cache key as the render endpoint's probe) is not re-parsed: both themes are
+    copied from S3 into Redis (and to disk when ``disk_persist``) and counted as
+    ``skipped``.
+
+    ``skip_if_build_locked=True`` (dashboard prewarm) leaves a DC alone while
+    ``build_multiqc_prerender`` holds its build lock — that task parses the same
+    DC, doing it twice in parallel only doubles the CPU/RAM.
     """
     import hashlib
 
@@ -355,6 +469,18 @@ def _warm_multiqc_components(
         dc_id = comp.get("dc_id") or comp.get("data_collection_id")
         comp_project_id = comp.get("project_id") or project_id
         s3_locations = comp.get("s3_locations") or []
+        if skip_if_build_locked and dc_id:
+            try:
+                build_locked = cache.get(_prerender_build_lock_key(dc_id)) is not None
+            except Exception:  # noqa: BLE001 — cache trouble: behave as before
+                build_locked = False
+            if build_locked:
+                logger.info(
+                    f"prewarm: build_multiqc_prerender holds the lock for dc={dc_id}; "
+                    f"skipping component {comp.get('index')} (no double parse)"
+                )
+                skipped += 1
+                continue
         if dc_id and comp_project_id:
             try:
                 live_locations = fetch_s3_locations_from_dc(str(dc_id), str(comp_project_id))
@@ -419,6 +545,24 @@ def _warm_multiqc_components(
             continue
 
         if not module or not plot:
+            continue
+
+        # CLI-shipped prerender on S3 (same probe as the render endpoint): the
+        # figures already exist, copy them instead of re-parsing the DC.
+        if dc_id and _warm_from_s3_prerender(
+            cache,
+            str(dc_id),
+            s3_locations,
+            module,
+            plot,
+            dataset,
+            disk_persist=disk_persist,
+        ):
+            logger.info(
+                f"prewarm: S3 prerender present for dc={dc_id} {module}/{plot}; "
+                f"skipping parse (index={comp.get('index')})"
+            )
+            skipped += 1
             continue
 
         # Build the figure for the light theme. ``create_multiqc_plot`` is
@@ -550,7 +694,9 @@ def prewarm_multiqc_dashboard(self, dashboard_id: str) -> dict:
         if not components:
             return {"status": "no_multiqc", "dashboard_id": dashboard_id}
 
-        counts = _warm_multiqc_components(components, project_id, dedupe=False)
+        counts = _warm_multiqc_components(
+            components, project_id, dedupe=False, skip_if_build_locked=True
+        )
 
         logger.info(
             f"prewarm_multiqc_dashboard {dashboard_id}: "
@@ -703,12 +849,19 @@ def build_multiqc_prerender(self, dc_id: str) -> dict:
     owner = self.request.id or "direct-call"
 
     # TTL matches time_limit: a slow build must not lose its lock mid-run.
-    if not cache.set_nx(lock_key, owner, ttl=1200):
+    if not cache.set_nx(lock_key, owner, ttl=MULTIQC_PRERENDER_LOCK_TTL_SECONDS):
         logger.info(
             f"build_multiqc_prerender {dc_id}: another worker holds the "
             f"lock; skipping duplicate run"
         )
         return {"status": "skipped_locked", "dc_id": str(dc_id)}
+
+    # The build lock now says "build running"; drop the queued-task marker so
+    # it does not outlive the build (see enqueue_multiqc_prerender_once).
+    try:
+        cache.delete(_prerender_enqueued_key(dc_id))
+    except Exception as exc:  # noqa: BLE001 — TTL will expire it
+        logger.warning(f"build_multiqc_prerender {dc_id}: failed to clear enqueue marker: {exc}")
 
     try:
         current_hash = _compute_s3_locations_hash(dc_id)
@@ -805,6 +958,16 @@ def build_multiqc_prerender(self, dc_id: str) -> dict:
             _logger.warning(
                 f"build_multiqc_prerender {dc_id}: failed to mark doc as failed: {doc_exc}"
             )
+        # Short cooldown: renders keep answering 202 for a minute instead of
+        # re-enqueueing a failing build on every 1.5 s poll.
+        try:
+            cache.set_nx(
+                _prerender_enqueued_key(dc_id),
+                "failed",
+                ttl=MULTIQC_PRERENDER_FAILURE_COOLDOWN_SECONDS,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return {"status": "failed", "dc_id": str(dc_id), "error": str(exc)}
     finally:
         try:
