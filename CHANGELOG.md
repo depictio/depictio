@@ -3,6 +3,34 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.10
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.10</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.9 → 1.24.10 [13d6cc2d6]
+* Project builder and catalog: the Day 2 builder flow (feat/builder-project-file) ([#1550](https://github.com/depictio/depictio/pull/1550)) [675ba0323]
+* Update CHANGELOG.md for v1.24.9 [53a8d1f9e]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.9
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
