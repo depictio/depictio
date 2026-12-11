@@ -1,6 +1,13 @@
 
-/* The header bar: the app's own header, at the top of the page. */
-.dpx-appbar { border-bottom: 1px solid var(--gl-hair, #dee2e6); background: var(--gl-paper, #fff); }
+/* The header bar: the app's own header, at the top of the page. It stays on
+   screen while the page scrolls (the brand's rules add the frosted page colour
+   and the slimmer scrolled state), above the figures' modebars and under
+   anchors' landing line (`scroll-padding-top`). */
+.dpx-appbar {
+  border-bottom: 1px solid var(--gl-hair, #dee2e6); background: var(--gl-paper, #fff);
+  position: sticky; top: 0; z-index: 1030;
+}
+html { scroll-padding-top: 72px; }
 .dpx-appbar-inner {
   max-width: 1440px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center;
   justify-content: space-between; gap: 16px; min-height: 52px; box-sizing: border-box;
@@ -12,6 +19,18 @@
   font-weight: 700; font-size: 1.05rem; color: var(--gl-fg, #212529);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* "Dashboard" and "Code" live in the title, which scrolls away: once it has,
+   the bar carries them as icons (report_chrome.js `barActions`, which clicks
+   the real buttons). */
+.dpx-bar-action {
+  display: none; align-items: center; justify-content: center; flex: none; width: 34px; height: 34px;
+  padding: 0; margin: 0; border: 1px solid var(--gl-hair, #dee2e6); border-radius: 10px;
+  background: transparent; color: var(--gl-muted, #868e96); cursor: pointer; line-height: 1;
+}
+.dpx-bar-action svg { width: 18px; height: 18px; }
+.dpx-bar-action:hover { color: var(--gl-fg, #212529); background: var(--gl-well, #f1f3f5); }
+.dpx-bar-action:focus-visible { outline: 2px solid var(--gl-accent, #228be6); outline-offset: 2px; }
+.dpx-appbar.dpx-bar-actions .dpx-bar-action { display: inline-flex; }
 .dpx-powered {
   display: inline-flex; align-items: center; gap: 6px; text-decoration: none !important;
   color: inherit !important; white-space: nowrap;
@@ -257,7 +276,8 @@ body.quarto-dark .dpx-light-only { display: none !important; }
 .dpx-foot-meta dd { margin: 0; color: var(--gl-fg, #212529); overflow-wrap: anywhere; }
 /* Print: one tab a page, nothing that only works on screen. */
 @media print {
-  .dpx-appbar { border-bottom: 1px solid #ccc; }
+  .dpx-appbar { border-bottom: 1px solid #ccc; position: static; }
+  .dpx-bar-action { display: none !important; }
   .dpx-appbar-inner { padding: 4px 0; }
   .dpx-all, .dpx-tab-all, .dpx-zoom, .dpx-chev, #quarto-code-tools-source, .code-tools-button,
   .dpx-open-dashboard, .dpx-tile-links, .quarto-color-scheme-toggle { display: none !important; }
