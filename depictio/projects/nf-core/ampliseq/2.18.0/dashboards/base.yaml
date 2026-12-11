@@ -1631,6 +1631,9 @@ tabs:
       Note: a phylum counts as present in a group when its relative abundance is above 0.1% in at
       least one sample of that group. This presence level is set by the dashboard's recipe to drop
       noise and is not a published cut-off.
+
+      Note: the sets are the groups, so this plot follows a filter on the group but not one on
+      individual samples. A sample pick leaves it unchanged.
     layout: {x: 0, y: 0, w: 8, h: 8}
   - component_type: table
     workflow_tag: ampliseq
