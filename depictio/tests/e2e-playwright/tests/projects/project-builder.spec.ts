@@ -600,6 +600,12 @@ async function stubBuilder(
     calls.capabilities += 1;
     await answer(route, { json: options.capabilities ?? CAPABILITIES });
   });
+  // The runs default reads the folders of a fresh draft: a flat start, nothing found.
+  // Unstubbed, a session-less page (the standalone builder) is answered 401 by a
+  // multi-user server and the app leaves for /auth.
+  await page.route("**/api/v1/projects/builder/runs_regex", (route) =>
+    answer(route, { json: { regex: null, runs: [], folders: 0, skipped: [], truncated: false } }),
+  );
   await page.route("**/api/v1/projects/builder/tree", async (route) => {
     const b = body(route);
     calls.tree.push(b);
@@ -868,7 +874,12 @@ test.describe("Project Builder", () => {
     );
     expect(new Set(asked)).toEqual(new Set([AMPLISEQ_TEMPLATE_ID]));
 
-    // The project needs a name before the first step can be left (the dialog gave none).
+    // The dialog's name came with the folder, shown as entered: the first step can
+    // be left. Renaming goes through Edit; a name emptied blocks it again.
+    await expect(byTestId(page, "builder-project-summary")).toBeVisible();
+    await expect(byTestId(page, "builder-step-1")).not.toHaveAttribute("data-blocked", "true");
+    await byTestId(page, "builder-project-edit").click();
+    await byTestId(page, "builder-project-name").fill("");
     await expect(byTestId(page, "builder-step-1")).toHaveAttribute("data-blocked", "true");
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
     await expect(byTestId(page, "builder-step-1")).not.toHaveAttribute("data-blocked", "true");
@@ -1378,6 +1389,7 @@ test.describe("Project Builder, capabilities", () => {
                 tag: "counts",
                 type: "table",
                 mode: "recursive",
+                glob: "runs/*/counts.tsv",
                 regex: RUNS_PATTERN,
                 wildcards: [SAMPLE_WILDCARD],
                 props: { kind: "table", format: "tsv", separator: "\t" },
@@ -1493,6 +1505,11 @@ test.describe("Project Builder, standalone", () => {
     const calls = await stubBuilder(page, DATA_ROOT, undefined, {
       capabilities: STANDALONE_CAPABILITIES,
     });
+    // The review step checks the draft's links against the files. Unstubbed, a page
+    // with no session is answered 401 by a multi-user server and leaves for /auth.
+    await page.route("**/api/v1/projects/builder/links_check", (route) =>
+      answer(route, { json: { suggestions: [], checks: [], columns: [], pairs: [], collections: {} } }),
+    );
     const plans: Json[] = [];
     await page.route("**/api/v1/projects/builder/plan", async (route) => {
       plans.push((route.request().postDataJSON() ?? {}) as Json);
