@@ -35,7 +35,19 @@ import {
   unassignedGrey,
 } from './hierarchyColors';
 import { pinnedPalette } from './phylo/palette';
+import { laterStepPins } from './sankeyPins';
 import { applyDataTheme, applyLayoutTheme } from './plotlyTheme';
+import { PLOT_CHROME } from '../../palettes.generated';
+import {
+  formatFlow,
+  gappedLabel,
+  labelHalo,
+  LINK_HOVERTEMPLATE,
+  linkHoverParts,
+  nodeLabelWithTotal,
+  nodeTotals,
+  valueUnit,
+} from './sankeyLabels';
 import { usePersistedVizControl } from './usePersistedVizControl';
 
 interface SankeyConfig {
@@ -339,8 +351,16 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
       placeInStep.set(i, k);
       perStep.set(n.step_index, k + 1);
     });
+    // A later step whose column the dashboard pins (`category_colors`: a
+    // grant type, say) wears those colours rather than its lineage's, so a
+    // value is drawn in one colour on every tile and under every filter.
+    const pinnedColour = laterStepPins(result.step_cols, (col) =>
+      pinnedPalette(categorySource, null, col),
+    );
     const lineageColour = nodes.map((n, i) => {
       if (isUnassigned(n.label)) return remainderColour(n.label, isDark);
+      const pinned = pinnedColour(n.step_index, n.label);
+      if (pinned) return pinned;
       const root = nodes[findRoot(i)];
       if (!root || isUnassigned(root.label)) return remainderColour(root?.label, isDark);
       return lineageShade(rootColours.get(root.label), n.step_index, placeInStep.get(i) ?? 0, isDark);
@@ -353,7 +373,8 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     const isLoss = nodes.map((n) => isLossLabel(n.label));
     const nodeColors = nodes.map((n, i) => {
       if (isLoss[i]) return lossGrey;
-      return byStep ? (stepHues[n.step_index] ?? palette[0]) : lineageColour[i];
+      if (byStep) return pinnedColour(n.step_index, n.label) ?? stepHues[n.step_index] ?? palette[0];
+      return lineageColour[i];
     });
 
     function baseColorFor(src: number, tgt: number): string {
@@ -377,7 +398,6 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     // Resolve the human-readable value-axis labels for the hover tooltip.
     // - When value_label is set in config we use it as-is.
     // - Otherwise fall back to value_col (when present) or the generic "flow".
-    const valueAxisLabel = (config.value_label || config.value_col || 'flow') as string;
     const valueFormat = (config.value_format || 'raw') as 'raw' | 'fraction' | 'count';
 
     // Resolve the source / target step names from the server-supplied
@@ -389,28 +409,23 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
     const sourceStepNames = link.source.map((s) => stepCols[nodes[s]?.step_index ?? 0] || '');
     const targetStepNames = link.target.map((t) => stepCols[nodes[t]?.step_index ?? 0] || '');
 
-    // Pre-format values per the configured display mode so Plotly's
-    // hovertemplate can read them directly. customdata layout:
-    //   [0] source rank name
-    //   [1] target rank name
-    //   [2] formatted value string (e.g. "0.234" or "23.4%")
-    //   [3] % of total flow (always pre-formatted to one decimal)
-    const formatValue = (v: number): string => {
-      if (!Number.isFinite(v)) return '—';
-      if (valueFormat === 'count') return v.toLocaleString();
-      if (valueFormat === 'fraction') return `${(v * 100).toFixed(2)}%`;
-      // 'raw': adapt precision to magnitude so we don't print 0.0000 for
-      // small abundance values or 12345.678 for absolute counts.
-      return Math.abs(v) < 1 ? v.toFixed(4) : v.toFixed(2);
-    };
-    const linkCustomdata = link.value.map((v, i) => [
-      sourceStepNames[i],
-      targetStepNames[i],
-      formatValue(v),
-      ((v / totalFlow) * 100).toFixed(1),
-    ]);
+    // The text of the diagram: every node says what flows through it, every
+    // link says how much and how much of its source that is.
+    const unit = valueUnit(config.value_label);
+    const plainLabels = nodes.map((n) => n.label);
+    const totals = nodeTotals(link, nodes.length);
+    const linkCustomdata = linkHoverParts(link, plainLabels, totals, valueFormat, unit);
 
-    const nodeLabels = showNodeLabels ? nodes.map((n) => n.label) : nodes.map(() => '');
+    const nodeLabels = showNodeLabels
+      ? nodes.map((n, i) =>
+          gappedLabel(
+            nodeLabelWithTotal(n.label, totals[i], valueFormat, unit),
+            n.step_index,
+            stepCols.length,
+          ),
+        )
+      : nodes.map(() => '');
+    const chrome = PLOT_CHROME[isDark ? 'dark' : 'light'];
     fig.data[0] = {
       ...trace,
       node: {
@@ -419,26 +434,34 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
         color: nodeColors,
         // Slim bars with air between them: the flows carry the picture, the
         // nodes only mark where they meet.
-        thickness: 12,
-        pad: 14,
+        thickness: 18,
+        pad: 26,
         line: { width: 0 },
         // Per-node hover shows the rank → taxon and the total flow through
         // the node. Plotly substitutes `%{value}` with the summed in/out flow
         // it computed when laying out the trace.
-        customdata: nodes.map((n) => [stepCols[n.step_index] || '']),
+        customdata: nodes.map((n, i) => [
+          stepCols[n.step_index] || '',
+          n.label,
+          formatFlow(totals[i], valueFormat, unit),
+        ]),
         hovertemplate:
-          '<b>%{customdata[0]}: %{label}</b><br>' +
-          `Total ${valueAxisLabel}: %{value}<extra></extra>`,
+          '<b>%{customdata[0]}: %{customdata[1]}</b><br>' +
+          'Total: %{customdata[2]}<extra></extra>',
+      },
+      // Bold, large enough to read at normal zoom, and haloed in the surface
+      // colour so a label stays legible where it crosses a link.
+      textfont: {
+        size: 13,
+        weight: 600,
+        color: chrome.text,
+        shadow: labelHalo(chrome.surface),
       },
       link: {
         ...link,
         color: linkColors,
         customdata: linkCustomdata,
-        hovertemplate:
-          '<b>%{customdata[0]}: %{source.label}</b> → ' +
-          '<b>%{customdata[1]}: %{target.label}</b><br>' +
-          `${valueAxisLabel}: %{customdata[2]}<br>` +
-          'share of total flow: %{customdata[3]}%<extra></extra>',
+        hovertemplate: LINK_HOVERTEMPLATE,
       },
     };
 
@@ -451,10 +474,12 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
         paper_bgcolor: 'rgba(0,0,0,0)',
         autosize: true,
         font: {
-          size: 11,
+          size: 13,
           color: isDark ? theme.colors.gray[2] : theme.colors.gray[8],
         },
-        margin: { l: 8, r: 8, t: 8, b: 8 },
+        // Room above and below for the label of a node at the very top or bottom:
+        // text is centred on its node and would otherwise sit on the tile edge.
+        margin: { l: 8, r: 8, t: 20, b: 24 },
       },
     };
   }, [

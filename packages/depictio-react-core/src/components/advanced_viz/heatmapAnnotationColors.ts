@@ -19,6 +19,8 @@
  * the categories, so its own cells cannot say which band is which.
  */
 
+import { isMissingCellsTrace } from './heatmapInk';
+
 export type Trace = Record<string, unknown>;
 
 const STRIP_HOVER = /^(.*): %\{customdata\}<extra><\/extra>$/;
@@ -97,7 +99,7 @@ function colorscaleEnds(scale: unknown): string[] {
 export function matrixScaleEnds(data: readonly Trace[]): string[] {
   const ends: string[] = [];
   for (const t of data) {
-    if (t.type !== 'heatmap') continue;
+    if (t.type !== 'heatmap' || isMissingCellsTrace(t)) continue;
     if (typeof t.hovertemplate === 'string' && STRIP_HOVER.test(t.hovertemplate)) continue;
     ends.push(...colorscaleEnds(t.colorscale));
   }
