@@ -113,13 +113,13 @@ class TestLocationMerge:
         report = attach_run_to_project(local, remote)
         # The already-ingested run must survive, and order must stay stable.
         assert local.workflows[0].data_location.locations == ["/data/run_a", "/data/run_b"]
-        assert report["added"] == {"ampliseq": ["/data/run_b"]}
+        assert report["added"] == {"nf-core/ampliseq": ["/data/run_b"]}
 
     def test_reattaching_the_same_run_adds_nothing(self, remote):
         local = _project(["/data/run_a"], "/data/run_a/metadata.tsv")
         report = attach_run_to_project(local, remote)
         assert local.workflows[0].data_location.locations == ["/data/run_a"]
-        assert report["added"] == {"ampliseq": []}
+        assert report["added"] == {"nf-core/ampliseq": []}
 
     def test_a_third_run_keeps_both_predecessors(self):
         remote = _remote_doc(_project(["/data/run_a"], "/data/run_a/metadata.tsv"))
@@ -137,7 +137,7 @@ class TestLocationMerge:
         local = _project(["/data/run_b"], "/data/run_b/metadata.tsv")
         report = attach_run_to_project(local, remote)
         assert local.workflows[0].data_location.locations == ["/data/run_b"]
-        assert report["added"] == {"ampliseq": ["/data/run_b"]}
+        assert report["added"] == {"nf-core/ampliseq": ["/data/run_b"]}
 
     def test_empty_remote_document_is_tolerated(self):
         local = _project(["/data/run_b"], "/data/run_b/metadata.tsv")
@@ -154,7 +154,7 @@ class TestAttachedRecord:
         local = _project(["/data/run_b"], "/data/run_b/metadata.tsv")
         report = attach_run_to_project(local, remote)
         assert local.workflows[0].data_location.attached_locations == ["/data/run_b"]
-        assert report["recorded"] == {"ampliseq": ["/data/run_b"]}
+        assert report["recorded"] == {"nf-core/ampliseq": ["/data/run_b"]}
 
     def test_the_record_the_server_holds_is_kept(self, remote):
         remote["workflows"][0]["data_location"]["locations"] = ["/data/run_a", "/data/run_b"]
@@ -170,15 +170,15 @@ class TestAttachedRecord:
         """How a run attached before the record existed is kept by later refreshes."""
         local = _project(["/data/run_a"], "/data/run_a/metadata.tsv")
         report = attach_run_to_project(local, remote)
-        assert report["added"] == {"ampliseq": []}
-        assert report["recorded"] == {"ampliseq": ["/data/run_a"]}
+        assert report["added"] == {"nf-core/ampliseq": []}
+        assert report["recorded"] == {"nf-core/ampliseq": ["/data/run_a"]}
         assert local.workflows[0].data_location.attached_locations == ["/data/run_a"]
 
     def test_a_run_already_recorded_is_not_recorded_twice(self, remote):
         remote["workflows"][0]["data_location"]["attached_locations"] = ["/data/run_a"]
         local = _project(["/data/run_a"], "/data/run_a/metadata.tsv")
         report = attach_run_to_project(local, remote)
-        assert report["recorded"] == {"ampliseq": []}
+        assert report["recorded"] == {"nf-core/ampliseq": []}
         assert local.workflows[0].data_location.attached_locations == ["/data/run_a"]
 
 

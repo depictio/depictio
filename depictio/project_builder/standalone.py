@@ -6,7 +6,8 @@ wheel) with a ``depictio-mode`` meta tag that tells the SPA to boot straight
 into the Project Builder with no sign-in, and the builder routes at the same
 paths as the main API, so the SPA's client is the same in both. On top:
 
-- ``GET  /context``: the folder served, where ``project.yaml`` will be written;
+- ``GET  /context``: the folder served, where ``project.yaml`` will be written, and the
+  folder the builder was launched from (paths are shown relative to it);
 - ``POST /plan``: what the template would ingest (a dry-run ``FromRunReport``);
 - ``POST /write``: write the project file (real locations) for
   ``depictio ingest --project-config-path``; ``{"kind": "template"}`` writes the
@@ -41,7 +42,11 @@ from pydantic import BaseModel, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from depictio.cli.cli.utils.data_root import LocalDataRoot
-from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
+from depictio.cli.cli.utils.file_preview import (
+    MAX_PREVIEW_COLUMNS,
+    RunFilePreview,
+    preview_root_file,
+)
 from depictio.models.local_access import LocalPathRefused
 from depictio.project_builder.bundle import (
     PROJECT_FILE,
@@ -93,6 +98,10 @@ class FilePreviewBody(BaseModel):
     storage: dict[str, Any] | None = None
     max_rows: int = Field(default=20, ge=1, le=50)
     infer_types: bool = False
+    separator: str | None = Field(default=None, min_length=1, max_length=1)
+    max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
+    # The collection's reader options: the file is then read as ingestion reads it.
+    reader: dict[str, Any] | None = None
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -166,13 +175,18 @@ def create_app(
     allowed_hosts: frozenset[str] | None = LOOPBACK_HOSTS,
     base_url: str = "",
     behind_proxy: bool = False,
+    launch_dir: Path | None = None,
 ) -> FastAPI:
     """The standalone app serving ``folder``. ``allowed_hosts=None`` turns the Host check off.
 
     ``base_url`` is the sub-path a reverse proxy serves it under (``/user/x/proxy/8129``);
     behind one the Host check is off too (the proxy forwards its own public ``Host``), as it
     is with ``behind_proxy`` alone (a subdomain proxy: public ``Host``, empty base).
+
+    ``launch_dir``: the folder the builder was started from (the current one at serve
+    time by default); the commands it prints name the project file relative to it.
     """
+    launch = (launch_dir or Path.cwd()).resolve()
     base = normalize_base_url(base_url)
     root = standalone_root(folder)
     root_path = Path(root.location)
@@ -237,9 +251,14 @@ def create_app(
             "mode": "standalone",
             "data_root": str(root_path),
             "out_dir": str(write_dir),
+            "project_file": str(project_file),
+            # Where the builder was started and the home folder: the page writes paths
+            # relative to the first, else under ``~``.
+            "launch_dir": str(launch),
+            "home": str(Path.home()),
             "writable": os.access(nearest_existing(write_dir), os.W_OK),
-            "ingest_command": project_ingest_command(project_file),
-            "watch_command": project_watch_command(project_file),
+            "ingest_command": project_ingest_command(project_file, launch),
+            "watch_command": project_watch_command(project_file, launch),
         }
 
     @extra.post("/plan")
@@ -261,8 +280,13 @@ def create_app(
             validate_inline_template(body.template, remote=False)
             plan_inline(body.template, root)
             write = write_project if body.kind == "project" else write_bundle
+            extra_args = {"relative_to": launch} if body.kind == "project" else {}
             return write(
-                body.template, write_dir, data_root=str(root_path), overwrite=body.overwrite
+                body.template,
+                write_dir,
+                data_root=str(root_path),
+                overwrite=body.overwrite,
+                **extra_args,
             )
 
         return await run_refusable(run)
@@ -293,7 +317,13 @@ def create_app(
                 )
             try:
                 return preview_root_file(
-                    served, relative, max_rows=body.max_rows, infer_types=body.infer_types
+                    served,
+                    relative,
+                    max_rows=body.max_rows,
+                    infer_types=body.infer_types,
+                    separator=body.separator,
+                    max_columns=body.max_columns,
+                    reader=body.reader,
                 )
             except FileNotFoundError as exc:
                 raise BuilderRefused(

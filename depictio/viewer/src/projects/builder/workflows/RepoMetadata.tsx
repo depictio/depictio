@@ -42,7 +42,7 @@ export const RepoMetadata: React.FC<{ meta: BuilderRepoMetadata }> = ({ meta }) 
   if (meta.homepage && /^https?:\/\//i.test(meta.homepage)) {
     rows.push([
       'Homepage',
-      <Anchor key="homepage" href={meta.homepage} target="_blank" rel="noreferrer" size="xs">
+      <Anchor key="homepage" href={meta.homepage} target="_blank" rel="noreferrer" size="xs" c={accent.secondary}>
         {meta.homepage}
       </Anchor>,
     ]);

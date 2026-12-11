@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import logging
 import secrets
-from fnmatch import fnmatch
+from collections.abc import Iterable
+from fnmatch import fnmatch, fnmatchcase
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -19,7 +21,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from depictio.api.v1.configs.security_headers import csp_with_script_nonce
-from depictio.api.v1.db import files_collection, multiqc_collection, projects_collection
+from depictio.api.v1.db import (
+    deltatables_collection,
+    files_collection,
+    multiqc_collection,
+    projects_collection,
+)
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.api.v1.permissions import build_access_query, get_user_group_ids
 from depictio.api.v1.source_links import github_blob_url
@@ -35,6 +42,7 @@ from depictio.models.components.advanced_viz.catalog import (
     load_catalog_entries,
     output_columns,
 )
+from depictio.models.models.deltatables import latest_complete_aggregation
 from depictio.models.models.multiqc_reports import general_stats_available
 from depictio.models.models.users import User
 
@@ -47,8 +55,11 @@ catalog_endpoint_router = APIRouter()
 _MATCHABLE_DC_TYPES = {"table", "multiqc"}
 
 
-def _render_to_dict(render, output) -> dict[str, Any]:
+def _render_to_dict(render, output, index: int) -> dict[str, Any]:
     """Serialise a render's ``renders_as`` declaration for the React builder.
+
+    ``index`` is the render's position in ``output.renders_as`` (the FULL list,
+    not the offered one).
 
     For advanced_viz renders, also attach the pre-computed ``config`` blob (role
     bindings + data-derived viz-control defaults) so a catalog-added component
@@ -56,6 +67,10 @@ def _render_to_dict(render, output) -> dict[str, Any]:
     """
     # `version` is catalog bookkeeping, not a field of the component it builds.
     spec = render.model_dump(exclude_none=True, exclude_defaults=True, exclude={"version"})
+    # Position in the output's full render list: the preview bundle addresses a
+    # render as ``<output_id>-<index>`` over all of them, while a table matched on
+    # its columns is offered only some — the tab's own position would be wrong.
+    spec["render_index"] = index
     if render.component == "advanced_viz":
         config = advanced_viz_persist_config(output, render)
         if config is not None:
@@ -67,8 +82,42 @@ def _render_to_dict(render, output) -> dict[str, Any]:
     return spec
 
 
+@lru_cache(maxsize=4096)
+def _glob_tail(glob: str) -> str:
+    """The last segment of a path glob, the part ``PurePosixPath.match`` compares
+    with the path's own file name; empty when the glob has none."""
+    return PurePosixPath(glob).name
+
+
+def _find_matches(find, basename: str, path: PurePosixPath | None) -> bool:
+    """Whether a ``find`` rule recognises a file, by its basename or its full path.
+
+    The ``fnmatch`` on the file name comes before ``PurePosixPath.match`` for each
+    path glob because the latter rebuilds its pattern on every call (about 40 us)
+    and a glob can only match when its last segment matches the file name: the
+    cheap test turns nearly every miss into a microsecond.
+    """
+    if basename and find.filename and fnmatch(basename, find.filename):
+        return True
+    if path is None:
+        return False
+    name = path.name
+    for glob in find.path_globs():
+        tail = _glob_tail(glob)
+        if tail and not fnmatchcase(name, tail):
+            continue
+        if path.match(glob):
+            return True
+    return False
+
+
 def _match_dc_to_catalog(
-    entries, *, basename: str = "", full_path: str = "", recipe: str | None = None
+    entries,
+    *,
+    basename: str = "",
+    full_path: str = "",
+    recipe: str | None = None,
+    columns: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return catalog output matches for a DC identified by path and/or recipe.
 
@@ -94,26 +143,46 @@ def _match_dc_to_catalog(
     computed straight into a delta table (no scan block at all) or materialised
     as a canonical seed file. Recipe paths are namespaced per tool and pipeline,
     so equality on them cannot collide the way a bare canonical basename would.
+
+    One more way in, for a table a user declared by hand (the Project Builder):
+    it carries no recipe, but its file is the one a recipe output's ``find`` rules
+    describe and its ``columns`` feed some of that output's renders. Then the
+    output is offered on it (``via: "columns"``), with those renders only: one
+    binding to a column the table lacks (the recipe renames and derives columns)
+    would fail on it.
     """
     matches = []
+    # Built once per call, not once per output: a compose runs this for every
+    # file of every collection against every output of the catalog.
+    path = PurePosixPath(full_path) if full_path else None
     for entry in entries:
         for output in entry.outputs:
-            find = output.find
+            via = None
+            renders = output.renders_as
             if output.recipe is None:
                 # Raw lane. The `basename` / `full_path` guards keep a recipe-only
                 # lookup, which passes neither, from matching a wildcard `find`
                 # pattern on "".
-                matched = bool(
-                    (basename and find.filename and fnmatch(basename, find.filename))
-                    or (
-                        full_path
-                        and any(PurePosixPath(full_path).match(g) for g in find.path_globs())
-                    )
-                )
-            else:
+                matched = _find_matches(output.find, basename, path)
+            elif recipe is not None and recipe == output.recipe:
                 # Recipe lane: only the recipe that produced the DC binds it.
-                matched = recipe is not None and recipe == output.recipe
+                matched = True
+            elif (
+                recipe is None
+                and columns is not None
+                and _find_matches(output.find, basename, path)
+                and output.covered_by(columns)
+            ):
+                # Evaluated last and only for a table with no recipe: `find` is
+                # the costly test (a path glob per output), and it used to run
+                # for the recipe outputs too, which made a compose several
+                # times slower for nothing on a recipe DC.
+                matched, via, renders = True, "columns", output.covered_renders(columns)
+            else:
+                matched = False
             if matched:
+                # Where each render sits in the full list, whichever are offered.
+                position = {id(r): i for i, r in enumerate(output.renders_as or [])}
                 matches.append(
                     {
                         "tool_id": entry.id,
@@ -131,6 +200,7 @@ def _match_dc_to_catalog(
                         # round-trip to show where an offered render comes from.
                         "mode": output.mode,
                         "recipe": output.recipe,
+                        "via": via,
                         "fixture": output.fixture,
                         "nf_core_url": output.nf_core_url or entry.nf_core_url,
                         "biotools_url": output.biotools_url or entry.biotools_url,
@@ -139,7 +209,7 @@ def _match_dc_to_catalog(
                         # the module definition rather than only describing it.
                         "source_url": github_blob_url(output._source_file),
                         "renders_as": [
-                            _render_to_dict(r, output) for r in (output.renders_as or [])
+                            _render_to_dict(r, output, position[id(r)]) for r in renders or []
                         ],
                     }
                 )
@@ -251,6 +321,45 @@ def _dc_match_inputs(config: dict[str, Any]) -> tuple[str | None, str, str]:
     return recipe, str(scan.get("mode") or ""), str(filename or "")
 
 
+def _aggregation_columns(doc: dict[str, Any]) -> list[str] | None:
+    latest = latest_complete_aggregation(doc.get("aggregation")) or {}
+    names = [spec.get("name") for spec in latest.get("aggregation_columns_specs") or []]
+    return [n for n in names if isinstance(n, str)] or None
+
+
+def _dc_columns_by_id(project: dict[str, Any]) -> dict[str, list[str] | None]:
+    """The columns each table DC of a project was ingested with, in one query.
+
+    A key is absent, or its value None, when the columns are not known (a DC not
+    ingested yet). Compose used to ask once per collection, and one per spelling
+    of its id: several hundred round trips on the conformance project, each one
+    paid again on every picker open.
+    """
+    keys: list[Any] = []
+    for workflow in project.get("workflows", []):
+        for dc in workflow.get("data_collections", []):
+            config = dc.get("config") if isinstance(dc, dict) else None
+            if not isinstance(config, dict) or (config.get("type") or "").lower() != "table":
+                continue
+            dc_id = str(dc.get("_id", ""))
+            keys.extend(k for k in (dc_id, _object_id(dc_id)) if k is not None)
+    if not keys:
+        return {}
+    return {
+        str(doc.get("data_collection_id")): _aggregation_columns(doc)
+        for doc in deltatables_collection.find(
+            {"data_collection_id": {"$in": keys}}, {"aggregation": 1, "data_collection_id": 1}
+        )
+    }
+
+
+def _object_id(value: str) -> ObjectId | None:
+    try:
+        return ObjectId(value)
+    except Exception:
+        return None
+
+
 def _add_matches(
     modules_by_tool: dict[str, dict[str, Any]],
     matches: list[dict[str, Any]],
@@ -324,6 +433,7 @@ async def compose_project(
 
     modules_by_tool: dict[str, dict[str, Any]] = {}
     seen: set[tuple[str, str, str]] = set()
+    columns_by_dc = _dc_columns_by_id(project)
 
     # Collect recursive-scan DC ids for a single bulk files query.
     recursive_dc_ids: list[ObjectId] = []
@@ -374,7 +484,12 @@ async def compose_project(
                 logger.debug("catalog/compose: DC %s — single filename=%r", dc_tag, filename)
                 _add_matches(
                     modules_by_tool,
-                    _match_dc_to_catalog(entries, basename=Path(filename).name, full_path=filename),
+                    _match_dc_to_catalog(
+                        entries,
+                        basename=Path(filename).name,
+                        full_path=filename,
+                        columns=columns_by_dc.get(dc_id_str) if dc_type == "table" else None,
+                    ),
                     dc_id_str,
                     wf_id,
                     wf_tag,
@@ -388,6 +503,7 @@ async def compose_project(
                     dc_oid = ObjectId(dc_id_str)
                     recursive_dc_ids.append(dc_oid)
                     dc_meta[dc_id_str] = {
+                        "columns": columns_by_dc.get(dc_id_str) if dc_type == "table" else None,
                         "wf_id": wf_id,
                         "wf_tag": wf_tag,
                         "dc_tag": dc_tag,
@@ -425,7 +541,9 @@ async def compose_project(
             logger.debug(
                 "catalog/compose: recursive DC %s — file_location=%r", meta["dc_tag"], file_location
             )
-            matches = _match_dc_to_catalog(entries, basename=basename, full_path=file_location)
+            matches = _match_dc_to_catalog(
+                entries, basename=basename, full_path=file_location, columns=meta["columns"]
+            )
             if dc_id_str in multiqc_sections:
                 matches = _keep_present_multiqc_sections(matches, multiqc_sections[dc_id_str])
             _add_matches(

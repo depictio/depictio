@@ -11,7 +11,7 @@
  * The plan belongs to the template it was made with: once the draft
  * changes, it has to be previewed again before acting.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -27,6 +27,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
 import {
@@ -50,6 +51,7 @@ import type {
 import { DisabledReason, GatedButton } from '../../../components/settings/SettingsSections';
 import { RunPreview } from '../../fromRun/RunPreview';
 import { useBuilderFolder } from '../FolderRunsContext';
+import { ShownPath } from '../ShownPath';
 
 type PlanState =
   | { status: 'idle' }
@@ -133,7 +135,12 @@ const CommandBlock: React.FC<{ command: string; testId: string }> = ({ command, 
   const accent = useBrandAccents();
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start">
-      <Code block style={{ flex: 1, minWidth: 0 }} data-testid={testId}>
+      {/* Wrapped, never scrolled sideways: a long path would push the copy button out of view. */}
+      <Code
+        block
+        style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+        data-testid={testId}
+      >
         {command}
       </Code>
       <CopyButton value={command} timeout={1500}>
@@ -144,6 +151,7 @@ const CommandBlock: React.FC<{ command: string; testId: string }> = ({ command, 
               color={copied ? accent.secondary : 'gray'}
               onClick={copy}
               aria-label="Copy the command"
+              style={{ flexShrink: 0 }}
               data-testid={`${testId}-copy`}
             >
               <Icon icon={copied ? 'mdi:check' : 'mdi:content-copy'} width={16} />
@@ -337,6 +345,21 @@ export const StandaloneCreatePanel: React.FC<{
   const [written, setWritten] = useState<(BuilderWriteResult & { yaml: string }) | null>(null);
   const yaml = template?.yaml ?? '';
   const current = plan.status !== 'idle' && plan.yaml === yaml;
+  // The result lands below the button, often out of view: bring it in, once
+  // per result (the object is new for each write), and say so briefly.
+  const writtenRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!written) return;
+    writtenRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    notifications.show({
+      color: accent.secondary,
+      title: 'Project file written',
+      message: written.path,
+      autoClose: 2500,
+    });
+    // `accent` only colours the notification.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [written]);
 
   const runPlan = () => {
     if (!template?.template) return;
@@ -379,6 +402,9 @@ export const StandaloneCreatePanel: React.FC<{
       ? `${context.out_dir} is not writable: download the file instead.`
       : planBlocker(plan, current));
   const writtenCurrent = written !== null && written.yaml === yaml;
+  const projectFile = context.project_file ?? `${context.out_dir.replace(/\/+$/, '')}/project.yaml`;
+  // The file lands in the served folder, unless that is read-only.
+  const nextToData = context.out_dir === context.data_root;
   const watchCommand = written?.watch_command || context.watch_command || null;
 
   return (
@@ -398,14 +424,20 @@ export const StandaloneCreatePanel: React.FC<{
           </Alert>
         )}
         <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Text size="xs" c="dimmed" maw={420}>
-            Writes the project file (project.yaml) to{' '}
-            <Text span ff="monospace" size="xs">
-              {context.out_dir}
+          <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+            <Text size="sm" data-testid="builder-write-where">
+              Writes{' '}
+              <ShownPath
+                path={projectFile}
+                launchDir={context.launch_dir}
+                home={context.home}
+                testId="builder-write-path"
+              />{' '}
+              {nextToData ? 'next to your data. ' : ''}Then ingest it:
             </Text>
-            , ready for <Text span ff="monospace" size="xs">depictio ingest</Text>.
-          </Text>
-          <Stack gap={4} align="flex-end">
+            {!written && <CommandBlock command={context.ingest_command ?? ''} testId="builder-ingest-preview" />}
+          </Stack>
+          <Stack gap={4} align="flex-end" style={{ flexShrink: 0 }}>
             <GatedButton
               color={accent.secondary}
               leftSection={<Icon icon="mdi:content-save-outline" width={16} />}
@@ -421,6 +453,7 @@ export const StandaloneCreatePanel: React.FC<{
         </Group>
         {written && (
           <Alert
+            ref={writtenRef}
             color={writtenCurrent ? accent.secondary : 'yellow'}
             variant="light"
             icon={<Icon icon={writtenCurrent ? 'mdi:check-circle' : 'mdi:alert'} width={18} />}
@@ -429,9 +462,12 @@ export const StandaloneCreatePanel: React.FC<{
           >
             <Stack gap="xs">
               <Text size="sm">
-                <Text span ff="monospace" size="sm" data-testid="builder-written-path">
-                  {written.path}
-                </Text>
+                <ShownPath
+                  path={written.path}
+                  launchDir={context.launch_dir}
+                  home={context.home}
+                  testId="builder-written-path"
+                />
               </Text>
               <Text size="sm">Ingest the folder with it:</Text>
               <CommandBlock command={written.ingest_command} testId="builder-ingest-command" />
@@ -456,9 +492,7 @@ export const StandaloneCreatePanel: React.FC<{
         <Stack gap="md" data-testid="builder-overwrite-confirm">
           <Text size="sm">
             A project file already exists in{' '}
-            <Text span ff="monospace" size="sm">
-              {context.out_dir}
-            </Text>
+            <ShownPath path={context.out_dir} launchDir={context.launch_dir} home={context.home} copy={false} />
             . Writing replaces it.
           </Text>
           <Group justify="flex-end" gap="xs">

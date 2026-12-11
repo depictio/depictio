@@ -35,6 +35,7 @@ import type {
   BuilderDcDraft,
   BuilderDcType,
   BuilderProjectDraft,
+  BuilderReaderOptions,
   BuilderRootSpec,
   BuilderScanMode,
   BuilderWildcard,
@@ -6050,6 +6051,11 @@ export interface FromRunDCPreview {
   /** The type the template declares (`table`, `multiqc`, `phylogeny`,
    *  `image`...), lower-cased. Older backends omit it. */
   dc_type?: string | null;
+  /** Project Builder plans: whether a text table reads as ingestion reads it;
+   *  null when it is not one or nothing could be read. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
 }
 
 /** One input a recipe reads: files found by a pattern or a path, another
@@ -6454,6 +6460,14 @@ export interface RunFilePreview {
   /** column → inferred dtype, when the request asked for it (`inferTypes`)
    *  and the file is a table. Older backends omit it. */
   dtypes?: Record<string, string> | null;
+  /** Lines before the table that were not read as part of it (leading `#` lines
+   *  a default read drops, or the reader options' `skip_rows`). Project Builder
+   *  backends only. */
+  skipped_lines?: number;
+  /** The first of them. */
+  skipped_text?: string[];
+  /** With reader options: why ingestion would refuse the file. */
+  read_error?: string | null;
 }
 
 /** Read the start of one file of a run folder: its first rows as a table, or
@@ -6467,6 +6481,14 @@ export async function previewRunFile(
     maxRows?: number;
     /** Ask for each column's dtype (`RunFilePreview.dtypes`). */
     inferTypes?: boolean;
+    /** Read a text table with this one-character separator, not the one its
+     *  name or text implies. Older backends ignore it. */
+    separator?: string | null;
+    /** Columns shown of a table (30 when absent); ask for more to see them all. */
+    maxColumns?: number;
+    /** The collection's reader options (Project Builder): the file is read as
+     *  ingestion reads it, no comment line dropped on the side. */
+    reader?: Record<string, unknown> | null;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RunFilePreview> {
@@ -6478,6 +6500,9 @@ export async function previewRunFile(
       max_rows: input.maxRows ?? 20,
       ...(input.storage ? { storage: input.storage } : {}),
       ...(input.inferTypes ? { infer_types: true } : {}),
+      ...(input.separator ? { separator: input.separator } : {}),
+      ...(input.maxColumns ? { max_columns: input.maxColumns } : {}),
+      ...(input.reader ? { reader: input.reader } : {}),
     }),
     signal: options.signal,
   });
@@ -6651,6 +6676,11 @@ export interface BuilderTreeEntry {
   size: number | null;
   /** A `*.zarr` folder: one pickable leaf, never opened. */
   store?: 'zarr' | null;
+  /** On the default ignore list (pipeline bookkeeping, logs, reports): the
+   *  rule that says so, else null. Older backends omit it. */
+  ignored?: string | null;
+  /** A file over 50 MB: shown with a badge, never added on its own. */
+  large?: boolean;
 }
 
 /** Response of POST /projects/builder/tree: one folder level. */
@@ -6680,7 +6710,11 @@ export interface BuilderSuggestion {
   in_run?: boolean;
   path: string;
   tag: string;
-  type: BuilderDcType;
+  /** null: the file is no table and no other kind of collection reads it
+   *  (`reason` says what it is, "not a table (pdf)"). */
+  type: BuilderDcType | null;
+  /** Why `type` is null. */
+  reason?: string | null;
   mode: BuilderScanMode;
   glob: string | null;
   regex: string | null;
@@ -6699,6 +6733,14 @@ export interface BuilderSuggestion {
   /** What the reader should know about the file, e.g. why its suggested
    *  type is not available on this server. */
   warnings?: string[];
+  /** The file is on the default ignore list (the rule), and/or over 50 MB. */
+  ignored?: string | null;
+  large?: boolean;
+  /** Reader options the file needs to be read (skipped lines, no header, a
+   *  types row, a header one name short); null when it reads as it is. */
+  reader?: BuilderReaderOptions | null;
+  /** Columns holding numbers written as text (`1,234`, `45%`): ingestion reads them as text. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
 }
 
 /** What `/suggest` reads of a store: its format, NGFF version and elements. */
@@ -6757,6 +6799,11 @@ export interface BuilderMatchResult {
   /** Indexed files whose index was not found next to them. */
   missing_indexes: string[];
   warnings: string[];
+  /** Read as ingestion reads them: false when ingestion would refuse a file
+   *  (`ingest_errors` names the first ones); null when nothing was judged. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
   /** The matches are stores (`*.zarr` folders), not files. */
   stores?: boolean;
   /** Genomic tracks only: the manifest's checks. */
@@ -6929,6 +6976,12 @@ export interface BuilderContext {
   data_root: string;
   /** Where `/write` puts the template bundle. */
   out_dir: string;
+  /** The project file `/write` makes, absolute. */
+  project_file?: string;
+  /** The folder the builder was started from: paths are shown relative to it. */
+  launch_dir?: string;
+  /** The home folder, for `~/...` display. */
+  home?: string;
   writable: boolean;
   /** `depictio ingest <dir> --template <bundle>`. */
   ingest_command?: string | null;
@@ -7049,6 +7102,24 @@ export function builderRunsRegex(
 }
 
 /** Response of POST /projects/builder/runs_overview. */
+export interface BuilderRunsShape {
+  shape: string;
+  /** In how many of the runs read the shape is found. */
+  runs: number;
+  /** A real file of that shape, from the first run that holds it, relative to
+   *  the data root: what a collection for the shape is suggested from. */
+  example: string;
+  /** What a collection for it would be: a table (csv, tsv, parquet), MultiQC,
+   *  a text that may be one (`maybe_table`), a type of its own, or no table. */
+  kind?: 'table' | 'multiqc' | 'maybe_table' | 'other' | 'not_table';
+  /** 0 first: tables, then maybe-tables, other types, then non-tables. */
+  rank?: number;
+  /** Why it is no table ("not a table (json)"). */
+  reason?: string | null;
+  /** The example file is over 50 MB: never added on its own. */
+  large?: boolean;
+}
+
 export interface BuilderRunsOverview {
   regex: string;
   /** Folders of the data root the regex takes as runs. */
@@ -7061,9 +7132,13 @@ export interface BuilderRunsOverview {
   skipped: string[];
   /** Files seen in the runs read. */
   files: number;
+  /** Shapes in all (the layout lists the first ones), and files left aside by
+   *  the default ignore list. */
+  layout_total?: number;
+  ignored_files?: number;
   /** The shapes of the files the runs hold (`*` for a name that belongs to
    *  one run), with how many runs hold each. */
-  layout: { shape: string; runs: number }[];
+  layout: BuilderRunsShape[];
   /** Runs that hold the whole layout. */
   consistent: number;
   deviating: { run: string; files: number; missing: string[]; extra: string[] }[];
@@ -7106,6 +7181,111 @@ export function builderMatch(
     },
     'Failed to match the files',
     options,
+  );
+}
+
+/** A link of the draft, as the check reads it. */
+export interface BuilderLinkCheckRef {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  resolver?: string | null;
+  target_field?: string | null;
+  pattern?: string | null;
+}
+
+/** A link worth making: the values of `source_column` found in the target. */
+export interface BuilderLinkSuggestion {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  /** The target's column, or `sample_name` for a MultiQC report. */
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  /** Source values reached, and the target values they reach (three at most). */
+  source_examples: string[];
+  target_examples: string[];
+  /** The source is a metadata table. */
+  metadata: boolean;
+}
+
+/** How many source values a link reaches in its target; `unchecked` says why not. */
+export interface BuilderLinkCheck {
+  status: 'full' | 'partial' | 'none' | 'unchecked';
+  matched?: number;
+  total?: number;
+  /** Source values not reached (the ones reached when all are), three at most. */
+  source_examples?: string[];
+  /** Target values no source value reaches (the ones reached when all are). */
+  target_examples?: string[];
+  reason?: string;
+  /** Read from a sample of the files, rows or values. */
+  sampled?: boolean;
+}
+
+/** One column of a collection as the files hold it (a bounded sample of all the
+ *  matched files, not one), with the other collections that hold its values. */
+export interface BuilderColumnInfo {
+  name: string;
+  dtype: 'String' | 'Int64' | 'Float64';
+  /** Distinct values in the sample (at least this many when `capped`). */
+  distinct: number;
+  capped: boolean;
+  /** The first few distinct values, to show. */
+  examples: string[];
+  /** The first hundred or so, to search in. */
+  values: string[];
+  /** A scan wildcard: its values come from the file names. */
+  from_file_name: boolean;
+  matches: { tag: string; field: string; resolver: string; matched: number; total: number }[];
+}
+
+/** A column of the source and a field of the target that share values. */
+export interface BuilderColumnPair {
+  source_column: string;
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  source_examples: string[];
+  target_examples: string[];
+}
+
+/** Response of POST /projects/builder/links_check. */
+export interface BuilderLinksCheck {
+  suggestions: BuilderLinkSuggestion[];
+  /** One per link sent, in order. */
+  checks: BuilderLinkCheck[];
+  /** The columns of `columnsOf`, wildcards first; empty when not asked for. */
+  columns: BuilderColumnInfo[];
+  /** The column pairs of `compare` that share values; empty when not asked for. */
+  pairs: BuilderColumnPair[];
+  collections: Record<string, { problem: string | null; sampled: boolean }>;
+}
+
+/** Whether the values of the draft's collections meet: the links worth making
+ *  (`suggest`) and each of `links` checked. `collections` carry the files each
+ *  matched (root-relative); the server reads a bounded sample of them. */
+export function builderLinksCheck(
+  root: BuilderRootSpec,
+  collections: { collection: BuilderDcDraft; files: string[] }[],
+  links: BuilderLinkCheckRef[],
+  options: BuilderRequestOptions & {
+    suggest?: boolean;
+    /** The tag of a collection whose columns are wanted. */
+    columnsOf?: string | null;
+    /** [source tag, target tag]: the column pairs they share values in. */
+    compare?: [string, string] | null;
+  } = {},
+): Promise<BuilderLinksCheck> {
+  const { suggest = true, columnsOf = null, compare = null, ...request } = options;
+  return postBuilder(
+    'links_check',
+    { root: builderRoot(root), collections, links, suggest, columns_of: columnsOf, compare },
+    'Failed to check the links',
+    request,
   );
 }
 
@@ -11031,6 +11211,8 @@ export interface FigureAnnotations {
 
 export interface CatalogRender {
   component: string;
+  /** Position in the output's full render list (the preview bundle's render id). */
+  render_index?: number;
   /** Tool-unique render handle, when declared in the catalog. Combined with the
    *  tool id it forms the `use: <tool>/<id>` snippet (advanced_viz renders). */
   id?: string;

@@ -55,6 +55,21 @@ export function catalogUseRef(
   return `${toolId}/${render.id || outputShort(outputId, toolId)}`;
 }
 
+/** The id the preview bundle knows a render by: `<output_id>-<i>`, `i` being its
+ *  position in the output's FULL `renders_as`.
+ *
+ *  A table the project declared by hand is offered only the renders its columns
+ *  can draw, so a tab's own position is not that index: the server sends it as
+ *  `render_index`. `fallbackIdx` (the tab's position) is right only for a match
+ *  that offers the whole list, which is every match without `render_index`. */
+export function catalogRenderId(
+  outputId: string,
+  render: CatalogRender | undefined,
+  fallbackIdx: number,
+): string {
+  return `${outputId}-${render?.render_index ?? fallbackIdx}`;
+}
+
 /** Minimal YAML for a scalar. Quotes only when the value would otherwise parse
  *  as something else, so the common case stays readable. */
 function scalar(value: unknown): string {

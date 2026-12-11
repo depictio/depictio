@@ -60,6 +60,7 @@ import { useServerRoot } from './source/useServerRoot';
 import { isDraftEmpty, useTemplateStart } from './source/useTemplateStart';
 import { useStandaloneRoot } from './source/useStandaloneRoot';
 import { useBuilderDraft } from './useBuilderDraft';
+import { useRunsDefault } from './useRunsDefault';
 
 const SIDEBAR_KEY = 'project-builder-sidebar-collapsed';
 const CREATE_DISABLED_REASON = 'Project creation is disabled in public/demo mode for non-admin users';
@@ -142,6 +143,14 @@ const ServerFlow: React.FC<{
       patch: { name: project.name, description: project.description ?? '', is_public: project.isPublic },
     });
   }, [handoff, draftDispatch, loadedRoot]);
+  useRunsDefault({
+    root: root.rootSpec,
+    loadedRoot: draft.loadedRoot,
+    restored: draft.restored,
+    epoch: draft.epoch,
+    state: draft.state,
+    dispatch: draft.dispatch,
+  });
   const templateStart = useTemplateStart({
     handoff,
     root: root.rootSpec,
@@ -358,6 +367,14 @@ const ServerBuilder: React.FC = () => {
 const StandaloneFlow: React.FC = () => {
   const root = useStandaloneRoot();
   const draft = useBuilderDraft(root.rootSpec?.data_root ?? null);
+  useRunsDefault({
+    root: root.rootSpec,
+    loadedRoot: draft.loadedRoot,
+    restored: draft.restored,
+    epoch: draft.epoch,
+    state: draft.state,
+    dispatch: draft.dispatch,
+  });
   let notReadyReason: string | null = null;
   if (root.status === 'loading') notReadyReason = 'Reading the builder context.';
   if (root.status === 'error') notReadyReason = 'The builder server did not answer.';
@@ -368,6 +385,7 @@ const StandaloneFlow: React.FC = () => {
       state={draft.state}
       dispatch={draft.dispatch}
       onReset={draft.reset}
+      shownRoot={root.status === 'ready' ? { launchDir: root.context.launch_dir, home: root.context.home } : undefined}
       source={(remote) => (
         <SourceStep
           server={null}

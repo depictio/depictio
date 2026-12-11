@@ -108,7 +108,9 @@ export const TableForm: React.FC<{
   remote: boolean;
   /** What `/suggest` read of the picked store, if one is picked. */
   store: BuilderStoreSummary | null;
-}> = ({ props, onChange, columns, capabilities, remote, store }) => {
+  /** Columns the suggestion found holding numbers written as text. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
+}> = ({ props, onChange, columns, capabilities, remote, store, hints }) => {
   const spatial = props.format === SPATIALDATA_FORMAT;
   const { formats, disabled } = tableFormatChoices(capabilities, remote);
   const coordinates = coordinatesIssue(props);
@@ -139,6 +141,7 @@ export const TableForm: React.FC<{
               format={props.format}
               reader={props.reader}
               allowed={capabilities.reader_options}
+              hints={hints}
               onChange={(reader) => onChange({ ...props, reader })}
             />
             <FoldSection

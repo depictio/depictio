@@ -144,7 +144,7 @@ export const TemplateStartCard: React.FC<TemplateStartCardProps> = ({
                 {!created && folderProject && (
                   <Text size="sm" c="dimmed" data-testid="builder-template-folder-project">
                     This folder already has a project,{' '}
-                    <Anchor href={`/projects/${folderProject.id}`} size="sm">
+                    <Anchor href={`/projects/${folderProject.id}`} size="sm" c={accent.secondary}>
                       {folderProject.name || 'unnamed'}
                     </Anchor>
                     , with the template&apos;s dashboards. Creating again makes a second project; to

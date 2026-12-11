@@ -5,11 +5,13 @@
  */
 import {
   BUILDER_DC_TYPES,
+  READER_FORMATS,
   SINGLE_FILE_DC_TYPES,
   SPATIALDATA_FORMAT,
   bioimageFormatOf,
   dcTypeAvailability,
   defaultDcProps,
+  globIssue,
   globToRegex,
   isStorePath,
   regexToGlob,
@@ -167,8 +169,21 @@ export function withMode(
   return { ...form, dc, touched: { ...form.touched, mode: true } };
 }
 
+/** The names of the wildcards the form declares. */
+function wildcardNames(form: DcFormState): string[] {
+  return (form.dc.wildcards ?? []).map((w) => w.name.trim()).filter(Boolean);
+}
+
+/** What is wrong with the glob typed in the form (regex syntax, an undeclared
+ *  `{name}`), or null. The glob is then kept as typed and the regex untouched. */
+export function formGlobIssue(form: DcFormState): string | null {
+  return globIssue(form.dc.glob ?? '', wildcardNames(form));
+}
+
 export function withGlob(form: DcFormState, glob: string, state?: BuilderState): DcFormState {
-  const dc: BuilderDcDraft = { ...form.dc, glob, regex: globToRegex(glob) };
+  // Text a glob cannot say never rewrites the regex into literals that match nothing.
+  if (globIssue(glob, wildcardNames(form))) return { ...form, dc: { ...form.dc, glob } };
+  const dc: BuilderDcDraft = { ...form.dc, glob, regex: globToRegex(glob, wildcardNames(form)) };
   dc.tag = scanTag(state, form, dc);
   return { ...form, dc, touched: { ...form.touched, regex: true } };
 }
@@ -238,7 +253,7 @@ export function withSuggestedPattern(form: DcFormState, s: BuilderSuggestion): D
  *  know reads as a table. */
 export function suggestedType(s: BuilderSuggestion): BuilderDcType {
   if (s.multiqc) return 'multiqc';
-  return BUILDER_DC_TYPES.includes(s.type) ? s.type : 'table';
+  return s.type && BUILDER_DC_TYPES.includes(s.type) ? s.type : 'table';
 }
 
 /** Properties for a suggested type, with what the suggestion read of the
@@ -263,6 +278,10 @@ function suggestedProps(type: BuilderDcType, s: BuilderSuggestion, path: string 
       spatialdata: { table: s.store?.tables[0], image: s.store?.images[0] ?? null },
     };
   }
+  // The options the file needs to be read, filled in for the reader to see and change.
+  if (props.kind === 'table' && s.reader && READER_FORMATS.has(props.format)) {
+    return { ...props, reader: s.reader };
+  }
   return props;
 }
 
@@ -275,6 +294,8 @@ export function applySuggestion(
   s: BuilderSuggestion,
   capabilities: BuilderCapabilities,
 ): DcFormState {
+  // A file no collection reads (a PDF, an archive): nothing to fill in.
+  if (s.type === null) return form;
   const dc: BuilderDcDraft = { ...form.dc };
   if (!form.touched.tag && s.tag) dc.tag = uniqueTag(state, s.tag, form.originalTag);
   const type = suggestedType(s);

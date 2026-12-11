@@ -145,6 +145,29 @@ const ENGINES: Record<string, { label: string; logo?: string }> = {
   python: { label: 'Python' },
 };
 
+/** A workflow as the chips name it: its name, engine and catalog (nf-core...). */
+export interface ChipWorkflow {
+  name: string;
+  engine?: string | null;
+  catalog?: string | null;
+}
+
+/** A project's workflows as the chips name them, every one of them (a Python
+ *  workflow included), from the project's `workflows`. */
+export function projectWorkflows(project: ProjectListEntry): ChipWorkflow[] {
+  const list = Array.isArray(project.workflows) ? project.workflows : [];
+  return list.map((w) => {
+    const raw = w as { name?: unknown; engine?: unknown; catalog?: unknown };
+    const engine = raw.engine && typeof raw.engine === 'object' ? (raw.engine as { name?: unknown }).name : raw.engine;
+    const catalog = raw.catalog && typeof raw.catalog === 'object' ? (raw.catalog as { name?: unknown }).name : null;
+    return {
+      name: typeof raw.name === 'string' ? raw.name : '',
+      engine: typeof engine === 'string' ? engine : null,
+      catalog: typeof catalog === 'string' ? catalog : null,
+    };
+  });
+}
+
 /** An engine as written for a reader: `Nextflow` for `nextflow`. */
 export function engineLabel(engine: string): string {
   return ENGINES[engine.toLowerCase()]?.label ?? engine;
@@ -174,7 +197,7 @@ export const TemplateChip: React.FC<{
   plain?: boolean;
   /** The project's workflows, named in place of a Project Builder project's
    *  internal id (`custom/<slug>`), which is no pipeline. */
-  workflows?: { name: string; engine?: string | null }[];
+  workflows?: ChipWorkflow[];
 }> = ({ parsed, verbose, plain, workflows }) => {
   if (isBuilderTemplate(parsed)) {
     return <CustomWorkflowsChip workflows={workflows ?? []} plain={plain} />;
@@ -290,12 +313,14 @@ export const TemplateRevisionBadge: React.FC<{ origin: unknown }> = ({ origin })
 };
 
 /** A Project Builder project: its own workflows, not a pipeline's template. */
-const CustomWorkflowsChip: React.FC<{
-  workflows: { name: string; engine?: string | null }[];
+export const CustomWorkflowsChip: React.FC<{
+  workflows: ChipWorkflow[];
   plain?: boolean;
 }> = ({ workflows, plain }) => {
   const named = workflows.filter((w) => w.name.trim());
   const engine = named.find((w) => w.engine)?.engine ?? null;
+  // The workflow's catalog mark (nf-core...) wins over its engine's.
+  const catalog = named.map((w) => w.catalog?.toLowerCase()).find((c) => c && TEMPLATE_SOURCES[c]?.Logo) ?? null;
   const label = named.length ? named.map((w) => w.name).join(', ') : 'Custom workflows';
   return (
     <Tooltip
@@ -321,7 +346,9 @@ const CustomWorkflowsChip: React.FC<{
       openDelay={150}
     >
       <Group gap={6} wrap="nowrap" className={plain ? 'dc-template' : undefined} style={{ minWidth: 0 }}>
-        {engine && ENGINES[engine.toLowerCase()]?.logo ? (
+        {catalog ? (
+          <TemplateSourceLogo source={catalog} size={plain ? 18 : 22} />
+        ) : engine && ENGINES[engine.toLowerCase()]?.logo ? (
           <WorkflowEngineLogo engine={engine} size={plain ? 16 : 18} />
         ) : (
           <TemplateSourceLogo source={BUILDER_TEMPLATE_SOURCE} size={plain ? 18 : 22} />

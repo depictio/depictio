@@ -50,6 +50,7 @@ BUILDER_PATHS = (
     "tree",
     "suggest",
     "match",
+    "links_check",
     "tracks_manifest",
     "runs_regex",
     "runs_overview",
@@ -417,6 +418,10 @@ ROUTE_BODIES = {
     "tree": {"root": {"data_root": "/nowhere"}},
     "suggest": {"root": {"data_root": "/nowhere"}, "path": "a.csv"},
     "match": {"root": {"data_root": "/nowhere"}, "collection": SHEET},
+    "links_check": {
+        "root": {"data_root": "/nowhere"},
+        "collections": [{"collection": SHEET, "files": ["samplesheet.csv"]}],
+    },
     "tracks_manifest": {"root": {"data_root": "/nowhere"}, "files": ["a.bam"]},
     "runs_regex": {"root": {"data_root": "/nowhere"}},
     "runs_overview": {"root": {"data_root": "/nowhere"}, "runs_regex": "^run_\\d+$"},

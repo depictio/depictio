@@ -1,7 +1,7 @@
 """The builder's HTTP routes, one factory for both servers.
 
 ``build_builder_router(opener)`` declares ``/capabilities``, ``/tree``,
-``/suggest``, ``/runs_regex``, ``/runs_overview``, ``/match``, ``/tracks_manifest``,
+``/suggest``, ``/runs_regex``, ``/runs_overview``, ``/match``, ``/links_check``, ``/tracks_manifest``,
 ``/template``, ``/from_template`` (a shipped template, described for editing) and ``/metadata``;
 what differs between the main API and the standalone server is how a request's root
 is opened, so that is the injected dependency, and what
@@ -29,6 +29,7 @@ from depictio.project_builder import (
     assemble,
     capabilities,
     infer,
+    link_check,
     match,
     overlay,
     runs,
@@ -67,6 +68,8 @@ class SuggestBody(BaseModel):
     # ``sequencing-runs``: the first folder of a path is a run, not a name.
     structure: Literal["flat", "sequencing-runs"] = "flat"
     runs_regex: str | None = Field(default=None, max_length=500)
+    # Sample ids the draft already knows (a samplesheet's), to tell per-sample siblings.
+    samples: list[str] = Field(default_factory=list, max_length=5000)
 
 
 class WorkflowShape(BaseModel):
@@ -87,6 +90,36 @@ class MatchBody(BaseModel):
     root: RootSpec
     workflow: WorkflowShape = Field(default_factory=WorkflowShape)
     collection: assemble.DcDraft
+
+
+class LinkCollectionBody(BaseModel):
+    """A collection of the draft and the files it matched (root-relative)."""
+
+    collection: assemble.DcDraft
+    files: list[str] = Field(default_factory=list, max_length=match.MAX_LISTED)
+
+
+class LinkRefBody(BaseModel):
+    source_tag: str = Field(min_length=1)
+    source_column: str
+    target_tag: str = Field(min_length=1)
+    resolver: Literal["direct", "sample_mapping", "pattern", "regex", "wildcard"] | None = None
+    target_field: str | None = None
+    pattern: str | None = Field(default=None, max_length=500)
+
+
+class LinksCheckBody(BaseModel):
+    root: RootSpec
+    collections: list[LinkCollectionBody] = Field(max_length=60)
+    # Links of the draft to check, answered in this order.
+    links: list[LinkRefBody] = Field(default_factory=list, max_length=60)
+    # Also propose the links worth making.
+    suggest: bool = True
+    # The tag of a collection whose columns are wanted, each with the collections that
+    # hold its values (the preview's columns view).
+    columns_of: str | None = Field(default=None, max_length=128)
+    # Two tags (source, target): the pairs of their columns that share values.
+    compare: list[str] | None = Field(default=None, min_length=2, max_length=2)
 
 
 class TracksManifestBody(BaseModel):
@@ -228,6 +261,7 @@ def build_builder_router(
                 body.examples,
                 runs=body.structure == "sequencing-runs",
                 runs_regex=body.runs_regex,
+                samples=body.samples,
             )
 
         return await run_refusable(run)
@@ -261,6 +295,29 @@ def build_builder_router(
             root = opener(body.root, count_files=True)
             return match.match_collection(
                 root, body.workflow.structure, body.workflow.runs_regex, body.collection
+            )
+
+        return await run_refusable(run)
+
+    @router.post("/links_check")
+    async def post_links_check(
+        body: LinksCheckBody, opener: RootOpener = Depends(opener_dependency)
+    ):
+        """Whether the values of the draft's collections meet: the links worth making
+        and, for each link of the draft, how many source values reach its target.
+
+        Read from a bounded sample of each collection's matched files (see
+        :mod:`link_check`); nothing is stored.
+        """
+
+        def run():
+            return link_check.check_links(
+                opener(body.root, count_files=False),
+                [(c.collection, c.files) for c in body.collections],
+                [link_check.LinkRef(**link.model_dump()) for link in body.links],
+                suggest=body.suggest,
+                columns_of=body.columns_of,
+                compare=(body.compare[0], body.compare[1]) if body.compare else None,
             )
 
         return await run_refusable(run)

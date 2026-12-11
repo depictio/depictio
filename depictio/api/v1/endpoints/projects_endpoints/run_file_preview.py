@@ -24,6 +24,8 @@ Synchronous: the route dispatches via ``asyncio.to_thread``.
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from depictio.api.v1.endpoints.projects_endpoints.from_run import (
@@ -32,7 +34,11 @@ from depictio.api.v1.endpoints.projects_endpoints.from_run import (
 )
 from depictio.api.v1.endpoints.projects_endpoints.local_dirs import CodedHTTPException
 from depictio.api.v1.endpoints.projects_endpoints.storage_config import RunStorageIn
-from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
+from depictio.cli.cli.utils.file_preview import (
+    MAX_PREVIEW_COLUMNS,
+    RunFilePreview,
+    preview_root_file,
+)
 from depictio.models.local_access import LocalPathRefused
 
 OUTSIDE_RUN = "location_outside_run"
@@ -52,6 +58,12 @@ class RunFilePreviewRequest(BaseModel):
     max_rows: int = Field(default=20, ge=1, le=50)
     # Name each column's dtype too (``RunFilePreview.dtypes``).
     infer_types: bool = False
+    # Read a text table with this separator, not the one its name or text implies.
+    separator: str | None = Field(default=None, min_length=1, max_length=1)
+    # Columns shown of a table (the first 30 by default); a wide one can ask for all.
+    max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
+    # The Project Builder's reader options: the file is read as ingestion reads it.
+    reader: dict[str, Any] | None = None
 
 
 # ── the route ────────────────────────────────────────────────────────────────
@@ -88,7 +100,13 @@ def preview_run_file(payload: RunFilePreviewRequest, *, request, current_user) -
         )
     try:
         return preview_root_file(
-            root, relative, max_rows=payload.max_rows, infer_types=payload.infer_types
+            root,
+            relative,
+            max_rows=payload.max_rows,
+            infer_types=payload.infer_types,
+            separator=payload.separator,
+            max_columns=payload.max_columns,
+            reader=payload.reader,
         )
     except FileNotFoundError as exc:
         raise CodedHTTPException(

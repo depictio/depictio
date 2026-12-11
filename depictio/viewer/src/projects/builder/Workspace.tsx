@@ -1,7 +1,14 @@
 /**
- * The "Data collections" step: the root's files on the left, the picked
- * file and the collection being edited in the middle (under the selected
- * workflow's settings), the workflows and their collections on the right.
+ * The workspace behind two steps of the builder, over one state so nothing is
+ * lost going from one to the other:
+ *
+ * - "Workflow" (`view='workflow'`): the selected workflow's settings in the
+ *   middle (name, engine, structure, the runs taken in), the workflows on the
+ *   right; no file tree.
+ * - "Data collections" (`view='collections'`): the root's files on the left,
+ *   in the middle what every run contains (Add / Add all) or the picked file
+ *   and the collection being edited, the workflows and their collections on
+ *   the right.
  *
  * Picking a file previews it and starts a collection from the server's
  * suggestion; ticking sibling files generalises the suggested pattern. A
@@ -9,42 +16,47 @@
  * collection's matches are asked for live and tinted in the tree.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionIcon, Badge, Box, Button, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Badge, Box, Button, Group, ScrollArea, Stack, Switch, Text, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
 import {
-  baseKept,
   builderSuggest,
-  DEFAULT_ENGINE,
-  DEFAULT_WORKFLOW_NAME,
+  builderWildcardValues,
   findBuilderDc,
   isStorePath,
   isTrackFilePath,
+  normalizeReaderOptions,
   shortenFolder,
   useBrandAccents,
 } from 'depictio-react-core';
 import type { BuilderAction, BuilderRootSpec, BuilderState, BuilderSuggestion } from 'depictio-react-core';
 
-import { RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
+import { ALL_COLUMNS, RunFileScope, useRunFilePreview } from '../fromRun/FilePreview';
+import type { PreviewLeadingColumn } from '../fromRun/FilePreview';
+
 import { useBuilderCapabilities } from './BuilderCapabilitiesContext';
 import { CollectionEditor } from './collections/CollectionEditor';
-import { applySuggestion, dcFormFromExisting, newDcForm, withManifest } from './collections/dcForm';
+import { collectionsFromShapes } from './collections/addFromRuns';
+import type { RunsShapeToAdd } from './collections/addFromRuns';
+import { applySuggestion, dcFormFromExisting, newDcForm, withManifest, withPathWildcard } from './collections/dcForm';
 import { dcTypeUnavailableReason } from './collections/dcTypes';
 import type { DcFormState } from './collections/dcForm';
 import { matchResultOf, useBuilderMatch } from './collections/useBuilderMatch';
 import { FilePane } from './files/FilePane';
+import { useColumnProfile } from './files/useColumnProfile';
 import { FileTree } from './files/FileTree';
 import type { TreePickKind } from './files/FileTree';
 import { clampPanel, ResizeHandle } from './layout/ResizeHandle';
 import { joinRoot } from './paths';
-import { GuideStrip, guideStage } from './workflows/GuideStrip';
-import type { GuideStage } from './workflows/GuideStrip';
+import { RunsPanel } from './workflows/RunsPanel';
 import { TemplateBasePanel } from './workflows/TemplateBasePanel';
 import { WorkflowEditor } from './workflows/WorkflowEditor';
 import { WorkflowTree } from './workflows/WorkflowTree';
 import { BORDER } from './styles';
+
+export type WorkspaceView = 'workflow' | 'collections';
 
 interface WorkspaceProps {
   root: BuilderRootSpec;
@@ -53,8 +65,11 @@ interface WorkspaceProps {
   dispatch: React.Dispatch<BuilderAction>;
   /** The root could not be listed (e.g. a private bucket's details). */
   onRootError?: (code: string | null) => void;
-  /** To the review step. */
-  onReview: () => void;
+  /** Which of the two steps is on show. */
+  view: WorkspaceView;
+  /** Something of the workflows panel was opened that lives in the
+   *  collections step: go there. */
+  onOpenCollections: () => void;
   /** Open this saved collection in the editor (from the review step). */
   editRequest?: { tag: string; nonce: number } | null;
 }
@@ -87,7 +102,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   state,
   dispatch,
   onRootError,
-  onReview,
+  view,
+  onOpenCollections,
   editRequest = null,
 }) => {
   const accent = useBrandAccents();
@@ -105,15 +121,28 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
   const [form, setForm] = useState<DcFormState | null>(null);
   const [suggestion, setSuggestion] = useState<BuilderSuggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
+  /** The file the reader asked to read as a table although no collection reads it. */
+  const [forceTable, setForceTable] = useState<string | null>(null);
   const [treeRefresh, setTreeRefresh] = useState(0);
+  /** "Collapse all" / "Expand matched" of the tree header. */
+  const [treeCommand, setTreeCommand] = useState<{ kind: 'collapse' | 'expand-matched'; nonce: number } | null>(null);
+  /** The default ignore list (pipeline_info, logs, reports...) folded away in the tree. */
+  const [showIgnored, setShowIgnored] = useState(false);
+  /** The file whose collection takes the suggestion's `{sample}` wildcard as
+   *  soon as it arrives (an "Add" of the runs panel); and a bump that asks
+   *  for the suggestion again when that file is the one already open. */
+  const wildcardFor = useRef<string | null>(null);
+  const [suggestNonce, setSuggestNonce] = useState(0);
   const [matchRefresh, setMatchRefresh] = useState(0);
-  /** The step of the guide the reader chose by clicking it. */
-  const [chosenStage, setChosenStage] = useState<GuideStage | null>(null);
-  /** Bumped to open the workflow editor and bring it into view. */
-  const [workflowFocus, setWorkflowFocus] = useState(0);
+  /** "Add a collection" of the template panel was pressed: show how to start one. */
+  const [pickRequested, setPickRequested] = useState(false);
   /** A template collection to open in the template panel. */
   const [baseFocus, setBaseFocus] = useState<{ tag: string; nonce: number } | null>(null);
   const treePanelRef = useRef<HTMLDivElement>(null);
+  /** The reader's choice for "Show matched files"; null: on once a collection reads a file. */
+  const [showMatchesChoice, setShowMatchesChoice] = useState<boolean | null>(null);
+  /** A collection of the sidebar was clicked: the tree goes to its first file. */
+  const [revealRequest, setRevealRequest] = useState<{ path: string; nonce: number } | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -160,7 +189,13 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       .then((s) => {
         if (controller.signal.aborted) return;
         setSuggestion(s);
-        setForm((f) => (f ? applySuggestion(stateRef.current, f, s, capabilitiesRef.current) : f));
+        const wildcard = wildcardFor.current === activeFile ? s.path_wildcard ?? null : null;
+        if (wildcardFor.current === activeFile) wildcardFor.current = null;
+        setForm((f) => {
+          if (!f) return f;
+          const filled = applySuggestion(stateRef.current, f, s, capabilitiesRef.current);
+          return wildcard ? withPathWildcard(filled, wildcard) : filled;
+        });
       })
       .catch(() => {
         if (!controller.signal.aborted) setSuggestion(null);
@@ -171,13 +206,50 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     return () => controller.abort();
     // `picked` is read through its key; `root` through its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeFile, pickedKey, rootKey, structure, runsRegex]);
+  }, [activeFile, pickedKey, rootKey, structure, runsRegex, suggestNonce]);
 
   // A store is never previewed: `/suggest` describes it instead.
   const activeIsStore = activeFile ? isStore(activeFile) : false;
-  const preview = useRunFilePreview(activeFile && !activeIsStore ? joinRoot(root.data_root, activeFile) : null);
+  // The separator the form reads the file with: the preview follows it, so the
+  // columns shown (and offered to links) are the ones that separator makes.
+  const formProps = form?.dc.props;
+  const formSeparator = formProps && 'separator' in formProps ? formProps.separator ?? null : null;
+  // A wide table shows its first 30 columns; the reader can ask for them all.
+  const [allColumns, setAllColumns] = useState(false);
+  // The preview reads the file as the collection will be ingested: its reader
+  // options, nothing dropped on the side. A new collection waits for the
+  // suggestion, which proposes them.
+  const formReader = useMemo(() => {
+    if (!form || !formProps || !('reader' in formProps)) return null;
+    const format = 'format' in formProps ? formProps.format : 'csv';
+    return (normalizeReaderOptions(formProps.reader, format ?? 'csv') ?? {}) as Record<string, unknown>;
+  }, [form, formProps]);
+  const waitingForSuggestion = Boolean(form && form.originalTag === null && suggesting);
+  const preview = useRunFilePreview(
+    activeFile && !activeIsStore && !waitingForSuggestion ? joinRoot(root.data_root, activeFile) : null,
+    formSeparator,
+    allColumns ? ALL_COLUMNS : null,
+    formReader,
+  );
   const columns =
     preview.status === 'ready' && preview.preview.format === 'table' ? preview.preview.columns : [];
+  // The scan's wildcards are columns of the table that ingestion adds from
+  // each file's name: shown first, with what this file gives them.
+  const formDc = form?.dc;
+  const leadingColumns = useMemo<PreviewLeadingColumn[]>(() => {
+    if (!activeFile || !formDc || formDc.mode !== 'recursive') return [];
+    const declared = (formDc.wildcards ?? []).filter((w) => w.name.trim() && w.regex.trim());
+    const values = builderWildcardValues(formDc.regex ?? '', declared, activeFile);
+    return declared
+      .filter((w) => !columns.includes(w.name.trim()))
+      .map((w) => ({
+        name: w.name.trim(),
+        value: values[w.name.trim()] ?? null,
+        // Ingestion writes a wildcard as text.
+        dtype: 'String',
+        badge: 'from file name',
+      }));
+  }, [activeFile, formDc, columns]);
 
   const formWorkflow = form
     ? state.workflows.find((w) => w.id === form.workflowId) ?? activeWorkflow
@@ -192,6 +264,17 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     { remote, refresh: matchRefresh, capabilities },
   );
   const matchResult = matchResultOf(match);
+  // The Columns view of the preview: what every matched file holds, per column.
+  const [previewView, setPreviewView] = useState<'table' | 'columns'>('table');
+  const editedFiles = matchResult?.files;
+  const edited = useMemo(
+    () =>
+      formDc && editedFiles && editedFiles.length > 0
+        ? { dc: formDc, originalTag: form?.originalTag ?? null, files: editedFiles }
+        : null,
+    [formDc, editedFiles, form?.originalTag],
+  );
+  const profile = useColumnProfile(root, remote, state, capabilities, edited, previewView === 'columns' && Boolean(form));
   // A template's collections, from its plan: their files carry their tag in
   // the tree, and the files of the one opened in the template panel are
   // highlighted, as an edited collection's are.
@@ -215,6 +298,16 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     return m;
   }, [state.claimed, templateTree.claims]);
 
+  const showMatches = showMatchesChoice ?? claimed.size > 0;
+
+  /** The tree scrolls to the first file `tag` reads. */
+  const showDcFiles = useCallback((tag: string) => {
+    const located = findBuilderDc(stateRef.current, tag);
+    const file = stateRef.current.claimed[tag]?.[0] ?? (located?.dc.mode === 'single' ? located.dc.path : '');
+    if (!file) return;
+    setRevealRequest((prev) => ({ path: file, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
   const clearForm = useCallback(() => {
     setForm(null);
     setActiveFile(null);
@@ -230,6 +323,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       if (kind === 'store') storePaths.current.add(path);
       // Clicking the file already open keeps the collection being edited.
       if (path === activeFileRef.current) return;
+      wildcardFor.current = null;
       setActiveFile(path);
       setPicked(new Set([path]));
       setSuggestion(null);
@@ -244,6 +338,53 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       });
     },
     [],
+  );
+
+  /** "Add" on a shape of the runs panel: what a click on its file does (a new
+   *  collection, the suggestion filled in), and the suggestion's `{sample}`
+   *  wildcard applied on top. */
+  const addShape = useCallback((example: string) => {
+    wildcardFor.current = example;
+    setActiveFile(example);
+    setPicked(new Set([example]));
+    setSuggestion(null);
+    setForm(newDcForm(stateRef.current, example, stateRef.current.activeWorkflowId, capabilitiesRef.current));
+    setSuggestNonce((n) => n + 1);
+  }, []);
+
+  /** "Add all as collections": every shape saved from its suggestion, no form. */
+  const addAllShapes = useCallback(
+    async (shapes: RunsShapeToAdd[]) => {
+      const current = stateRef.current;
+      const target = current.workflows.find((w) => w.id === current.activeWorkflowId);
+      if (!target || shapes.length === 0) return;
+      try {
+        const added = await collectionsFromShapes(root, current, target, shapes, {
+          remote,
+          capabilities: capabilitiesRef.current,
+        });
+        for (const action of added.actions) dispatch(action);
+        if (added.tags.length > 0) {
+          notifications.show({
+            color: accent.secondary,
+            title: `${added.tags.length} data collection${added.tags.length === 1 ? '' : 's'} added`,
+            message: `${added.tags.join(', ')} → ${target.name || 'workflow'}`,
+            autoClose: 3000,
+          });
+        }
+        if (added.skipped.length > 0) {
+          notifications.show({
+            color: 'yellow',
+            title: `${added.skipped.length} left out`,
+            message: added.skipped.map((s) => `${s.shape} (${s.reason})`).join('; '),
+            autoClose: 8000,
+          });
+        }
+      } catch (err) {
+        notifications.show({ color: 'red', title: 'Could not add the collections', message: (err as Error).message });
+      }
+    },
+    [root, remote, dispatch, accent.secondary],
   );
 
   const togglePick = useCallback(
@@ -273,6 +414,8 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       if (!located) return;
       const file = located.dc.path || stateRef.current.claimed[tag]?.[0] || null;
       dispatch({ type: 'workflow/select', id: located.workflowId });
+      wildcardFor.current = null;
+      setForceTable(null);
       setForm(dcFormFromExisting(located));
       setActiveFile(file);
       setPicked(new Set(file ? [file] : []));
@@ -321,10 +464,6 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     [dispatch],
   );
 
-  // The template's collections that stay count as the reader's do.
-  const totalDcs =
-    state.workflows.reduce((n, w) => n + w.data_collections.length, 0) + baseKept(state.base).length;
-
   const tree = (
     <div ref={treePanelRef} tabIndex={-1} style={{ outline: 'none' }} data-testid="builder-tree-panel">
       <FileTree
@@ -337,17 +476,56 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         onActivate={activate}
         onTogglePick={togglePick}
         onError={onRootError}
+        showMatches={showMatches}
+        revealRequest={revealRequest}
+        showIgnored={showIgnored}
+        command={treeCommand}
       />
     </div>
   );
 
   const treeHeader = (
+    <>
     <PanelHeader icon="mdi:file-tree" title="Files">
       <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
         <Tooltip label={root.data_root} withArrow>
-          <Text size="xs" c="dimmed" ff="monospace" truncate maw={180}>
-            {shortenFolder(root.data_root, { maxLength: 28 })}
+          <Text size="xs" c="dimmed" ff="monospace" truncate maw={110}>
+            {shortenFolder(root.data_root, { maxLength: 20 })}
           </Text>
+        </Tooltip>
+        <Tooltip label="Collapse all folders (and stop showing matched files)" withArrow>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            onClick={() => {
+              setShowMatchesChoice(false);
+              setTreeCommand((c) => ({ kind: 'collapse', nonce: (c?.nonce ?? 0) + 1 }));
+            }}
+            aria-label="Collapse all"
+            data-testid="builder-tree-collapse-all"
+          >
+            <Icon icon="mdi:unfold-less-horizontal" width={15} />
+          </ActionIcon>
+        </Tooltip>
+        <Tooltip
+          label={claimed.size === 0 ? 'Add a data collection first: nothing is matched yet' : 'Open the folders holding the files collections read'}
+          withArrow
+        >
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            disabled={claimed.size === 0}
+            onClick={() => {
+              setShowMatchesChoice(true);
+              setTreeCommand((c) => ({ kind: 'expand-matched', nonce: (c?.nonce ?? 0) + 1 }));
+            }}
+            aria-label="Expand matched"
+            data-testid="builder-tree-expand-matched"
+          >
+            <Icon icon="mdi:unfold-more-horizontal" width={15} />
+          </ActionIcon>
         </Tooltip>
         <Tooltip label="Read the folders again" withArrow>
           <ActionIcon
@@ -363,60 +541,91 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         </Tooltip>
       </Group>
     </PanelHeader>
+    <Box px="sm" py={6} style={{ borderBottom: BORDER }}>
+      <Tooltip
+        label={
+          claimed.size === 0
+            ? 'Add a data collection to see the files it reads'
+            : 'Open every folder holding a file a collection reads, and name the collection on it'
+        }
+        withArrow
+        multiline
+        maw={260}
+        openDelay={400}
+      >
+        <Switch
+          size="xs"
+          label="Show matched files"
+          color={accent.secondary}
+          checked={showMatches}
+          onChange={(e) => setShowMatchesChoice(e.currentTarget.checked)}
+          data-testid="builder-tree-show-matches"
+        />
+      </Tooltip>
+      <Tooltip
+        label="pipeline_info, work, logs, HTML and PDF reports, BAMs, databases: folded away by default"
+        withArrow
+        multiline
+        maw={260}
+        openDelay={400}
+      >
+        <Switch
+          size="xs"
+          mt={6}
+          label="Show ignored"
+          color={accent.secondary}
+          checked={showIgnored}
+          onChange={(e) => setShowIgnored(e.currentTarget.checked)}
+          data-testid="builder-tree-show-ignored"
+        />
+      </Tooltip>
+    </Box>
+    </>
   );
 
   // A file picked (or a collection open) takes the whole centre: the form is
-  // a step of its own, not one more block under the workflow to scroll to.
+  // a step of its own, not one more block under the list to scroll to.
   const focused = Boolean(activeFile || form);
-  const workflowDescribed = Boolean(
-    activeWorkflow &&
-      (activeWorkflow.fromTemplate ||
-        activeWorkflow.name.trim() !== DEFAULT_WORKFLOW_NAME ||
-        activeWorkflow.engine !== DEFAULT_ENGINE ||
-        activeWorkflow.version?.trim() ||
-        activeWorkflow.engine_version?.trim() ||
-        activeWorkflow.repository_url?.trim() ||
-        activeWorkflow.catalog ||
-        activeWorkflow.structure !== 'flat'),
-  );
-
-  const selectStage = (stage: GuideStage) => {
-    if (stage === 'review') {
-      onReview();
-      return;
-    }
-    if (stage === 'define') return;
-    // Workflow or files: back to the overview, the collection form closed.
-    clearForm();
-    setChosenStage(stage);
-    if (stage === 'workflow') {
-      setWorkflowFocus((n) => n + 1);
-    } else {
-      treePanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      treePanelRef.current?.focus({ preventScroll: true });
-    }
+  const pickFile = () => {
+    setPickRequested(true);
+    treePanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    treePanelRef.current?.focus({ preventScroll: true });
   };
-  const stage = guideStage({
-    hasFile: Boolean(activeFile),
-    editing: Boolean(form),
-    collections: totalDcs,
-    chosen: chosenStage,
-    workflowDescribed,
-  });
-  const disabledStages: Partial<Record<GuideStage, string>> = {};
-  if (!focused) disabledStages.define = 'Click a file in the tree first.';
-  if (totalDcs === 0) disabledStages.review = 'Add a data collection first.';
-  const guide = (compact: boolean) => (
-    <GuideStrip
-      stage={stage}
-      workflowDescribed={workflowDescribed}
-      onSelect={selectStage}
-      disabled={disabledStages}
-      compact={compact}
-    />
-  );
 
-  const editor = form && (
+  // Only the suggestion made for the file now open is shown: one still on its
+  // way from a file left a moment ago (an edit that switches collections) is not.
+  const shownSuggestion = suggestion && suggestion.path === activeFile ? suggestion : null;
+
+  // A file no collection reads: the form says so and offers no Add.
+  const notATable = Boolean(
+    form &&
+      form.originalTag === null &&
+      activeFile &&
+      suggestion &&
+      suggestion.path === activeFile &&
+      suggestion.type === null &&
+      forceTable !== activeFile,
+  );
+  const editor = form && (notATable ? (
+    <Alert
+      color="gray"
+      variant="light"
+      icon={<Icon icon="mdi:file-hidden" width={18} />}
+      title={suggestion?.reason ?? 'Not a table'}
+      data-testid="builder-not-a-table"
+    >
+      <Stack gap={6}>
+        <Text size="sm">
+          No data collection reads this file, so there is nothing to add from it. Pick another file in the tree.
+        </Text>
+        <Group gap="xs">
+          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setForceTable(activeFile)} data-testid="builder-read-as-table">
+            Read it as a table anyway
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
+  ) : (
     <CollectionEditor
       key={form.originalTag ?? 'new'}
       state={state}
@@ -425,7 +634,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       onSave={save}
       onCancel={clearForm}
       activeFile={activeFile}
-      suggestion={suggestion}
+      suggestion={shownSuggestion}
       suggesting={suggesting}
       match={match}
       onRefreshMatch={remote ? () => setMatchRefresh((n) => n + 1) : undefined}
@@ -444,23 +653,58 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
         onFilesChanged: () => setTreeRefresh((n) => n + 1),
       }}
     />
-  );
+  ));
 
   const filePane = (
     <FilePane
       activeFile={activeFile}
       store={activeIsStore}
       preview={preview}
-      suggestion={suggestion}
+      view={form ? previewView : 'table'}
+      onViewChange={form ? setPreviewView : undefined}
+      profile={profile}
+      leading={leadingColumns}
+      allColumns={allColumns}
+      onToggleAllColumns={() => setAllColumns((on) => !on)}
+      suggestion={shownSuggestion}
       suggesting={suggesting}
       examples={picked.size}
       workflowName={activeWorkflow?.name || 'the workflow'}
     />
   );
 
-  const center = focused ? (
+  // The workflow step: the selected workflow's settings, nothing else.
+  const workflowCenter = (
+    <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-workflow-step">
+      {activeWorkflow?.fromTemplate ? (
+        <TemplateBasePanel
+          part="workflow"
+          state={state}
+          workflow={activeWorkflow}
+          dispatch={dispatch}
+          onEditDc={editDc}
+          onRemoveDc={removeDc}
+          onPickFile={pickFile}
+          root={root}
+        />
+      ) : (
+        activeWorkflow && (
+          <WorkflowEditor
+            key={activeWorkflow.id}
+            state={state}
+            workflow={activeWorkflow}
+            root={root}
+            onChange={(patch) => dispatch({ type: 'workflow/patch', id: activeWorkflow.id, patch })}
+          />
+        )
+      )}
+    </Stack>
+  );
+
+  // The collections step: a file picked or a collection open takes the
+  // centre; otherwise what every run contains, or the template's collections.
+  const collectionsCenter = focused ? (
     <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-collection-step">
-      {guide(true)}
       <Group gap="sm" wrap="nowrap">
         <Button
           variant="default"
@@ -469,7 +713,7 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           onClick={clearForm}
           data-testid="builder-collection-back"
         >
-          Back to the workflow
+          Back to the collections
         </Button>
         <div style={{ minWidth: 0 }}>
           <Text size="sm" fw={600} truncate>
@@ -484,44 +728,40 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
       {editor}
     </Stack>
   ) : (
-    <Stack gap="md" p="md" pt={0} maw={960} mx="auto">
-      {/* The steps stay in view while the page below them scrolls. */}
-      <Box
-        pt="md"
-        pb="xs"
-        style={{ position: 'sticky', top: 0, zIndex: 3, background: 'var(--mantine-color-body)' }}
-        data-testid="builder-guide-sticky"
-      >
-        {guide(false)}
-      </Box>
+    <Stack gap="md" p="md" maw={960} mx="auto" data-testid="builder-collections-list">
       {activeWorkflow?.fromTemplate ? (
         <TemplateBasePanel
+          part="collections"
           state={state}
           workflow={activeWorkflow}
           dispatch={dispatch}
           focus={baseFocus}
           onEditDc={editDc}
           onRemoveDc={removeDc}
-          onPickFile={() => selectStage('pick')}
-          filePane={stage === 'pick' ? filePane : null}
+          onPickFile={pickFile}
+          filePane={pickRequested ? filePane : null}
           root={root}
           onTreeFiles={onTemplateTreeFiles}
         />
-      ) : activeWorkflow && (
-        <WorkflowEditor
-          key={activeWorkflow.id}
-          state={state}
-          workflow={activeWorkflow}
-          root={root}
-          focusRequest={workflowFocus}
-          onChange={(patch) => dispatch({ type: 'workflow/patch', id: activeWorkflow.id, patch })}
-        />
+      ) : (
+        <>
+          {activeWorkflow?.structure === 'sequencing-runs' && (
+            <RunsPanel
+              root={root}
+              regex={activeWorkflow.runs_regex ?? ''}
+              part="contents"
+              claimed={claimed}
+              onAddShape={addShape}
+              onAddAll={addAllShapes}
+            />
+          )}
+          {filePane}
+        </>
       )}
-      {/* The how-to for picking files comes once the workflows are described:
-          at the first step it only pulls the eye away from the form. */}
-      {stage !== 'workflow' && !activeWorkflow?.fromTemplate && filePane}
     </Stack>
   );
+  const center = view === 'workflow' ? workflowCenter : collectionsCenter;
+  const showTree = view === 'collections';
 
   const aside = (
     <>
@@ -537,13 +777,21 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
             editingTag={form?.originalTag ?? null}
             onSelect={(id) => dispatch({ type: 'workflow/select', id })}
             onRemove={(id) => dispatch({ type: 'workflow/remove', id })}
-            onEditDc={editDc}
+            onEditDc={(tag) => {
+              editDc(tag);
+              onOpenCollections();
+            }}
+            onShowDc={(tag) => {
+              showDcFiles(tag);
+              onOpenCollections();
+            }}
             onRemoveDc={removeDc}
             onMoveDc={(tag, workflowId) => dispatch({ type: 'dc/move', tag, workflowId })}
             onFocusBase={(workflowId, tag) => {
               clearForm();
               dispatch({ type: 'workflow/select', id: workflowId });
               setBaseFocus((f) => ({ tag, nonce: (f?.nonce ?? 0) + 1 }));
+              onOpenCollections();
             }}
           />
         </Box>
@@ -566,12 +814,14 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
     return (
       <ScrollArea h="100%" type="auto">
         <Stack gap={0}>
-          <Box style={{ borderBottom: BORDER }}>
-            {treeHeader}
-            <ScrollArea h={280} scrollbars="xy" type="auto">
-              {tree}
-            </ScrollArea>
-          </Box>
+          {showTree && (
+            <Box style={{ borderBottom: BORDER }}>
+              {treeHeader}
+              <ScrollArea h={280} scrollbars="y" type="auto" offsetScrollbars>
+                {tree}
+              </ScrollArea>
+            </Box>
+          )}
           {center}
           <Box style={{ borderTop: BORDER, display: 'flex', flexDirection: 'column', minHeight: 320 }}>
             {aside}
@@ -589,13 +839,13 @@ const WorkspaceInner: React.FC<WorkspaceProps> = ({
           flexShrink: 0,
           position: 'relative',
           borderRight: BORDER,
-          display: 'flex',
+          display: showTree ? 'flex' : 'none',
           flexDirection: 'column',
           minHeight: 0,
         }}
       >
         {treeHeader}
-        <ScrollArea style={{ flex: 1 }} scrollbars="xy" type="auto">
+        <ScrollArea style={{ flex: 1 }} scrollbars="y" type="auto" offsetScrollbars>
           {tree}
         </ScrollArea>
         <ResizeHandle side="right" onResize={growTree} label="Resize the files panel" />

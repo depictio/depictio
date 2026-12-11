@@ -45,14 +45,26 @@ def watch_command(data_root: str, bundle: Path) -> str:
     return f"depictio watch {shlex.quote(data_root)} --template {shlex.quote(str(bundle))}"
 
 
-def project_ingest_command(project_file: Path) -> str:
+def _shown_path(project_file: Path, relative_to: Path | None) -> str:
+    """The project file as a command shows it: relative to ``relative_to`` (the
+    folder the builder was started from) when it lies under it, else absolute;
+    quoted either way."""
+    if relative_to is not None:
+        try:
+            return shlex.quote(str(project_file.resolve().relative_to(relative_to.resolve())))
+        except (ValueError, OSError):
+            pass
+    return shlex.quote(str(project_file))
+
+
+def project_ingest_command(project_file: Path, relative_to: Path | None = None) -> str:
     """Ingest a project file (its locations are real, no data root to name)."""
-    return f"depictio ingest --project-config-path {shlex.quote(str(project_file))}"
+    return f"depictio ingest --project-config-path {_shown_path(project_file, relative_to)}"
 
 
-def project_watch_command(project_file: Path) -> str:
+def project_watch_command(project_file: Path, relative_to: Path | None = None) -> str:
     """Keep the project of a project file fed as files land."""
-    return f"depictio watch --project-config-path {shlex.quote(str(project_file))}"
+    return f"depictio watch --project-config-path {_shown_path(project_file, relative_to)}"
 
 
 def write_text_file(out_dir: Path, filename: str, text: str, *, overwrite: bool = False) -> Path:
@@ -93,19 +105,25 @@ def write_bundle(
 
 
 def write_project(
-    template: dict[str, Any], out_dir: Path, *, data_root: str, overwrite: bool = False
+    template: dict[str, Any],
+    out_dir: Path,
+    *,
+    data_root: str,
+    overwrite: bool = False,
+    relative_to: Path | None = None,
 ) -> dict[str, Any]:
     """Write the project ``template`` stands for on ``data_root`` to ``<out_dir>/project.yaml``.
 
     Real locations, no ``template`` block: ``depictio ingest --project-config-path`` reads it.
+    ``path`` is absolute; the commands name it relative to ``relative_to`` when it is under it.
     """
     text = project_yaml(build_project(template, data_root))
     path = write_text_file(out_dir, PROJECT_FILE, text, overwrite=overwrite)
     return {
         "path": str(path),
         "yaml": text,
-        "ingest_command": project_ingest_command(path),
-        "watch_command": project_watch_command(path),
+        "ingest_command": project_ingest_command(path, relative_to),
+        "watch_command": project_watch_command(path, relative_to),
     }
 
 
