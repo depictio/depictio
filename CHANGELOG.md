@@ -3,6 +3,36 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.11
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.11</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.10 → 1.24.11 [60dc5bb3e]
+* MultiQC: dedupe build_multiqc_prerender enqueue, prewarm skips S3-prerendered DCs and DCs under build ([#1558](https://github.com/depictio/depictio/pull/1558)) [d53c06ad1]
+* Builder links check: read a wildcard column from every file name, mark sampled counts as partial ([#1557](https://github.com/depictio/depictio/pull/1557)) [6fd5b7594]
+* Export: one modal for every output, the dashboard alone included ([#1555](https://github.com/depictio/depictio/pull/1555)) [b1c6976df]
+* Update CHANGELOG.md for v1.24.10 [a4c401b53]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.10
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
