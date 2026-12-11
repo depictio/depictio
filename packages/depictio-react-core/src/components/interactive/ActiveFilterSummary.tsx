@@ -133,7 +133,13 @@ const ActiveFilterSummary: React.FC<ActiveFilterSummaryProps> = ({
             controls, and a dashboard with a dozen filters on would otherwise
             push them off the panel entirely. Roughly seven rows, after which
             the summary stops growing and starts scrolling. */}
-        <Stack gap={0} mt={2} mah={160} style={{ overflowY: 'auto' }}>
+        {/* The 2px of bottom padding is load-bearing. Mantine nudges a pressed
+            ActionIcon down by 1px (`:active`), which overflowed this box for the
+            length of the press: a scrollbar appeared, took 15px of row width and
+            slid every clear cross left from under the pointer, so the click
+            landed on the row instead of the button. The padding keeps the nudge
+            inside the box. */}
+        <Stack gap={0} mt={2} mah={160} pb={2} style={{ overflowY: 'auto' }}>
           {active.map((f) => {
             const label = filterDisplayLabel(f, components);
             const ownMeta = components.find((c) => c.index === f.index);
