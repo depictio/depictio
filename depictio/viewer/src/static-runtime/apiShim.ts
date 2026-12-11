@@ -33,9 +33,9 @@
  *     dispatches to `fetchUniqueValues` (shimmed) OR
  *     `fetchMultiQCSampleMappings` (was not).
  * The static-export calls (`preflightStaticExport` & co.) are refused below
- * and `canExportStatic` answers false: `ExportStaticModal` IS in the graph
- * (App renders it unconditionally) and its opener lives in `SettingsDrawer`'s
- * Actions section, a surface that IS reachable in a bundle, behind the
+ * and `canExportStatic` answers false: the export modal IS in the graph
+ * (`SettingsDrawer` renders it) and its opener lives in `SettingsDrawer`'s
+ * Export section, a surface that IS reachable in a bundle, behind the
  * `!isStaticBundle` guard.
  *
  * NOT an api.ts concern, but the last thing standing between a bundle and a
