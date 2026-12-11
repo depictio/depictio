@@ -11,7 +11,8 @@ from __future__ import annotations
 import logging
 import secrets
 from collections.abc import Iterable
-from fnmatch import fnmatch
+from fnmatch import fnmatch, fnmatchcase
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -81,6 +82,35 @@ def _render_to_dict(render, output, index: int) -> dict[str, Any]:
     return spec
 
 
+@lru_cache(maxsize=4096)
+def _glob_tail(glob: str) -> str:
+    """The last segment of a path glob, the part ``PurePosixPath.match`` compares
+    with the path's own file name; empty when the glob has none."""
+    return PurePosixPath(glob).name
+
+
+def _find_matches(find, basename: str, path: PurePosixPath | None) -> bool:
+    """Whether a ``find`` rule recognises a file, by its basename or its full path.
+
+    The ``fnmatch`` on the file name comes before ``PurePosixPath.match`` for each
+    path glob because the latter rebuilds its pattern on every call (about 40 us)
+    and a glob can only match when its last segment matches the file name: the
+    cheap test turns nearly every miss into a microsecond.
+    """
+    if basename and find.filename and fnmatch(basename, find.filename):
+        return True
+    if path is None:
+        return False
+    name = path.name
+    for glob in find.path_globs():
+        tail = _glob_tail(glob)
+        if tail and not fnmatchcase(name, tail):
+            continue
+        if path.match(glob):
+            return True
+    return False
+
+
 def _match_dc_to_catalog(
     entries,
     *,
@@ -122,24 +152,31 @@ def _match_dc_to_catalog(
     would fail on it.
     """
     matches = []
+    # Built once per call, not once per output: a compose runs this for every
+    # file of every collection against every output of the catalog.
+    path = PurePosixPath(full_path) if full_path else None
     for entry in entries:
         for output in entry.outputs:
-            find = output.find
             via = None
             renders = output.renders_as
-            found = bool(
-                (basename and find.filename and fnmatch(basename, find.filename))
-                or (full_path and any(PurePosixPath(full_path).match(g) for g in find.path_globs()))
-            )
             if output.recipe is None:
                 # Raw lane. The `basename` / `full_path` guards keep a recipe-only
                 # lookup, which passes neither, from matching a wildcard `find`
                 # pattern on "".
-                matched = found
+                matched = _find_matches(output.find, basename, path)
             elif recipe is not None and recipe == output.recipe:
                 # Recipe lane: only the recipe that produced the DC binds it.
                 matched = True
-            elif recipe is None and found and columns is not None and output.covered_by(columns):
+            elif (
+                recipe is None
+                and columns is not None
+                and _find_matches(output.find, basename, path)
+                and output.covered_by(columns)
+            ):
+                # Evaluated last and only for a table with no recipe: `find` is
+                # the costly test (a path glob per output), and it used to run
+                # for the recipe outputs too, which made a compose several
+                # times slower for nothing on a recipe DC.
                 matched, via, renders = True, "columns", output.covered_renders(columns)
             else:
                 matched = False
@@ -284,22 +321,36 @@ def _dc_match_inputs(config: dict[str, Any]) -> tuple[str | None, str, str]:
     return recipe, str(scan.get("mode") or ""), str(filename or "")
 
 
-def _dc_columns(dc_id: str, dc_type: str) -> list[str] | None:
-    """The columns a table DC was ingested with, or None when they are not known
-    (a report, a DC not ingested yet)."""
-    if dc_type != "table":
-        return None
-    doc = None
-    for key in (dc_id, _object_id(dc_id)):
-        if key is not None:
-            doc = deltatables_collection.find_one({"data_collection_id": key}, {"aggregation": 1})
-            if doc:
-                break
-    if not doc:
-        return None
+def _aggregation_columns(doc: dict[str, Any]) -> list[str] | None:
     latest = latest_complete_aggregation(doc.get("aggregation")) or {}
     names = [spec.get("name") for spec in latest.get("aggregation_columns_specs") or []]
     return [n for n in names if isinstance(n, str)] or None
+
+
+def _dc_columns_by_id(project: dict[str, Any]) -> dict[str, list[str] | None]:
+    """The columns each table DC of a project was ingested with, in one query.
+
+    A key is absent, or its value None, when the columns are not known (a DC not
+    ingested yet). Compose used to ask once per collection, and one per spelling
+    of its id: several hundred round trips on the conformance project, each one
+    paid again on every picker open.
+    """
+    keys: list[Any] = []
+    for workflow in project.get("workflows", []):
+        for dc in workflow.get("data_collections", []):
+            config = dc.get("config") if isinstance(dc, dict) else None
+            if not isinstance(config, dict) or (config.get("type") or "").lower() != "table":
+                continue
+            dc_id = str(dc.get("_id", ""))
+            keys.extend(k for k in (dc_id, _object_id(dc_id)) if k is not None)
+    if not keys:
+        return {}
+    return {
+        str(doc.get("data_collection_id")): _aggregation_columns(doc)
+        for doc in deltatables_collection.find(
+            {"data_collection_id": {"$in": keys}}, {"aggregation": 1, "data_collection_id": 1}
+        )
+    }
 
 
 def _object_id(value: str) -> ObjectId | None:
@@ -382,6 +433,7 @@ async def compose_project(
 
     modules_by_tool: dict[str, dict[str, Any]] = {}
     seen: set[tuple[str, str, str]] = set()
+    columns_by_dc = _dc_columns_by_id(project)
 
     # Collect recursive-scan DC ids for a single bulk files query.
     recursive_dc_ids: list[ObjectId] = []
@@ -436,7 +488,7 @@ async def compose_project(
                         entries,
                         basename=Path(filename).name,
                         full_path=filename,
-                        columns=_dc_columns(dc_id_str, dc_type),
+                        columns=columns_by_dc.get(dc_id_str) if dc_type == "table" else None,
                     ),
                     dc_id_str,
                     wf_id,
@@ -451,7 +503,7 @@ async def compose_project(
                     dc_oid = ObjectId(dc_id_str)
                     recursive_dc_ids.append(dc_oid)
                     dc_meta[dc_id_str] = {
-                        "columns": _dc_columns(dc_id_str, dc_type),
+                        "columns": columns_by_dc.get(dc_id_str) if dc_type == "table" else None,
                         "wf_id": wf_id,
                         "wf_tag": wf_tag,
                         "dc_tag": dc_tag,

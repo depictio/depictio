@@ -7,6 +7,7 @@ All pure functions, no DB.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from depictio.api.v1.endpoints.catalog_endpoints.routes import (
     _add_matches,
     _dc_match_inputs,
+    _find_matches,
     _keep_present_multiqc_sections,
     _match_dc_to_catalog,
     _render_to_dict,
@@ -488,3 +490,25 @@ def test_a_histogram_over_a_category_is_offered_with_a_bar_label_and_the_same_fi
     assert spec["display_kind"] == "bar (count)"
     assert spec["visu_type"] == "histogram"
     assert spec["dict_kwargs"] == render.dict_kwargs
+
+
+def test_the_file_name_prefilter_never_changes_what_a_path_glob_matches(entries):
+    """``_find_matches`` tries ``fnmatchcase`` on the file name before the costly
+    ``PurePosixPath.match``: over every path glob of the catalog and a spread of
+    paths it must agree with ``PurePosixPath.match`` alone."""
+    paths = [
+        SEEDED_TSV,
+        RAW_MULTIQC,
+        NESTED_MULTIQC,
+        "/data/run/results/samplesheet.csv",
+        "/data/run/input/samplesheet.csv",
+        "relative/multiqc_data/multiqc.parquet",
+        "multiqc.parquet",
+        "/",
+    ]
+    globs = {g for e in entries for o in e.outputs for g in o.find.path_globs()}
+    assert globs
+    for find in (o.find for e in entries for o in e.outputs if o.find.path_globs()):
+        for path in paths:
+            expected = any(PurePosixPath(path).match(g) for g in find.path_globs())
+            assert _find_matches(find, "", PurePosixPath(path)) == expected, (path, find)
