@@ -6,6 +6,7 @@ import {
   ChromeButtonGroup,
   useBranding,
   useChromeStyle,
+  appUrl,
 } from 'depictio-react-core';
 import { Icon } from '@iconify/react';
 
@@ -232,15 +233,15 @@ export function useHeaderModel({
   });
 
   const handleEdit = () => {
-    if (dashboardId) window.location.assign(`/dashboard-edit/${dashboardId}`);
+    if (dashboardId) window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
   };
   const handleViewMode = () => {
-    if (dashboardId) window.location.assign(`/dashboard/${dashboardId}`);
+    if (dashboardId) window.location.assign(appUrl(`/dashboard/${dashboardId}`));
   };
 
   const tabIcon = tabIconImageSrc ? (
     <img
-      src={tabIconImageSrc}
+      src={appUrl(tabIconImageSrc)}
       alt=""
       className="dc-header-tab-icon"
       style={{ width: 20, height: 20, objectFit: 'contain' }}

@@ -6,6 +6,7 @@ import Glyph, { glyphColorVar } from './Glyph';
 import { balancedColumns, TabLinkResolver, TabTileItem } from './tabLinks';
 import { CARD_FRAME } from './cardFrame';
 import './tabTiles.css';
+import { appUrl } from '../basePath';
 
 /** The narrowest a tile gets before the row wraps, and the gap between tiles. */
 const TILE_MIN_PX = 240;
@@ -119,7 +120,7 @@ const TabTiles: React.FC<{
           <UnstyledButton
             key={i}
             component="a"
-            href={target.href}
+            href={appUrl(target.href)}
             className="depictio-tab-tile"
             style={style}
           >

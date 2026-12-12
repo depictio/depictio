@@ -25,6 +25,7 @@ from pydantic_settings import (
 
 # Import kept to the dependency-free constants module on purpose — this file is
 # the earliest import in every context and must not pull in httpx.
+from depictio.base_path import normalize_base_url
 from depictio.telemetry.constants import DEFAULT_API_KEY as DEFAULT_TELEMETRY_API_KEY
 from depictio.telemetry.constants import DEFAULT_ENDPOINT as DEFAULT_TELEMETRY_ENDPOINT
 
@@ -189,6 +190,19 @@ class FastAPIConfig(ServiceConfig):
         default=True,
         description="Whether the CORS layer attaches credentials (cookies / Authorization).",
     )
+    base_path: str = Field(
+        default="",
+        description=(
+            "URL path a proxy serves the app under, e.g. /user/<name>/proxy/8058 on "
+            "JupyterHub. Empty at the root of a host. Set by `depictio local up`."
+        ),
+    )
+
+    @field_validator("base_path")
+    @classmethod
+    def _normalize_base_path(cls, value: str) -> str:
+        return normalize_base_url(value)
+
     embed_enabled: bool = Field(
         default=False,
         description=(

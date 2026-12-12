@@ -30,6 +30,7 @@ import {
   templateRevisionMismatch,
   useIsStaticBundle,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import {
   parseTemplateOrigin,
@@ -209,7 +210,7 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             projectName && projectId ? (
               <Tooltip label={`Open project: ${projectName}`} withArrow withinPortal>
                 <Anchor
-                  href={`/projects/${projectId}`}
+                  href={appUrl(`/projects/${projectId}`)}
                   size="sm"
                   fw={500}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
@@ -253,7 +254,7 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             color="indigo"
             label="Ingestion"
             value={
-              <Anchor href={`/projects/${projectId}#ingestion`} size="sm" fw={500}>
+              <Anchor href={appUrl(`/projects/${projectId}#ingestion`)} size="sm" fw={500}>
                 View ingestion report
               </Anchor>
             }
@@ -538,7 +539,7 @@ const RunParameters: React.FC<{
                 All {entries.length} parameters →
               </Anchor>
               {projectId && (
-                <Anchor href={`/projects/${projectId}#ingestion`} size="xs" fw={500}>
+                <Anchor href={appUrl(`/projects/${projectId}#ingestion`)} size="xs" fw={500}>
                   Ingestion report →
                 </Anchor>
               )}

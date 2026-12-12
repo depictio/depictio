@@ -1,5 +1,6 @@
 import React from 'react';
 import { Avatar } from '@mantine/core';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * The reader's picture filling a round avatar the Glass chrome already draws
@@ -10,7 +11,7 @@ import { Avatar } from '@mantine/core';
  */
 export const AvatarPicture: React.FC<{ src: string }> = ({ src }) => (
   <Avatar
-    src={src}
+    src={appUrl(src)}
     alt=""
     radius="50%"
     style={{ width: '100%', height: '100%', minWidth: 0 }}

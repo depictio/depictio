@@ -10,6 +10,7 @@ import {
   TILE_ACTION_STYLE,
   tabDisplayName,
   useBranding,
+  appUrl,
 } from 'depictio-react-core';
 import type { DashboardSummary, FilterSectionSpec } from 'depictio-react-core';
 import { resolveTabColor, resolveTabIcon, tabImageSrc } from '../chrome/Sidebar';
@@ -177,7 +178,7 @@ const GridItemEditOverlay: React.FC<GridItemEditOverlayProps> = ({
       return;
     }
     window.location.assign(
-      `/dashboard-edit/${dashboardId}/component/edit/${componentId}`,
+      appUrl(`/dashboard-edit/${dashboardId}/component/edit/${componentId}`),
     );
   };
 
@@ -396,7 +397,7 @@ const GridItemEditOverlay: React.FC<GridItemEditOverlayProps> = ({
                     leftSection={
                       image ? (
                         <img
-                          src={image}
+                          src={appUrl(image)}
                           alt=""
                           width={14}
                           height={14}

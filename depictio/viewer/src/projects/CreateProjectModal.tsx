@@ -18,7 +18,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { listProjectTemplates } from 'depictio-react-core';
+import { listProjectTemplates, appUrl } from 'depictio-react-core';
 import { useListingAccents } from '../lib/useListingAccents';
 import type {
   CreateProjectInput,
@@ -184,7 +184,7 @@ const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
         {exampleHref && (
           <Button
             component="a"
-            href={exampleHref}
+            href={appUrl(exampleHref)}
             variant="default"
             h={92}
                 radius="md"

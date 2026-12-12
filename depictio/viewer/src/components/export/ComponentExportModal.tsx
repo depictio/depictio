@@ -43,6 +43,7 @@ import {
   compactExportFilters,
   componentExportPath,
   fetchExportManifest,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   ComponentExportFormat,
@@ -81,7 +82,7 @@ export interface ComponentExportModalProps {
 }
 
 function absolute(path: string): string {
-  return `${window.location.origin}${path}`;
+  return `${window.location.origin}${appUrl(path)}`;
 }
 
 function curlSnippet(
@@ -355,7 +356,7 @@ const ComponentExportModal: React.FC<ComponentExportModalProps> = ({
                 >
                   This link answers <code>403</code> without a token. Send{' '}
                   <code>Authorization: Bearer $DEPICTIO_TOKEN</code>, with a long-lived token from{' '}
-                  <Anchor href="/cli-agents" size="sm">
+                  <Anchor href={appUrl('/cli-agents')} size="sm">
                     CLI agents
                   </Anchor>
                   .{format === 'html' ? ' An <iframe> cannot send one, so embed it from a public project.' : ''}
@@ -407,7 +408,7 @@ const ComponentExportModal: React.FC<ComponentExportModalProps> = ({
                     size="xs"
                     variant="default"
                     component="a"
-                    href={url}
+                    href={appUrl(url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     leftSection={<Icon icon="mdi:open-in-new" width={14} />}

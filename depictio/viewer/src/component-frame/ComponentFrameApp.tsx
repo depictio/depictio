@@ -37,6 +37,7 @@ import {
   type SelectionGroup,
   type StoredMetadata,
   useDashboardLoadSummary,
+  appPathname,
 } from 'depictio-react-core';
 
 interface EmbedState {
@@ -146,7 +147,7 @@ class FrameErrorBoundary extends React.Component<
 }
 
 const ComponentFrameApp: React.FC = () => {
-  const route = useMemo(() => parseEmbedRoute(window.location.pathname), []);
+  const route = useMemo(() => parseEmbedRoute(appPathname()), []);
   const { state, theme } = useMemo(() => decodeEmbedState(window.location.hash), []);
   const { setColorScheme } = useMantineColorScheme();
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);

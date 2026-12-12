@@ -317,6 +317,8 @@ def test_state_reads_an_older_file_and_writes_the_same_keys(paths):
         "start_times",
         "code_path",
         "reload",
+        "base_path",
+        "public_url",
     }
 
 
@@ -1479,3 +1481,24 @@ def test_find_server_processes_finds_our_services_only(paths):
         for proc in (ours, other, elsewhere):
             proc.kill()
             proc.wait()
+
+
+@pytest.mark.parametrize(
+    ("base_path", "public_url", "expected"),
+    [
+        ("", "", "http://127.0.0.1:8058/dashboards"),
+        ("/user/x/proxy/8058", "", "/user/x/proxy/8058/dashboards"),
+        ("/u/x", "https://hub.example.org/u/x", "https://hub.example.org/u/x/dashboards"),
+    ],
+)
+def test_dashboards_url_is_where_the_reader_opens_them(base_path, public_url, expected):
+    state = State(ports={"api": 8058}, base_path=base_path, public_url=public_url)
+    assert state.dashboards_url == expected
+
+
+def test_server_env_hands_the_base_path_to_the_api(paths, monkeypatch):
+    monkeypatch.setenv("DEPICTIO_FASTAPI_BASE_PATH", "/from/the/shell")
+    ports = {"mongo": 1, "redis": 2, "s3": 3, "api": 4}
+    assert "DEPICTIO_FASTAPI_BASE_PATH" not in server_env(paths, ports, SECRETS, "none", False)
+    env = server_env(paths, ports, SECRETS, "none", False, base_path="/user/x/proxy/4")
+    assert env["DEPICTIO_FASTAPI_BASE_PATH"] == "/user/x/proxy/4"

@@ -36,6 +36,7 @@ import {
   type NotebookPdfStyle,
   type NotebookTheme,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
 import TileSummary, { type TileGroup, type TileStatus } from '../components/export/TileSummary';
@@ -637,7 +638,7 @@ const NotebookExportModal: React.FC<NotebookExportModalProps> = ({
           {reportEditorEnabled && (
             <Anchor
               size="xs"
-              href={`/dashboard-report/${dashboardId}`}
+              href={appUrl(`/dashboard-report/${dashboardId}`)}
               data-testid="notebook-export-edit-report"
             >
               Edit the report: cover, introduction, captions…

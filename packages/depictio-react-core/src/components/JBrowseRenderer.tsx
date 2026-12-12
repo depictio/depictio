@@ -174,6 +174,7 @@ import { useTrackKinds } from './jbrowse/useTrackKinds';
 import { useJBrowseAutoHeight } from './jbrowse/useAutoHeight';
 import { canScrollBy, wheelIntent, wheelPixels, zoomFactor } from './jbrowse/wheel';
 import { attachZoomGate } from './zoomGateDom';
+import { appUrl } from '../basePath';
 
 /** Hidden for now: JBrowse's own track selector (the toolbar burger) is the
  *  only track picker, so the two never disagree. Flip to re-enable the menu. */
@@ -443,7 +444,7 @@ function absolutize<T>(node: T): T {
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       out[k] =
         k === 'uri' && typeof v === 'string' && v.startsWith('/')
-          ? new URL(v, window.location.origin).toString()
+          ? new URL(appUrl(v), window.location.origin).toString()
           : absolutize(v);
     }
     return out as T;

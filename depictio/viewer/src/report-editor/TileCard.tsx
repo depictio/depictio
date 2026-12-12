@@ -7,6 +7,7 @@ import { STROKE } from '../chrome/variants/glass/icons';
 import type { TileView } from './model';
 import TileThumbnail from './TileThumbnail';
 import { typeVisual } from './visuals';
+import { appUrl } from 'depictio-react-core';
 
 export type DropPosition = 'before' | 'after';
 
@@ -169,7 +170,7 @@ const TileCard: React.FC<TileCardProps> = ({
         <Tooltip label="Show in the dashboard" withArrow openDelay={300}>
           <ActionIcon
             component="a"
-            href={`/dashboard/${view.tabId}?focus=${encodeURIComponent(view.componentId)}`}
+            href={appUrl(`/dashboard/${view.tabId}?focus=${encodeURIComponent(view.componentId)}`)}
             target="_blank"
             rel="noopener"
             size="sm"
@@ -186,7 +187,7 @@ const TileCard: React.FC<TileCardProps> = ({
         <Tooltip label="Edit the component" withArrow openDelay={300}>
           <ActionIcon
             component="a"
-            href={`/dashboard-edit/${view.tabId}/component/edit/${encodeURIComponent(view.componentId)}`}
+            href={appUrl(`/dashboard-edit/${view.tabId}/component/edit/${encodeURIComponent(view.componentId)}`)}
             target="_blank"
             rel="noopener"
             size="sm"

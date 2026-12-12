@@ -149,6 +149,8 @@ import {
   isHttpStatus,
   DATA_VERSION_GONE_EVENT,
   HighlightProvider,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   DataVersionGoneDetail,
@@ -221,7 +223,7 @@ import { useLayoutOverride } from './layoutOverride';
 import type { GuideAuthorSettings, SettingsSectionKey } from './chrome/SettingsDrawer';
 import { focusComponent } from './lib/focusComponent';
 
-const API_BASE = '/depictio/api/v1';
+const API_BASE = appUrl('/depictio/api/v1');
 const SAVE_DEBOUNCE_MS = 500;
 
 /** Analysis and Metadata share the right edge: the Drawer slide (250 ms) and a
@@ -710,7 +712,7 @@ const EditorApp: React.FC = () => {
     if (userLoading) return;
     if (!dashboard || !dashboardId) return;
     if (!isOwner) {
-      window.location.replace(`/dashboard/${dashboardId}`);
+      window.location.replace(appUrl(`/dashboard/${dashboardId}`));
       return;
     }
     // Published read-only (#1303): the editor is closed to everyone.
@@ -720,7 +722,7 @@ const EditorApp: React.FC = () => {
         title: 'Read-only',
         message: 'Editing of this dashboard is locked. An administrator must unlock it to edit.',
       });
-      window.location.replace(`/dashboard/${dashboardId}`);
+      window.location.replace(appUrl(`/dashboard/${dashboardId}`));
     }
   }, [userLoading, dashboard, dashboardId, isOwner]);
 
@@ -1941,7 +1943,7 @@ const EditorApp: React.FC = () => {
                       'Above that tab’s sections, in none of them: “Move to section” there files it.'
                     : 'At the bottom of that tab.'}
               </Text>
-              <Anchor href={dashboardHref(targetId, 'edit')} size="sm" fw={600}>
+              <Anchor href={appUrl(dashboardHref(targetId, 'edit'))} size="sm" fw={600}>
                 Open “{targetName}”
               </Anchor>
             </Stack>
@@ -2000,7 +2002,7 @@ const EditorApp: React.FC = () => {
                   ? 'Above that tab’s sections: “Move to section” there files it, its menu’s Edit sets its title and style.'
                   : 'At the bottom of that tab. Its menu’s Edit sets its title and style.'}
               </Text>
-              <Anchor href={dashboardHref(targetId, 'edit')} size="sm" fw={600}>
+              <Anchor href={appUrl(dashboardHref(targetId, 'edit'))} size="sm" fw={600}>
                 Open “{targetName}”
               </Anchor>
             </Stack>
@@ -2273,7 +2275,7 @@ const EditorApp: React.FC = () => {
         : fallbackUuid();
     // React-side stepper page (was: cross-origin Dash editor).
     window.location.assign(
-      `/dashboard-edit/${dashboardId}/component/add/${newId}`,
+      appUrl(`/dashboard-edit/${dashboardId}/component/add/${newId}`),
     );
   }, [dashboardId]);
 
@@ -2357,7 +2359,7 @@ const EditorApp: React.FC = () => {
           });
           // Navigate to the new tab — preserves edit mode via the same
           // `/dashboard-edit/{id}` route we're already on.
-          window.location.assign(`/dashboard-edit/${newId}`);
+          window.location.assign(appUrl(`/dashboard-edit/${newId}`));
           return;
         }
 
@@ -2428,7 +2430,7 @@ const EditorApp: React.FC = () => {
         // sit on a now-deleted dashboard id.
         const parentId = tab.parent_dashboard_id;
         if (tab.dashboard_id === dashboardId && parentId) {
-          window.location.assign(`/dashboard-edit/${parentId}`);
+          window.location.assign(appUrl(`/dashboard-edit/${parentId}`));
         } else {
           await refreshTabList();
         }
@@ -2559,7 +2561,7 @@ const EditorApp: React.FC = () => {
    *  would drop a pending layout save. */
   const goToOwnerTab = (ownerDashboardId: string) => {
     flushSectionSave();
-    window.location.assign(`/dashboard-edit/${ownerDashboardId}`);
+    window.location.assign(appUrl(`/dashboard-edit/${ownerDashboardId}`));
   };
   const renderPersistentSectionAction = (section: PersistentSection) => (
     <SectionActionButton
@@ -2655,7 +2657,7 @@ const EditorApp: React.FC = () => {
           clearTimeout(saveTimer.current);
           saveTimer.current = null;
         }
-        window.location.assign(dashboardHref(String(familyMainId), 'edit'));
+        window.location.assign(appUrl(dashboardHref(String(familyMainId), 'edit')));
       };
       const removed =
         outcome?.removesCurrentTab ||
@@ -3776,7 +3778,7 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
 // ---------------------------------------------------------------------------
 
 function extractDashboardId(): string | null {
-  const path = window.location.pathname;
+  const path = appPathname();
   const match = path.match(/\/dashboard-edit\/([^/?#]+)/);
   return match?.[1] || null;
 }

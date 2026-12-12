@@ -2,7 +2,7 @@ import React from 'react';
 import { Anchor, Avatar, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 
 import type { ParsedTemplate, ProjectListEntry } from 'depictio-react-core';
-import { parseTemplateOrigin, readTemplateRevision, useIsStaticBundle } from 'depictio-react-core';
+import { parseTemplateOrigin, readTemplateRevision, useIsStaticBundle, appUrl } from 'depictio-react-core';
 
 /** Template identifiers are parsed and matched in `depictio-react-core`
  *  (`templateFilter.ts`), where both listings' filters can share the rules and
@@ -47,7 +47,7 @@ const BrandImg: React.FC<{ src: string; alt: string; size?: number }> = ({
   size = 22,
 }) => (
   <img
-    src={src}
+    src={appUrl(src)}
     alt={alt}
     width={size}
     height={size}
@@ -56,16 +56,16 @@ const BrandImg: React.FC<{ src: string; alt: string; size?: number }> = ({
 );
 
 const NfCoreLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('nf-core.png')} alt="nf-core" size={size} />
+  <BrandImg src={appUrl(LOGO('nf-core.png'))} alt="nf-core" size={size} />
 );
 const SnakemakeLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('snakemake.svg')} alt="Snakemake" size={size} />
+  <BrandImg src={appUrl(LOGO('snakemake.svg'))} alt="Snakemake" size={size} />
 );
 const GalaxyLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('galaxy.png')} alt="Galaxy" size={size} />
+  <BrandImg src={appUrl(LOGO('galaxy.png'))} alt="Galaxy" size={size} />
 );
 const IwcLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('iwc.png')} alt="IWC" size={size} />
+  <BrandImg src={appUrl(LOGO('iwc.png'))} alt="IWC" size={size} />
 );
 
 interface SourceMeta {
@@ -181,7 +181,7 @@ export const WorkflowEngineLogo: React.FC<{ engine: string; size?: number }> = (
   const logo = ENGINES[engine.toLowerCase()]?.logo;
   // No served logos in a static bundle (see TemplateSourceLogo).
   const isStatic = useIsStaticBundle();
-  return logo && !isStatic ? <BrandImg src={LOGO(logo)} alt={engineLabel(engine)} size={size} /> : null;
+  return logo && !isStatic ? <BrandImg src={appUrl(LOGO(logo))} alt={engineLabel(engine)} size={size} /> : null;
 };
 
 /** Shared chip that renders a template's brand mark (or letter fallback) +

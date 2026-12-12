@@ -1,6 +1,7 @@
 import type { SsoProvider } from 'depictio-react-core';
 
 import { rememberReturnTo, safePostAuthTarget } from './postAuthTarget';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Where a public-mode guest signs in.
@@ -16,7 +17,7 @@ export const SIGN_IN_PATH = '/auth/login';
 /** Remember the current page, then open the sign-in form. */
 export function openSignIn(): void {
   rememberReturnTo();
-  window.location.assign(SIGN_IN_PATH);
+  window.location.assign(appUrl(SIGN_IN_PATH));
 }
 
 /** `onClick` for an `<a href={SIGN_IN_PATH}>`: remember the page and let the

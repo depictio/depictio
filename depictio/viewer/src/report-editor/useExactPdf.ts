@@ -3,6 +3,7 @@ import {
   fetchNotebookRenderBlob,
   fetchNotebookRenderStatus,
   startNotebookRender,
+  appUrl,
 } from 'depictio-react-core';
 import type { ReportLayer } from 'depictio-react-core';
 
@@ -61,7 +62,7 @@ export function useExactPdf(
         const blob = await fetchNotebookRenderBlob(job.job_id, 'pdf');
         const url = URL.createObjectURL(blob);
         if (tab && !tab.closed) tab.location.href = url;
-        else window.open(url, '_blank');
+        else window.open(appUrl(url), '_blank');
       } catch (err) {
         tab?.close();
         setError(err instanceof Error ? err.message : String(err));

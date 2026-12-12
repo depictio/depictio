@@ -5,6 +5,7 @@ import { IconBadge } from 'depictio-components';
 
 import Glyph, { glyphColorVar } from './Glyph';
 import type { TabLinkTarget } from './tabLinks';
+import { appUrl } from '../basePath';
 
 /**
  * The card header of a figure drawn in the `minimal` style: an icon badge,
@@ -69,7 +70,7 @@ const FigureHeader: React.FC<FigureHeaderProps> = ({
         // subtitle needed on a narrow tile.
         <Tooltip label={`Open in ${source.label}`} withArrow openDelay={200}>
           <Anchor
-            href={source.href}
+            href={appUrl(source.href)}
             c="dimmed"
             ml="auto"
             aria-label={`Open in ${source.label}`}

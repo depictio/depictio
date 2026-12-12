@@ -30,6 +30,7 @@ import {
   JBrowseRenderer,
   PhylogeneticRenderer,
   signServeImageUrls,
+  appUrl,
 } from 'depictio-react-core';
 import type { GeoJsonCollection, GeoJsonFeature, PreviewResult } from 'depictio-react-core';
 import Plot from 'react-plotly.js';
@@ -100,14 +101,14 @@ const ImageThumb: React.FC<{ url: string; name: string }> = ({ url, name }) => {
   const [failed, setFailed] = useState(false);
   return (
     <Stack gap={4} data-testid="asset-preview-image">
-      <Anchor href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`}>
+      <Anchor href={appUrl(url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`}>
         {failed ? (
           <Center h={120} bg="var(--mantine-color-default-hover)" style={{ borderRadius: 8 }}>
             <Icon icon="mdi:image-off-outline" width={28} />
           </Center>
         ) : (
           <Image
-            src={url}
+            src={appUrl(url)}
             alt={name}
             h={120}
             fit="contain"

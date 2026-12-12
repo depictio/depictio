@@ -22,7 +22,7 @@
 import React from 'react';
 import { Alert, Button, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { Z_LAYERS } from 'depictio-react-core';
+import { Z_LAYERS, appUrl } from 'depictio-react-core';
 import type { DashboardPreviewInfo } from 'depictio-react-core';
 
 import { currentDataOnlyNote, describeDataVersionStatus } from './dataVersionStatus';
@@ -116,7 +116,7 @@ const VersionPreviewBanner: React.FC<VersionPreviewBannerProps> = ({
             <Tooltip label="Restore this version from the editor's History" withArrow withinPortal>
               <Button
                 component="a"
-                href={editHref}
+                href={appUrl(editHref)}
                 size="xs"
                 variant="white"
                 color="yellow"

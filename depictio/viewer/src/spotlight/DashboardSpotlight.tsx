@@ -8,6 +8,7 @@ import { prefersReducedMotion } from '../guide/showMe';
 import SpotlightPalette from './SpotlightPalette';
 import { focusComponent, hrefWithComponent, takeComponentParam } from './focus';
 import { useSpotlightTabs } from './useSpotlightTabs';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Search across every tab of a dashboard, the way Spotlight searches a Mac:
@@ -113,7 +114,7 @@ const DashboardSpotlight: React.FC<DashboardSpotlightProps> = ({
       const here = entry.tabId === currentId;
       const leave = async (href: string) => {
         if ((await onBeforeLeave?.()) === false) return;
-        window.location.assign(href);
+        window.location.assign(appUrl(href));
       };
       if (entry.kind === 'tab') {
         if (!here) {

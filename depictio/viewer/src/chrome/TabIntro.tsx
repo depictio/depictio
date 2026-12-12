@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Divider, Group, Text, Title, useMantineColorScheme } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { isImagePath, themedIconSrc } from 'depictio-react-core';
+import { isImagePath, themedIconSrc, appUrl } from 'depictio-react-core';
 import { paletteVar } from 'depictio-react-core';
 import type { DashboardData, DashboardSummary } from 'depictio-react-core';
 
@@ -94,7 +94,7 @@ const TabIntro: React.FC<TabIntroProps> = ({ dashboard, activeTab }) => {
       <Group gap={10} align="center" wrap="nowrap">
         {iconImageSrc ? (
           <img
-            src={iconImageSrc}
+            src={appUrl(iconImageSrc)}
             alt=""
             width={24}
             height={24}

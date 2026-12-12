@@ -40,6 +40,7 @@ import {
 import { useListingAccents } from '../../lib/useListingAccents';
 import { useGlassPages } from '../../chrome/variants/glass/pages';
 import { useSectionPalettes } from '../../chrome/variants/glass/pages/GlassPage';
+import { appUrl } from 'depictio-react-core';
 
 export interface DashboardTableViewProps {
   groups: GroupedDashboards[];
@@ -429,7 +430,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
           <Group gap="xs" wrap="nowrap" className={glass ? 'dc-title-cell' : undefined}>
             {isImagePath(icon) ? (
               <img
-                src={icon}
+                src={appUrl(icon)}
                 alt=""
                 style={{
                   width: 22,
@@ -452,7 +453,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
             )}
             <UnstyledButton
               component="a"
-              href={dashboardHref(String(r.dashboard.dashboard_id))}
+              href={appUrl(dashboardHref(String(r.dashboard.dashboard_id)))}
               onClick={dashboardLinkClickHandler(() => onView(r.dashboard))}
               // Same anchor as the thumbnail card, so the public tour's
               // "Open a dashboard" step finds a target in either view.
@@ -500,7 +501,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
               size="sm"
               className="dc-project"
               component={pid ? 'a' : 'span'}
-              href={pid ? `/projects/${pid}` : undefined}
+              href={appUrl(pid ? `/projects/${pid}` : undefined)}
               onClick={(e: React.MouseEvent) => e.stopPropagation()}
               title={r.projectName}
             >
@@ -515,7 +516,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
             variant="light"
             size="sm"
             component={pid ? 'a' : 'div'}
-            href={pid ? `/projects/${pid}` : undefined}
+            href={appUrl(pid ? `/projects/${pid}` : undefined)}
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
             style={{ cursor: pid ? 'pointer' : undefined, maxWidth: '100%' }}
           >
@@ -568,7 +569,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
             leftSection={
               logo ? (
                 <img
-                  src={resolveAssetUrl(logo)}
+                  src={appUrl(resolveAssetUrl(logo))}
                   alt=""
                   style={{ width: 12, height: 12, objectFit: 'contain', display: 'block' }}
                 />

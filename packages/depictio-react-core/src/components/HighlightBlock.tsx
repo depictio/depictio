@@ -16,6 +16,7 @@ import {
 } from './highlightTile';
 import { useTabLinkResolver } from './tabLinks';
 import type { TabLinkTarget } from './tabLinks';
+import { appUrl } from '../basePath';
 
 /** What the host renders once the figure is found. */
 export interface ResolvedHighlight {
@@ -67,7 +68,7 @@ const Placeholder: React.FC<{
           {error}
         </Text>
         {link && (
-          <Anchor href={link.href} size="xs">
+          <Anchor href={appUrl(link.href)} size="xs">
             Open {link.label}
           </Anchor>
         )}

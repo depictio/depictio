@@ -3,7 +3,7 @@ import { ActionIcon, Menu, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
-import { exportProjectZip } from 'depictio-react-core';
+import { exportProjectZip, appUrl } from 'depictio-react-core';
 import type { ProjectListEntry } from 'depictio-react-core';
 
 import { NO_DESTINATION_REASON, usePublishStatus } from './usePushTargets';
@@ -102,7 +102,7 @@ const ProjectActionsMenu: React.FC<ProjectActionsMenuProps> = ({
           (canPush ? (
             <Menu.Item
               leftSection={<Icon icon="mdi:transfer-up" width={14} />}
-              onClick={() => window.location.assign(`/projects/${projectId}?settings=send`)}
+              onClick={() => window.location.assign(appUrl(`/projects/${projectId}?settings=send`))}
               data-testid="project-push-menu-item"
             >
               Send to another instance

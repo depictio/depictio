@@ -7,6 +7,7 @@ import { useServerInfo } from '../../hooks/useServerInfo';
 import { useServerStatus } from '../../hooks/useServerStatus';
 import { useUpdateNotice } from '../../hooks/useUpdateNotice';
 import { formatDate, formatRelativeTime } from '../../lib/datetime';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * What the reader may want to know about the server they are talking to:
@@ -61,7 +62,7 @@ const LinkRow: React.FC<{ icon: LucideIcon; href: string; children: string }> = 
   href,
   children,
 }) => (
-  <Anchor href={href} size="sm" {...EXTERNAL}>
+  <Anchor href={appUrl(href)} size="sm" {...EXTERNAL}>
     <Group gap={8} wrap="nowrap">
       <I size={15} strokeWidth={1.8} aria-hidden />
       <span>{children}</span>
@@ -78,7 +79,7 @@ const UpdateBlock: React.FC = () => {
 
   const releaseHref = notice.releaseUrl ?? info.release_notes_url;
   const notes = (
-    <Anchor href={releaseHref} size="sm" {...EXTERNAL}>
+    <Anchor href={appUrl(releaseHref)} size="sm" {...EXTERNAL}>
       Release notes
     </Anchor>
   );
@@ -92,7 +93,7 @@ const UpdateBlock: React.FC = () => {
             (set by DEPICTIO_VERSION_CHECK_ENABLED)
           </Text>
         ) : (
-          <Anchor href={ADMIN_SETTINGS_HREF} size="sm">
+          <Anchor href={appUrl(ADMIN_SETTINGS_HREF)} size="sm">
             Turn it on in Administration
           </Anchor>
         )}

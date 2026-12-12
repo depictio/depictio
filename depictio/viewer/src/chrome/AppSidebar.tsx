@@ -17,7 +17,7 @@ import ServerStatusBadge from './ServerStatusBadge';
 import ProfileBadge from './ProfileBadge';
 import AuthModeBadge from './AuthModeBadge';
 import NotificationsBell from './NotificationsBell';
-import { brandAccent, useBranding, type BrandRole } from 'depictio-react-core';
+import { brandAccent, useBranding, type BrandRole, appUrl } from 'depictio-react-core';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { canSeeActivity } from '../admin/access';
 
@@ -114,7 +114,7 @@ const AppSidebar: React.FC<AppSidebarProps> = ({ active }) => {
     <Stack gap="sm" h="100%" justify="space-between" data-testid="app-sidebar">
       <Stack gap="sm" align="stretch">
         <Center pt="md">
-          <Anchor href="/" underline="never">
+          <Anchor href={appUrl('/')} underline="never">
             <BrandLogo width={185} />
           </Anchor>
         </Center>
@@ -129,7 +129,7 @@ const AppSidebar: React.FC<AppSidebarProps> = ({ active }) => {
               <NavLink
                 key={entry.href}
                 component="a"
-                href={entry.href}
+                href={appUrl(entry.href)}
                 label={
                   <Text size="lg" fw={500} style={{ fontSize: 16 }}>
                     {entry.label}

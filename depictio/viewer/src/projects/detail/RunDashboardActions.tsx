@@ -16,7 +16,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Loader, Menu, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { fetchDashboardVersions } from 'depictio-react-core';
+import { fetchDashboardVersions, appUrl } from 'depictio-react-core';
 import type { DashboardVersionSummary } from 'depictio-react-core';
 
 import { compareHref, findVersionBeforeRun, versionHref } from './projectChanges';
@@ -74,7 +74,7 @@ export const CompareMenu: React.FC<
       <Tooltip label={`What this ingestion changed in ${dashboards[0].title}`} withArrow>
         <Button
           component="a"
-          href={compareHref(dashboards[0].familyId, ingestionRunId)}
+          href={appUrl(compareHref(dashboards[0].familyId, ingestionRunId))}
           size={size}
           variant="default"
           leftSection={left}
@@ -104,7 +104,7 @@ export const CompareMenu: React.FC<
           <Menu.Item
             key={d.familyId}
             component="a"
-            href={compareHref(d.familyId, ingestionRunId)}
+            href={appUrl(compareHref(d.familyId, ingestionRunId))}
             data-testid={`${testId}-item`}
           >
             {d.title}
@@ -202,7 +202,7 @@ export const BeforeRunMenu: React.FC<
       <Tooltip label={tip} withArrow multiline w={260}>
         <Button
           component="a"
-          href={versionHref(only.familyId, version.version_id)}
+          href={appUrl(versionHref(only.familyId, version.version_id))}
           size={size}
           variant="default"
           leftSection={left}
@@ -245,7 +245,7 @@ export const BeforeRunMenu: React.FC<
             <Menu.Item
               key={d.familyId}
               component="a"
-              href={versionHref(d.familyId, version.version_id)}
+              href={appUrl(versionHref(d.familyId, version.version_id))}
               data-testid={`${testId}-item`}
             >
               {d.title}

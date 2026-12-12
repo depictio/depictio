@@ -16,7 +16,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { createMigrationInvite, listMigrationInvites } from 'depictio-react-core';
+import { createMigrationInvite, listMigrationInvites, BASE_PATH } from 'depictio-react-core';
 import { formatDateTime } from '../lib/datetime';
 import type {
   MigrationInvite,
@@ -146,7 +146,7 @@ export const ReceivePanel: React.FC<ReceivePanelProps> = ({ onClose, onCreated }
             </Text>
             <CopyRow
               label="Instance URL"
-              value={window.location.origin}
+              value={`${window.location.origin}${BASE_PATH}`}
               testId="receive-url"
             />
             <CopyRow label="Code" value={created.code} testId="receive-code" />

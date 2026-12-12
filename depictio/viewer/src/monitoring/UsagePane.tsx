@@ -36,6 +36,7 @@ import {
   type UsageGranularity,
   type UsageQuery,
   type UsageReport,
+  appUrl,
 } from 'depictio-react-core';
 import { mantinePlotlyTemplate } from '../static-runtime/mantinePlotlyTemplate';
 
@@ -209,7 +210,7 @@ const UsageGrid: React.FC<{
         rowStyle={href ? { cursor: 'pointer' } : undefined}
         onRowClicked={(e) => {
           const url = e.data && href?.(e.data);
-          if (url) window.open(url, '_blank', 'noopener');
+          if (url) window.open(appUrl(url), '_blank', 'noopener');
         }}
       />
     </div>

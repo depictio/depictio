@@ -63,6 +63,8 @@ import {
   toggleProjectVisibility,
   updateProjectPermissions,
   useBrandAccents,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   AdminUser,
@@ -109,7 +111,7 @@ function groupRoleOf(r: GroupRow): Role | '' {
 }
 
 function readProjectIdFromPath(): string | null {
-  const m = window.location.pathname.match(/^\/projects\/([^/?#]+)/);
+  const m = appPathname().match(/^\/projects\/([^/?#]+)/);
   return m?.[1] || null;
 }
 
@@ -1563,7 +1565,7 @@ const PermissionsApp: React.FC = () => {
           actions={
             <Button
               component="a"
-              href={`/projects/${projectId}`}
+              href={appUrl(`/projects/${projectId}`)}
               variant="default"
               leftSection={<Database size={17} strokeWidth={1.8} aria-hidden />}
             >
@@ -1625,7 +1627,7 @@ const PermissionsApp: React.FC = () => {
           <Group gap="xs">
             <Button
               component="a"
-              href={`/projects/${projectId}`}
+              href={appUrl(`/projects/${projectId}`)}
               variant="subtle"
               color={accent.secondary}
               leftSection={<Icon icon="mdi:database-outline" width={16} />}
@@ -1634,7 +1636,7 @@ const PermissionsApp: React.FC = () => {
             </Button>
             <Button
               component="a"
-              href="/projects"
+              href={appUrl('/projects')}
               variant="subtle"
               color="gray"
               leftSection={<Icon icon="mdi:arrow-left" width={16} />}

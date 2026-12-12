@@ -41,8 +41,9 @@ import type {
   BuilderWildcard,
   BuilderWorkflowStructure,
 } from './projectBuilder';
+import { appUrl, appPathname } from './basePath';
 
-const API_BASE = '/depictio/api/v1';
+const API_BASE = appUrl('/depictio/api/v1');
 
 /** localStorage key shared with the Dash app — same payload shape. */
 const SESSION_KEY = 'local-store';
@@ -69,8 +70,8 @@ function readStoredSession(): Record<string, unknown> | null {
  *  while the login page itself is loading. */
 function redirectToAuth(): void {
   if (typeof window === 'undefined') return;
-  if (window.location.pathname.startsWith('/auth')) return;
-  window.location.replace('/auth');
+  if (appPathname().startsWith('/auth')) return;
+  window.location.replace(appUrl('/auth'));
 }
 
 /** Trade a refresh token for a new token pair via the public `/auth/refresh`
@@ -232,7 +233,7 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const first = await fetch(url, { ...init, headers });
+  const first = await fetch(appUrl(url), { ...init, headers });
   if (first.status !== 401) return first;
 
   // Single retry: force a refresh, then re-issue.
@@ -256,7 +257,7 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   if (!retryHeaders.has('Content-Type') && init.body && typeof init.body === 'string') {
     retryHeaders.set('Content-Type', 'application/json');
   }
-  return fetch(url, { ...init, headers: retryHeaders });
+  return fetch(appUrl(url), { ...init, headers: retryHeaders });
 }
 
 /** An HTTP failure that keeps its status code, so a caller can tell "the
