@@ -94,6 +94,21 @@ def _dc_table_location(dc_id: str | None) -> str | None:
     return doc.get("delta_table_location") if doc else None
 
 
+def _dc_source_files(dc_id: str | None) -> list[dict] | None:
+    """What the recipe's glob sources read, from the newest commit that recorded
+    it. None when none did (ingested before this, or by an older CLI)."""
+    candidates = _as_object_ids(dc_id)
+    if not candidates:
+        return None
+    doc = deltatables_collection.find_one(
+        {"data_collection_id": {"$in": candidates}}, {"aggregation.source_files": 1}
+    )
+    for aggregation in reversed((doc or {}).get("aggregation") or []):
+        if aggregation.get("source_files") is not None:
+            return aggregation["source_files"]
+    return None
+
+
 def _dc_file_count(dc_id: str | None) -> int:
     """Number of files registered for a DC in ``files_collection``.
 
@@ -127,12 +142,22 @@ class ProvenanceReportGroup(BaseModel):
     entries: list[ProvenanceReportEntry] = Field(default_factory=list)
 
 
-class RecipeInput(BaseModel):
-    """One input of a derived collection: another collection, or a file."""
+class RecipeInputFile(BaseModel):
+    name: str  # relative to the data root; the full location when outside it
+    path: str  # the file's full location
 
-    kind: str  # collection | file
-    name: str  # the collection's tag, or the file's name
-    path: str | None = None  # the file's full location
+
+class RecipeInput(BaseModel):
+    """One input of a derived collection: another collection, a file, or the
+    files a glob pattern matches."""
+
+    kind: str  # collection | file | pattern
+    name: str  # the collection's tag, the file's name, or the pattern's short form
+    path: str | None = None  # the file's or pattern's full location
+    # A pattern's: what the recipe read at ingestion (capped) and how many in
+    # all. None when the ingestion did not record them.
+    files: list[RecipeInputFile] | None = None
+    files_total: int | None = None
 
 
 class IngestionDataCollection(BaseModel):
@@ -250,6 +275,8 @@ def _collect_live_dcs(project: dict) -> dict[str, dict]:
                 "type": (dc.get("config") or {}).get("type"),
                 "optional": bool(dc.get("optional", False)),
                 "config": dc.get("config") or {},
+                # Some recipes exist under one pipeline version only.
+                "pipeline_version": workflow.get("version"),
             }
     return live
 
@@ -278,13 +305,37 @@ def _source_input_label(rel: str, data_root: str | None) -> str:
     return path
 
 
-def _dc_source_inputs(config: dict, data_root: str | None) -> list[str]:
+def _file_source(src: object, overrides: object) -> tuple[str | None, bool]:
+    """What a recipe source reads from disk, the DC's override winning, and
+    whether that is a glob pattern."""
+    override = overrides.get(getattr(src, "ref", None)) if isinstance(overrides, dict) else None
+    if isinstance(override, dict):
+        override = override.get("path") or override.get("glob_pattern")
+    pattern = getattr(src, "glob_pattern", None)
+    return override or pattern or getattr(src, "path", None), pattern is not None
+
+
+def _pattern_name(pattern: str) -> str:
+    """A glob's short name: from its first wildcard on (``lfc_slice*.csv``),
+    with the folder before it when that alone would not say which files
+    (``adonis/*/adonis.tsv``, ``predictions/*.tsv``)."""
+    parts = pattern.split("/")
+    first = next((i for i, part in enumerate(parts) if set("*?[") & set(part)), len(parts) - 1)
+    if first and parts[first].startswith("*") and parts[first] != "**":
+        first -= 1
+    return "/".join(parts[first:])
+
+
+def _dc_source_inputs(
+    config: dict, data_root: str | None, pipeline_version: str | None = None
+) -> list[str]:
     """Resolve the input paths a recipe-derived (``transformed``) DC aggregates from.
 
-    Recipe DCs declare their inputs as recipe ``SOURCES`` — either a relative
-    ``path`` under the data root, or a ``dc_ref`` to another collection. Returns the
-    resolved real paths (and ``dc_ref`` markers), so the report can show *what* fed
-    the aggregation. Best-effort: returns what it can, never raises.
+    Recipe DCs declare their inputs as recipe ``SOURCES`` — a relative ``path``
+    or ``glob_pattern`` under the data root, or a ``dc_ref`` to another
+    collection. Returns the resolved paths and patterns (never expanded) and
+    ``dc_ref`` markers, so the report can show *what* fed the aggregation.
+    Best-effort: returns what it can, never raises.
     """
     if (config.get("source") or "") != "transformed":
         return []
@@ -302,20 +353,18 @@ def _dc_source_inputs(config: dict, data_root: str | None) -> list[str]:
     try:
         from depictio.recipes import load_recipe
 
-        module = load_recipe(recipe)
+        module = load_recipe(recipe, pipeline_version)
         for src in getattr(module, "SOURCES", []):
             dc_ref = getattr(src, "dc_ref", None)
             if dc_ref:
                 out.append(f"(derived from collection '{dc_ref}')")
                 continue
-            ref = getattr(src, "ref", None)
-            override = overrides.get(ref) if isinstance(overrides, dict) else None
-            rel = (override.get("path") if isinstance(override, dict) else override) or getattr(
-                src, "path", None
-            )
+            rel, _ = _file_source(src, overrides)
             if not rel:
                 continue
-            out.append(_source_input_label(rel, data_root))
+            label = _source_input_label(rel, data_root)
+            if label not in out:
+                out.append(label)
     except Exception:
         return out
     return out
@@ -338,9 +387,33 @@ def _recipe_doc(recipe_ref: str | None) -> tuple[str | None, str | None]:
     return title, body
 
 
-def _recipe_inputs(config: dict, data_root: str | None) -> list[RecipeInput]:
+def _read_files(
+    recorded: list[dict] | None, ref: str, data_root: str | None
+) -> tuple[list[RecipeInputFile] | None, int | None]:
+    """The files recorded for the glob source ``ref``, over its runs, and how
+    many it read in all. ``(None, None)`` when nothing is recorded for it."""
+    entries = [e for e in recorded or [] if e.get("ref") == ref]
+    if not entries:
+        return None, None
+    prefix = f"{data_root.rstrip('/')}/" if data_root else ""
+    files = [
+        RecipeInputFile(name=path.removeprefix(prefix), path=path)
+        for entry in entries
+        for path in entry.get("files") or []
+    ]
+    return files, sum(entry.get("total") or 0 for entry in entries)
+
+
+def _recipe_inputs(
+    config: dict,
+    data_root: str | None,
+    source_files: list[dict] | None = None,
+    pipeline_version: str | None = None,
+) -> list[RecipeInput]:
     """The inputs of a derived collection, structured: the collections it reads
-    by tag, and the files by name and location. Mirrors ``_dc_source_inputs``."""
+    by tag, and the files and glob patterns by name and location. A pattern
+    carries the files ``source_files`` recorded for it. Mirrors
+    ``_dc_source_inputs``."""
     if (config.get("source") or "") != "transformed":
         return []
     transform = config.get("transform") or {}
@@ -352,23 +425,38 @@ def _recipe_inputs(config: dict, data_root: str | None) -> list[RecipeInput]:
     try:
         from depictio.recipes import load_recipe
 
-        for src in getattr(load_recipe(recipe), "SOURCES", []):
+        for src in getattr(load_recipe(recipe, pipeline_version), "SOURCES", []):
             dc_ref = getattr(src, "dc_ref", None)
             if dc_ref:
                 out.append(RecipeInput(kind="collection", name=dc_ref))
                 continue
             if transform.get("materialized"):
                 continue
-            ref = getattr(src, "ref", None)
-            override = overrides.get(ref) if isinstance(overrides, dict) else None
-            rel = (override.get("path") if isinstance(override, dict) else override) or getattr(
-                src, "path", None
+            rel, is_pattern = _file_source(src, overrides)
+            if not rel:
+                continue
+            path = _source_input_label(rel, data_root)
+            if not is_pattern:
+                item = RecipeInput(kind="file", name=os.path.basename(path.rstrip("/")), path=path)
+                if item not in out:
+                    out.append(item)
+                continue
+            files, total = _read_files(source_files, src.ref, data_root)
+            item = RecipeInput(
+                kind="pattern",
+                name=_pattern_name(path),
+                path=path,
+                files=files,
+                files_total=total,
             )
-            if rel:
-                path = _source_input_label(rel, data_root)
-                out.append(
-                    RecipeInput(kind="file", name=os.path.basename(path.rstrip("/")), path=path)
-                )
+            same = next((i for i in out if (i.kind, i.path) == (item.kind, item.path)), None)
+            if same is None:
+                out.append(item)
+            elif item.files is not None:
+                # Two sources on one pattern (a header and its rows): each file once.
+                merged = {f.path: f for f in [*(same.files or []), *item.files]}
+                same.files = list(merged.values())
+                same.files_total = max(same.files_total or 0, item.files_total or 0, len(merged))
     except Exception:
         return out
     return out
@@ -507,12 +595,13 @@ def build_ingestion_report(project: dict) -> IngestionReport:
             files_found = _dc_file_count(dc_id)
             table_location = _dc_table_location(dc_id)
             cfg = live.get(tag, {}).get("config", {})
-            source_inputs = _dc_source_inputs(cfg, data_root)
+            version = live.get(tag, {}).get("pipeline_version")
+            source_inputs = _dc_source_inputs(cfg, data_root, version)
             if (cfg.get("source") or "") == "transformed":
                 recipe = (cfg.get("transform") or {}).get("recipe")
                 recipe_url = _recipe_github_url(recipe)
                 recipe_summary, recipe_description = _recipe_doc(recipe)
-                recipe_inputs = _recipe_inputs(cfg, data_root)
+                recipe_inputs = _recipe_inputs(cfg, data_root, _dc_source_files(dc_id), version)
             # "Ingested" = a table was produced. Table DCs land a deltatable;
             # MultiQC DCs land a multiqc doc. Check both rather than trusting the
             # declared type (recipe/canonical DCs are typed "table" but some only

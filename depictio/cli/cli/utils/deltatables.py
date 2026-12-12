@@ -60,6 +60,7 @@ from depictio.models.models.data_collections_types.indexed_file import (
     sample_from_path,
 )
 from depictio.models.models.data_collections_types.phylogeny import phylogeny_s3_key
+from depictio.models.models.deltatables import RecipeSourceFiles, cap_source_files
 from depictio.models.models.files import File
 from depictio.models.models.manifest import is_remote_url
 from depictio.models.models.s3 import PolarsStorageOptions
@@ -2422,6 +2423,9 @@ def process_recipe_data_collection(
         return refused
 
     computed_from: list[str] = []
+    # What the glob sources read, per run folder (``root.location``): recorded
+    # with the commit for the lineage card.
+    read_files: dict[str, dict[str, list[str]]] = {}
     # A recipe that hands its table over in batches is written as they come
     # (#1418): the table never exists whole. Not for an aggregate over runs
     # (its runs are combined whole) nor a track manifest (its rows are read
@@ -2455,7 +2459,7 @@ def process_recipe_data_collection(
             module = _load_recipe(recipe_name, pipeline_version)
             outcome = execute_aggregate(
                 execute_recipe,
-                lambda run: _resolve_sources(module, run.root, overrides),
+                lambda run: _resolve_sources(module, run.root, overrides, read_files),
                 recipe_name,
                 runs,
                 refs,
@@ -2493,6 +2497,7 @@ def process_recipe_data_collection(
                     overrides=overrides,
                     pipeline_version=pipeline_version,
                     properties=_recipe_properties,
+                    read_files=read_files,
                 )
 
             def stream_on(selected: list[RunRoot]) -> RecipeStream:
@@ -2507,6 +2512,7 @@ def process_recipe_data_collection(
                     overrides=overrides,
                     pipeline_version=pipeline_version,
                     properties=_recipe_properties,
+                    read_files=read_files,
                 )
 
             per_run: PerRunResult | None = None
@@ -2572,6 +2578,7 @@ def process_recipe_data_collection(
                 pipeline_version=pipeline_version,
                 params=transform_config.params,
                 properties=_recipe_properties,
+                read_files=read_files,
             )
             stream = RecipeStream(first=next(batches), rest=batches)
         else:
@@ -2583,6 +2590,7 @@ def process_recipe_data_collection(
                 pipeline_version=pipeline_version,
                 params=transform_config.params,
                 properties=_recipe_properties,
+                read_files=read_files,
             )
     except StreamFallback as exc:
         return computed_whole(str(exc))
@@ -2682,6 +2690,25 @@ def process_recipe_data_collection(
                 "warning",
             )
 
+    # A skipped run fed no row: only the runs the table was computed from.
+    # Built after the write, as a stream reads its later runs while written.
+    reads = (
+        [
+            (run.tag, read_files.get(run.root.location, {}))
+            for run in runs
+            if run.tag in computed_from
+        ]
+        if runs
+        else [(None, found) for found in read_files.values()]
+    )
+    source_files = cap_source_files(
+        [
+            RecipeSourceFiles(ref=ref, run_tag=tag, files=files, total=len(files))
+            for tag, found in reads
+            for ref, files in found.items()
+        ]
+    )
+
     # Upsert metadata
     api_upsert_result = api_upsert_deltatable(
         data_collection_id=str(data_collection.id),
@@ -2694,6 +2721,7 @@ def process_recipe_data_collection(
             run_tags=written_runs,
             ingestion_run_id=command_parameters.get("ingestion_run_id"),
             trigger=command_parameters.get("trigger"),
+            source_files=[entry.model_dump() for entry in source_files],
             **lineage,
         ),
     )
