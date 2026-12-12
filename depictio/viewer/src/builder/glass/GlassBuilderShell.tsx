@@ -27,6 +27,7 @@ import type { Crumb } from '../../chrome/variants/glass/pages';
 import PoweredBy from '../../chrome/PoweredBy';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import './builder-glass.css';
+import { appUrl } from 'depictio-react-core';
 
 const DASHBOARDS_TINT = { ['--gp-tint' as string]: 'var(--depictio-brand-tertiary)' } as React.CSSProperties;
 
@@ -99,7 +100,7 @@ const GlassBuilderShell: React.FC<GlassBuilderShellProps> = ({
                     {c.label}
                   </span>
                 ) : (
-                  <a className="gp-trail-link" href={c.href} title={c.label}>
+                  <a className="gp-trail-link" href={appUrl(c.href)} title={c.label}>
                     {c.label}
                   </a>
                 )}

@@ -52,6 +52,7 @@ import {
 } from '../selection';
 import { ActiveHighlight } from '../highlight';
 import type { GroupRenderState } from '../selectionGroups';
+import { appUrl } from '../basePath';
 
 // Heavy renderers are lazy-loaded so plotly / ag-grid / jbrowse resolve into
 // their own async chunks (see `manualChunks` in depictio/viewer/vite.config.ts)
@@ -834,7 +835,7 @@ const SourceTabAction: React.FC<{ link: TabLinkTarget }> = ({ link }) => (
   <Tooltip label={`Open in ${link.label}`} withArrow openDelay={300}>
     <ActionIcon
       component="a"
-      href={link.href}
+      href={appUrl(link.href)}
       variant="subtle"
       size="sm"
       aria-label={`Open in ${link.label}`}
@@ -1122,7 +1123,7 @@ const CardRenderer: React.FC<{
   );
   return href ? (
     <a
-      href={href}
+      href={appUrl(href)}
       target={external ? '_blank' : undefined}
       rel={external ? 'noopener noreferrer' : undefined}
       className="depictio-card-link"

@@ -27,7 +27,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
-import { BrandScope, fetchDashboard } from 'depictio-react-core';
+import { BrandScope, fetchDashboard, appUrl } from 'depictio-react-core';
 import type { BrandTheme } from 'depictio-react-core';
 import { useBuilderStore } from './store/useBuilderStore';
 import type { SourceMode } from './store/useBuilderStore';
@@ -149,7 +149,7 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
   }, []);
 
   const cancel = () => {
-    window.location.assign(`/dashboard-edit/${dashboardId}`);
+    window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
   };
 
   // Back to the two-tile chooser — a clean slate on the same component id.
@@ -164,7 +164,7 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
   const handleAddToDashboard = () => {
     // The Save action lives inside StepDesign; the completion page only links
     // back to the dashboard once the component has been persisted.
-    window.location.assign(`/dashboard-edit/${dashboardId}`);
+    window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
   };
 
   const headerBack = (() => {
@@ -377,7 +377,7 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
               : {
                   icon: headerSource.image ? (
                     <img
-                      src={headerSource.image}
+                      src={appUrl(headerSource.image)}
                       alt=""
                       style={{ width: 28, height: 28, objectFit: 'contain', display: 'block' }}
                     />
@@ -459,7 +459,7 @@ const CreateComponentPage: React.FC<CreateComponentPageProps> = ({
             {headerBack}
             {headerSource.image ? (
               <img
-                src={headerSource.image}
+                src={appUrl(headerSource.image)}
                 alt=""
                 style={{ width: 22, height: 22, objectFit: 'contain', display: 'block' }}
               />

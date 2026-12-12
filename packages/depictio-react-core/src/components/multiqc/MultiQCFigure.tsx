@@ -40,6 +40,7 @@ import {
 import MultiQCGeneralStats from './MultiQCGeneralStats';
 import { multiqcLogoSrc } from '../Glyph';
 import { rowsForHeight, useContentDemand } from '../autofit';
+import { appUrl } from '../../basePath';
 
 interface MultiQCFigureProps {
   dashboardId: string;
@@ -638,7 +639,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
             retires the element should a source ever fail to load, rather
             than leave a broken-image glyph in the corner of the tile. */}
           <img
-            src={multiqcLogoSrc(theme === 'dark' ? 'white' : 'dark')}
+            src={appUrl(multiqcLogoSrc(theme === 'dark' ? 'white' : 'dark'))}
             title="Generated with MultiQC"
             alt="MultiQC"
             onError={(e) => {

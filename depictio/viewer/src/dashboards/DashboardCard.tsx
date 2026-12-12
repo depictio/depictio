@@ -41,6 +41,7 @@ import { useListingAccents } from '../lib/useListingAccents';
 import { useGlassPages } from '../chrome/variants/glass/pages';
 import { useSectionPalettes } from '../chrome/variants/glass/pages/GlassPage';
 import { placeholderBackground } from './thumbnailPlaceholder';
+import { appUrl } from 'depictio-react-core';
 
 interface DashboardCardProps {
   dashboard: DashboardListEntry;
@@ -89,7 +90,7 @@ const SingleThumbnail: React.FC<{
       return (
         <Center h="100%" w="100%" style={{ background: placeholderBackground(color) }}>
           <img
-            src={resolveAssetUrl(icon)}
+            src={appUrl(resolveAssetUrl(icon))}
             alt={dashboard.title || dashboard.dashboard_id}
             loading="lazy"
             decoding="async"
@@ -114,7 +115,7 @@ const SingleThumbnail: React.FC<{
   return (
     <img
       key={`${theme}-${screenshotVersion(dashboard) ?? ''}-${fallback}`}
-      src={screenshotUrl(dashboard.dashboard_id, theme, screenshotVersion(dashboard))}
+      src={appUrl(screenshotUrl(dashboard.dashboard_id, theme, screenshotVersion(dashboard)))}
       alt={dashboard.title || dashboard.dashboard_id}
       loading="lazy"
       decoding="async"
@@ -131,7 +132,7 @@ const HeaderIcon: React.FC<{ icon: string; color: string }> = ({ icon, color }) 
   if (isImagePath(icon)) {
     return (
       <img
-        src={resolveAssetUrl(icon)}
+        src={appUrl(resolveAssetUrl(icon))}
         alt=""
         style={{
           width: 48,
@@ -302,7 +303,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
               <HoverCard.Target>
                 <UnstyledButton
                   component="a"
-                  href={dashboardHrefStr}
+                  href={appUrl(dashboardHrefStr)}
                   onClick={handleOpen}
                   style={{ width: '100%', height: '100%', display: 'block' }}
                   aria-label={`Open ${titleText}`}
@@ -320,7 +321,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                     <AspectRatio ratio={16 / 10}>
                       <img
                         key={previewSrc}
-                        src={previewSrc}
+                        src={appUrl(previewSrc)}
                         alt=""
                         loading="lazy"
                         decoding="async"
@@ -350,7 +351,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
           <UnstyledButton
             component="a"
-            href={dashboardHrefStr}
+            href={appUrl(dashboardHrefStr)}
             onClick={handleOpen}
             style={{ textAlign: 'left', color: 'inherit' }}
           >
@@ -417,7 +418,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                   size="xs"
                   className="dc-project"
                   component={projectId ? 'a' : 'span'}
-                  href={projectId ? `/projects/${projectId}` : undefined}
+                  href={appUrl(projectId ? `/projects/${projectId}` : undefined)}
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                 >
                   <FolderKanban size={13} strokeWidth={1.9} color={projectInk} aria-hidden />
@@ -466,7 +467,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                   color={accent.secondary}
                   size="sm"
                   component={projectId ? 'a' : 'div'}
-                  href={projectId ? `/projects/${projectId}` : undefined}
+                  href={appUrl(projectId ? `/projects/${projectId}` : undefined)}
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                   leftSection={<Icon icon="mdi:jira" width={12} color="white" />}
                   rightSection={

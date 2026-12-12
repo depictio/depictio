@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@iconify/react';
 import { useMantineColorScheme } from '@mantine/core';
 import { paletteVar } from '../paletteColor';
+import { appUrl } from '../basePath';
 
 /**
  * One icon value, drawn the way a tab draws it.
@@ -106,7 +107,7 @@ export const Glyph: React.FC<{
   if (isImagePath(icon)) {
     return (
       <img
-        src={themedIconSrc(icon, colorScheme === 'dark', onFilled)}
+        src={appUrl(themedIconSrc(icon, colorScheme === 'dark', onFilled))}
         alt=""
         width={size}
         height={size}

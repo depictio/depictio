@@ -37,7 +37,7 @@ import type {
   CatalogOutputMatch,
   CatalogRender,
 } from 'depictio-react-core';
-import { catalogToolUrl, componentTypeVisual, defaultLayoutForType } from 'depictio-react-core';
+import { catalogToolUrl, componentTypeVisual, defaultLayoutForType, appUrl } from 'depictio-react-core';
 import { figureKindLabel } from '../../catalog-shared/renderKind';
 import {
   buildTileSnippet,
@@ -91,7 +91,7 @@ export function matchTitle(match: CatalogOutputMatch): string {
   return match.origin_tool ? `${name} (${match.origin_tool})` : name;
 }
 
-const PREVIEW_BASE = '/depictio/api/v1/catalog/output';
+const PREVIEW_BASE = appUrl('/depictio/api/v1/catalog/output');
 
 // DashboardGrid's lg-breakpoint geometry (see DashboardGrid.tsx). Mirrored here
 // so the preview frame is the same box the component gets on the dashboard.
@@ -184,7 +184,7 @@ const OutLink: React.FC<{ href: string; icon: string; label: string }> = ({
   icon,
   label,
 }) => (
-  <Anchor href={href} target="_blank" rel="noreferrer" size="xs" title={href}>
+  <Anchor href={appUrl(href)} target="_blank" rel="noreferrer" size="xs" title={href}>
     <Group gap={4} wrap="nowrap" component="span" display="inline-flex">
       <Icon icon={icon} width={13} />
       <Text span>{label}</Text>
@@ -642,7 +642,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
           {previewLoading && <PreviewLoading label="Loading preview…" />}
           <iframe
             key={previewUrl}
-            src={previewUrl}
+            src={appUrl(previewUrl)}
             onLoad={() => setLoadedUrl(previewUrl)}
             style={{
               width: '100%',

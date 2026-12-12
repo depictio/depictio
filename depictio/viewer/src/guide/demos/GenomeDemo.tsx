@@ -13,7 +13,7 @@ import { Anchor, Badge, Box, Group, Skeleton, Stack, Text } from '@mantine/core'
 import { Icon } from '@iconify/react';
 
 import { dashboardHref, dashboardLinkClickHandler } from '../../dashboards/lib/dashboardLinks';
-import { genomeConfigOf } from 'depictio-react-core';
+import { genomeConfigOf, appUrl } from 'depictio-react-core';
 import type { GenomeDemoSource } from '../useGuideSources';
 
 function titleOf(title: unknown): string {
@@ -114,7 +114,7 @@ export const GenomeWhere: React.FC<{
           <Anchor
             size="sm"
             fw={600}
-            href={dashboardHref(t.dashboardId, mode)}
+            href={appUrl(dashboardHref(t.dashboardId, mode))}
             onClick={t.here ? dashboardLinkClickHandler(onCurrent) : undefined}
           >
             {t.tabLabel}

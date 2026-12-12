@@ -1,6 +1,7 @@
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { chapterFor } from './chapters';
 import { startChapter, startChapterAt } from './store';
+import { appPathname } from 'depictio-react-core';
 
 /** Read once at load: the listing pages rewrite their query string
  *  (`lib/listingUrl.ts`), which drops the flag before the session answers. */
@@ -21,7 +22,7 @@ const NO_WALKTHROUGH_PARAM =
  *       suite, so no card ever lands in a capture. */
 export function shouldSuppressWalkthrough(isDevMode: boolean, walkthroughDisabled: boolean): boolean {
   if (typeof window === 'undefined') return false;
-  if (window.location.pathname.startsWith('/auth')) return true;
+  if (appPathname().startsWith('/auth')) return true;
   if (isDevMode) return true;
   if (walkthroughDisabled) return true;
   return NO_WALKTHROUGH_PARAM;
@@ -54,7 +55,7 @@ export function useTourLauncher(): TourLauncher {
     label: guest ? 'Take the tour' : 'Take the tour of this page',
     start: () => {
       if (typeof window === 'undefined') return;
-      if (chapterFor(window.location.pathname, persona)) startChapter();
+      if (chapterFor(appPathname(), persona)) startChapter();
       else startChapterAt(guest ? 'dashboards-guest' : 'dashboards-builder', '/dashboards');
     },
   };

@@ -4,7 +4,7 @@
  */
 import { useCallback, useMemo } from 'react';
 import { notifications } from '@mantine/notifications';
-import { upsertComponent } from 'depictio-react-core';
+import { upsertComponent, appUrl } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import { buildMetadata } from '../buildMetadata';
 
@@ -50,7 +50,7 @@ export function useSaveComponent(): {
       });
       const dashboardId = state.dashboardId;
       window.setTimeout(() => {
-        window.location.assign(`/dashboard-edit/${dashboardId}`);
+        window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
       }, 600);
       // `saving` stays true: the page is about to navigate away, and every save
       // button reads it, so a second click cannot create a duplicate.

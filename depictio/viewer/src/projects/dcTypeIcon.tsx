@@ -1,7 +1,7 @@
 import React from 'react';
 import { Badge, Box, Group, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { multiqcLogoOverride } from 'depictio-react-core';
+import { multiqcLogoOverride, appUrl } from 'depictio-react-core';
 
 /** The type axis of a data collection: what kind of thing it holds, and so
  *  which components can bind to it. One entry per stored `dc_type`.
@@ -103,7 +103,7 @@ export const DcTypeIcon: React.FC<{
         component="img"
         darkHidden
         src={
-          multiqcLogoOverride('color') ?? `${import.meta.env.BASE_URL}logos/multiqc_icon_color.svg`
+          appUrl(multiqcLogoOverride('color') ?? `${import.meta.env.BASE_URL}logos/multiqc_icon_color.svg`)
         }
         alt="MultiQC"
         width={size}
@@ -114,7 +114,7 @@ export const DcTypeIcon: React.FC<{
         component="img"
         lightHidden
         src={
-          multiqcLogoOverride('white') ?? `${import.meta.env.BASE_URL}logos/multiqc_icon_white.svg`
+          appUrl(multiqcLogoOverride('white') ?? `${import.meta.env.BASE_URL}logos/multiqc_icon_white.svg`)
         }
         alt="MultiQC"
         width={size}

@@ -1,3 +1,4 @@
+import { BASE_PATH, stripBasePath } from 'depictio-react-core';
 /**
  * Where a visitor lands once they are authenticated, and how the page they
  * originally asked for survives the trip through the gate.
@@ -35,11 +36,13 @@ export function safePostAuthTarget(candidate: string | null | undefined): string
   try {
     const target = new URL(candidate, window.location.origin);
     if (target.origin !== window.location.origin) return DEFAULT_POST_AUTH_PATH;
-    const path = `${target.pathname}${target.search}${target.hash}`;
+    // App-relative: the gate check and the navigation both read it that way.
+    const pathname = stripBasePath(BASE_PATH, target.pathname);
+    const path = `${pathname}${target.search}${target.hash}`;
     // Never send someone back into the gate they just cleared: `/auth` would
     // re-run bootstrap and, with a session now in hand, bounce them onwards
     // anyway — a visible flicker at best, a loop at worst.
-    if (target.pathname.startsWith('/auth')) return DEFAULT_POST_AUTH_PATH;
+    if (pathname.startsWith('/auth')) return DEFAULT_POST_AUTH_PATH;
     // Strip protocol/host so we never accidentally emit a fully-qualified URL.
     return path;
   } catch {

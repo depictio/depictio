@@ -16,7 +16,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { useBrandAccents } from 'depictio-react-core';
+import { useBrandAccents, appUrl } from 'depictio-react-core';
 import type { BuilderRepoMetadata } from 'depictio-react-core';
 
 /** The repository's own logo for the current scheme, else the other one. */
@@ -68,7 +68,7 @@ export const RepoMetadata: React.FC<{ meta: BuilderRepoMetadata }> = ({ meta }) 
           )}
           {logo && (
             <img
-              src={logo}
+              src={appUrl(logo)}
               alt=""
               style={{ height: 28, maxWidth: 200, objectFit: 'contain', marginLeft: 'auto' }}
             />

@@ -41,6 +41,7 @@ import {
   Z_LAYERS,
   type DashboardVersionSummary,
   type RestoreVersionResult,
+  appUrl,
 } from 'depictio-react-core';
 
 import { groupByDay, versionTitle } from './format';
@@ -265,7 +266,7 @@ const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
       const target = dashboardId || version.family_id;
       // A new tab, so the editor's unsaved state is left untouched. The viewer
       // renders `?version=` read-only, behind a banner it cannot dismiss.
-      window.open(`/dashboard/${target}?version=${version.version_id}`, '_blank', 'noopener');
+      window.open(appUrl(`/dashboard/${target}?version=${version.version_id}`), '_blank', 'noopener');
     },
     [dashboardId],
   );

@@ -13,7 +13,7 @@ import {
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
-import { exportProjectZip, useBrandAccents } from 'depictio-react-core';
+import { exportProjectZip, useBrandAccents, appUrl } from 'depictio-react-core';
 import type { ProjectListEntry } from 'depictio-react-core';
 
 import {
@@ -36,7 +36,7 @@ const NavRow: React.FC<{
 }> = ({ icon, iconColor, label, href }) => (
   <Paper
     component="a"
-    href={href}
+    href={appUrl(href)}
     withBorder
     radius="sm"
     px="md"
@@ -190,14 +190,14 @@ const ProjectCard: React.FC<ProjectCardProps> = ({
               icon="mdi:database-outline"
               iconColor="var(--mantine-color-cyan-6)"
               label="Workflows & Data"
-              href={`/projects/${projectId}`}
+              href={appUrl(`/projects/${projectId}`)}
             />
 
             <NavRow
               icon="mdi:shield-account-outline"
               iconColor="var(--mantine-color-blue-6)"
               label="Roles and permissions"
-              href={`/projects/${projectId}/permissions`}
+              href={appUrl(`/projects/${projectId}/permissions`)}
             />
 
             <Accordion.Item value="management">
@@ -347,7 +347,7 @@ const DetailRow: React.FC<{
       {label}:
     </Text>
     {link ? (
-      <Anchor href={link} target="_blank" rel="noreferrer" size="sm">
+      <Anchor href={appUrl(link)} target="_blank" rel="noreferrer" size="sm">
         {value}
       </Anchor>
     ) : (

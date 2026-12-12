@@ -27,6 +27,7 @@ import {
   listProjects,
   updateProject as apiUpdateProject,
   useBrandAccents,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   CreateProjectInput,
@@ -181,7 +182,7 @@ const ProjectsApp: React.FC = () => {
       closeCreate();
       refresh();
       const query = tableId ? `?table=${encodeURIComponent(tableId)}` : '';
-      window.location.assign(`/projects/${projectId}${query}`);
+      window.location.assign(appUrl(`/projects/${projectId}${query}`));
     },
     [closeCreate, refresh],
   );
@@ -253,7 +254,7 @@ const ProjectsApp: React.FC = () => {
 
   const handleView = useCallback((project: ProjectListEntry) => {
     const projectId = (project._id ?? project.id) as string;
-    if (projectId) window.location.assign(`/projects/${projectId}`);
+    if (projectId) window.location.assign(appUrl(`/projects/${projectId}`));
   }, []);
 
   const handleDelete = useCallback(

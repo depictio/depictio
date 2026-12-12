@@ -54,6 +54,11 @@ pre-commit run --all-files         # mandatory after all code changes
 ### Frontend
 - **Mantine 7** for all new components; the Dash/DMC frontend is fully removed
 - Never hardcode colors — prefer Mantine native theming, CSS variables as last resort
+- The app can be served under a path prefix (JupyterHub `/user/<u>/proxy/<port>/`): root paths
+  go through `appUrl` where they leave the app (navigation, `href`, `src`, `fetch`, WebSocket) and
+  `window.location.pathname` is read with `appPathname` (`depictio-react-core/src/basePath.ts`;
+  `basePathSinks.test.ts` guards the literal forms, not a variable `href`/`src`). Server side:
+  `depictio/base_path.py`, `DEPICTIO_FASTAPI_BASE_PATH`, set by `depictio local up` (`--base-url`)
 
 ### Environment & Config
 - Config source of truth: `depictio/api/v1/configs/settings_models.py`

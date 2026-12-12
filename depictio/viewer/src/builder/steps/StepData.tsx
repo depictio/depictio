@@ -29,6 +29,7 @@ import {
   fetchDeltaShape,
   fetchSpecs,
   fetchDataCollectionConfig,
+  appUrl,
 } from 'depictio-react-core';
 import type { WorkflowEntry } from 'depictio-react-core';
 import { useGlassPages } from '../../chrome/variants/glass/pages';
@@ -499,7 +500,7 @@ const StepData: React.FC = () => {
             leftSection={
               componentMeta.type === 'multiqc' ? (
                 <img
-                  src="/dashboard/logos/multiqc_icon_white.svg"
+                  src={appUrl('/dashboard/logos/multiqc_icon_white.svg')}
                   alt=""
                   style={{ width: 14, height: 14, objectFit: 'contain' }}
                 />

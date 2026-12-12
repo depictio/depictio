@@ -1,3 +1,4 @@
+import { appUrl } from '../../../basePath';
 /**
  * The arithmetic behind `SpatialCellsRenderer`, kept out of React so it can be
  * tested without a DOM: which columns are markers, how a marker becomes a
@@ -361,7 +362,7 @@ export function imageS3Path(s3BaseFolder: string, relativePath: string): string 
 export function imageServeUrl(s3BaseFolder: string, relativePath: string): string {
   const full = imageS3Path(s3BaseFolder, relativePath);
   if (full === null) return relativePath;
-  return `/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(full)}`;
+  return appUrl(`/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(full)}`);
 }
 
 /** A number for a hover line: integers as they are, others to 4 significant

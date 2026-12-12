@@ -26,6 +26,7 @@ import {
   useBrandScopeAttributes,
   useComponentDiff,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import type { DataVersionState, InteractiveFilter, StoredMetadata } from 'depictio-react-core';
 
@@ -300,7 +301,7 @@ const CompareModal: React.FC<Props> = ({
           <Group gap="sm" justify="space-between" wrap="wrap">
             <DiffSummaryChip diff={diff} loading={loading} error={error} always />
             {href && (
-              <Anchor href={href} size="sm" data-testid="compare-open-history">
+              <Anchor href={appUrl(href)} size="sm" data-testid="compare-open-history">
                 <Group gap={4} wrap="nowrap">
                   <Icon icon="mdi:history" width={14} aria-hidden />
                   Open in History

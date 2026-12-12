@@ -88,6 +88,15 @@ export default defineConfig({
   // SPA is mounted at /dashboard/ by FastAPI in depictio/api/main.py.
   // The leading slash + trailing slash matter for bundle asset resolution.
   base: '/dashboard/',
+  // Chunks, their preloads and CSS url()s resolve against the file that names
+  // them, so the built bundle works under any proxy prefix without rewriting.
+  // index.html keeps `/dashboard/...` (it answers at nested routes); the server
+  // prefixes it there (depictio/base_path.py).
+  experimental: {
+    renderBuiltUrl(_filename, { hostType }) {
+      return hostType === 'html' ? undefined : { relative: true };
+    },
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

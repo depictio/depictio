@@ -33,6 +33,7 @@ import { ActiveHighlight } from '../highlight';
 import RefetchOverlay from './RefetchOverlay';
 import ComponentSkeleton from './ComponentSkeleton';
 import { useReportLoadStatus } from './DashboardLoadingProvider';
+import { appUrl } from '../basePath';
 
 interface ImageRendererProps {
   dashboardId: string;
@@ -242,7 +243,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
     // public project (whose plain URL serves without credentials).
     const signed = signedUrls[fullS3Path];
     if (signed) return signed;
-    return `/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(fullS3Path)}`;
+    return appUrl(`/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(fullS3Path)}`);
   };
 
   // Pick a row-id column the backend can filter on. Prefer an explicit
@@ -613,7 +614,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
                             }
                           >
                             <Image
-                              src={it.url}
+                              src={appUrl(it.url)}
                               alt={it.filename}
                               h={thumbnailSize}
                               w="100%"
@@ -706,7 +707,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
       >
         {modalSrc && (
           <Image
-            src={modalSrc}
+            src={appUrl(modalSrc)}
             alt={modalAlt}
             fit="contain"
             mah="80vh"
