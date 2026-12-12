@@ -13,9 +13,10 @@ file in the deployment's bucket. Tried in this order, first hit wins:
 The data that leaves the server is exactly the accession, the gene name and
 taxon, or the sequence. That is why ``settings.structure_resolver.enabled``
 defaults to False and the route answers 403 until an operator turns it on.
-Signed-in users only: the anonymous visitor of a public instance gets a 403
-(single-user mode, whose one user is the anonymous account, keeps working),
-so an open dashboard cannot be used to fill the bucket.
+Only signed-in users trigger them: the anonymous visitor of a public instance is
+served a structure already in the bucket cache and gets a 403 otherwise, so an
+open dashboard cannot be used to call the upstreams or fill the bucket
+(single-user mode, whose one user is the anonymous account, is not restricted).
 
 Only the upstream hosts named in the settings are ever contacted, redirects
 included, and every response is capped at ``max_bytes``. One request spends at
@@ -626,12 +627,15 @@ def resolve_structure(
                 "(set DEPICTIO_STRUCTURE_RESOLVER_ENABLED=true to allow it)."
             ),
         )
-    # 403, not 401: the browser client treats a 401 as an expired session and
-    # sends the visitor to the login page.
-    if getattr(current_user, "is_anonymous", False) and not settings.auth.is_single_user_mode:
-        raise HTTPException(status_code=403, detail=ANONYMOUS_REFUSAL)
     query = _normalise(payload, cfg)
     digest = query.cache_key()
+    if getattr(current_user, "is_anonymous", False) and not settings.auth.is_single_user_mode:
+        sidecar = _cache_lookup(cfg, digest)
+        if sidecar is None:
+            # 403, not 401: the browser client treats a 401 as an expired session
+            # and sends the visitor to the login page.
+            raise HTTPException(status_code=403, detail=ANONYMOUS_REFUSAL)
+        return _response(cfg, digest, sidecar, "cache")
     with _single_flight(digest):
         sidecar = _cache_lookup(cfg, digest)
         if sidecar is not None:

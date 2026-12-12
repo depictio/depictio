@@ -175,6 +175,15 @@ class TestGate:
         assert err.detail == sr.ANONYMOUS_REFUSAL
         assert upstreams.calls == [] and bucket.objects == {}
 
+    def test_anonymous_visitor_reads_a_cached_structure(self, monkeypatch, cfg, bucket, upstreams):
+        monkeypatch.setattr(settings.auth, "single_user_mode", False)
+        _afdb_hit(upstreams)
+        _resolve(SIGNED_IN, uniprot=ACC)
+        calls, stored = len(upstreams.calls), dict(bucket.objects)
+        served = _resolve(ANONYMOUS, uniprot=ACC)
+        assert (served["source"], served["origin"]) == ("cache", "afdb")
+        assert len(upstreams.calls) == calls and bucket.objects == stored
+
     def test_single_user_mode_anonymous_user_resolves(self, monkeypatch, cfg, bucket, upstreams):
         monkeypatch.setattr(settings.auth, "single_user_mode", True)
         _afdb_hit(upstreams)

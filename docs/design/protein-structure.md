@@ -1019,8 +1019,9 @@ Order, first hit wins (`structure_resolver.py`):
 Input is validated first: a UniProtKB accession pattern, a gene-symbol pattern that keeps the
 value out of the UniProt query syntax, a positive taxon, the 20 standard amino-acid letters. A
 sequence over the ESMFold cap with no accession or gene is a 400; with one, it is only noted as a
-miss. Answers: 403 when disabled or when the caller is the anonymous visitor of a public
-instance (single-user mode, whose one user is the anonymous account, is served), 400 for an
+miss. Answers: 403 when disabled, or when the caller is the anonymous visitor of a public
+instance and the structure is not cached yet (single-user mode, whose one user is the anonymous
+account, is not restricted), 400 for an
 invalid request, 404 when every upstream answered
 without a structure, 502 when an upstream failed (the detail names which; a failure outranks a
 miss), 500 when the bucket write failed.
@@ -1056,9 +1057,10 @@ up` passes every `DEPICTIO_STRUCTURE_RESOLVER_*` variable of the shell through, 
 **Privacy.** When enabled, exactly the accession, the gene symbol and taxon, or the sequence
 leaves the server, to EBI (AlphaFold DB), UniProt, or Meta's ESM Atlas. For unpublished
 sequences that can be a disclosure, which is why the resolver is off by default and answers 403
-until an operator turns it on. The route refuses anonymous visitors outside single-user mode, so
-on a public instance only signed-in users trigger those calls (and fill the bucket cache); the
-tile tells an anonymous visitor to sign in. The tile's info popover states the external call and
+until an operator turns it on. Outside single-user mode, only signed-in users trigger those calls
+(and fill the bucket cache). An anonymous visitor of a public instance is served structures already
+cached, and the tile tells them to sign in for any other. The cache is shared by the whole
+instance, so that visitor can get the model of a sequence or identifier they already hold. The tile's info popover states the external call and
 names the service from `upstream`, with links to it. A collapsed "Technical details" section
 (Show details / Hide details) lists the service, the endpoint (monospace, copyable, not linked),
 the method and body, what comes back, what is stored and the server switch, so the call is
