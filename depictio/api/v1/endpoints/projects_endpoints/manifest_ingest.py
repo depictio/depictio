@@ -352,25 +352,19 @@ def _revert_dc_ingest(
     _restore_dc_files(_dc_id(dc_dict), files_before)
 
 
-def _registers_runs(workflow_dict: dict, dc_dict: dict) -> bool:
+def _registers_runs(dc_dict: dict) -> bool:
     """Whether a data collection's scan writes the workflow's ``WorkflowRun`` documents.
 
     Two scans do. The ``recursive`` walk (``scan_files_for_workflow``) registers
-    one run per run folder. An ``s3_prefix`` scan of a ``sequencing-runs``
-    workflow (``scan_s3_prefix_for_data_collection``), which is what a recursive
-    collection becomes under an ``s3://`` data root, registers one run per run
-    directory under its prefix. Every other scan (single, url, manifest, a flat
-    s3_prefix) registers files only: the run its files name is never written.
+    one run per run folder. An ``s3_prefix`` scan
+    (``scan_s3_prefix_for_data_collection``), which is what a recursive
+    collection becomes under an ``s3://`` data root, registers the one run of a
+    flat workflow, or one run per run directory of a ``sequencing-runs`` one.
+    Every other scan (single, url, manifest) registers files only: the run its
+    files name is never written.
     """
     mode = str(((dc_dict.get("config") or {}).get("scan") or {}).get("mode") or "").lower()
-    if mode == "recursive":
-        return True
-    location = workflow_dict.get("data_location") or {}
-    return (
-        mode == "s3_prefix"
-        and location.get("structure") == "sequencing-runs"
-        and bool(location.get("runs_regex"))
-    )
+    return mode in ("recursive", "s3_prefix")
 
 
 def _scan_failure(scan_result: dict | None) -> str | None:
@@ -1334,11 +1328,12 @@ def _scan_leaders(
 
     Those are the collections whose scan writes the workflow's ``WorkflowRun``
     documents (``_registers_runs``): the recursive ones, whose walk of the run
-    folders registers one run per folder, and the ``s3_prefix`` ones of a
-    ``sequencing-runs`` workflow, which register one per run directory under
-    the prefix. Every one of them shares the workflow's runs. One task per
+    folders registers one run per folder, and the ``s3_prefix`` ones, which
+    register one per run directory under the prefix, or the single run of a
+    flat workflow. Every one of them shares the workflow's runs. One task per
     collection, each scanning for itself, would race to create the same runs
-    (two documents for one run, or files naming a run that is never written).
+    (two documents for one run, or files naming a run that is never written),
+    and to add its stats to the scan the others wrote.
     So the first of them to be dispatched is the scan leader and scans for all
     of them, one after the other; the others wait for its step
     (``depends_on``) and only process.
@@ -1350,7 +1345,7 @@ def _scan_leaders(
     for tag, dc_id, wf_i, _entries in to_dispatch:
         workflow = workflows[wf_i] if wf_i < len(workflows) else {}
         dc = next((d for d in workflow.get("data_collections") or [] if _dc_id(d) == dc_id), {})
-        if _registers_runs(workflow, dc):
+        if _registers_runs(dc):
             members.setdefault(wf_i, []).append((tag, dc_id))
 
     leaders: dict[str, list[str]] = {}
