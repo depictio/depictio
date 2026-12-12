@@ -73,6 +73,8 @@ import {
   renameDataCollection,
   useBrandAccents,
   useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   TableEditStatus,
@@ -358,7 +360,7 @@ function engineDescription(wf: WorkflowShape): string | null {
 
 /** Read project ID from /projects/{id}[/permissions] pathname. */
 function readProjectIdFromPath(): string | null {
-  const m = window.location.pathname.match(/^\/projects\/([^/?#]+)/);
+  const m = appPathname().match(/^\/projects\/([^/?#]+)/);
   return m?.[1] || null;
 }
 
@@ -1221,7 +1223,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
   const createDashboardButton = (
     <Button
       component="a"
-      href={`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`}
+      href={appUrl(`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`)}
       leftSection={<Icon icon="mdi:view-dashboard-outline" width={16} />}
       data-disabled={!project ? true : undefined}
       data-testid="project-create-dashboard"
@@ -1291,7 +1293,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
               </Button>
               <Button
                 component="a"
-                href={`/projects/${projectId}/permissions`}
+                href={appUrl(`/projects/${projectId}/permissions`)}
                 variant="default"
                 leftSection={<ShieldCheck size={17} strokeWidth={1.8} aria-hidden />}
               >
@@ -1368,7 +1370,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
             </Button>
             <Button
               component="a"
-              href={`/projects/${projectId}/permissions`}
+              href={appUrl(`/projects/${projectId}/permissions`)}
               variant="subtle"
               color="blue"
               leftSection={<Icon icon="mdi:shield-account-outline" width={16} />}
@@ -1377,7 +1379,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
             </Button>
             <Button
               component="a"
-              href="/projects"
+              href={appUrl('/projects')}
               variant="subtle"
               color="gray"
               leftSection={<Icon icon="mdi:arrow-left" width={16} />}
@@ -1777,7 +1779,7 @@ const WorkflowsPanel: React.FC<{
                 <span className="pd-wf-chip">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt=""
                       width={22}
                       height={22}
@@ -1878,7 +1880,7 @@ const WorkflowsPanel: React.FC<{
                 <Group gap="xs" wrap="nowrap">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt={templateSource ?? 'workflow'}
                       width={20}
                       height={20}

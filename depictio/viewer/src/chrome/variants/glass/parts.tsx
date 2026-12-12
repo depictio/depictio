@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, Popover, Tooltip } from '@mantine/core';
-import { useBrandScopeAttributes, useIsStaticBundle, Z_LAYERS } from 'depictio-react-core';
+import { useBrandScopeAttributes, useIsStaticBundle, Z_LAYERS, appUrl } from 'depictio-react-core';
 import {
   ArrowLeft,
   Bell,
@@ -110,7 +110,7 @@ export const RailTabs: React.FC<{ nav: TabNavModel }> = ({ nav }) => (
             openDelay={150}
           >
             <a
-              href={tab.href}
+              href={appUrl(tab.href)}
               className="hy-tab"
               data-active={tab.active || undefined}
               aria-current={tab.active ? 'page' : undefined}
@@ -141,7 +141,7 @@ export const TabList: React.FC<{
         {section.items.map((tab) => (
           <a
             key={tab.id}
-            href={tab.href}
+            href={appUrl(tab.href)}
             className="hy-tablist-item"
             data-active={tab.active || undefined}
             aria-current={tab.active ? 'page' : undefined}
@@ -157,7 +157,7 @@ export const TabList: React.FC<{
     {tools && <div className="hy-tablist-section">
       {nav.guide && (
         <a
-          href={nav.guide.href}
+          href={appUrl(nav.guide.href)}
           onClick={(e) => {
             nav.guide?.onClick(e);
             onNavigate?.();
@@ -190,7 +190,7 @@ export const TabList: React.FC<{
           <span className="hy-tablist-label">Project · {nav.project.name}</span>
         </button>
       )}
-      <BackToDashboards href={nav.backHref} />
+      <BackToDashboards href={appUrl(nav.backHref)} />
     </div>}
   </nav>
 );
@@ -228,7 +228,7 @@ export const SideRow: React.FC<{
     'data-tour-id': tourId,
   };
   const el = href ? (
-    <a href={href} onClick={onClick} {...shared}>
+    <a href={appUrl(href)} onClick={onClick} {...shared}>
       {body}
     </a>
   ) : (
@@ -328,7 +328,7 @@ const ProfileTileLive: React.FC = () => {
   if (who.signIn) {
     return (
       <Tooltip label={who.signInLabel} withArrow>
-        <a href={SIGN_IN_PATH} onClick={rememberHere} className="hy-avatar" aria-label={who.signInLabel}>
+        <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="hy-avatar" aria-label={who.signInLabel}>
           <LogIn size={18} strokeWidth={1.9} aria-hidden />
         </a>
       </Tooltip>
@@ -336,9 +336,9 @@ const ProfileTileLive: React.FC = () => {
   }
   return (
     <Tooltip label="Account settings" withArrow>
-      <a href="/profile" className="hy-avatar" aria-label="Account settings" data-testid="profile-tile">
+      <a href={appUrl('/profile')} className="hy-avatar" aria-label="Account settings" data-testid="profile-tile">
         {who.avatarUrl ? (
-          <AvatarPicture src={who.avatarUrl} />
+          <AvatarPicture src={appUrl(who.avatarUrl)} />
         ) : (
           (who.mono ?? <UserRound size={18} strokeWidth={1.9} aria-hidden />)
         )}
@@ -353,17 +353,17 @@ const ProfileRowsLive: React.FC = () => {
   const who = useAccountIdentity();
   if (who.signIn) {
     return (
-      <a href={SIGN_IN_PATH} onClick={rememberHere} className="hy-sheet-link">
+      <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="hy-sheet-link">
         <LogIn size={18} strokeWidth={STROKE} aria-hidden />
         <span>{who.signInLabel}</span>
       </a>
     );
   }
   return (
-    <a href="/profile" className="hy-sheet-link" data-testid="profile-rows">
+    <a href={appUrl('/profile')} className="hy-sheet-link" data-testid="profile-rows">
       <span className="hy-avatar hy-avatar--sm" aria-hidden>
         {who.avatarUrl ? (
-          <AvatarPicture src={who.avatarUrl} />
+          <AvatarPicture src={appUrl(who.avatarUrl)} />
         ) : (
           (who.mono ?? <UserRound size={14} strokeWidth={1.9} />)
         )}
@@ -506,7 +506,7 @@ const HomeMark: React.FC<{ home: string; height: number; markSize: number }> = (
   return (
     <Tooltip label="All dashboards" withArrow openDelay={400}>
       <a
-        href={home}
+        href={appUrl(home)}
         className={cn('hy-top-brand', markOnly && 'hy-top-brand--mark')}
         aria-label="depictio: all dashboards"
         data-testid={markOnly ? 'glass-logo' : undefined}
@@ -779,7 +779,7 @@ export const ReportRow: React.FC<{ open: boolean }> = ({ open }) => {
 /** "All dashboards" in the phone sheet; a static bundle has no such page. */
 const BackToDashboards: React.FC<{ href: string }> = ({ href }) =>
   useIsStaticBundle() ? null : (
-    <a href={href} className="hy-tablist-item hy-tablist-quiet">
+    <a href={appUrl(href)} className="hy-tablist-item hy-tablist-quiet">
       <span className="hy-tablist-icon">
         <ArrowLeft size={20} strokeWidth={1.9} aria-hidden />
       </span>

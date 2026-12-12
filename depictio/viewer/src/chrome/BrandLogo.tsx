@@ -1,7 +1,7 @@
 import React from 'react';
 import { useComputedColorScheme } from '@mantine/core';
 
-import { resolveBrandLogo, type BrandTheme, useSignedDashboardLogoUrl } from 'depictio-react-core';
+import { resolveBrandLogo, type BrandTheme, useSignedDashboardLogoUrl, appUrl } from 'depictio-react-core';
 
 import { useBranding } from '../branding';
 import DepictioWordmark from './DepictioWordmark';
@@ -94,7 +94,7 @@ export default function BrandLogo({
 
   return (
     <img
-      src={signedSrc}
+      src={appUrl(signedSrc)}
       alt={alt}
       data-testid={testId}
       style={{

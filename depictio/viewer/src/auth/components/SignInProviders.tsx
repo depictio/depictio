@@ -1,6 +1,6 @@
 import { Button } from '@mantine/core';
 import { KeyRound } from 'lucide-react';
-import { oidcLoginUrl } from 'depictio-react-core';
+import { oidcLoginUrl, appUrl } from 'depictio-react-core';
 import type { SsoProvider } from 'depictio-react-core';
 
 import { returnPathOrDefault } from '../guestSignIn';
@@ -33,7 +33,7 @@ export default function SignInProviders({ providers }: Props) {
           leftSection={
             p.id === 'google' ? (
               <img
-                src={`${import.meta.env.BASE_URL}logos/google_g.svg`}
+                src={appUrl(`${import.meta.env.BASE_URL}logos/google_g.svg`)}
                 alt=""
                 width={18}
                 height={18}
@@ -45,7 +45,7 @@ export default function SignInProviders({ providers }: Props) {
           }
           onClick={() => {
             rememberReturnTo();
-            window.location.assign(oidcLoginUrl(p.id, returnPathOrDefault()));
+            window.location.assign(appUrl(oidcLoginUrl(p.id, returnPathOrDefault())));
           }}
         >
           {p.label}

@@ -1,6 +1,6 @@
 import { Loader, Stack, Text } from '@mantine/core';
 import { useEffect } from 'react';
-import { oidcCallbackUrl } from 'depictio-react-core';
+import { oidcCallbackUrl, appUrl } from 'depictio-react-core';
 
 import AuthCard from './AuthCard';
 
@@ -15,7 +15,7 @@ import AuthCard from './AuthCard';
  */
 export default function LegacyOAuthCallbackForwarder() {
   useEffect(() => {
-    window.location.replace(oidcCallbackUrl('google', window.location.search));
+    window.location.replace(appUrl(oidcCallbackUrl('google', window.location.search)));
   }, []);
 
   return (

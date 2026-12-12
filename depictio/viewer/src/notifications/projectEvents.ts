@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef } from 'react';
 
-import { fetchChangesInbox, realtimeAvailable } from 'depictio-react-core';
+import { fetchChangesInbox, realtimeAvailable, appUrl } from 'depictio-react-core';
 
 /** `localStorage` key the shared session lives under (see react-core `api.ts`). */
 const SESSION_KEY = 'local-store';
@@ -51,7 +51,7 @@ function webSocketUrl(): string {
   const apiPort = port === '5080' ? '8058' : port;
   const suffix = apiPort && apiPort !== '80' && apiPort !== '443' ? `:${apiPort}` : '';
   // No credential in the URL — the JWT travels as the first WebSocket message.
-  return `${scheme}//${hostname}${suffix}/depictio/api/v1/events/ws`;
+  return `${scheme}//${hostname}${suffix}${appUrl('/depictio/api/v1/events/ws')}`;
 }
 
 /**

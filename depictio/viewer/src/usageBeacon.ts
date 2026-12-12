@@ -1,4 +1,4 @@
-import { sendUsageHit } from 'depictio-react-core';
+import { sendUsageHit, appPathname } from 'depictio-react-core';
 
 /** Which app a path opens, for the internal usage statistics. */
 export function usagePathKind(pathname: string): { kind: string; dashboardId: string | null } {
@@ -11,7 +11,7 @@ export function usagePathKind(pathname: string): { kind: string; dashboardId: st
 
 /** One beacon per page load. Headless `/embed` renders are not visits. */
 export function trackPageView(): void {
-  const { pathname } = window.location;
+  const pathname = appPathname();
   if (pathname.startsWith('/embed/')) return;
   const { kind, dashboardId } = usagePathKind(pathname);
   try {

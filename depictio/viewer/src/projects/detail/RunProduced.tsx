@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import { Anchor, Badge, Group, Loader, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { fetchDeltaHistory, fetchMultiQCByDataCollection } from 'depictio-react-core';
+import { fetchDeltaHistory, fetchMultiQCByDataCollection, appUrl } from 'depictio-react-core';
 import type {
   DeltaVersionEntry,
   MonitoringIngestionRun,
@@ -230,7 +230,7 @@ export const RunProduced: React.FC<{
                   {w.kind === 'commits' && w.commits.length > 0 && (
                     <Anchor
                       size="sm"
-                      href={newRowsHref(projectId, w.dcId, [run.run_tag])}
+                      href={appUrl(newRowsHref(projectId, w.dcId, [run.run_tag]))}
                       data-testid={`run-view-rows-${w.tag}`}
                     >
                       View rows

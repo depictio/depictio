@@ -20,6 +20,8 @@ import {
   adminUrl,
   parseAdminUrl,
   type IngestionFilters,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 
 import { AppSidebar } from '../chrome';
@@ -49,7 +51,7 @@ interface ActivityRoute {
  *  filters use the admin page's codec, so a link copied from either page
  *  means the same thing on both. */
 function readRoute(): ActivityRoute {
-  const segment = /^\/activity(?:\/([^/]+))?/.exec(window.location.pathname)?.[1];
+  const segment = /^\/activity(?:\/([^/]+))?/.exec(appPathname())?.[1];
   const pane = (PANES as readonly (string | undefined)[]).includes(segment)
     ? (segment as ActivityPane)
     : 'tasks';
@@ -72,8 +74,8 @@ function routeUrl({ pane, ingestion }: ActivityRoute): string {
  *  previous page). */
 function writeRoute(route: ActivityRoute, mode: 'push' | 'replace'): void {
   const next = routeUrl(route);
-  if (next === `${window.location.pathname}${window.location.search}`) return;
-  const url = `${next}${window.location.hash}`;
+  if (next === `${appPathname()}${window.location.search}`) return;
+  const url = appUrl(`${next}${window.location.hash}`);
   if (mode === 'push') window.history.pushState(window.history.state, '', url);
   else window.history.replaceState(window.history.state, '', url);
 }
@@ -141,7 +143,7 @@ const ActivityApp: React.FC = () => {
               Activity is shown to signed-in users of instances with accounts. It is not offered on
               public or demo instances.
             </Text>
-            <Button component="a" href="/dashboards" variant="light">
+            <Button component="a" href={appUrl('/dashboards')} variant="light">
               Back to dashboards
             </Button>
           </Stack>

@@ -5,6 +5,7 @@
 import type { GenomeBrowserTarget } from './browserTarget';
 import { locusOfInterval, type GenomicInterval } from '../../highlight/genomicHover';
 import { announcePendingLocus, writePendingLocus } from './pendingLocus';
+import { appUrl } from '../../basePath';
 
 /** Look of the action, stated once. The icon is one the bundled subset holds
  *  (the browser tile uses it for its own header). */
@@ -66,7 +67,7 @@ export function centreGenomeBrowser(
 export function openInGenomeBrowser(
   target: GenomeBrowserTarget,
   locus: string,
-  io: { assign: (href: string) => void } = { assign: (href) => window.location.assign(href) },
+  io: { assign: (href: string) => void } = { assign: (href) => window.location.assign(appUrl(href)) },
 ): void {
   const pending = { dashboardId: target.dashboardId, index: target.index, locus };
   if (target.here) {

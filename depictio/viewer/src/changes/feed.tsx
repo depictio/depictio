@@ -21,7 +21,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { Z_LAYERS } from 'depictio-react-core';
+import { Z_LAYERS, appUrl } from 'depictio-react-core';
 
 import { formatDateTimeVerbose, formatRelative } from '../lib/datetime';
 import { CHANGE_COLOR } from './palette';
@@ -107,7 +107,7 @@ export const FeedLink: React.FC<{ action: FeedAction }> = ({ action }) => {
     );
   }
   return (
-    <Anchor href={action.href} {...common} {...(action.newTab ? { target: '_blank', rel: 'noopener' } : {})}>
+    <Anchor href={appUrl(action.href)} {...common} {...(action.newTab ? { target: '_blank', rel: 'noopener' } : {})}>
       {action.label}
     </Anchor>
   );
@@ -216,7 +216,7 @@ export const FeedItem: React.FC<FeedItemProps> = ({
   if (href || onClick) {
     return (
       <UnstyledButton
-        {...(href ? { component: 'a' as const, href } : {})}
+        {...(href ? { component: 'a' as const, href: appUrl(href) } : {})}
         onClick={onClick}
         className="dc-feed-item dc-feed-item--interactive"
         {...data}
@@ -308,7 +308,7 @@ export const FeedIconAction: React.FC<{
       radius="md"
       aria-label={label}
       aria-pressed={onClick && !href ? active : undefined}
-      {...(href ? { component: 'a' as const, href } : {})}
+      {...(href ? { component: 'a' as const, href: appUrl(href) } : {})}
       onClick={(e: React.MouseEvent) => {
         e.stopPropagation();
         onClick?.();

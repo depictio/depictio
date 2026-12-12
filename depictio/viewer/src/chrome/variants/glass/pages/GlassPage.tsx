@@ -22,7 +22,7 @@
 import React from 'react';
 import { MantineThemeContext, Tooltip, useMantineTheme } from '@mantine/core';
 import type { MantineTheme } from '@mantine/core';
-import { BRAND_PALETTES, brandAccent, useBranding } from 'depictio-react-core';
+import { BRAND_PALETTES, brandAccent, useBranding, appUrl } from 'depictio-react-core';
 import {
   Activity,
   Bell,
@@ -211,7 +211,7 @@ export const ProfileKey: React.FC = () => {
   if (who.signIn) {
     return (
       <Tooltip label={who.signInLabel} withArrow>
-        <a href={SIGN_IN_PATH} onClick={rememberHere} className="gp-avatar" aria-label={who.signInLabel}>
+        <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="gp-avatar" aria-label={who.signInLabel}>
           <LogIn size={18} strokeWidth={1.9} aria-hidden />
         </a>
       </Tooltip>
@@ -219,9 +219,9 @@ export const ProfileKey: React.FC = () => {
   }
   return (
     <Tooltip label="Account settings" withArrow>
-      <a href="/profile" className="gp-avatar" aria-label="Account settings" data-testid="profile-key">
+      <a href={appUrl('/profile')} className="gp-avatar" aria-label="Account settings" data-testid="profile-key">
         {who.avatarUrl ? (
-          <AvatarPicture src={who.avatarUrl} />
+          <AvatarPicture src={appUrl(who.avatarUrl)} />
         ) : (
           (who.mono ?? <UserRound size={18} strokeWidth={1.9} aria-hidden />)
         )}
@@ -239,7 +239,7 @@ export const HomeMark: React.FC<{ height: number; href?: string }> = ({ height, 
   if (mode === 'none') return null;
   return (
     <Tooltip label="All dashboards" withArrow openDelay={400}>
-      <a href={href} className="gp-brand" aria-label="depictio: all dashboards">
+      <a href={appUrl(href)} className="gp-brand" aria-label="depictio: all dashboards">
         <BrandLogo height={height} width="auto" testId="glass-pages-logo" />
       </a>
     </Tooltip>
@@ -268,7 +268,7 @@ const TopBar: React.FC<{ section: SidebarSection; crumbs: Crumb[] }> = ({ sectio
                   {c.label}
                 </span>
               ) : (
-                <a className="gp-trail-link" href={c.href} title={c.label}>
+                <a className="gp-trail-link" href={appUrl(c.href)} title={c.label}>
                   {c.label}
                 </a>
               )}
@@ -332,7 +332,7 @@ const StatusFoot: React.FC<{ open: boolean }> = ({ open }) => {
       </ServerInfoPopover>
       {mode && open && (guest.available || guest.adminAvailable) ? (
         // A guest on a public instance: the mode line is also the way to sign in.
-        <a href={SIGN_IN_PATH} onClick={rememberHere} className="gp-mode gp-mode--link" data-testid="gp-mode-sign-in">
+        <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="gp-mode gp-mode--link" data-testid="gp-mode-sign-in">
           <ModeIcon size={14} strokeWidth={STROKE} aria-hidden />
           {mode} · {guest.available ? 'Sign in' : ADMIN_SIGN_IN_LABEL}
         </a>
@@ -385,7 +385,7 @@ const Sidebar: React.FC<{ section: SidebarSection; open: boolean; onToggle: () =
           return (
             <Tooltip key={entry.href} label={entry.label} withArrow position="right" disabled={open} openDelay={150}>
               <a
-                href={entry.href}
+                href={appUrl(entry.href)}
                 className="gp-row"
                 data-active={active || undefined}
                 aria-current={active ? 'page' : undefined}
@@ -420,7 +420,7 @@ const PhoneBar: React.FC<{ section: SidebarSection }> = ({ section }) => {
         return (
           <a
             key={entry.href}
-            href={entry.href}
+            href={appUrl(entry.href)}
             className="gp-tabbar-key"
             data-active={active || undefined}
             aria-current={active ? 'page' : undefined}

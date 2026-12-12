@@ -7,6 +7,7 @@ import { STROKE } from '../chrome/variants/glass/icons';
 import type { PreviewScheme } from './previewProtocol';
 import type { FrameBridge } from './useFrameBridge';
 import type { PreviewJobApi } from './usePreviewJob';
+import { appUrl } from 'depictio-react-core';
 
 function elapsedLabel(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -189,7 +190,7 @@ const PreviewPane: React.FC<PreviewPaneProps> = ({ job, bridge, scheme, syncScro
             ref={bridge.iframeRef}
             key={job.previewUrl}
             title="Report preview"
-            src={job.previewUrl}
+            src={appUrl(job.previewUrl)}
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             onLoad={bridge.onFrameLoad}
             data-testid="report-preview-frame"

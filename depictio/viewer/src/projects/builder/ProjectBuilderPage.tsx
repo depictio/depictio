@@ -37,6 +37,7 @@ import {
   takeBuilderHandoff,
   toBaseEdits,
   useBrandAccents,
+  appUrl,
 } from 'depictio-react-core';
 import type { BuilderHandoff, FromRunReport, TemplateInfo } from 'depictio-react-core';
 
@@ -274,7 +275,7 @@ const ServerFlow: React.FC<{
         }}
         onClose={() => {
           const id = created?.project_id;
-          window.location.assign(id ? `/projects/${id}` : '/projects');
+          window.location.assign(appUrl(id ? `/projects/${id}` : '/projects'));
         }}
       />
     </FolderRunsProvider>
@@ -331,7 +332,7 @@ const ServerBuilder: React.FC = () => {
           </Group>
           <Button
             component="a"
-            href="/projects"
+            href={appUrl('/projects')}
             variant="subtle"
             color="gray"
             leftSection={<Icon icon="mdi:arrow-left" width={16} />}

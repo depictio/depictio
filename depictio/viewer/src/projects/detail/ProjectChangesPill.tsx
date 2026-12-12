@@ -24,6 +24,7 @@ import {
 import { formatRelativeTime } from '../../lib/datetime';
 import { compactCount } from '../../monitoring/format';
 import type { ProjectChanges } from './useProjectChanges';
+import { appUrl } from 'depictio-react-core';
 
 /** What a refreshed collection gained, in the words a reader looks for. */
 export function dataChangeFacts(d: DataChange): string[] {
@@ -127,7 +128,7 @@ export const ProjectChangesPill: React.FC<{
                       )}
                       by={d.by}
                       at={d.at}
-                      href={`/projects/${projectId}?table=${d.dc_id}`}
+                      href={appUrl(`/projects/${projectId}?table=${d.dc_id}`)}
                     />
                   ))}
                 </FeedSection>
@@ -158,7 +159,7 @@ export const ProjectChangesPill: React.FC<{
                       title={d.title || 'Untitled dashboard'}
                       summary={`${d.versions} new version${d.versions === 1 ? '' : 's'}`}
                       by={d.authors}
-                      href={`/dashboard/${d.family_id}`}
+                      href={appUrl(`/dashboard/${d.family_id}`)}
                     />
                   ))}
                 </FeedSection>

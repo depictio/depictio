@@ -15,7 +15,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
-import { createDashboard, deleteDashboard as apiDeleteDashboard, duplicateDashboard as apiDuplicateDashboard, editDashboard as apiEditDashboard, exportDashboardJson, importDashboardJson, listDashboards, listProjects, useBrandAccents } from 'depictio-react-core';
+import { createDashboard, deleteDashboard as apiDeleteDashboard, duplicateDashboard as apiDuplicateDashboard, editDashboard as apiEditDashboard, exportDashboardJson, importDashboardJson, listDashboards, listProjects, useBrandAccents, appUrl } from 'depictio-react-core';
 import type {
   CreateDashboardInput,
   DashboardListEntry,
@@ -225,7 +225,7 @@ const DashboardsApp: React.FC = () => {
    *  Recently opened pile. localStorage-only — see lib/dashboardRecents.ts. */
   const handleView = useCallback((dashboard: DashboardListEntry) => {
     recordDashboardOpen(String(dashboard.dashboard_id));
-    window.location.assign(`/dashboard/${dashboard.dashboard_id}`);
+    window.location.assign(appUrl(`/dashboard/${dashboard.dashboard_id}`));
   }, []);
 
   const handleExport = useCallback(async (dashboard: DashboardListEntry) => {

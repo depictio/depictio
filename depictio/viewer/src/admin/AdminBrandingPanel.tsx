@@ -29,6 +29,7 @@ import {
   updateInstanceLook,
   uploadBrandingLogo,
   useResolvedBrandTheme,
+  appUrl,
 } from 'depictio-react-core';
 import type { AdminBrandingState, BrandPreset, BrandTheme } from 'depictio-react-core';
 import { setBranding } from '../branding';
@@ -97,7 +98,7 @@ const LogoField: React.FC<{
       )}
       {(value ?? envDefault) && (
         <img
-          src={value ?? envDefault ?? undefined}
+          src={appUrl(value ?? envDefault ?? undefined)}
           alt=""
           style={{ height: 32, maxWidth: 160, objectFit: 'contain' }}
         />

@@ -8,7 +8,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useMantineColorScheme } from '@mantine/core';
-import { previewMultiQC, readMultiqcSelection } from 'depictio-react-core';
+import { previewMultiQC, readMultiqcSelection, appUrl } from 'depictio-react-core';
 import Plot from 'react-plotly.js';
 import { useBuilderStore } from '../store/useBuilderStore';
 import PreviewPanel from '../shared/PreviewPanel';
@@ -101,9 +101,9 @@ const MultiQCPreview: React.FC = () => {
             preview reads visually the same as the dashboard runtime. */}
           <img
             src={
-              colorScheme === 'dark'
+              appUrl(colorScheme === 'dark'
                 ? '/dashboard/logos/multiqc_icon_white.svg'
-                : '/dashboard/logos/multiqc_icon_dark.svg'
+                : '/dashboard/logos/multiqc_icon_dark.svg')
             }
             title="Generated with MultiQC"
             alt="MultiQC"

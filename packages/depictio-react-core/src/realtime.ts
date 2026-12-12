@@ -26,6 +26,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 
 import { ensureFreshAccessToken, fetchAuthStatus } from './api';
+import { appUrl } from './basePath';
 
 let realtimeAvailablePromise: Promise<boolean> | null = null;
 
@@ -144,7 +145,7 @@ function buildWebSocketUrl(dashboardId: string): string {
   if (window.location.protocol === 'http:' && (port === '80' || port === '')) port = null;
 
   const portSuffix = port ? `:${port}` : '';
-  return `${proto}//${hostname}${portSuffix}/depictio/api/v1/events/ws?dashboard_id=${encodeURIComponent(dashboardId)}`;
+  return `${proto}//${hostname}${portSuffix}${appUrl('/depictio/api/v1/events/ws')}?dashboard_id=${encodeURIComponent(dashboardId)}`;
 }
 
 // A WebSocket cannot ride `authFetch`, so these two connect paths resolve the

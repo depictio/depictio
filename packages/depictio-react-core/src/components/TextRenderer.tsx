@@ -45,6 +45,7 @@ import { textLogoSrc } from './textLogo';
 import { LEGEND_MAX, legendColumnOf, legendEntries } from './textLegend';
 import type { LegendEntry } from './textLegend';
 import { useCategoryColorSource } from '../hooks/useCategoryColors';
+import { appUrl } from '../basePath';
 
 interface TextRendererProps {
   metadata: StoredMetadata;
@@ -233,7 +234,7 @@ const renderInlineMarkdown = (
           return (
             <Anchor
               key={idx}
-              href={target.href}
+              href={appUrl(target.href)}
               inherit
               fw={600}
               // In the tab's colour as well as its icon: the link is the tab.
@@ -294,7 +295,7 @@ const renderInlineMarkdown = (
         return (
           <Anchor
             key={idx}
-            href={token.href}
+            href={appUrl(token.href)}
             // A dashboard is a working surface: an outbound link opens beside
             // it, never over it. Same-origin paths navigate in place.
             target={token.external ? '_blank' : undefined}
@@ -1119,7 +1120,7 @@ const TextRenderer: React.FC<TextRendererProps> = ({
             // (up to 8:1) its width, so the pipeline name reads at about the
             // same size whichever layout a pipeline ships.
             <img
-              src={logoSrc}
+              src={appUrl(logoSrc)}
               alt={rawTitle}
               onError={() => setFailedLogo(logoSrc)}
               style={{

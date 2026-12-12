@@ -96,6 +96,8 @@ import {
   GenomeDebugPanel,
   bundleOpeningFilters,
   useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   DashboardData,
@@ -2032,7 +2034,7 @@ const App: React.FC = () => {
                 <Group gap={8} wrap="nowrap" style={{ flexShrink: 0 }}>
                   <Button
                     component="a"
-                    href={`/projects/${ingestionProjectId}#ingestion`}
+                    href={appUrl(`/projects/${ingestionProjectId}#ingestion`)}
                     size="xs"
                     radius="xl"
                     variant="white"
@@ -2173,7 +2175,7 @@ const App: React.FC = () => {
                     role="primary"
                     icon="edit"
                     label="Start editing"
-                    href={`/dashboard-edit/${dashboardId}`}
+                    href={appUrl(`/dashboard-edit/${dashboardId}`)}
                   />
                 )}
               </Stack>
@@ -2593,7 +2595,7 @@ export default App;
 // ---------------------------------------------------------------------------
 
 function extractDashboardId(): string | null {
-  const path = window.location.pathname;
+  const path = appPathname();
   const match = path.match(/\/dashboard\/([^/?#]+)/);
   if (match?.[1]) return match[1];
   // Serverless static bundles have no /dashboard/<id> route (they load from

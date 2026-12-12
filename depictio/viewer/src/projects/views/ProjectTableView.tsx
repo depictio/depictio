@@ -34,6 +34,7 @@ import {
   formatRelative,
   timestampSortKey,
 } from '../../lib/datetime';
+import { appUrl } from 'depictio-react-core';
 
 export interface ProjectTableViewProps {
   projects: ProjectListEntry[];
@@ -542,7 +543,7 @@ const ProjectTableView: React.FC<ProjectTableViewProps> = ({
                           className={glass ? 'dc-row-action' : undefined}
                           size="sm"
                           component="a"
-                          href={`/projects/${r.id}`}
+                          href={appUrl(`/projects/${r.id}`)}
                           aria-label="Open data manager"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -556,7 +557,7 @@ const ProjectTableView: React.FC<ProjectTableViewProps> = ({
                           className={glass ? 'dc-row-action' : undefined}
                           size="sm"
                           component="a"
-                          href={`/projects/${r.id}/permissions`}
+                          href={appUrl(`/projects/${r.id}/permissions`)}
                           aria-label="Open permissions"
                           onClick={(e) => e.stopPropagation()}
                         >

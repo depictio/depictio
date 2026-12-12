@@ -11,6 +11,7 @@ import SectionIcon, {
 } from './SectionIcon';
 import { useTabLinkResolver } from './tabLinks';
 import './sectionAccordion.css';
+import { appUrl } from '../basePath';
 
 /**
  * The accordion a dashboard's sections are rendered in, and the header row
@@ -141,10 +142,10 @@ const DescriptionWithLinks: React.FC<{ text: string }> = ({ text }) => {
         e.preventDefault();
         // A modifier click keeps the page, as on a real anchor.
         if (e.nativeEvent instanceof MouseEvent && (e.nativeEvent.metaKey || e.nativeEvent.ctrlKey)) {
-          window.open(target.href, '_blank', 'noopener');
+          window.open(appUrl(target.href), '_blank', 'noopener');
           return;
         }
-        window.location.assign(target.href);
+        window.location.assign(appUrl(target.href));
       };
       parts.push(
         <span

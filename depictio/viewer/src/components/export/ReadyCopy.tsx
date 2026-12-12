@@ -17,6 +17,7 @@ import {
   type AnalysisState,
   type PublicBundleStatus,
   type PublicCopyFile,
+  appUrl,
 } from 'depictio-react-core';
 import { formatBuiltAt, formatBundleBytes } from '../publicDownload/format';
 
@@ -171,7 +172,7 @@ export const ReadyCopyPanel: React.FC<{
                 </Group>
                 <Button
                   component="a"
-                  href={publicBundleDownloadUrl(dashboardId, f.file)}
+                  href={appUrl(publicBundleDownloadUrl(dashboardId, f.file))}
                   download
                   size="xs"
                   variant={f.primary ? 'filled' : 'light'}

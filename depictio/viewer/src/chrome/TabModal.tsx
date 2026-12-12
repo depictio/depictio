@@ -11,7 +11,7 @@ import {
 import { Icon } from '@iconify/react';
 
 import type { DashboardSummary } from 'depictio-react-core';
-import { paletteVar } from 'depictio-react-core';
+import { paletteVar, appUrl } from 'depictio-react-core';
 
 import { SidebarModalActions, SidebarModalHeader } from './TabGroupModals';
 
@@ -159,7 +159,7 @@ const TabModal: React.FC<TabModalProps> = ({
     <Icon icon="mdi:tab" width={20} style={{ opacity: 0.3 }} />
   ) : isImagePath(trimmedIcon) ? (
     <img
-      src={trimmedIcon}
+      src={appUrl(trimmedIcon)}
       alt=""
       style={{ maxWidth: 20, maxHeight: 20, objectFit: 'contain' }}
     />

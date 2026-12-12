@@ -54,7 +54,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 
-import { fetchAllDashboards } from 'depictio-react-core';
+import { fetchAllDashboards, appUrl, appPathname } from 'depictio-react-core';
 import type { DashboardSummary } from 'depictio-react-core';
 import DepictioRose from '../components/rose/DepictioRose';
 import { usePageTitle } from '../branding';
@@ -85,7 +85,7 @@ import './report-editor.css';
 
 /** The dashboard id out of `/dashboard-report/{id}`. */
 function dashboardIdFromPath(): string {
-  const match = window.location.pathname.match(/^\/dashboard-report\/([^/]+)/);
+  const match = appPathname().match(/^\/dashboard-report\/([^/]+)/);
   return match ? decodeURIComponent(match[1]) : '';
 }
 
@@ -248,7 +248,7 @@ const ReportEditorApp: React.FC = () => {
     <header className="re-top" data-testid="report-header">
       <Button
         component="a"
-        href={editorUrl}
+        href={appUrl(editorUrl)}
         variant="subtle"
         color="gray"
         size="sm"
@@ -390,7 +390,7 @@ const ReportEditorApp: React.FC = () => {
           <FileX size={44} strokeWidth={STROKE} aria-hidden />
           <Title order={3}>The report editor is not available</Title>
           <Text c="dimmed">This server does not offer it.</Text>
-          <Button component="a" href={editorUrl} variant="light">
+          <Button component="a" href={appUrl(editorUrl)} variant="light">
             Back to editor
           </Button>
         </Stack>,
@@ -407,7 +407,7 @@ const ReportEditorApp: React.FC = () => {
               "Only the owners and editors of the dashboard's project can edit its report."}
           </Text>
           <Group>
-            <Button component="a" href={editorUrl} variant="default">
+            <Button component="a" href={appUrl(editorUrl)} variant="default">
               Back to editor
             </Button>
             <Button variant="light" onClick={api.reload}>

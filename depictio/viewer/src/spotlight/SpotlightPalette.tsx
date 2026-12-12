@@ -22,6 +22,7 @@ import {
   searchSpotlight,
   useBranding,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   DashboardSummary,
@@ -91,7 +92,7 @@ const TabGlyph: React.FC<{ tab: DashboardSummary | undefined; size: number }> = 
     <ThemeIcon variant="light" color={resolveTabColor(tab, isParent, brand)} size={size} radius="md">
       {image ? (
         <img
-          src={image}
+          src={appUrl(image)}
           alt=""
           style={{ width: size * 0.56, height: size * 0.56, objectFit: 'contain' }}
         />
@@ -112,7 +113,7 @@ const ComponentGlyph: React.FC<{ type: string }> = ({ type }) => {
     return (
       <ThemeIcon variant="light" color="gray" size={32} radius="md">
         <img
-          src={multiqcLogoSrc(colorScheme === 'dark' ? 'white' : 'dark')}
+          src={appUrl(multiqcLogoSrc(colorScheme === 'dark' ? 'white' : 'dark'))}
           alt=""
           style={{ width: 18, height: 18, objectFit: 'contain' }}
         />
@@ -150,7 +151,7 @@ const ResultRow: React.FC<{
   return (
     <UnstyledButton
       component="a"
-      href={href}
+      href={appUrl(href)}
       id={id}
       role="option"
       aria-selected={active}
@@ -396,7 +397,7 @@ const SpotlightPalette: React.FC<SpotlightPaletteProps> = ({
                       id={optionId(hit.entry.key)}
                       active={hit === active}
                       summary={summaryById.get(hit.entry.tabId)}
-                      href={hrefFor(hit)}
+                      href={appUrl(hrefFor(hit))}
                       onPick={() => onPick(hit)}
                       onHover={() => setActiveKey(hit.entry.key)}
                     />

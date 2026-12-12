@@ -7,6 +7,7 @@ import { Z_LAYERS } from '../zLayers';
 import { ChromeGroupContext } from './ChromeButtonGroup';
 import { useChromeStyle, useChromeTones } from './chromeStyle';
 import type { ChromeIconName, ChromeRole } from './chromeStyle';
+import { appUrl } from '../basePath';
 
 export interface ChromeButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'color' | 'children'> {
@@ -101,7 +102,7 @@ export const ChromeButton = React.forwardRef<HTMLButtonElement, ChromeButtonProp
       color,
       variant,
       radius: style.radius,
-      ...(href ? { component: 'a' as const, href, target, rel } : {}),
+      ...(href ? { component: 'a' as const, href: appUrl(href), target, rel } : {}),
       ...rest,
     };
 
@@ -140,7 +141,7 @@ export const ChromeButton = React.forwardRef<HTMLButtonElement, ChromeButtonProp
           active={isActive}
           iconOnly={iconOnly}
           collapse={collapse}
-          href={href}
+          href={appUrl(href)}
           target={target}
           rel={rel}
           rightSection={rightSection}

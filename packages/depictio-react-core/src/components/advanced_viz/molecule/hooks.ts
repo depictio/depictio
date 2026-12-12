@@ -16,6 +16,7 @@ import {
   structureCacheKey,
   type LoadedStructure,
 } from './structureText';
+import { appUrl } from '../../../basePath';
 
 /** Message of the catalog preview's 3dmol stub; shown as the empty state. */
 export const PREVIEW_UNAVAILABLE = '3D preview unavailable in the catalog';
@@ -71,7 +72,7 @@ export function errorMessage(err: unknown): string {
 
 /** First structure object per sample of an indexed_file DC. */
 async function readManifest(dcId: string): Promise<Map<string, IndexedFileEntry>> {
-  const res = await authFetch(`/depictio/api/v1/files/indexed/${dcId}`);
+  const res = await authFetch(appUrl(`/depictio/api/v1/files/indexed/${dcId}`));
   if (!res.ok) throw new Error(`Structure files unavailable (${res.status})`);
   const body = (await res.json()) as { files?: IndexedFileEntry[] };
   const bySample = new Map<string, IndexedFileEntry>();

@@ -4,9 +4,9 @@
  * jbrowse_endpoints/routes.py). Both lists are static per deployment, so they
  * are fetched once per page load and shared by every builder mount.
  */
-import { authFetch } from 'depictio-react-core';
+import { authFetch, appUrl } from 'depictio-react-core';
 
-const API_BASE = '/depictio/api/v1';
+const API_BASE = appUrl('/depictio/api/v1');
 
 export interface JBrowseAssemblyOption {
   name: string;

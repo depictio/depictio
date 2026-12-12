@@ -1,3 +1,4 @@
+import { appUrl } from '../../../basePath';
 /**
  * Pure session builders for the extra JBrowse views (breakpoint split view and
  * circular view). Both reuse the `assembly` and `tracks` of the render payload,
@@ -191,7 +192,7 @@ export function absolutizeUris<T>(node: T, origin: string): T {
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       out[k] =
         k === 'uri' && typeof v === 'string' && v.startsWith('/')
-          ? new URL(v, origin).toString()
+          ? new URL(appUrl(v), origin).toString()
           : absolutizeUris(v, origin);
     }
     return out as T;

@@ -27,6 +27,7 @@ import {
   fetchMultiQCBuilderOptions,
   fetchSpecs,
   upsertComponent,
+  appUrl,
 } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import type { ComponentType } from '../store/useBuilderStore';
@@ -631,7 +632,7 @@ const CatalogTab: React.FC<CatalogTabProps> = ({ projectId }) => {
       try {
         const metadata = buildMetadata(state);
         await upsertComponent(dashboardId, metadata, { appendLayout: true });
-        window.location.assign(`/dashboard-edit/${dashboardId}`);
+        window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
       } catch {
         // Fall back to Edit & Add so the user can fix the issue in the Design step.
         // (seedStore is already called above, so the Design step will show.)

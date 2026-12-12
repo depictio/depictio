@@ -19,6 +19,7 @@ import {
   markDashboardSeen,
   markProjectSeen,
   type InboxItem,
+  appUrl,
 } from 'depictio-react-core';
 
 import { useChangesSinceEnabled } from '../hooks/useChangesSinceEnabled';
@@ -71,7 +72,7 @@ function showDesktopNotification(title: string, body: string, tag: string, href:
     const note = new Notification(title, { body, tag, icon: '/favicon.ico' });
     note.onclick = () => {
       window.focus();
-      window.location.href = href;
+      window.location.href = appUrl(href);
       note.close();
     };
   } catch {
@@ -153,7 +154,7 @@ const NotificationRow: React.FC<{ item: InboxItem; onDone: (item: InboxItem) => 
             item.refreshed.length > 0 ? `${nameList(item.refreshed, CHIPS_SHOWN)} refreshed` : null,
           )}
           at={item.at}
-          href={itemHref(item)}
+          href={appUrl(itemHref(item))}
           data-testid="notification-item"
           data-scope-kind={item.scope_kind}
           data-scope-id={item.scope_id}
@@ -270,7 +271,7 @@ const NotificationsBell: React.FC<NotificationsBellProps> = ({
               {rest}
             </Text>
           )}
-          <Anchor href={href} size="xs" data-testid="inbox-toast-open">
+          <Anchor href={appUrl(href)} size="xs" data-testid="inbox-toast-open">
             {item.scope_kind === 'project' ? 'Open project' : 'Open dashboard'}
           </Anchor>
         </Stack>
@@ -398,12 +399,12 @@ const NotificationsBell: React.FC<NotificationsBellProps> = ({
               )
             )}
             <Group gap="xs">
-              <Anchor href={href} size="xs" data-testid="ingestion-toast-open-project">
+              <Anchor href={appUrl(href)} size="xs" data-testid="ingestion-toast-open-project">
                 Open project
               </Anchor>
               {marked && (
                 <Anchor
-                  href={`/dashboard/${encodeURIComponent(marked.scope_id)}`}
+                  href={appUrl(`/dashboard/${encodeURIComponent(marked.scope_id)}`)}
                   size="xs"
                   data-testid="ingestion-toast-open-dashboard"
                 >

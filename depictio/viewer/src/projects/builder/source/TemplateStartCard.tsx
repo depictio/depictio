@@ -9,7 +9,7 @@ import React, { useState } from 'react';
 import { Alert, Anchor, Button, Group, Loader, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { baseCollections, baseEditCounts, useBrandAccents } from 'depictio-react-core';
+import { baseCollections, baseEditCounts, useBrandAccents, appUrl } from 'depictio-react-core';
 import type { BuilderState, FromRunReport, TemplateInfo } from 'depictio-react-core';
 
 import { FactBadge } from '../../badges';
@@ -144,7 +144,7 @@ export const TemplateStartCard: React.FC<TemplateStartCardProps> = ({
                 {!created && folderProject && (
                   <Text size="sm" c="dimmed" data-testid="builder-template-folder-project">
                     This folder already has a project,{' '}
-                    <Anchor href={`/projects/${folderProject.id}`} size="sm" c={accent.secondary}>
+                    <Anchor href={appUrl(`/projects/${folderProject.id}`)} size="sm" c={accent.secondary}>
                       {folderProject.name || 'unnamed'}
                     </Anchor>
                     , with the template&apos;s dashboards. Creating again makes a second project; to

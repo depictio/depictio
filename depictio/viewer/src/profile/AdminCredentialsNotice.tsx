@@ -5,6 +5,7 @@ import { Icon } from '@iconify/react';
 import { shouldSuppressWalkthrough } from '../coach/availability';
 import { WELCOME_ROUTE } from '../coach/chapters';
 import { useCurrentUser } from '../hooks/useCurrentUser';
+import { appUrl, appPathname } from 'depictio-react-core';
 
 const DISMISSED_KEY = 'depictio:admin-credentials-notice:dismissed';
 
@@ -41,7 +42,7 @@ const AdminCredentialsNotice: React.FC = () => {
     !isSingleUserMode ||
     !user?.is_admin ||
     user.credentials_claimed ||
-    !WELCOME_ROUTE.test(window.location.pathname) ||
+    !WELCOME_ROUTE.test(appPathname()) ||
     shouldSuppressWalkthrough(isDevMode, walkthroughDisabled)
   ) {
     return null;
@@ -64,7 +65,7 @@ const AdminCredentialsNotice: React.FC = () => {
         <Text size="sm">
           This instance signs you in without one. If it is ever switched to public mode, the
           sign-in form will need them.{' '}
-          <Anchor href="/profile#password" size="sm">
+          <Anchor href={appUrl('/profile#password')} size="sm">
             Set them now
           </Anchor>
         </Text>

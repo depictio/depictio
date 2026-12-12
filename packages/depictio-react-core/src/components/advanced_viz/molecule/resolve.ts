@@ -11,8 +11,9 @@
  */
 
 import { authFetch } from '../../../api';
+import { appUrl } from '../../../basePath';
 
-const RESOLVE_URL = '/depictio/api/v1/advanced_viz/structure/resolve';
+const RESOLVE_URL = appUrl('/depictio/api/v1/advanced_viz/structure/resolve');
 
 /**
  * Longest sequence the public ESM Atlas service folds. The server enforces it

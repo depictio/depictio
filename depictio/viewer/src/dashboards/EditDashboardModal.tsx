@@ -27,6 +27,7 @@ import {
   isWorkflowSelected,
 } from './lib/workflowIcons';
 import { useListingAccents } from '../lib/useListingAccents';
+import { appUrl } from 'depictio-react-core';
 
 /** Mantine palette options — empty string = "no override" / inherit. */
 const COLOR_OPTIONS: { value: string; label: string }[] = [
@@ -200,7 +201,7 @@ const EditDashboardModal: React.FC<EditDashboardModalProps> = ({
                   </Text>
                   {previewIsImage ? (
                     <img
-                      src={effectiveIcon}
+                      src={appUrl(effectiveIcon)}
                       alt=""
                       style={{
                         width: 48,

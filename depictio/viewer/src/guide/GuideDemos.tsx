@@ -17,7 +17,7 @@ import {
   useComputedColorScheme,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { UI_SCALE_STEPS, useBrandAccent, useBranding } from 'depictio-react-core';
+import { UI_SCALE_STEPS, useBrandAccent, useBranding, appUrl } from 'depictio-react-core';
 import type { GuideModel } from 'depictio-react-core';
 import { paletteVar } from 'depictio-react-core';
 
@@ -63,7 +63,7 @@ const TabIcon: React.FC<{ tab: GuideTab; color: string; isDark: boolean }> = ({
         flexShrink: 0,
       }}
     >
-      <img src={image} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+      <img src={appUrl(image)} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
     </span>
   ) : (
     <Icon
@@ -142,7 +142,7 @@ export const TabPillsDemo: React.FC<{
                         renderRoot={(props) => (
                           <a
                             {...props}
-                            href={dashboardHref(t.id, mode)}
+                            href={appUrl(dashboardHref(t.id, mode))}
                             onClick={t.isCurrent ? dashboardLinkClickHandler(onCurrent) : undefined}
                           />
                         )}

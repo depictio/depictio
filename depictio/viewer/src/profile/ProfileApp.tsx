@@ -38,6 +38,7 @@ import {
   type AvatarInfo,
   type MyGroup,
   type ProfileUser,
+  appUrl,
 } from 'depictio-react-core';
 
 import { AppSidebar } from '../chrome';
@@ -284,7 +285,7 @@ const ProfileApp: React.FC = () => {
 
   const handleLogout = useCallback(() => {
     clearSession();
-    window.location.assign('/auth');
+    window.location.assign(appUrl('/auth'));
   }, []);
 
   const states = actionStates(status);
@@ -327,7 +328,7 @@ const ProfileApp: React.FC = () => {
       <Stack align="center" gap="xs">
         <Icon icon="mdi:account-off" width={32} color="var(--mantine-color-gray-6)" />
         <Text c="dimmed">No authenticated user.</Text>
-        <Button component="a" href="/auth" variant="light">
+        <Button component="a" href={appUrl('/auth')} variant="light">
           Sign In
         </Button>
       </Stack>
@@ -627,7 +628,7 @@ const AccountDetails: React.FC<{
             size={72}
             radius="xl"
             color="initials"
-            src={avatarUrl}
+            src={appUrl(avatarUrl)}
             alt=""
             name={user.email.split('@')[0].replace(/[._-]+/g, ' ')}
             // The <img> exists only with a picture, so tests can tell it from initials.
@@ -752,7 +753,7 @@ const GroupsInfoRow: React.FC<{ groups: MyGroup[] }> = ({ groups }) => {
             <Badge
               key={group.id}
               component="a"
-              href={`/groups?group=${group.id}`}
+              href={appUrl(`/groups?group=${group.id}`)}
               style={{ cursor: 'pointer' }}
               color={group.is_pi ? 'yellow' : group.is_group_admin ? 'blue' : 'gray'}
               variant="light"

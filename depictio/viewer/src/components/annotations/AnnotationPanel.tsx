@@ -57,6 +57,7 @@ import {
   TableEditError,
   withShared,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   AnnotationColumn,
@@ -1450,7 +1451,7 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
               >
                 <ActionIcon
                   component="a"
-                  href={`/projects/${projectId}?table=${choice.dcId}`}
+                  href={appUrl(`/projects/${projectId}?table=${choice.dcId}`)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="dc-mp-icon"

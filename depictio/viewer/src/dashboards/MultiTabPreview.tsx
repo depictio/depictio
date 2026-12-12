@@ -17,6 +17,7 @@ import { dashboardHref, dashboardLinkClickHandler } from './lib/dashboardLinks';
 import { isImagePath, resolveAssetUrl, screenshotUrl } from './lib/format';
 import type { ScreenshotVariant } from './lib/format';
 import { placeholderBackground } from './thumbnailPlaceholder';
+import { appUrl } from 'depictio-react-core';
 
 interface MultiTabPreviewProps {
   parent: DashboardListEntry;
@@ -75,7 +76,7 @@ const SlideImage: React.FC<{
       return (
         <Center h="100%" w="100%" style={{ background: placeholderBackground(slide.color) }}>
           <img
-            src={resolveAssetUrl(slide.icon)}
+            src={appUrl(resolveAssetUrl(slide.icon))}
             alt={slide.title}
             loading="lazy"
             decoding="async"
@@ -101,7 +102,7 @@ const SlideImage: React.FC<{
   return (
     <img
       key={src}
-      src={src}
+      src={appUrl(src)}
       alt={slide.title}
       loading="lazy"
       decoding="async"
@@ -153,7 +154,7 @@ const MultiTabPreview: React.FC<MultiTabPreviewProps> = ({
               <Carousel.Slide key={slide.id}>
                 <UnstyledButton
                   component="a"
-                  href={dashboardHref(slide.id)}
+                  href={appUrl(dashboardHref(slide.id))}
                   onClick={dashboardLinkClickHandler(
                     onTabClick && (() => onTabClick(slide.id)),
                   )}
@@ -178,7 +179,7 @@ const MultiTabPreview: React.FC<MultiTabPreviewProps> = ({
               <Carousel.Slide key={slide.id}>
                 <UnstyledButton
                   component="a"
-                  href={dashboardHref(slide.id)}
+                  href={appUrl(dashboardHref(slide.id))}
                   onClick={dashboardLinkClickHandler(
                     onTabClick && (() => onTabClick(slide.id)),
                   )}

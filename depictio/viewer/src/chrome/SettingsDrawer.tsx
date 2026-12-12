@@ -39,6 +39,7 @@ import {
   type InteractiveFilter,
   type LogoMode,
   type StaticExportAccess,
+  appUrl,
 } from 'depictio-react-core';
 import DashboardInfoBody from './DashboardInfoBody';
 import ShareFiltersField from './ShareFiltersField';
@@ -180,7 +181,7 @@ const SwitchField: React.FC<{
 const ChromeStyleNote: React.FC = () => (
   <Text size="xs" c="dimmed" data-testid="chrome-style-section">
     Look: set in your{' '}
-    <Anchor href="/profile#preferences" size="xs">
+    <Anchor href={appUrl('/profile#preferences')} size="xs">
       profile
     </Anchor>
   </Text>
@@ -512,7 +513,7 @@ const LogoBlock: React.FC<{
           )}
           {theme.logo_url && (
             <img
-              src={signedLogoUrl ?? theme.logo_url}
+              src={appUrl(signedLogoUrl ?? theme.logo_url)}
               alt="Dashboard logo"
               style={{ height: 40, maxWidth: 220, objectFit: 'contain', alignSelf: 'center' }}
             />
@@ -656,7 +657,7 @@ const FeedbackBlock: React.FC<{ href: string; label: string }> = ({ href, label 
       dashboard you were on.
     </Text>
     <Anchor
-      href={href}
+      href={appUrl(href)}
       target="_blank"
       rel="noopener noreferrer"
       size="sm"
@@ -764,7 +765,7 @@ const ExportBlock: React.FC<{
       {showCustomise && (
         <Button
           component="a"
-          href={`/dashboard-report/${dashboardId}`}
+          href={appUrl(`/dashboard-report/${dashboardId}`)}
           onMouseEnter={prewarm}
           onFocus={prewarm}
           variant="light"
