@@ -11,14 +11,17 @@ import hashlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import mongomock
 import pytest
 from bson import ObjectId
 
 from depictio.api.v1 import remote_fetch
 from depictio.api.v1.configs.settings_models import S3DepictioCLIConfig
+from depictio.api.v1.endpoints.projects_endpoints.project_runs import build_project_runs
+from depictio.api.v1.endpoints.runs_endpoints import routes as runs_routes
 from depictio.cli.cli.utils import data_root as data_root_module
 from depictio.cli.cli.utils import scan as scan_module
-from depictio.models.models.base import PyObjectId
+from depictio.models.models.base import PyObjectId, convert_objectid_to_str
 from depictio.models.models.data_collections import (
     DataCollection,
     DataCollectionConfig,
@@ -33,6 +36,7 @@ from depictio.models.models.workflows import (
     WorkflowEngine,
 )
 from depictio.models.s3_access import S3AccessFailed, S3AccessRefused, S3Target
+from depictio.models.utils import convert_model_to_dict
 
 from ..s3_stubs import FailingS3Client, install_s3_client, install_s3_listing, s3_cli_config
 
@@ -636,11 +640,12 @@ def api(monkeypatch):
     monkeypatch.setattr(
         scan_module, "api_delete_file", lambda file_id, CLI_config: recorder.deleted.append(file_id)
     )
-    monkeypatch.setattr(
-        scan_module,
-        "api_upsert_runs_batch",
-        lambda runs, CLI_config, update: recorder.upserted.append((list(runs), update)),
-    )
+
+    def _upsert(runs, CLI_config, update):
+        recorder.upserted.append((list(runs), update))
+        return MagicMock(status_code=200)
+
+    monkeypatch.setattr(scan_module, "api_upsert_runs_batch", _upsert)
     return recorder
 
 
@@ -866,7 +871,8 @@ class TestScanS3PrefixSequencingRuns:
         assert all("scratch" not in f.file_location for f in files)
 
         ((runs, update),) = api.upserted
-        assert update is False
+        # Always an update, so a re-scan adds to the history of a stored run.
+        assert update is True
         assert sorted(r.run_tag for r in runs) == ["run_1", "run_2", "run_3"]
         assert sorted(r.run_location for r in runs) == [
             "s3://b/data/run_1",
@@ -908,7 +914,18 @@ class TestScanS3PrefixSequencingRuns:
         document that is never written."""
         stub_s3(RUN_KEYS)
         known_id = str(ObjectId())
-        api.existing_runs = [{"_id": known_id, "run_tag": "run_2"}]
+        api.existing_runs = [
+            {
+                "_id": known_id,
+                "run_tag": "run_2",
+                "workflow_id": str(ObjectId()),
+                "workflow_config_id": str(ObjectId()),
+                "run_location": "s3://b/data/run_2",
+                "creation_time": "2026-01-01 00:00:00",
+                "last_modification_time": "2026-01-01 00:00:00",
+                "permissions": {"owners": []},
+            }
+        ]
 
         self._scan(self._dc())
 
@@ -947,7 +964,7 @@ class TestScanS3PrefixSequencingRuns:
 
 
 class TestScanS3PrefixFlatIsUnchanged:
-    """The flat prefix keeps exactly the behaviour it had before runs existed."""
+    """A flat prefix is one run, and its rows keep the run tag they always had."""
 
     @staticmethod
     def _scan(dc: DataCollection) -> dict:
@@ -967,9 +984,9 @@ class TestScanS3PrefixFlatIsUnchanged:
 
         ((files, _),) = api.created
         assert {f.run_tag for f in files} == {"remote"}
-        assert len({f.run_id for f in files}) == 1
-        # Flat prefixes never persisted a run and still do not.
-        assert api.upserted == []
+        ((runs, _),) = api.upserted
+        assert [r.run_tag for r in runs] == ["run42"]
+        assert {f.run_id for f in files} == {runs[0].id}
 
     def test_a_regex_pattern_threads_from_the_model_to_the_matcher(self, stub_s3, api):
         stub_s3(KEYS)
@@ -991,3 +1008,216 @@ class TestScanS3PrefixFlatIsUnchanged:
         dc = _s3_prefix_dc(pattern=r"sample_[AB]\.samples\.csv", id_regex=None)
 
         assert self._scan(dc)["result"] == "error"
+
+
+# ── the runs an S3 scan records, as the Runs tab reads them ─────────────────
+
+RUN_TREE_KEYS = [
+    "data/run_1/a.csv",
+    "data/run_1/b.csv",
+    "data/run_2/a.csv",
+    "data/run_2/b.csv",
+]
+
+
+def _cli_config():
+    cli_config = MagicMock()
+    cli_config.user.model_dump.side_effect = lambda: {
+        "id": "507f1f77bcf86cd799439011",
+        "email": "o@example.com",
+        "is_admin": True,
+        "token": None,
+    }
+    return cli_config
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """The files and runs API in memory. Runs are stored by the endpoint's own
+    upsert, so what a re-scan keeps or overwrites is what the server would."""
+    runs = mongomock.MongoClient()["depictio_test"]["runs"]
+    monkeypatch.setattr(runs_routes, "runs_collection", runs)
+
+    def _bulk_write(operations, ordered=False):
+        # mongomock's bulk_write does not take current pymongo operations.
+        for op in operations:
+            runs.update_one(op._filter, op._doc, upsert=bool(op._upsert))
+        return MagicMock()
+
+    monkeypatch.setattr(runs, "bulk_write", _bulk_write)
+    files: dict[str, dict] = {}
+
+    def _response(payload):
+        response = MagicMock(status_code=200)
+        response.json.return_value = payload
+        return response
+
+    def _upsert_runs(run_models, CLI_config, update):
+        payload = runs_routes.UpsertWorkflowRunBatchRequest(
+            runs=[convert_model_to_dict(run) for run in run_models], update=update
+        )
+        runs_routes._apply_run_upserts(payload, ObjectId(payload.runs[0].workflow_id))
+        return _response({})
+
+    def _create_files(files: list, CLI_config, update, store=files):
+        for file in files:
+            if update or str(file.id) not in store:
+                store[str(file.id)] = {**convert_model_to_dict(file), "_id": str(file.id)}
+
+    monkeypatch.setattr(
+        scan_module,
+        "api_get_runs_by_wf_id",
+        lambda wf_id, CLI_config: _response(
+            convert_objectid_to_str(list(runs.find({"workflow_id": ObjectId(wf_id)})))
+        ),
+    )
+    monkeypatch.setattr(
+        scan_module,
+        "api_get_files_by_dc_id",
+        lambda dc_id, CLI_config: _response(
+            [f for f in files.values() if f["data_collection_id"] == dc_id]
+        ),
+    )
+    monkeypatch.setattr(scan_module, "api_upsert_runs_batch", _upsert_runs)
+    monkeypatch.setattr(scan_module, "api_create_files", _create_files)
+    monkeypatch.setattr(
+        scan_module, "api_delete_file", lambda file_id, CLI_config: files.pop(file_id)
+    )
+    return SimpleNamespace(runs=runs, files=files)
+
+
+def _two_collections(
+    prefix: str, structure: str, patterns: tuple[str, str]
+) -> tuple[Workflow, list[DataCollection]]:
+    dcs = []
+    for tag, pattern in zip(("first", "second"), patterns, strict=True):
+        dc = _s3_prefix_dc(pattern=pattern, id_regex=None, prefix=prefix)
+        dc.data_collection_tag = tag
+        dcs.append(dc)
+    workflow = _workflow(
+        dcs[0],
+        structure=structure,
+        runs_regex="run_.*" if structure == "sequencing-runs" else None,
+        location=prefix,
+    )
+    workflow.data_collections = dcs
+    return workflow, dcs
+
+
+def _scan_collection(workflow: Workflow, dc: DataCollection, sync_files: bool = False) -> dict:
+    return scan_module.scan_files_for_data_collection(
+        workflow=workflow,
+        data_collection_id=str(dc.id),
+        CLI_config=_cli_config(),
+        command_parameters={"sync_files": sync_files},
+    )
+
+
+def _runs_tab(server, workflow: Workflow) -> dict:
+    project = {"workflows": [{"_id": ObjectId(str(workflow.id)), "name": workflow.name}]}
+    return {run.run_tag: run for run in build_project_runs(project, server.runs.find()).runs}
+
+
+class TestS3ScanRuns:
+    @staticmethod
+    def _flat():
+        return _two_collections(PREFIX, "flat", ("*.samples.csv", "*.measurements.csv"))
+
+    def test_a_flat_prefix_is_one_stored_run_holding_every_collection(self, stub_s3, server):
+        stub_s3(KEYS)
+        workflow, dcs = self._flat()
+
+        for dc in dcs:
+            _scan_collection(workflow, dc)
+
+        (run_doc,) = server.runs.find()
+        # Named like a local flat run: after its location.
+        assert (run_doc["run_tag"], run_doc["run_location"]) == ("run42", PREFIX)
+        assert {f["run_id"] for f in server.files.values()} == {str(run_doc["_id"])}
+        # The depictio_run_id column of the Delta tables does not change.
+        assert {f["run_tag"] for f in server.files.values()} == {"remote"}
+        tab = _runs_tab(server, workflow)["run42"]
+        assert (tab.status, tab.files) == ("ok", 4)
+        assert tab.dc_files == {"first": 3, "second": 1}
+
+    def test_a_rescan_reuses_the_run_and_keeps_the_other_collections(self, stub_s3, server):
+        stub_s3(KEYS)
+        workflow, dcs = self._flat()
+        for dc in dcs:
+            _scan_collection(workflow, dc)
+        (before,) = server.runs.find()
+
+        _scan_collection(workflow, dcs[0])
+
+        (after,) = server.runs.find()
+        assert after["_id"] == before["_id"]
+        assert after["registration_time"] == before["registration_time"]
+        assert len(after["scan_results"]) == 3
+        latest = after["scan_results"][-1]["dc_stats"]
+        assert latest["first"]["total_files"] == 3
+        assert (latest["first"]["new_files"], latest["first"]["unchanged_files"]) == (0, 3)
+        assert latest["second"]["total_files"] == 1
+        assert _runs_tab(server, workflow)["run42"].dc_files == {"first": 3, "second": 1}
+
+    def test_a_rescan_counts_changed_and_removed_objects(self, stub_s3, server):
+        stub_s3(KEYS)
+        workflow, dcs = self._flat()
+        _scan_collection(workflow, dcs[0])
+        changed = next(f for f in server.files.values() if f["filename"] == "sample_A.samples.csv")
+        changed["file_hash"] = "0" * 64
+        stub_s3([key for key in KEYS if key != "run42/sample_B.samples.csv"])
+
+        _scan_collection(workflow, dcs[0])
+
+        (run_doc,) = server.runs.find()
+        latest = run_doc["scan_results"][-1]
+        stats = latest["dc_stats"]["first"]
+        assert (stats["total_files"], stats["changed_files"], stats["deleted_files"]) == (2, 1, 1)
+        assert [str(i) for i in latest["files_id"]["changed_files"]] == [changed["_id"]]
+
+    def test_files_of_a_never_stored_run_are_moved_to_the_stored_one(self, stub_s3, server):
+        """A project scanned before the flat run was stored: its files name runs
+        that do not exist, and are unchanged, so nothing else would push them."""
+        stub_s3(KEYS)
+        workflow, dcs = self._flat()
+        _scan_collection(workflow, dcs[0])
+        server.runs.delete_many({})
+        ids_before = set(server.files)
+        for file in server.files.values():
+            file["run_id"] = str(ObjectId())
+
+        result = _scan_collection(workflow, dcs[0])
+
+        assert result == {"result": "success", "added": 0, "updated": 0}
+        (run_doc,) = server.runs.find()
+        assert set(server.files) == ids_before
+        assert {f["run_id"] for f in server.files.values()} == {str(run_doc["_id"])}
+        assert _runs_tab(server, workflow)["run42"].dc_files == {"first": 3}
+
+    def test_run_directories_carry_per_collection_stats(self, stub_s3, server):
+        stub_s3(RUN_TREE_KEYS)
+        workflow, dcs = _two_collections(RUN_PREFIX, "sequencing-runs", ("a.csv", "b.csv"))
+
+        for dc in dcs:
+            _scan_collection(workflow, dc)
+        _scan_collection(workflow, dcs[0])
+
+        assert server.runs.count_documents({}) == 2
+        tab = _runs_tab(server, workflow)
+        assert sorted(tab) == ["run_1", "run_2"]
+        for run in tab.values():
+            assert (run.status, run.files) == ("ok", 2)
+            assert run.dc_files == {"first": 1, "second": 1}
+
+    def test_a_run_that_loses_a_collections_files_shows_it(self, stub_s3, server):
+        stub_s3(RUN_TREE_KEYS)
+        workflow, dcs = _two_collections(RUN_PREFIX, "sequencing-runs", ("a.csv", "b.csv"))
+        for dc in dcs:
+            _scan_collection(workflow, dc)
+        stub_s3([key for key in RUN_TREE_KEYS if key != "data/run_2/a.csv"])
+
+        _scan_collection(workflow, dcs[0])
+
+        tab = _runs_tab(server, workflow)
+        assert tab["run_2"].dc_files == {"first": 0, "second": 1}
+        assert tab["run_2"].status == "incomplete"
