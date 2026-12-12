@@ -3,7 +3,7 @@
  * files it is built from, the recipe that builds it, and the collection it
  * makes. Shown in the ingestion report and in the collection viewer.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActionIcon,
   Anchor,
@@ -49,6 +49,101 @@ const CopyPath: React.FC<{ value: string; label: string }> = ({ value, label }) 
     )}
   </CopyButton>
 );
+
+/** A path that wraps after its slashes, and inside a name only when the name
+ *  alone is wider than the card. */
+function breakable(text: React.ReactNode): React.ReactNode {
+  if (typeof text !== 'string') return text;
+  return text.split('/').map((part, i) => (
+    <React.Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ));
+}
+
+/** One input file or pattern. It wraps rather than truncates: its end says
+ *  which file. */
+const InputLine: React.FC<{
+  icon: string;
+  path?: string | null;
+  copyLabel: string;
+  children: React.ReactNode;
+}> = ({ icon, path, copyLabel, children }) => (
+  <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+    <Icon icon={icon} width={15} style={{ opacity: 0.6, flexShrink: 0 }} />
+    <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+      {React.Children.map(children, breakable)}
+    </Text>
+    {path && <CopyPath value={path} label={copyLabel} />}
+  </Group>
+);
+
+/** How many of a pattern's files show before "+N more". */
+const FILES_SHOWN = 5;
+
+/** A glob source: the files the recipe read, or the pattern alone when the
+ *  ingestion did not record them (or none matched). */
+const PatternInput: React.FC<{ input: RecipeInput }> = ({ input }) => {
+  const [open, setOpen] = useState(false);
+  const files = input.files ?? [];
+  const total = input.files_total ?? files.length;
+  if (files.length === 0) {
+    // Null files: not recorded. An empty list with no total: nothing matched.
+    const none = input.files != null && total === 0;
+    return (
+      <InputLine
+        icon="mdi:file-multiple-outline"
+        path={input.path}
+        copyLabel="Copy the files' pattern"
+      >
+        <Text span inherit c="dimmed" fw={400}>
+          {none ? 'No file matched ' : 'Files matching '}
+        </Text>
+        {input.name}
+      </InputLine>
+    );
+  }
+  const shown = open ? files : files.slice(0, FILES_SHOWN);
+  return (
+    <Stack gap={4} data-testid="lineage-pattern-files">
+      <Stack gap={4} mah={240} style={{ overflowY: 'auto' }}>
+        {shown.map((file) => (
+          <InputLine
+            key={file.path}
+            icon="mdi:file-outline"
+            path={file.path}
+            copyLabel="Copy the file's location"
+          >
+            {file.name}
+          </InputLine>
+        ))}
+      </Stack>
+      {files.length > FILES_SHOWN && (
+        <UnstyledButton
+          w="fit-content"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen((o) => !o);
+          }}
+        >
+          <Text size="xs" c="dimmed" td="underline">
+            {open ? 'Show fewer' : `+${(total - FILES_SHOWN).toLocaleString()} more`}
+          </Text>
+        </UnstyledButton>
+      )}
+      {total > files.length && (open || files.length <= FILES_SHOWN) && (
+        <Text size="xs" c="dimmed">
+          {`${(total - files.length).toLocaleString()} more files read, not listed here.`}
+        </Text>
+      )}
+    </Stack>
+  );
+};
 
 const Step: React.FC<{ label: string; icon: string; children: React.ReactNode; testId: string }> = ({
   label,
@@ -146,29 +241,16 @@ export const DerivedLineage: React.FC<{
                   <React.Fragment key={input.name}>{chip}</React.Fragment>
                 );
               }
-              // A glob wraps rather than truncates: its end says which files.
-              const isPattern = input.kind === 'pattern';
+              if (input.kind === 'pattern') {
+                return <PatternInput key={`${input.name}-${input.path}`} input={input} />;
+              }
               return (
                 <Group key={`${input.name}-${input.path}`} gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                  <Icon
-                    icon={isPattern ? 'mdi:file-multiple-outline' : 'mdi:file-outline'}
-                    width={15}
-                    style={{ opacity: 0.6, flexShrink: 0 }}
-                  />
-                  <Text
-                    size="sm"
-                    fw={500}
-                    truncate={isPattern ? undefined : 'end'}
-                    style={isPattern ? { wordBreak: 'break-all', minWidth: 0 } : undefined}
-                  >
+                  <Icon icon="mdi:file-outline" width={15} style={{ opacity: 0.6, flexShrink: 0 }} />
+                  <Text size="sm" fw={500} truncate="end">
                     {input.name}
                   </Text>
-                  {input.path && (
-                    <CopyPath
-                      value={input.path}
-                      label={isPattern ? "Copy the files' pattern" : "Copy the file's location"}
-                    />
-                  )}
+                  {input.path && <CopyPath value={input.path} label="Copy the file's location" />}
                 </Group>
               );
             })}

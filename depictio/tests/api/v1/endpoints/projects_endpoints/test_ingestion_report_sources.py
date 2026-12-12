@@ -2,9 +2,13 @@
 
 from unittest.mock import patch
 
+import mongomock
 import pytest
+from bson import ObjectId
 
+from depictio.api.v1.endpoints.projects_endpoints import ingestion_report
 from depictio.api.v1.endpoints.projects_endpoints.ingestion_report import (
+    _dc_source_files,
     _dc_source_inputs,
     _recipe_doc,
     _recipe_inputs,
@@ -154,3 +158,83 @@ def test_two_sources_reading_the_same_files_are_one_input(monkeypatch):
     inputs, source_inputs = _glob_inputs("/data/run", source_overrides=overrides)
     assert [name for _, name, _ in inputs] == ["lfc_slice*.csv", "run/*.tsv"]
     assert len(source_inputs) == 2
+
+
+def _read(ref, run_tag, files, total=None):
+    return {"ref": ref, "run_tag": run_tag, "files": files, "total": total or len(files)}
+
+
+def _recorded_inputs(data_root, recorded, **transform):
+    config = {"source": "transformed", "transform": {"recipe": "r.py", **transform}}
+    with patch("depictio.recipes.load_recipe", return_value=_GlobRecipe):
+        return {
+            i.path.removeprefix(f"{data_root}/"): (
+                None if i.files is None else [(f.name, f.path) for f in i.files],
+                i.files_total,
+            )
+            for i in _recipe_inputs(config, data_root, source_files=recorded)
+        }
+
+
+@pytest.mark.parametrize("data_root", ["/data/run", "s3://bucket/run"])
+def test_a_glob_source_lists_the_files_it_read(data_root, monkeypatch):
+    """Named under the data root, each with its full location. A run attached
+    from outside it keeps the full path, which alone says where it is."""
+    monkeypatch.delenv("DEPICTIO_LOCAL_DATA_ROOTS", raising=False)
+    inside = f"{data_root}/qiime2/ancombc/lfc_slice1.csv"
+    outside = "/elsewhere/qiime2/ancombc/lfc_slice1.csv"
+    inputs = _recorded_inputs(
+        data_root,
+        [
+            _read("lfc", "a", [inside], total=4),
+            _read("lfc", "b", [outside]),
+            _read("adonis", "a", []),
+        ],
+    )
+    assert inputs["qiime2/ancombc/lfc_slice*.csv"] == (
+        [("qiime2/ancombc/lfc_slice1.csv", inside), (outside, outside)],
+        5,
+    )
+    # It matched nothing, which is not the same as nothing recorded.
+    assert inputs["qiime2/adonis/*/adonis.tsv"] == ([], 0)
+    assert inputs["*.tsv"] == (None, None)
+
+
+def test_two_sources_on_one_pattern_list_each_file_once(monkeypatch):
+    monkeypatch.delenv("DEPICTIO_LOCAL_DATA_ROOTS", raising=False)
+    overrides = {"adonis": {"glob_pattern": "qiime2/ancombc/lfc_slice*.csv"}}
+    one, two = "/data/run/lfc_slice1.csv", "/data/run/lfc_slice2.csv"
+    inputs = _recorded_inputs(
+        "/data/run",
+        [_read("lfc", "a", [one]), _read("adonis", "a", [one, two])],
+        source_overrides=overrides,
+    )
+    assert inputs["qiime2/ancombc/lfc_slice*.csv"] == (
+        [("lfc_slice1.csv", one), ("lfc_slice2.csv", two)],
+        2,
+    )
+
+
+def test_a_version_only_recipe_is_loaded_for_its_workflow_version():
+    """atacseq, chipseq and others keep a recipe under one pipeline version."""
+    config = {"source": "transformed", "transform": {"recipe": "nf-core/x/r.py"}}
+    with patch("depictio.recipes.load_recipe", return_value=_GlobRecipe) as load:
+        _recipe_inputs(config, "/data/run", pipeline_version="2.1.2")
+        _dc_source_inputs(config, "/data/run", pipeline_version="2.1.2")
+    assert [c.args for c in load.call_args_list] == [("nf-core/x/r.py", "2.1.2")] * 2
+
+
+def test_the_newest_recorded_commit_is_read(monkeypatch):
+    """A row edit in the web UI appends a commit that records no source file."""
+    db = mongomock.MongoClient().db
+    monkeypatch.setattr(ingestion_report, "deltatables_collection", db.deltatables)
+    dc_id = ObjectId()
+    assert _dc_source_files(str(dc_id)) is None
+    recorded = [_read("lfc", "a", ["/data/run/x.csv"])]
+    db.deltatables.insert_one(
+        {
+            "data_collection_id": dc_id,
+            "aggregation": [{"aggregation_version": 1}, {"source_files": recorded}, {}],
+        }
+    )
+    assert _dc_source_files(str(dc_id)) == recorded

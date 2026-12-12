@@ -5679,6 +5679,16 @@ export interface RecipeInput {
   kind: 'collection' | 'file' | 'pattern' | string;
   name: string;
   path?: string | null;
+  /** A pattern's: what the recipe read at ingestion (capped), and how many in
+   *  all. Absent or null when the ingestion did not record them. */
+  files?: RecipeInputFile[] | null;
+  files_total?: number | null;
+}
+
+export interface RecipeInputFile {
+  /** Relative to the data root; the full location when outside it. */
+  name: string;
+  path: string;
 }
 
 export interface IngestionRun {
