@@ -146,13 +146,29 @@ export const DerivedLineage: React.FC<{
                   <React.Fragment key={input.name}>{chip}</React.Fragment>
                 );
               }
+              // A glob wraps rather than truncates: its end says which files.
+              const isPattern = input.kind === 'pattern';
               return (
                 <Group key={`${input.name}-${input.path}`} gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                  <Icon icon="mdi:file-outline" width={15} style={{ opacity: 0.6, flexShrink: 0 }} />
-                  <Text size="sm" fw={500} truncate="end">
+                  <Icon
+                    icon={isPattern ? 'mdi:file-multiple-outline' : 'mdi:file-outline'}
+                    width={15}
+                    style={{ opacity: 0.6, flexShrink: 0 }}
+                  />
+                  <Text
+                    size="sm"
+                    fw={500}
+                    truncate={isPattern ? undefined : 'end'}
+                    style={isPattern ? { wordBreak: 'break-all', minWidth: 0 } : undefined}
+                  >
                     {input.name}
                   </Text>
-                  {input.path && <CopyPath value={input.path} label="Copy the file's location" />}
+                  {input.path && (
+                    <CopyPath
+                      value={input.path}
+                      label={isPattern ? "Copy the files' pattern" : "Copy the file's location"}
+                    />
+                  )}
                 </Group>
               );
             })}
