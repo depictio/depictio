@@ -11,14 +11,11 @@ import hashlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import mongomock
 import pytest
 from bson import ObjectId
 
 from depictio.api.v1 import remote_fetch
 from depictio.api.v1.configs.settings_models import S3DepictioCLIConfig
-from depictio.api.v1.endpoints.projects_endpoints.project_runs import build_project_runs
-from depictio.api.v1.endpoints.runs_endpoints import routes as runs_routes
 from depictio.cli.cli.utils import data_root as data_root_module
 from depictio.cli.cli.utils import scan as scan_module
 from depictio.models.models.base import PyObjectId, convert_objectid_to_str
@@ -1035,6 +1032,9 @@ def _cli_config():
 def server(monkeypatch):
     """The files and runs API in memory. Runs are stored by the endpoint's own
     upsert, so what a re-scan keeps or overwrites is what the server would."""
+    # The server's own modules: skipped on the CLI-only install, which lacks them.
+    mongomock = pytest.importorskip("mongomock")
+    runs_routes = pytest.importorskip("depictio.api.v1.endpoints.runs_endpoints.routes")
     runs = mongomock.MongoClient()["depictio_test"]["runs"]
     monkeypatch.setattr(runs_routes, "runs_collection", runs)
 
@@ -1114,6 +1114,8 @@ def _scan_collection(workflow: Workflow, dc: DataCollection, sync_files: bool = 
 
 
 def _runs_tab(server, workflow: Workflow) -> dict:
+    from depictio.api.v1.endpoints.projects_endpoints.project_runs import build_project_runs
+
     project = {"workflows": [{"_id": ObjectId(str(workflow.id)), "name": workflow.name}]}
     return {run.run_tag: run for run in build_project_runs(project, server.runs.find()).runs}
 
