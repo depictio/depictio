@@ -5672,14 +5672,24 @@ export interface IngestionDataCollection {
   /** What the recipe computes: its docstring's title and first paragraph. */
   recipe_summary?: string | null;
   recipe_description?: string | null;
-  /** The recipe's inputs: collections by tag, files by name and location. */
+  /** The recipe's inputs: collections by tag, files and glob patterns by name and location. */
   recipe_inputs?: RecipeInput[];
 }
 
 export interface RecipeInput {
-  kind: 'collection' | 'file' | string;
+  kind: 'collection' | 'file' | 'pattern' | string;
   name: string;
   path?: string | null;
+  /** A pattern's: what the recipe read at ingestion (capped), and how many in
+   *  all. Absent or null when the ingestion did not record them. */
+  files?: RecipeInputFile[] | null;
+  files_total?: number | null;
+}
+
+export interface RecipeInputFile {
+  /** Relative to the data root; the full location when outside it. */
+  name: string;
+  path: string;
 }
 
 export interface IngestionRun {

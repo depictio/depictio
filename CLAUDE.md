@@ -346,7 +346,9 @@ CLI ingests data → Delta/S3/MongoDB → API serves → React viewer renders
   `sample_column`), `pipeline` (pipeline statistic, per run). `--per-run` forces `run`.
   A new recipe that mixes samples must be registered, or it is silently wrong once stacked
 - Lineage: `Aggregation.run_scope / computed_from_runs / inputs` and commit metadata
-  `depictio.run_scope / computed_from / inputs` (`tag@version`). Read by
+  `depictio.run_scope / computed_from / inputs` (`tag@version`). `Aggregation.source_files` holds
+  the files each glob source read (capped at 200 per source, kept on the newest commit only;
+  `record_source_files`): the lineage card lists them, never a listing made at display time. Read by
   `ProjectRun.dc_outputs`, `_delta_change.recomputed_run_tags` and the viewer history
 
 ### Data Collection Storage Families
