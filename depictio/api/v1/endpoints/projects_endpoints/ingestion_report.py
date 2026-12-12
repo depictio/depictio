@@ -128,11 +128,12 @@ class ProvenanceReportGroup(BaseModel):
 
 
 class RecipeInput(BaseModel):
-    """One input of a derived collection: another collection, or a file."""
+    """One input of a derived collection: another collection, a file, or the
+    files a glob pattern matches."""
 
-    kind: str  # collection | file
-    name: str  # the collection's tag, or the file's name
-    path: str | None = None  # the file's full location
+    kind: str  # collection | file | pattern
+    name: str  # the collection's tag, the file's name, or the pattern's short form
+    path: str | None = None  # the file's or pattern's full location
 
 
 class IngestionDataCollection(BaseModel):
@@ -278,13 +279,35 @@ def _source_input_label(rel: str, data_root: str | None) -> str:
     return path
 
 
+def _file_source(src: object, overrides: object) -> tuple[str | None, bool]:
+    """What a recipe source reads from disk, the DC's override winning, and
+    whether that is a glob pattern."""
+    override = overrides.get(getattr(src, "ref", None)) if isinstance(overrides, dict) else None
+    if isinstance(override, dict):
+        override = override.get("path") or override.get("glob_pattern")
+    pattern = getattr(src, "glob_pattern", None)
+    return override or pattern or getattr(src, "path", None), pattern is not None
+
+
+def _pattern_name(pattern: str) -> str:
+    """A glob's short name: from its first wildcard on (``lfc_slice*.csv``),
+    with the folder before it when that alone would not say which files
+    (``adonis/*/adonis.tsv``, ``predictions/*.tsv``)."""
+    parts = pattern.split("/")
+    first = next((i for i, part in enumerate(parts) if set("*?[") & set(part)), len(parts) - 1)
+    if first and parts[first].startswith("*") and parts[first] != "**":
+        first -= 1
+    return "/".join(parts[first:])
+
+
 def _dc_source_inputs(config: dict, data_root: str | None) -> list[str]:
     """Resolve the input paths a recipe-derived (``transformed``) DC aggregates from.
 
-    Recipe DCs declare their inputs as recipe ``SOURCES`` — either a relative
-    ``path`` under the data root, or a ``dc_ref`` to another collection. Returns the
-    resolved real paths (and ``dc_ref`` markers), so the report can show *what* fed
-    the aggregation. Best-effort: returns what it can, never raises.
+    Recipe DCs declare their inputs as recipe ``SOURCES`` — a relative ``path``
+    or ``glob_pattern`` under the data root, or a ``dc_ref`` to another
+    collection. Returns the resolved paths and patterns (never expanded) and
+    ``dc_ref`` markers, so the report can show *what* fed the aggregation.
+    Best-effort: returns what it can, never raises.
     """
     if (config.get("source") or "") != "transformed":
         return []
@@ -308,14 +331,12 @@ def _dc_source_inputs(config: dict, data_root: str | None) -> list[str]:
             if dc_ref:
                 out.append(f"(derived from collection '{dc_ref}')")
                 continue
-            ref = getattr(src, "ref", None)
-            override = overrides.get(ref) if isinstance(overrides, dict) else None
-            rel = (override.get("path") if isinstance(override, dict) else override) or getattr(
-                src, "path", None
-            )
+            rel, _ = _file_source(src, overrides)
             if not rel:
                 continue
-            out.append(_source_input_label(rel, data_root))
+            label = _source_input_label(rel, data_root)
+            if label not in out:
+                out.append(label)
     except Exception:
         return out
     return out
@@ -340,7 +361,8 @@ def _recipe_doc(recipe_ref: str | None) -> tuple[str | None, str | None]:
 
 def _recipe_inputs(config: dict, data_root: str | None) -> list[RecipeInput]:
     """The inputs of a derived collection, structured: the collections it reads
-    by tag, and the files by name and location. Mirrors ``_dc_source_inputs``."""
+    by tag, and the files and glob patterns by name and location. Mirrors
+    ``_dc_source_inputs``."""
     if (config.get("source") or "") != "transformed":
         return []
     transform = config.get("transform") or {}
@@ -359,16 +381,16 @@ def _recipe_inputs(config: dict, data_root: str | None) -> list[RecipeInput]:
                 continue
             if transform.get("materialized"):
                 continue
-            ref = getattr(src, "ref", None)
-            override = overrides.get(ref) if isinstance(overrides, dict) else None
-            rel = (override.get("path") if isinstance(override, dict) else override) or getattr(
-                src, "path", None
-            )
-            if rel:
-                path = _source_input_label(rel, data_root)
-                out.append(
-                    RecipeInput(kind="file", name=os.path.basename(path.rstrip("/")), path=path)
-                )
+            rel, is_pattern = _file_source(src, overrides)
+            if not rel:
+                continue
+            path = _source_input_label(rel, data_root)
+            if is_pattern:
+                item = RecipeInput(kind="pattern", name=_pattern_name(path), path=path)
+            else:
+                item = RecipeInput(kind="file", name=os.path.basename(path.rstrip("/")), path=path)
+            if item not in out:
+                out.append(item)
     except Exception:
         return out
     return out
