@@ -360,6 +360,7 @@ def test_the_manifest_route_queues_a_job_for_an_owner(monkeypatch):
         "email": "o@x",
         "is_admin": False,
         "is_anonymous": False,
+        "is_temporary": False,
     }
     from fastapi import HTTPException
 

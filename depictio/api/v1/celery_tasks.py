@@ -3963,7 +3963,7 @@ def export_static_bundle(payload: dict) -> dict:
 
     Args:
         payload: ``{"job_id", "dashboard_id", "user": {"id", "email", "is_admin",
-            "is_anonymous"}, "single_tab"?, "python_runtime"?, "state"?}``,
+            "is_anonymous", "is_temporary"?}, "single_tab"?, "python_runtime"?, "state"?}``,
             JSON-serializable throughout. The job id is part of the S3 key.
             ``state`` is the exported analysis state, when the dispatch was
             sent one: the tiles freeze on it and the bundle opens on it.
