@@ -188,8 +188,8 @@
       }
     },
     "nf-core/ampliseq/2.18.0": {
-      "version": "1.10.1",
-      "content_hash": "6495fb995b196b0570a712b69c2e45c09d0c6441955ac1cb0d46b5b606ba8b8b",
+      "version": "1.10.2",
+      "content_hash": "b13c2d7e8cb027c9e0ca574181452ff2215405dcda7bacc9df33c149c550b43f",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
@@ -198,8 +198,8 @@
       }
     },
     "nf-core/ampliseq/3.1.0": {
-      "version": "3.5.1",
-      "content_hash": "65c7b767817e85d2ad7e1138a48d3a24fb8bc54e26207872d1088ac9098a22be",
+      "version": "3.5.2",
+      "content_hash": "fc5c1478ecb02d67cf0501dc4dcdc359592ee72539e30556cbf6bb31726d103c",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
