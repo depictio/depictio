@@ -48,6 +48,7 @@ from depictio.models.models.deltatables import (
     DeltaTableAggregated,
     UpsertDeltaTableAggregated,
     latest_complete_aggregation,
+    record_source_files,
 )
 from depictio.models.models.users import User
 from depictio.models.s3_utils import delete_keys
@@ -340,6 +341,12 @@ async def upsert_deltatable(
     user = User.from_mongo(users_collection.find_one({"_id": ObjectId(current_user.id)}))  # type: ignore[invalid-argument-type]
     userbase = user.turn_to_userbase()
 
+    source_files = record_source_files(
+        deltatable.aggregation,
+        payload.source_files,
+        write_mode=payload.write_mode,
+        replaced_runs={*payload.run_tags, *payload.computed_from_runs},
+    )
     deltatable.aggregation.append(
         Aggregation(
             aggregation_time=datetime.now(),
@@ -364,6 +371,7 @@ async def upsert_deltatable(
             run_scope=payload.run_scope,
             computed_from_runs=payload.computed_from_runs,
             inputs=payload.inputs,
+            source_files=source_files,
         )
     )
 

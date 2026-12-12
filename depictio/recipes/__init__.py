@@ -393,7 +393,10 @@ def _read_source_outside_root(
 
 
 def _resolve_glob_source(
-    root: str | Path | DataRoot, source: RecipeSource, pattern_override: str | None = None
+    root: str | Path | DataRoot,
+    source: RecipeSource,
+    pattern_override: str | None = None,
+    read: list[str] | None = None,
 ) -> pl.DataFrame | None:
     """Glob for multiple files and concatenate into a single DataFrame.
 
@@ -402,7 +405,8 @@ def _resolve_glob_source(
     nanopore ``artic_minion/`` layout instead of the illumina default.
 
     A glob that matches nothing is ``None`` for an ``optional`` source (as for an
-    optional file) and an error otherwise.
+    optional file) and an error otherwise. ``read`` is filled with the location
+    of each file that gave rows.
     """
     pattern = pattern_override or source.glob_pattern
     if pattern is None:
@@ -423,11 +427,12 @@ def _resolve_glob_source(
         # A zero-byte output has no header for polars to parse; it holds no rows.
         if root.size(rel_path) == 0:
             continue
-        df = _read_source_file(
-            root.url(rel_path), source, storage_options, rel_path=rel_path, root=root
-        )
+        location = root.url(rel_path)
+        df = _read_source_file(location, source, storage_options, rel_path=rel_path, root=root)
         if not df.is_empty():
             frames.append(df)
+            if read is not None:
+                read.append(location)
 
     if not frames:
         raise RecipeError(
@@ -442,6 +447,7 @@ def resolve_sources(
     module: ModuleType,
     data_dir: str | Path | DataRoot,
     overrides: dict[str, str] | None = None,
+    read_files: dict[str, dict[str, list[str]]] | None = None,
 ) -> dict[str, pl.DataFrame]:
     """Resolve all recipe sources by reading files from data_dir.
 
@@ -454,6 +460,8 @@ def resolve_sources(
             or glob pattern (glob sources). A path is relative to the root, or
             an absolute path or URL: one under the root is read through it, one
             outside it as it is (see ``_read_source_outside_root``).
+        read_files: Filled, once every source is resolved, with what each glob
+            source read: ``{root.location: {ref: [file locations]}}``.
 
     Returns:
         Dict mapping source ref names to DataFrames.
@@ -464,6 +472,7 @@ def resolve_sources(
     root = _as_data_root(data_dir)
     storage_options = root.storage_options()
     sources: dict[str, pl.DataFrame] = {}
+    globbed: dict[str, list[str]] = {}
 
     for source in module.SOURCES:
         if source.dc_ref is not None:
@@ -475,7 +484,8 @@ def resolve_sources(
         # present) repoints the glob pattern for this source.
         if source.glob_pattern is not None:
             pattern_override = overrides.get(source.ref) if overrides else None
-            sources[source.ref] = _resolve_glob_source(root, source, pattern_override)  # type: ignore[assignment]
+            read = globbed[source.ref] = []
+            sources[source.ref] = _resolve_glob_source(root, source, pattern_override, read)  # type: ignore[assignment]
             continue
 
         # Determine file path (apply override if present)
@@ -519,6 +529,8 @@ def resolve_sources(
 
         sources[source.ref] = df
 
+    if read_files is not None:
+        read_files[root.location] = globbed
     return sources
 
 
@@ -719,6 +731,7 @@ def execute_recipe(
     params: dict[str, str] | None = None,
     properties: dict | None = None,
     sources: dict[str, pl.DataFrame] | None = None,
+    read_files: dict[str, dict[str, list[str]]] | None = None,
 ) -> pl.DataFrame:
     """Full pipeline: load → resolve → transform → validate.
 
@@ -734,12 +747,13 @@ def execute_recipe(
         sources: The file sources, already read (from several run folders,
             put back together by the caller). ``data_dir`` is then only the
             context the transform receives.
+        read_files: Filled with what the glob sources read (see ``resolve_sources``).
 
     Returns:
         Validated output DataFrame.
     """
     module, sources = _prepared_sources(
-        recipe_name, data_dir, overrides, extra_sources, pipeline_version, sources
+        recipe_name, data_dir, overrides, extra_sources, pipeline_version, sources, read_files
     )
 
     # Checkpoint 4: transform. A recipe whose transform() takes a second
@@ -775,6 +789,7 @@ def execute_recipe_batches(
     params: dict[str, str] | None = None,
     properties: dict | None = None,
     sources: dict[str, pl.DataFrame] | None = None,
+    read_files: dict[str, dict[str, list[str]]] | None = None,
 ) -> Iterator[pl.DataFrame]:
     """``execute_recipe`` for a recipe that ``streams_batches``: its table, a batch at a time.
 
@@ -785,7 +800,7 @@ def execute_recipe_batches(
     raises once its batches are spent, as an empty table does.
     """
     module, sources = _prepared_sources(
-        recipe_name, data_dir, overrides, extra_sources, pipeline_version, sources
+        recipe_name, data_dir, overrides, extra_sources, pipeline_version, sources, read_files
     )
     if not streams_batches(module):
         raise RecipeError(f"Recipe {recipe_name} has no transform_batches()")
@@ -863,13 +878,18 @@ def _prepared_sources(
     extra_sources: dict[str, pl.DataFrame] | None,
     pipeline_version: str | None,
     sources: dict[str, pl.DataFrame] | None,
+    read_files: dict[str, dict[str, list[str]]] | None,
 ) -> tuple[ModuleType, dict[str, pl.DataFrame]]:
     """Checkpoints 1 to 3 of ``execute_recipe``: the loaded recipe and its checked sources."""
     # Checkpoint 1: load
     module = load_recipe(recipe_name, pipeline_version)
 
     # Checkpoint 2: resolve
-    sources = dict(sources) if sources is not None else resolve_sources(module, data_dir, overrides)
+    sources = (
+        dict(sources)
+        if sources is not None
+        else resolve_sources(module, data_dir, overrides, read_files)
+    )
 
     # Inject dc_ref sources, a raw text scan with its lines in file order
     if extra_sources:
