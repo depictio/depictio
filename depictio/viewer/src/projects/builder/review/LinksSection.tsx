@@ -141,6 +141,11 @@ const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = 
         ? `At least ${check.matched} of ${check.total} source values found in the target`
         : `${check.matched} of ${check.total} source values found in the target`;
   const side = check.status === 'full' ? 'Found' : unverified ? 'Not verified' : 'Not found';
+  // Only a few examples come back: say how many more values the badge counts.
+  const listedCount = check.source_examples?.length ?? 0;
+  const matched = check.matched ?? 0;
+  const sideTotal = check.status === 'full' ? matched : (check.total ?? 0) - matched;
+  const more = sideTotal > listedCount ? ` +${sideTotal - listedCount} more` : '';
   return (
     <Group gap="xs" wrap="nowrap" style={{ opacity: pending ? 0.6 : 1, minWidth: 0 }} data-testid="builder-link-check" data-status={check.status}>
       <Badge size="xs" color={colour} variant="light" tt="none" style={{ flexShrink: 0 }} data-testid="builder-link-check-badge">
@@ -148,6 +153,7 @@ const LinkCheckBadge: React.FC<{ check: BuilderLinkCheck; pending: boolean }> = 
       </Badge>
       <Text size="xs" c="dimmed" ff="monospace" truncate>
         {side}: {listed(check.source_examples)}
+        {more}
         {check.target_examples?.length ? ` · target holds: ${listed(check.target_examples)}` : ''}
         {unverified ? ` (read from ${sample}: these may be in the files not read)` : check.sampled ? ` (${sample})` : ''}
       </Text>
