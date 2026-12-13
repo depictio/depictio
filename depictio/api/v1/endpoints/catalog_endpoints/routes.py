@@ -599,9 +599,11 @@ async def preview_output_payload(
 async def preview_output_html(
     output_id: str,
     render_id: str | None = Query(None, description="If given, only this render index is shown"),
-    current_user: User = Depends(get_user_or_anonymous),
 ) -> HTMLResponse:
     """Serve the standalone catalog-preview HTML for an output (uses fixture data).
+
+    No authentication: the page is an ``<iframe>`` source, so the browser sends no
+    token, and it holds only the catalog and fixtures shipped with the package.
 
     The HTML embeds the pre-built catalog-preview bundle with the real
     ComponentRenderer and the pre-computed payload — no live API calls inside.
