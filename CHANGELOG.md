@@ -3,6 +3,37 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.14
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.14</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.13 → 1.24.14 [2f3ddb217]
+* fix(manhattan): categories are coloured when no colorway is set ([#1573](https://github.com/depictio/depictio/pull/1573)) [5dd4ef586]
+* fix(builder): link check shows how many more values it counts ([#1571](https://github.com/depictio/depictio/pull/1571)) [012b5c14b]
+* fix(structure): temporary users read the structure cache only ([#1568](https://github.com/depictio/depictio/pull/1568)) [9a931ee29]
+* fix(catalog): the preview iframe loads on instances that require sign-in ([#1572](https://github.com/depictio/depictio/pull/1572)) [c2f08cbe2]
+* Update CHANGELOG.md for v1.24.13 [0547d78d0]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.13
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
