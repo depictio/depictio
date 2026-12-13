@@ -149,4 +149,5 @@ def user_payload(user: Any) -> dict[str, Any]:
         "email": export_user.email,
         "is_admin": export_user.is_admin,
         "is_anonymous": export_user.is_anonymous,
+        "is_temporary": export_user.is_temporary,
     }

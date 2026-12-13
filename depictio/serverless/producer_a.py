@@ -501,12 +501,14 @@ def _response():
 @dataclass
 class ExportUser:
     """The minimal user surface ``check_project_permission`` and the endpoint
-    bodies read (``id`` / ``is_admin`` / ``is_anonymous``)."""
+    bodies read (``id`` / ``is_admin`` / ``is_anonymous`` / ``is_temporary``)."""
 
     id: Any
     email: str = ""
     is_admin: bool = False
     is_anonymous: bool = False
+    #: A guest account of a public instance; the structure resolver reads it.
+    is_temporary: bool = False
 
 
 def resolve_user(user: Any = None) -> ExportUser:
@@ -523,6 +525,7 @@ def resolve_user(user: Any = None) -> ExportUser:
             email=getattr(user, "email", "") or "",
             is_admin=bool(getattr(user, "is_admin", False)),
             is_anonymous=bool(getattr(user, "is_anonymous", False)),
+            is_temporary=bool(getattr(user, "is_temporary", False)),
         )
 
     # No email: the default admin, as `_default_admin()` resolves it (oldest by _id).
@@ -540,6 +543,7 @@ def resolve_user(user: Any = None) -> ExportUser:
         email=doc.get("email") or "",
         is_admin=bool(doc.get("is_admin", False)),
         is_anonymous=bool(doc.get("is_anonymous", False)),
+        is_temporary=bool(doc.get("is_temporary", False)),
     )
 
 
