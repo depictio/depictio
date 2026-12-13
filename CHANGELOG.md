@@ -3,6 +3,41 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.13
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.13</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: refreshing an unchanged MultiQC collection succeeds; seed the UpSet note ([#1570](https://github.com/depictio/depictio/pull/1570)) [00d8d7bbb]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.12 → 1.24.13 [c10131710]
+* feat(local): serve depictio under a proxy path prefix (JupyterHub) ([#1565](https://github.com/depictio/depictio/pull/1565)) [6c2dbd185]
+* fix(scan): store the run of a flat S3 prefix, with what each scan found ([#1569](https://github.com/depictio/depictio/pull/1569)) [836e59214]
+* fix(projects): show what a recipe collection was built from ([#1567](https://github.com/depictio/depictio/pull/1567)) [7d1861a75]
+* fix(ampliseq): regenerate the reference dashboards after the UpSet note ([#1566](https://github.com/depictio/depictio/pull/1566)) [bab2ed452]
+* Update CHANGELOG.md for v1.24.12 [aa2283209]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.12
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
