@@ -965,7 +965,7 @@ wheels = [
 
 [[package]]
 name = "depictio"
-version = "1.24.13"
+version = "1.24.14"
 source = { editable = "." }
 dependencies = [
     { name = "beanie" },
