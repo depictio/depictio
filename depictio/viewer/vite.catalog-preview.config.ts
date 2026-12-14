@@ -66,6 +66,15 @@ export default defineConfig({
       // friendly "3D preview unavailable in the catalog" the molecule_3d
       // renderer shows as its empty state.
       { find: /^3dmol$/, replacement: path.resolve(__dirname, 'src/catalog-preview/threeDmolStub.ts') },
+      // The world outline a country map draws on (plotly.js's 1:50m topojson,
+      // 0.2 MB gzip) ships with the viewer and the offline bundle, where
+      // plotly.js cannot fetch it. The catalog preview is a page on the web and
+      // no catalog template draws a country map: the stub leaves the outline to
+      // plotly.js's own fetch rather than inline it in every catalog page.
+      {
+        find: /^plotly\.js\/dist\/topojson\/world_50m\.json$/,
+        replacement: path.resolve(__dirname, 'src/catalog-preview/geoWorldStub.ts'),
+      },
     ],
     dedupe: [
       'react',

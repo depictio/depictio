@@ -63,7 +63,10 @@ export async function ensureGeoTopojson(figure: {
   const topojson = (assets.topojson ??= {});
   if (topojson[name] !== undefined) return;
   try {
-    topojson[name] = (await load()).default;
+    // A build that stubs the file out (the catalog preview) hands back
+    // nothing: plotly.js then fetches it, as it would have.
+    const outline = (await load()).default;
+    if (outline != null) topojson[name] = outline;
   } catch {
     // Left empty: plotly.js falls back to fetching it, as it would have.
   }
