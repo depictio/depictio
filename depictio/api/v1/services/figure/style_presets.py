@@ -572,7 +572,11 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
             # title, in label ink, not the faint tick grey.
             series_names = _SERIES_SPAN in str(title.get("text"))
             ink = own_title or (palette["label"] if series_names else palette["tick"])
-            axis["title"] = {**title, "font": {"size": _FONT_SIZES["axis_title"], "color": ink}, "standoff": 8}
+            axis["title"] = {
+                **title,
+                "font": {"size": _FONT_SIZES["axis_title"], "color": ink},
+                "standoff": 8,
+            }
         layout[key] = axis
     # A figure with no explicit axis blocks still gets the look on its first pair.
     for letter in ("x", "y"):
