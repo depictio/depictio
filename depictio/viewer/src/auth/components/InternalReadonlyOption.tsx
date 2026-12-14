@@ -1,6 +1,6 @@
 import { Button, Divider, Stack, Text } from '@mantine/core';
 import { Eye } from 'lucide-react';
-import { enterInternalReadonly } from 'depictio-react-core';
+import { appUrl, enterInternalReadonly } from 'depictio-react-core';
 import type { ReadonlyScope } from 'depictio-react-core';
 
 import { postAuthDestination } from '../postAuthTarget';
@@ -35,7 +35,7 @@ const COPY: Record<ReadonlyScope, { button: string; text: string }> = {
 export default function InternalReadonlyOption({ glass = false, scope = 'internal' }: Props) {
   const browse = () => {
     enterInternalReadonly(scope);
-    window.location.assign(postAuthDestination());
+    window.location.assign(appUrl(postAuthDestination()));
   };
   const copy = COPY[scope];
   return (

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Affix, Badge, Button, Group, Paper, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { isInternalReadonly, readonlyScope } from 'depictio-react-core';
+import { appPathname, appUrl, isInternalReadonly, readonlyScope } from 'depictio-react-core';
 
 import { rememberReturnTo } from './postAuthTarget';
 
@@ -27,11 +27,11 @@ const InternalReadonlyMarker: React.FC = () => {
   const [active] = React.useState(isInternalReadonly);
   const [scope] = React.useState(readonlyScope);
   const copy = COPY[scope];
-  if (!active || window.location.pathname.startsWith('/auth')) return null;
+  if (!active || appPathname().startsWith('/auth')) return null;
 
   const signIn = () => {
     rememberReturnTo();
-    window.location.assign('/auth');
+    window.location.assign(appUrl('/auth'));
   };
 
   return (
