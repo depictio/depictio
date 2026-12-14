@@ -39,6 +39,7 @@ from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
     oauth2_scheme_optional,
 )
 from depictio.api.v1.endpoints.user_endpoints.rate_limit import enforce_rate_limit
+from depictio.api.v1.permissions import is_internal_reader
 from depictio.api.v1.services.notebook_export.generator import (
     DCPlan,
     ExportPlan,
@@ -1160,13 +1161,21 @@ def _require_owner_for_authored_code(plan: ExportPlan, current_user: User) -> No
 
 def _limit_render_per_address(http_request: Any, current_user: User, *, editor: bool) -> None:
     """A render by a reader who is not a project editor also counts against
-    their address (#1480): guest accounts are made at will. Fail closed."""
+    their address (#1480): guest accounts are made at will. Fail closed.
+
+    An internal reader (#1526) is counted by the address it was admitted from,
+    in a bucket of its own.
+    """
+    from depictio.api.v1.internal_access import reader_rate_scope
+
     if editor or http_request is None:
         return
     limits = settings.notebook_export
+    reader_scope = reader_rate_scope(current_user)
     enforce_rate_limit(
         http_request,
-        "notebook_render_reader",
+        "notebook_render_internal" if reader_scope else "notebook_render_reader",
+        scope=reader_scope,
         max_calls=limits.render_per_ip_max,
         window_s=limits.render_window_s,
         fail_closed=True,
@@ -1211,6 +1220,27 @@ def _require_signed_in(current_user: User) -> None:
         )
 
 
+def _internal_reader_render_owner(dashboard_id: PyObjectId, current_user: User) -> Any:
+    """The project owner an internal reader's report runs as (#1526).
+
+    Held to the rules of a public visitor's report (``serverless/public_report``):
+    the owner's rights through a token minted for this render and revoked after
+    it, no exporter on the cover, no author code run and no figure source in the
+    document, the public manifest. Only where internal readers may take copies,
+    of a project opted in, from a browser session (the job is bound to it).
+    """
+    from depictio.api.v1.endpoints.serverless_endpoints.routes import _visitor_export_owner
+
+    if not getattr(current_user, "has_session", False):
+        raise HTTPException(
+            status_code=400, detail="An internal report needs the viewer's session header."
+        )
+    owner = _visitor_export_owner(str(dashboard_id), current_user)
+    if owner is None:
+        raise HTTPException(status_code=404, detail=f"Dashboard '{dashboard_id}' not found.")
+    return owner
+
+
 @dashboards_endpoint_router.post(
     "/notebook_export/{dashboard_id}/render",
     response_model=NotebookRenderStatus,
@@ -1229,7 +1259,11 @@ def notebook_export_render(
     and S3, none of which may run on the event loop.
     """
     _require_render_enabled()
-    _require_signed_in(current_user)
+    reader_owner = None
+    if is_internal_reader(current_user):
+        reader_owner = _internal_reader_render_owner(dashboard_id, current_user)
+    else:
+        _require_signed_in(current_user)
 
     from depictio.api.celery_app import render_notebook_report
     from depictio.api.v1.services.notebook_export import jobs, store
@@ -1274,6 +1308,13 @@ def notebook_export_render(
     # The server never executes an author's Python itself: code-mode figures
     # come from the API, which runs them in the dashboard's own sandbox.
     plan.author_code = False
+    if reader_owner is not None:
+        # An internal reader's report is a public one: no exporter on the
+        # cover, no figure source in the document.
+        from depictio.serverless.public_report import strip_author_code
+
+        plan.exported_by = None
+        strip_author_code(plan.tabs)
     builder = NotebookBuilder(plan)
     qmd = builder.build().encode("utf-8")
     identity, public = _embed_identity(dashboard_id, current_user) if embed_runtime else ({}, False)
@@ -1317,6 +1358,10 @@ def notebook_export_render(
             "combined": {"default_view": request.default_view} if combined else None,
             "filename": filename,
             "pdf": bool(request.pdf),
+            # An internal reader is never stored: its report runs as the
+            # project's owner (a token minted and revoked by the worker), the
+            # job staying bound to the reader.
+            **({"run_as": str(reader_owner)} if reader_owner is not None else {}),
         },
         task_id=job_id,
     )

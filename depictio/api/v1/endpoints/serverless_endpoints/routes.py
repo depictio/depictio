@@ -55,6 +55,7 @@ from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.db import static_exports_collection
 from depictio.api.v1.endpoints.user_endpoints.rate_limit import enforce_rate_limit
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
+from depictio.api.v1.permissions import INTERNAL_READ_FLAG, is_internal_reader
 from depictio.api.v1.s3 import s3_client
 from depictio.models.models.analysis_state import ExportStaticRequest, NotebookExportRequest
 from depictio.serverless.preflight import rows_for_tab, tier_counts
@@ -326,7 +327,10 @@ def _run_preflight(
             )
             return result, False
         if request is not None:
-            _limit_visitor_exports(request)
+            _limit_visitor_exports(request, user)
+        if is_internal_reader(user):
+            # What its build ships (``dispatch_export_static``): no runtime.
+            python_runtime = "off"
         user = ExportUser(id=visitor_owner, email="", is_admin=False, is_anonymous=False)
         extra["public"] = True
     if not _preflight_slots.acquire(blocking=False):
@@ -340,12 +344,20 @@ def _run_preflight(
     return result, True
 
 
-def _limit_visitor_exports(request: Any) -> None:
+def _limit_visitor_exports(request: Any, user: Any = None) -> None:
     """A visitor's exports and their previews, per address (guest accounts are
-    made at will). Fail closed."""
+    made at will). Fail closed.
+
+    An internal reader (#1526) is counted by the address it was admitted from
+    (``internal_access.reader_rate_scope``), in a bucket of its own.
+    """
+    from depictio.api.v1.internal_access import reader_rate_scope
+
+    reader_scope = reader_rate_scope(user)
     enforce_rate_limit(
         request,
-        "public_static_export",
+        "internal_static_export" if reader_scope else "public_static_export",
+        scope=reader_scope,
         max_calls=settings.static_export.public_export_per_ip_max,
         window_s=settings.static_export.public_export_window_s,
         fail_closed=True,
@@ -522,7 +534,11 @@ def _visitor_export_owner(dashboard_id: str, user: Any) -> Any:
     figure source beyond the Python runtime's, when they ask for it). An anonymous caller is everyone at once and keeps the
     ready copies; a guest account is a caller like any other.
     """
-    if user is None or getattr(user, "is_anonymous", False):
+    if user is None:
+        return None
+    if is_internal_reader(user):
+        return _internal_reader_export_owner(dashboard_id, user)
+    if getattr(user, "is_anonymous", False):
         return None
     from depictio.serverless import public_bundle
 
@@ -535,6 +551,30 @@ def _visitor_export_owner(dashboard_id: str, user: Any) -> Any:
     if not public_bundle.eligible(project):
         return None
     assert project is not None
+    return public_bundle._owner_id(project)
+
+
+def _internal_reader_export_owner(dashboard_id: str, user: Any) -> Any:
+    """The project owner an internal reader's export is built as (#1526), or
+    ``None`` when it may not export.
+
+    Only where the instance lets internal readers take copies, and only of a
+    project opted in to internal reading (``export_denial`` at viewer level
+    already says so: the reader reads nothing else). The build is the public
+    one, as a public visitor's: the owner's rights without their email, no
+    figure source.
+    """
+    from depictio.api.v1.internal_access import exports_enabled
+    from depictio.serverless import public_bundle
+
+    if not exports_enabled():
+        return None
+    if export_denial(dashboard_id, user, "viewer") is not None:
+        return None
+    main_id = public_bundle.main_tab_id(dashboard_id)
+    project = public_bundle.project_of(main_id) if main_id else None
+    if not project or project.get(INTERNAL_READ_FLAG) is not True:
+        return None
     return public_bundle._owner_id(project)
 
 
@@ -601,6 +641,16 @@ def dispatch_export_static(
             logger.info(f"Static export refused for {dashboard_id}: {denial}")
             raise HTTPException(status_code=404, detail="Dashboard not found or access denied")
 
+    if is_internal_reader(current_user):
+        # Its jobs are bound to its address *and* its browser session: without
+        # one, two visitors behind one address would share their jobs.
+        if not getattr(current_user, "has_session", False):
+            raise HTTPException(
+                status_code=400, detail="An internal export needs the viewer's session header."
+            )
+        # The public build carries no figure source; the Python runtime would.
+        python_runtime = "off"
+
     state = body.state if body is not None else None
     if visitor_owner is not None and state is not None and state.pins.body():
         raise HTTPException(
@@ -627,7 +677,7 @@ def dispatch_export_static(
     )
     if visitor_owner is not None:
         # Guest accounts are made at will: an address gets its own limit too.
-        _limit_visitor_exports(request)
+        _limit_visitor_exports(request, current_user)
     pending_builds = _pending_builds()
     if pending_builds >= settings.static_export.queue_max_pending:
         logger.warning(

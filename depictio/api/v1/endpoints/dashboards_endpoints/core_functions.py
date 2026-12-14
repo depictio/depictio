@@ -4,7 +4,12 @@ from typing import Any
 from bson import ObjectId
 
 from depictio.api.v1.db import dashboards_collection, projects_collection
-from depictio.api.v1.permissions import build_access_query, get_user_group_ids
+from depictio.api.v1.permissions import (
+    build_access_query,
+    get_user_group_ids,
+    is_internal_reader,
+    is_internal_reader_id,
+)
 from depictio.models.models.base import PyObjectId, convert_objectid_to_str
 from depictio.models.timestamps import objectid_creation_str
 
@@ -316,7 +321,14 @@ def load_dashboards_from_db(owner, admin_mode=False, user=None, include_child_ta
         # the query against a shim carrying the resolved user_id.
         access_user = SimpleNamespace(id=user_id, is_admin=False, is_anonymous=False)
 
-        if user and hasattr(user, "is_anonymous") and user.is_anonymous:
+        if is_internal_reader(user) or is_internal_reader_id(user_id):
+            # Internal read-only access (#1526): the opted-in projects only,
+            # never the public ones. Checked before the anonymous branch below,
+            # since the reader is anonymous too.
+            accessible_projects = list(
+                projects_collection.find(build_access_query(access_user, "viewer"), {"_id": 1})
+            )
+        elif user and hasattr(user, "is_anonymous") and user.is_anonymous:
             if settings.auth.is_single_user_mode:
                 # Single-user mode: anonymous user has admin access to all projects
                 accessible_projects = list(
