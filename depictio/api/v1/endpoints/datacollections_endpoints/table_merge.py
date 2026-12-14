@@ -64,14 +64,18 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
-def _read_incoming(content: bytes, filename: str) -> pl.DataFrame:
+def _read_incoming(content: bytes, filename: str, sheet_name: str | None = None) -> pl.DataFrame:
     extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     file_format = _FORMATS.get(extension)
     if file_format is None:
         raise _refuse(
             422, "unsupported_file", "Drop a CSV, TSV, Excel or Parquet file on the table."
         )
-    incoming = _read_uploaded_table(content, filename, file_format, {})
+    # The sheet of a workbook; the first one when none is named.
+    reader_kwargs = (
+        {"sheet_name": sheet_name} if file_format in ("xls", "xlsx") and sheet_name else {}
+    )
+    incoming = _read_uploaded_table(content, filename, file_format, reader_kwargs)
     incoming = incoming.drop([c for c in incoming.columns if c in _HIDDEN_COLUMNS])
     if incoming.height == 0 or incoming.width == 0:
         raise _refuse(422, "empty_file", f"{filename} holds no rows.")
@@ -281,8 +285,11 @@ def merge_table_file(
     base_version: int | None,
     dry_run: bool,
     current_user: Any,
+    sheet_name: str | None = None,
 ) -> dict[str, Any]:
     """Preview or apply ``filename`` on the table; both answer the same report.
+
+    ``sheet_name`` picks the sheet of an Excel workbook.
 
     ``mode`` is one of ``MODES`` or ``auto``. 422 (with a ``code``) for a file or
     a key that cannot be used, 409 when the table moved past ``base_version``,
@@ -295,7 +302,7 @@ def merge_table_file(
     _require_editable(data_collection_id, current_user)
     _, dc = _find_dc(data_collection_id)
     location = _delta_location_for(data_collection_id)
-    incoming = _read_incoming(content, filename)
+    incoming = _read_incoming(content, filename, sheet_name)
 
     with _lock_for(data_collection_id):
         current = _delta_version(location)
