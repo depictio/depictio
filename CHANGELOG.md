@@ -3,6 +3,41 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.25.0
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.0</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.15 → 1.25.0 [6758207cf]
+* feat(data): multi-sheet Excel upload, sheet picker and one table per sheet ([#1525](https://github.com/depictio/depictio/pull/1525)) ([#1528](https://github.com/depictio/depictio/pull/1528)) [af3a03fdb]
+* feat(auth): internal read-only access and project visibility in three positions ([#1526](https://github.com/depictio/depictio/pull/1526)) ([#1532](https://github.com/depictio/depictio/pull/1532)) [350b84cda]
+* fix(ui): dashboard polish, even grid gaps, slider labels, sankey sort, donut, table headers ([#1536](https://github.com/depictio/depictio/pull/1536)) [102baf7b9]
+* feat(ui): Inter everywhere and centralised, slightly larger chart font sizes ([#1535](https://github.com/depictio/depictio/pull/1535)) [a7bcf0889]
+* feat(figures): several Y columns, secondary axis, sunburst and treemap ([#1522](https://github.com/depictio/depictio/pull/1522)) ([#1531](https://github.com/depictio/depictio/pull/1531)) [dec95a17e]
+* feat(figures): guided shapes for Sankey and ComplexHeatmap (long list, flow weight, per-axis clustering) ([#1530](https://github.com/depictio/depictio/pull/1530)) [5ea8aa720]
+* feat(map): country-level world map without GeoJSON ([#1523](https://github.com/depictio/depictio/pull/1523)) ([#1529](https://github.com/depictio/depictio/pull/1529)) [e2d39337f]
+* feat(cli): export a dashboard to qmd, HTML, PDF or offline HTML ([#1517](https://github.com/depictio/depictio/pull/1517)) [e1cdfc854]
+* Update CHANGELOG.md for v1.24.15 [61129b5e6]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.15
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
