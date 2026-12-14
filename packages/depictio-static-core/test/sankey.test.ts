@@ -15,7 +15,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { sankeyFromColumns, type SankeyRequest } from '../src/sankey';
+import { sankeyFromColumns, sankeyStackY, type SankeyRequest } from '../src/sankey';
 
 interface Fixture {
   columns: Record<string, unknown[]>;
@@ -85,5 +85,56 @@ describe('request validation', () => {
     expect(() =>
       sankeyFromColumns(FIXTURE.columns, N, null, { step_cols: ['stage1', 'stage2'], value_col: 'nope' }),
     ).toThrow('column "nope" is not in the frame');
+  });
+});
+
+describe('sankeyStackY', () => {
+  // Plotly's own sizing: node height = value * min over columns of
+  // (1 - (n - 1) * pad) / column total; an overlapping pinned node is only
+  // ever pushed down. Returns each node's [top, bottom] after that push.
+  function plotlyStack(columns: number[][], value: number[], y: number[], pad: number) {
+    let k = Infinity;
+    for (const c of columns) k = Math.min(k, (1 - pad * (c.length - 1)) / c.reduce((a, i) => a + value[i], 0));
+    const box: [number, number][] = [];
+    for (const c of columns) {
+      let floor = 0;
+      for (const i of [...c].sort((a, b) => y[a] - y[b])) {
+        const h = value[i] * k;
+        const top = Math.max(y[i] - h / 2, floor);
+        box[i] = [top, top + h];
+        floor = top + h + pad;
+      }
+    }
+    return box;
+  }
+
+  // Six continents into four types, the largest first: the column that
+  // overflowed a 420px tile once the renderer's pad went from 14 to 26px.
+  const value = [120, 90, 60, 45, 25, 10, 140, 105, 70, 35];
+  const columns = [
+    [0, 1, 2, 3, 4, 5],
+    [6, 7, 8, 9],
+  ];
+
+  it.each([14 / 400, 26 / 376, 30 / 300, 0.1])('keeps every node inside the plot at pad %f', (pad) => {
+    const y = sankeyStackY(columns, value, pad);
+    const box = plotlyStack(columns, value, y, pad);
+    for (const [top, bottom] of box) {
+      expect(top).toBeGreaterThanOrEqual(-1e-9);
+      expect(bottom).toBeLessThanOrEqual(1 + 1e-9);
+    }
+    // The busiest column runs from the top to the bottom, a pad apart.
+    expect(box[0][0]).toBeCloseTo(0, 9);
+    expect(box[5][1]).toBeCloseTo(1, 9);
+    expect(box[1][0] - box[0][1]).toBeCloseTo(pad, 9);
+  });
+
+  it('keeps the sort order top to bottom', () => {
+    const y = sankeyStackY(columns, value, 0.07);
+    for (const c of columns) expect(c.map((i) => y[i])).toEqual([...c.map((i) => y[i])].sort((a, b) => a - b));
+  });
+
+  it('centres a lone node', () => {
+    expect(sankeyStackY([[0], [1, 2]], [10, 4, 6], 0.07)[0]).toBe(0.5);
   });
 });
