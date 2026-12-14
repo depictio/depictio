@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { percent } from './format';
+import { otherShareOf, percent } from './format';
 import { useBreakdownColour } from './useBreakdownColour';
 import { METRIC, Meter, MetricCaption, MetricStrip } from './tokens';
 import { BreakdownTooltip, evennessLabel } from './breakdownTooltip';
@@ -62,7 +62,7 @@ const CompositionMetric: React.FC<{
       />
       <MetricCaption>
         {legend}
-        {otherShare > 0 ? ` · other ${percent(otherShare)}` : ''}
+        {otherShareOf(payload.top_share) > 0 ? ` · other ${percent(otherShare)}` : ''}
       </MetricCaption>
       {evenness !== null && !minimal ? (
         <MetricCaption>

@@ -55,6 +55,10 @@ FRAME = pl.DataFrame(
     ],
     schema=["stage1", "stage2", "stage3", "reads", "cohort"],
     orient="row",
+).with_columns(
+    # A weight under which every "qc" row counts 0: a category whose flow sums
+    # to nothing, which Plotly drops along with its links.
+    pl.when(pl.col("stage1") == "qc").then(0).otherwise(pl.col("reads")).alias("funded")
 )
 
 MASKS = {
@@ -115,6 +119,34 @@ CASES = [
             "value_col": "reads",
             "sort_mode": "total_flow",
             "min_link_value": 6.0,
+            "step_filters": {},
+            "option_cols": None,
+        },
+        None,
+    ),
+    # Sorted alphabetically the node list comes from the frame, not from the
+    # links: the nodes the cut-off left without a link go too, or Plotly
+    # (which drops them) reads every later pinned position off by one.
+    (
+        "min_link_value, alphabetical: unlinked nodes go",
+        {
+            "step_cols": STEPS_2,
+            "value_col": "reads",
+            "sort_mode": "alphabetical",
+            "min_link_value": 6.0,
+            "step_filters": {},
+            "option_cols": None,
+        },
+        None,
+    ),
+    # A category whose flow sums to 0 has links of value 0 only: no node.
+    (
+        "zero-flow category has no node",
+        {
+            "step_cols": STEPS_3,
+            "value_col": "funded",
+            "sort_mode": "input",
+            "min_link_value": 0.0,
             "step_filters": {},
             "option_cols": None,
         },
