@@ -6,7 +6,21 @@
   "pnpm": {
     "overrides": {
       "@gmod/bgzf-filehandle": "6.3.3",
-      "@gmod/tabix@^3.10": "3.10.2"
+      "@gmod/tabix@^3.10": "3.10.2",
+      "markdown-it": "^14.3.3",
+      "linkify-it": "^5.0.2",
+      "prosemirror-view": "^1.42.3",
+      "@tiptap/core": "^2.27.3",
+      "dompurify": "^3.5.0",
+      "probe-image-size": "^7.4.0",
+      "js-yaml": "^4.3.2",
+      "fast-uri": "^3.1.9",
+      "postcss": "^8.5.23",
+      "nanoid@<4": "^3.3.18",
+      "source-map-js": "^1.2.2",
+      "terser": "^5.51.3",
+      "cross-spawn@<8": "^7.1.1",
+      "ws@^8": "^8.23.0"
     },
     "patchedDependencies": {
       "@jbrowse/plugin-data-management@4.3.0": "patches/@jbrowse__plugin-data-management@4.3.0.patch"
