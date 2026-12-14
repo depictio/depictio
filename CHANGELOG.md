@@ -3,6 +3,37 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.15
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.15</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.14 → 1.24.15 [897223229]
+* ci(security): daily CVE watch and security-only dependency fixes ([#1556](https://github.com/depictio/depictio/pull/1556)) [965d0bd9e]
+* fix(report): open the HTML report in light, keep Dashboard/Code icons in the sticky bar ([#1520](https://github.com/depictio/depictio/pull/1520)) [96c76c338]
+* fix(helm): forward the offline export flags to the API and the worker ([#1519](https://github.com/depictio/depictio/pull/1519)) [4e75757d1]
+* fix(api): enforce project access on deprecated /dashboards/{id}/yaml/family ([#1534](https://github.com/depictio/depictio/pull/1534)) [8e15ede2f]
+* Update CHANGELOG.md for v1.24.14 [45a2ae4c7]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.14
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
