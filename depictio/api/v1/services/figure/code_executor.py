@@ -580,10 +580,52 @@ def _current_address_space_bytes() -> int | None:
 _memory_cap_enabled = False
 
 
+#: glibc ``mallopt`` parameter M_ARENA_MAX (see <malloc.h>).
+_M_ARENA_MAX = -8
+_DEFAULT_MALLOC_ARENAS = 2
+
+
+def _limit_malloc_arenas() -> bool:
+    """Cap glibc's per-thread malloc arenas so RLIMIT_AS counts real growth.
+
+    RLIMIT_AS counts *reserved* address space, not touched memory. Every new
+    thread of a glibc process gets its own malloc arena, which reserves 64 MiB
+    of address space up front, plus an 8 MiB stack. pyarrow (``to_pandas``,
+    which converts the columns on a thread pool) sizes its pool by the *host's*
+    core count, not the cgroup's CPU quota: on a 48-core node a 19-column frame
+    starts ~40 threads, i.e. ~3 GiB of reservations, which blows a 1 GiB growth
+    budget. The failure reads ``pyarrow.lib.ArrowMemoryError: malloc of size N
+    failed`` or, when ``pthread_create`` is what fails, ``terminate called after
+    throwing an instance of 'std::system_error'`` and a SIGABRT of the Celery
+    child.
+
+    Sharing a couple of arenas between threads costs a little malloc contention
+    and removes the per-thread reservation. Best effort: a no-op outside glibc
+    (musl, macOS, Windows). A ``MALLOC_ARENA_MAX`` set in the environment wins.
+    """
+    if os.environ.get("MALLOC_ARENA_MAX"):
+        return False
+    raw = os.environ.get("DEPICTIO_CODE_MODE_MALLOC_ARENAS", "").strip()
+    try:
+        arenas = int(raw) if raw else _DEFAULT_MALLOC_ARENAS
+    except ValueError:
+        arenas = _DEFAULT_MALLOC_ARENAS
+    if arenas <= 0:
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("libc.so.6")
+        return bool(libc.mallopt(_M_ARENA_MAX, arenas))
+    except (OSError, AttributeError):  # not glibc
+        return False
+
+
 def enable_memory_cap() -> None:
     """Turn the per-run memory cap on for this process (one task at a time)."""
     global _memory_cap_enabled
     _memory_cap_enabled = True
+    _limit_malloc_arenas()
 
 
 class _MemoryCap:

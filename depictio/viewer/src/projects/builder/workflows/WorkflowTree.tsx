@@ -25,10 +25,12 @@ export const WorkflowTree: React.FC<{
   onRemove: (workflowId: string) => void;
   onEditDc: (tag: string) => void;
   onRemoveDc: (tag: string) => void;
+  /** Show the collection's first file in the file tree. */
+  onShowDc?: (tag: string) => void;
   onMoveDc: (tag: string, workflowId: string) => void;
   /** Open a template collection in the template panel. */
   onFocusBase?: (workflowId: string, tag: string) => void;
-}> = ({ state, editingTag, onSelect, onRemove, onEditDc, onRemoveDc, onMoveDc, onFocusBase }) => {
+}> = ({ state, editingTag, onSelect, onRemove, onEditDc, onRemoveDc, onShowDc, onMoveDc, onFocusBase }) => {
   const accent = useBrandAccents();
   const single = state.workflows.length <= 1;
   const removed = baseRemoved(state.base);
@@ -109,6 +111,7 @@ export const WorkflowTree: React.FC<{
                     files={state.claimed[dc.tag]}
                     active={dc.tag === editingTag}
                     onEdit={() => onEditDc(dc.tag)}
+                    onShow={onShowDc ? () => onShowDc(dc.tag) : undefined}
                     onRemove={() => onRemoveDc(dc.tag)}
                     moveTargets={state.workflows.filter((o) => o.id !== w.id)}
                     onMove={(to) => onMoveDc(dc.tag, to)}

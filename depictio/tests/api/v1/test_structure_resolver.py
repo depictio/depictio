@@ -127,6 +127,8 @@ def _afdb_hit(routes: Upstreams, accession: str = ACC, pdb: str = AFDB_PDB):
 
 SIGNED_IN = SimpleNamespace(is_anonymous=False)
 ANONYMOUS = SimpleNamespace(is_anonymous=True)
+#: What a public instance hands every visitor: an account, but nobody signed in.
+TEMPORARY = SimpleNamespace(is_anonymous=False, is_temporary=True)
 
 
 def _resolve(user=SIGNED_IN, **body):
@@ -168,12 +170,35 @@ class TestGate:
         assert "DEPICTIO_STRUCTURE_RESOLVER_ENABLED" in err.detail
         assert upstreams.calls == []
 
-    def test_anonymous_visitor_is_403(self, monkeypatch, cfg, bucket, upstreams):
+    @pytest.mark.parametrize("visitor", [ANONYMOUS, TEMPORARY], ids=["anonymous", "temporary"])
+    def test_visitor_cannot_resolve(self, monkeypatch, cfg, bucket, upstreams, visitor):
         monkeypatch.setattr(settings.auth, "single_user_mode", False)
-        err = _status(ANONYMOUS, uniprot=ACC)
+        err = _status(visitor, uniprot=ACC)
         assert err.status_code == 403
         assert err.detail == sr.ANONYMOUS_REFUSAL
         assert upstreams.calls == [] and bucket.objects == {}
+
+    @pytest.mark.parametrize("visitor", [ANONYMOUS, TEMPORARY], ids=["anonymous", "temporary"])
+    def test_visitor_reads_a_cached_structure(self, monkeypatch, cfg, bucket, upstreams, visitor):
+        monkeypatch.setattr(settings.auth, "single_user_mode", False)
+        _afdb_hit(upstreams)
+        _resolve(SIGNED_IN, uniprot=ACC)
+        calls, stored = len(upstreams.calls), dict(bucket.objects)
+        served = _resolve(visitor, uniprot=ACC)
+        assert (served["source"], served["origin"]) == ("cache", "afdb")
+        assert len(upstreams.calls) == calls and bucket.objects == stored
+
+    def test_export_jobs_keep_the_temporary_flag(self, monkeypatch, cfg, bucket, upstreams):
+        """Exports call the resolver with their own user object, rebuilt from a job payload."""
+        from depictio.serverless import producer_a, report
+
+        monkeypatch.setattr(settings.auth, "single_user_mode", False)
+        guest = SimpleNamespace(
+            id="0" * 24, email="", is_admin=False, is_anonymous=False, is_temporary=True
+        )
+        rebuilt = producer_a.ExportUser(**report.user_payload(guest))
+        assert _status(rebuilt, uniprot=ACC).detail == sr.ANONYMOUS_REFUSAL
+        assert upstreams.calls == []
 
     def test_single_user_mode_anonymous_user_resolves(self, monkeypatch, cfg, bucket, upstreams):
         monkeypatch.setattr(settings.auth, "single_user_mode", True)

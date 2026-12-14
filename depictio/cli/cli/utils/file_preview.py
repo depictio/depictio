@@ -92,6 +92,13 @@ class RunFilePreview(BaseModel):
     # Each column's polars dtype name, read with type inference; only when
     # asked for (``infer_types``) and only for a table.
     dtypes: dict[str, str] | None = None
+    # Lines before the table that were not read as part of it: the leading ``#``
+    # lines a default read drops, or the ``skip_rows`` of the reader options
+    # given. ``skipped_text`` holds the first of them.
+    skipped_lines: int = 0
+    skipped_text: list[str] = Field(default_factory=list)
+    # With reader options: why ingestion would refuse the file, when it would.
+    read_error: str | None = None
 
 
 # ── decoding ─────────────────────────────────────────────────────────────────
@@ -103,9 +110,9 @@ def _suffix(name: str) -> str:
     return f".{suffix.lower()}" if dot and stem else ""
 
 
-def _gunzip(head: bytes) -> tuple[bytes, bool]:
-    """Up to :data:`MAX_GZ_BYTES` of the gzip data ``head`` decompresses to, and
-    whether that is all of it.
+def _gunzip(head: bytes, limit: int = MAX_GZ_BYTES) -> tuple[bytes, bool]:
+    """Up to ``limit`` (:data:`MAX_GZ_BYTES`) of the gzip data ``head`` decompresses to,
+    and whether that is all of it.
 
     Member after member, since a block-gzipped file (``bgzip``) is a series of
     them. A head cut mid-member yields what it holds. ``zlib.error`` when the
@@ -114,10 +121,10 @@ def _gunzip(head: bytes) -> tuple[bytes, bool]:
     """
     out = bytearray()
     data = head
-    while data and len(out) < MAX_GZ_BYTES:
+    while data and len(out) < limit:
         decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
         try:
-            out += decompressor.decompress(data, MAX_GZ_BYTES - len(out))
+            out += decompressor.decompress(data, limit - len(out))
         except zlib.error:
             if not out:
                 raise
@@ -181,6 +188,30 @@ def _sniffed_separator(text: str) -> str | None:
     return None
 
 
+def _separator_for(suffix: str, text: str) -> str | None:
+    """The separator to read ``text`` with: the one the suffix declares, unless
+    that leaves the header as a single column while the text is plainly
+    another table (a ``;``-separated ``.csv``, as spreadsheets in some locales
+    write them); the sniffed one then. Sniffed alone for other suffixes."""
+    declared = TABLE_SEPARATORS.get(suffix)
+    sniffed = _sniffed_separator(text)
+    if declared is None:
+        return sniffed
+    if sniffed is not None and sniffed != declared:
+        header = next(
+            (line for line in text.splitlines() if line.strip() and not line.startswith("#")), ""
+        )
+        if declared not in header:
+            return sniffed
+    return declared
+
+
+def _leading_comment_count(text: str, separator: str) -> int:
+    """How many leading lines :func:`_without_leading_comments` drops."""
+    lines = text.splitlines(keepends=True)
+    return len(lines) - len(_without_leading_comments(text, separator).splitlines(keepends=True))
+
+
 def _without_leading_comments(text: str, separator: str) -> str:
     """``text`` from its header on: the leading ``#`` lines narrower than its first
     data line are comments (a MultiQC custom-content header, a QIIME 2 feature
@@ -199,20 +230,48 @@ def _without_leading_comments(text: str, separator: str) -> str:
     return "".join(lines[start:])
 
 
-def _inferred_dtypes(data: bytes, separator: str) -> dict[str, str] | None:
+# The reader options a preview applies as they are (polars read_csv keywords).
+READER_KEYWORDS = (
+    "has_header",
+    "skip_rows",
+    "comment_prefix",
+    "null_values",
+    "quote_char",
+    "decimal_comma",
+    "skip_rows_after_header",
+    "new_columns",
+    "truncate_ragged_lines",
+)
+
+
+def _reader_keywords(reader: dict | None) -> dict:
+    return {key: value for key, value in (reader or {}).items() if key in READER_KEYWORDS}
+
+
+def _inferred_dtypes(
+    data: bytes, separator: str, reader: dict | None = None
+) -> dict[str, str] | None:
     """Each column's dtype as polars infers it from the head ``data``, or None.
 
     The preview itself reads every cell as text, so a cell polars cannot type
     never hides the table; this second, typed read only names the types.
     """
     try:
-        frame = pl.read_csv(
-            io.BytesIO(data),
-            separator=separator,
-            has_header=True,
-            infer_schema_length=INFER_SCHEMA_ROWS,
-            truncate_ragged_lines=True,
-        )
+        if reader is None:
+            frame = pl.read_csv(
+                io.BytesIO(data),
+                separator=separator,
+                has_header=True,
+                infer_schema_length=INFER_SCHEMA_ROWS,
+                truncate_ragged_lines=True,
+            )
+        else:
+            frame = pl.read_csv(
+                io.BytesIO(data),
+                separator=separator,
+                infer_schema_length=INFER_SCHEMA_ROWS,
+                **_reader_keywords(reader),
+            )
     except (pl.exceptions.PolarsError, ValueError):
         return None
     return dtype_names(frame.schema)
@@ -232,30 +291,61 @@ def _table(
     max_rows: int,
     base: dict,
     infer_types: bool = False,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview | None:
-    """``text`` read as a table with a header, None when polars cannot parse it."""
-    data = _without_leading_comments(text, separator).encode()
+    """``text`` read as a table with a header, None when polars cannot parse it.
+
+    ``reader``: the collection's reader options, applied as ingestion applies
+    them and nothing else (no comment stripping, no ragged-line cut); a file
+    ingestion would refuse comes back as ``format: none`` with ``read_error``.
+    Without it, the leading ``#`` lines narrower than the table are dropped, and
+    counted in ``skipped_lines``.
+    """
+    if reader is None:
+        body = _without_leading_comments(text, separator)
+        skipped = _leading_comment_count(text, separator)
+        keywords: dict = {"has_header": True, "truncate_ragged_lines": True}
+    else:
+        body = text
+        keywords = _reader_keywords(reader)
+        skipped = int(keywords.get("skip_rows") or 0)
+    data = body.encode()
+    skipped_text = [line[:MAX_CELL_CHARS] for line in text.splitlines()[:skipped][:3]]
     try:
         frame = pl.read_csv(
             io.BytesIO(data),
             separator=separator,
-            has_header=True,
             infer_schema_length=0,
-            truncate_ragged_lines=True,
+            **keywords,
         )
     except (pl.exceptions.PolarsError, ValueError) as exc:
         logger.debug(f"run_file_preview: {base['location']} is not a table: {exc}")
-        return None
+        if reader is None:
+            return None
+        error = " ".join(str(exc).split("Consider setting")[0].split())[:240]
+        return RunFilePreview(
+            **base,
+            format="none",
+            reason=f"Ingestion would refuse this file: {error}",
+            read_error=error,
+            skipped_lines=skipped,
+            skipped_text=skipped_text,
+        )
     if infer_types:
-        base = {**base, "dtypes": _inferred_dtypes(data, separator)}
-    return _frame_preview(
+        base = {**base, "dtypes": _inferred_dtypes(data, separator, reader)}
+    preview = _frame_preview(
         frame,
         columns_total=frame.width,
         rows_total=frame.height if complete else None,
         cut=not complete,
         max_rows=max_rows,
+        max_columns=max_columns,
         base=base,
     )
+    preview.skipped_lines = skipped
+    preview.skipped_text = skipped_text
+    return preview
 
 
 def _frame_preview(
@@ -266,14 +356,15 @@ def _frame_preview(
     cut: bool,
     max_rows: int,
     base: dict,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
 ) -> RunFilePreview:
-    """A table preview of the first ``max_rows`` rows and :data:`MAX_PREVIEW_COLUMNS`
-    columns of ``frame``, every cell as text.
+    """A table preview of the first ``max_rows`` rows and ``max_columns``
+    (:data:`MAX_PREVIEW_COLUMNS`) columns of ``frame``, every cell as text.
 
     ``columns_total`` and ``rows_total`` are those of the file, which ``frame``
     may hold only the start of; ``cut``: some of the file was left unread.
     """
-    shown = frame.columns[:MAX_PREVIEW_COLUMNS]
+    shown = frame.columns[:max_columns]
     rows: list[list[str | None]] = []
     cells_cut = False
     for values in frame.select(shown).head(max_rows).rows():
@@ -312,7 +403,14 @@ def _not_shown(reason: str, *, base: dict) -> RunFilePreview:
     return RunFilePreview(**base, format="none", reason=reason)
 
 
-def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> RunFilePreview:
+def _parquet(
+    root,
+    *,
+    max_rows: int,
+    base: dict,
+    infer_types: bool = False,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
+) -> RunFilePreview:
     """The schema, the row count and the first rows of a parquet file.
 
     Through polars, which reads the footer and the row groups the first rows
@@ -332,7 +430,7 @@ def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> R
         schema = scan.collect_schema()
         names = schema.names()
         rows_total = int(scan.select(pl.len()).collect().item())
-        frame = scan.select(names[:MAX_PREVIEW_COLUMNS]).head(max_rows).collect()
+        frame = scan.select(names[:max_columns]).head(max_rows).collect()
     except Exception as exc:  # noqa: BLE001 - a preview never fails on a file it cannot parse
         logger.info(f"run_file_preview: cannot read parquet {base['location']}: {exc}")
         return _not_shown("This parquet file could not be read.", base=base)
@@ -344,6 +442,7 @@ def _parquet(root, *, max_rows: int, base: dict, infer_types: bool = False) -> R
         rows_total=rows_total,
         cut=False,
         max_rows=max_rows,
+        max_columns=max_columns,
         base=base,
     )
 
@@ -356,9 +455,15 @@ def _decoded_preview(
     max_rows: int,
     base: dict,
     infer_types: bool = False,
+    separator: str | None = None,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview:
     """The preview of ``data``, the start of a file whose (inner) suffix is ``suffix``:
-    a table when it is one, a text when it is text, nothing shown otherwise."""
+    a table when it is one, a text when it is text, nothing shown otherwise.
+
+    ``separator``: the one the reader chose, read with in place of the one the
+    suffix declares or the text shows."""
     if suffix in TABLE_SEPARATORS or suffix in TEXT_SUFFIXES or suffix in SNIFFED_SUFFIXES:
         # Declared text: an invalid byte is replaced rather than refused.
         text = data.decode("utf-8", errors="replace")
@@ -370,26 +475,61 @@ def _decoded_preview(
     text = _whole_lines(text, complete)
     if suffix in TEXT_SUFFIXES:
         return _text(text, complete=complete, base=base)
-    separator = TABLE_SEPARATORS.get(suffix) or _sniffed_separator(text)
-    if separator is not None:
+    chosen = separator or _separator_for(suffix, text)
+    if chosen is not None:
         table = _table(
             text,
-            separator,
+            chosen,
             complete=complete,
             max_rows=max_rows,
             base=base,
             infer_types=infer_types,
+            max_columns=max_columns,
+            reader=reader,
         )
         if table is not None:
             return table
     return _text(text, complete=complete, base=base)
 
 
+def sniff_table_separator(root: DataRoot, relative: str) -> str | None:
+    """The separator the start of the table file ``relative`` really uses, or None
+    when it cannot be read or is no table.
+
+    The read is the preview's own (:data:`MAX_HEAD_BYTES`, a gzip file
+    decompressed up to :data:`MAX_GZ_BYTES`); it never fails, since a guess made
+    from a file's name does not need the file to be readable.
+    """
+    name = relative.rsplit("/", 1)[-1]
+    suffix = _suffix(name)
+    inner = _suffix(name[: -len(suffix)]) if suffix == ".gz" else suffix
+    if inner in NOT_PREVIEWED or suffix == ".parquet" or inner in TEXT_SUFFIXES:
+        return None
+    try:
+        head, size = root.read_head(relative, MAX_HEAD_BYTES)
+        complete = len(head) >= size if size is not None else len(head) < MAX_HEAD_BYTES
+        if suffix == ".gz":
+            head, ended = _gunzip(head)
+            complete = complete and ended
+    except Exception as exc:  # noqa: BLE001 - a guess never fails on a file it cannot read
+        logger.debug(f"sniff_table_separator: cannot read {relative}: {exc}")
+        return None
+    text = _whole_lines(head.decode("utf-8", errors="replace"), complete)
+    return _separator_for(inner, text)
+
+
 # ── one file of a root ───────────────────────────────────────────────────────
 
 
 def preview_root_file(
-    root: DataRoot, relative: str, *, max_rows: int = 20, infer_types: bool = False
+    root: DataRoot,
+    relative: str,
+    *,
+    max_rows: int = 20,
+    infer_types: bool = False,
+    separator: str | None = None,
+    max_columns: int = MAX_PREVIEW_COLUMNS,
+    reader: dict | None = None,
 ) -> RunFilePreview:
     """The preview of the file ``relative`` (root-relative) of ``root``.
 
@@ -407,7 +547,9 @@ def preview_root_file(
 
     base = {"location": root.url(relative), "name": name, "size": size}
     if suffix == ".parquet":
-        return _parquet(root, max_rows=max_rows, base=base, infer_types=infer_types)
+        return _parquet(
+            root, max_rows=max_rows, base=base, infer_types=infer_types, max_columns=max_columns
+        )
     if inner in NOT_PREVIEWED:
         return _not_shown(NOT_PREVIEWED[inner], base=base)
 
@@ -420,5 +562,85 @@ def preview_root_file(
             return _not_shown("This file could not be decompressed.", base=base)
         complete = complete and ended
     return _decoded_preview(
-        data, inner, complete=complete, max_rows=max_rows, base=base, infer_types=infer_types
+        data,
+        inner,
+        complete=complete,
+        max_rows=max_rows,
+        base=base,
+        infer_types=infer_types,
+        separator=separator if separator and len(separator) == 1 else None,
+        max_columns=max_columns,
+        reader=reader,
     )
+
+
+# ── the start of a table, for its values ─────────────────────────────────────
+
+# What the Project Builder's link check reads of one file: more than a preview
+# shows, still never the file whole.
+VALUES_HEAD_BYTES = 2 * 1024 * 1024
+VALUES_GZ_BYTES = 8 * 1024 * 1024
+
+
+def read_table_head(
+    root: DataRoot,
+    relative: str,
+    *,
+    max_rows: int,
+    separator: str | None = None,
+) -> pl.DataFrame | None:
+    """The first ``max_rows`` rows of the table file ``relative`` of ``root``, as text.
+
+    Every column of a text table is read as text (the caller decides which look
+    like identifiers); of a parquet file only the text, categorical and integer
+    columns come back, as text. None when the file is no table or cannot be read.
+    Read through the root alone, so its confinement applies (``FileNotFoundError``,
+    ``LocalPathRefused``).
+    """
+    name = relative.rsplit("/", 1)[-1]
+    suffix = _suffix(name)
+    inner = _suffix(name[: -len(suffix)]) if suffix == ".gz" else suffix
+    if suffix == ".parquet":
+        root.read_head(relative, 0)
+        try:
+            scan = pl.scan_parquet(root.url(relative), storage_options=root.storage_options())
+            schema = scan.collect_schema()
+            wanted = [
+                column
+                for column, dtype in schema.items()
+                if dtype in (pl.String, pl.Categorical) or dtype.is_integer()
+            ]
+            if not wanted:
+                return None
+            frame = scan.select(wanted).head(max_rows).collect()
+        except Exception as exc:  # noqa: BLE001 - a file that cannot be parsed is no table here
+            logger.debug(f"read_table_head: cannot read parquet {relative}: {exc}")
+            return None
+        return frame.cast(dict.fromkeys(frame.columns, pl.String))
+    if inner in NOT_PREVIEWED or inner in TEXT_SUFFIXES:
+        return None
+    head, size = root.read_head(relative, VALUES_HEAD_BYTES)
+    complete = len(head) >= size if size is not None else len(head) < VALUES_HEAD_BYTES
+    data = head
+    if suffix == ".gz":
+        try:
+            data, ended = _gunzip(head, VALUES_GZ_BYTES)
+        except zlib.error:
+            return None
+        complete = complete and ended
+    text = _whole_lines(data.decode("utf-8", errors="replace"), complete)
+    chosen = separator if separator and len(separator) == 1 else _separator_for(inner, text)
+    if chosen is None:
+        return None
+    try:
+        return pl.read_csv(
+            io.BytesIO(_without_leading_comments(text, chosen).encode()),
+            separator=chosen,
+            has_header=True,
+            infer_schema_length=0,
+            truncate_ragged_lines=True,
+            n_rows=max_rows,
+        )
+    except (pl.exceptions.PolarsError, ValueError) as exc:
+        logger.debug(f"read_table_head: {relative} is not a table: {exc}")
+        return None

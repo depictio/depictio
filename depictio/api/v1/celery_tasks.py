@@ -182,7 +182,10 @@ def build_figure_preview(payload: dict) -> dict:
     # are whole-frame visus, whose column sets we can't reason about.
     import polars as pl
 
-    from depictio.api.v1.services.figure.figure_builder import _WHOLE_FRAME_VISU
+    from depictio.api.v1.services.figure.figure_builder import (
+        _WHOLE_FRAME_VISU,
+        draws_series_per_column,
+    )
     from depictio.api.v1.services.figure.groups import (
         CODE_GROUP_BY,
         CODE_GROUP_KWARGS,
@@ -204,7 +207,14 @@ def build_figure_preview(payload: dict) -> dict:
         with_overall_rows,
     )
 
-    coloring_allowed = mode != "code" and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+    # Several Y columns draw one series per column and drop any colour column
+    # (#1522): a "Colour by" override would be silently ignored, and the
+    # response would still say it was applied.
+    coloring_allowed = (
+        mode != "code"
+        and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+        and not draws_series_per_column(dict_kwargs)
+    )
     # Code mode owns the figure it builds, so the server must never rewrite its
     # kwargs. What it can do is hand over the very kwargs UI mode gets and let
     # the author spread them: `**depictio_group_kwargs`. Those come out of
@@ -1387,13 +1397,15 @@ def _fold_tail_categories(
     return keep, folded
 
 
-def _heatmap_scale_kind(colorscale: Any) -> str:
+def _heatmap_scale_kind(colorscale: Any, normalize: str | None = None) -> str:
     """``diverging`` or ``sequential``: which ends the heatmap's colour scale uses.
 
-    No scale named means the library default, the shared diverging ramp.
+    No scale named means the shared default: the sequential ramp for cells on
+    their own scale (``normalize`` of ``none`` or ``log1p``: a success rate has
+    no midpoint to diverge from), the diverging ramp for z-scores, which do.
     """
     if not colorscale or not isinstance(colorscale, str):
-        return "diverging"
+        return "sequential" if normalize in ("none", "log1p") else "diverging"
     import plotly.colors as _pc
 
     diverging = {n.lower() for n in dir(_pc.diverging) if not n.startswith("_")}
@@ -1612,6 +1624,12 @@ def compute_complex_heatmap(payload: dict) -> dict:
           "cluster_cols": bool,
           "cluster_method": str,       # ward / single / complete / average
           "cluster_metric": str,       # euclidean / correlation / cosine
+          "row_cluster_method" / "row_cluster_metric" /
+          "col_cluster_method" / "col_cluster_metric": str | absent,
+                                       # per-axis overrides of the shared pair
+          "long_row_column" / "long_col_column" / "long_value_column": str | absent,
+          "long_aggregation": str,     # mean / sum / count / first; a long-format
+                                       # table is pivoted to the matrix first
           "normalize": str,            # none / row_z / col_z / log1p
           "colorscale": str | null,
           "filter_metadata": [...],
@@ -1647,10 +1665,19 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # dashboard config. Shape: {annotation_name: {col_label: category_value}}.
     # Aligned to value_columns order below and forwarded as a top strip.
     col_annotations_map = payload.get("col_annotations") or None
-    cluster_rows = bool(payload.get("cluster_rows", True))
-    cluster_cols = bool(payload.get("cluster_cols", True))
+    # Clustering of an axis the author never touched is automatic: on, except for
+    # an ordered axis of a long list (years, dates), which keeps its own order.
+    cluster_rows_asked = payload.get("cluster_rows")
+    cluster_cols_asked = payload.get("cluster_cols")
+    cluster_rows = True if cluster_rows_asked is None else bool(cluster_rows_asked)
+    cluster_cols = True if cluster_cols_asked is None else bool(cluster_cols_asked)
     cluster_method = str(payload.get("cluster_method") or "ward")
     cluster_metric = str(payload.get("cluster_metric") or "euclidean")
+    # Per-axis overrides; an absent one is the shared value.
+    row_cluster_method = str(payload.get("row_cluster_method") or cluster_method)
+    row_cluster_metric = str(payload.get("row_cluster_metric") or cluster_metric)
+    col_cluster_method = str(payload.get("col_cluster_method") or cluster_method)
+    col_cluster_metric = str(payload.get("col_cluster_metric") or cluster_metric)
     normalize = str(payload.get("normalize") or "none")
     colorscale = payload.get("colorscale")
     filter_metadata = payload.get("filter_metadata") or []
@@ -1697,14 +1724,30 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # pandas is its primary input).
     import polars as pl
 
+    # A long-format table (one line per row/column pair) becomes the matrix here,
+    # after the filters have narrowed its lines and before anything reads columns.
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
+
     value_columns = _resolve_heatmap_value_columns(
         df,
         value_columns,
         payload.get("value_columns_pattern") or None,
         excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
     )
     if not value_columns:
         raise ValueError("compute_complex_heatmap: no numeric value columns found")
+    if _is_long_heatmap(payload):
+        cluster_rows, cluster_cols = _auto_cluster_flags(
+            cluster_rows,
+            cluster_cols,
+            rows_asked=cluster_rows_asked is not None,
+            cols_asked=cluster_cols_asked is not None,
+            row_labels=[str(v) for v in df[index_column].to_list()],
+            col_labels=[str(c) for c in value_columns],
+        )
 
     # Wide-matrix sample subsetting: sample IDs are MATRIX COLUMNS, not rows,
     # so the row-filter skipped them silently. Mirror the subset by matching
@@ -1809,8 +1852,8 @@ def compute_complex_heatmap(payload: dict) -> dict:
                 index_column=index_column,
                 row_annotation_cols=row_annotation_cols,
                 cluster_rows=cluster_rows,
-                cluster_method=cluster_method,
-                cluster_metric=cluster_metric,
+                cluster_method=row_cluster_method,
+                cluster_metric=row_cluster_metric,
                 normalize=normalize,
             )
         except Exception as exc:
@@ -1830,7 +1873,13 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # one row — so this is a click away, not an edge case. Clustering is a
     # presentation choice, so drop it rather than failing the tile.
     cluster_rows, cluster_cols = _heatmap_clustering_flags(
-        len(pdf), len(value_columns), cluster_rows, cluster_cols, cluster_metric
+        len(pdf),
+        len(value_columns),
+        cluster_rows,
+        cluster_cols,
+        cluster_metric,
+        row_metric=row_cluster_metric,
+        col_metric=col_cluster_metric,
     )
     if shared_ref is not None:
         # The rows are already in the view's clustered order: the library keeps
@@ -1844,7 +1893,15 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "cluster_cols": cluster_cols,
         "cluster_method": cluster_method,
         "cluster_metric": cluster_metric,
+        "row_cluster_method": row_cluster_method,
+        "row_cluster_metric": row_cluster_metric,
+        "col_cluster_method": col_cluster_method,
+        "col_cluster_metric": col_cluster_metric,
         "normalize": normalize_for_lib,
+        # A cell with no value (a pair a long list never names) is drawn in the
+        # chrome's neutral border grey, on the theme in view, so it reads as
+        # empty rather than as a value at the scale's middle.
+        "missing_color": palettes.chrome(payload.get("theme") or "light")["hover_border"],
     }
     if row_annotation_cols:
         # Stable categorical colour map per annotation column — keyed on the
@@ -1857,7 +1914,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
         # the heatmap's own scale; numeric columns are left untouched (library
         # auto-picks bars).
         _theme = payload.get("theme") or "light"
-        _STABLE_PALETTE = track_palette(_heatmap_scale_kind(colorscale), _theme)
+        _STABLE_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         # Load the UNFILTERED annotation columns once via a lazy scan so the
         # universe stays invariant under sidebar filtering. Cheap — single
         # column read, no materialisation beyond unique().
@@ -1908,7 +1965,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
             pinned=track_pins(
                 payload.get("category_colors"),
                 anno_universes,
-                _heatmap_scale_kind(colorscale),
+                _heatmap_scale_kind(colorscale, normalize),
                 _theme,
             ),
         )
@@ -1940,7 +1997,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # habitat → Set1 across PCoA + UpSet + heatmap.
     if col_annotations_map and isinstance(col_annotations_map, dict):
         _theme = payload.get("theme") or "light"
-        _COL_PALETTE = track_palette(_heatmap_scale_kind(colorscale), _theme)
+        _COL_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         col_annotation_colors = payload.get("col_annotation_colors") or {}
         # Universes first, palette second: values are ranked over every
         # annotation together (same reason as the row strips above), so no
@@ -1953,7 +2010,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
         # Pins: the per-annotation `col_annotation_colors` and the dashboard's
         # `category_colors` (the former wins); both are screened against the
         # scale's ends.
-        _scale_kind = _heatmap_scale_kind(colorscale)
+        _scale_kind = _heatmap_scale_kind(colorscale, normalize)
         col_pins = track_pins(payload.get("category_colors"), col_universes, _scale_kind, _theme)
         col_override_pins = track_pins(col_annotation_colors, col_universes, _scale_kind, _theme)
         for name, pins in col_override_pins.items():
@@ -2038,6 +2095,10 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "figure": fig_dict,
         "row_count": len(pdf),
         "col_count": len(value_columns),
+        # Which axes were clustered in the end (automatic off for an ordered
+        # axis, or dropped for lack of leaves), so the toggles show what is drawn.
+        "cluster_rows": bool(hm_kwargs["cluster_rows"]),
+        "cluster_cols": bool(hm_kwargs["cluster_cols"]),
         # The columns this tile drew, so a split can tell its panels apart by
         # what they hold rather than by the rows (a sample group never narrows
         # the rows of a feature-by-sample matrix).
@@ -2054,7 +2115,14 @@ def compute_complex_heatmap(payload: dict) -> dict:
 
 
 def _heatmap_clustering_flags(
-    n_rows: int, n_cols: int, cluster_rows: bool, cluster_cols: bool, metric: str
+    n_rows: int,
+    n_cols: int,
+    cluster_rows: bool,
+    cluster_cols: bool,
+    metric: str,
+    *,
+    row_metric: str | None = None,
+    col_metric: str | None = None,
 ) -> tuple[bool, bool]:
     """Which axes of an ``n_rows`` x ``n_cols`` matrix can still carry a dendrogram.
 
@@ -2064,21 +2132,99 @@ def _heatmap_clustering_flags(
     axis is left unclustered rather than failing the tile. Both axes can be
     narrowed this far by an ordinary filter, so this is a click away, not an
     edge case. Clustering is a presentation choice.
+
+    ``row_metric`` / ``col_metric`` are the per-axis distances; each defaults to
+    ``metric``, so a caller with one shared distance is unchanged.
     """
+    row_metric = row_metric or metric
+    col_metric = col_metric or metric
     if n_cols < 2 and cluster_cols:
         logger.info("not clustering heatmap columns: %d column(s) left", n_cols)
         cluster_cols = False
     if n_rows < 2 and cluster_rows:
         logger.info("not clustering heatmap rows: %d row(s) left", n_rows)
         cluster_rows = False
-    if metric == "correlation":
-        if n_cols < 2 and cluster_rows:
-            logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
-            cluster_rows = False
-        if n_rows < 2 and cluster_cols:
-            logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
-            cluster_cols = False
+    if row_metric == "correlation" and n_cols < 2 and cluster_rows:
+        logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
+        cluster_rows = False
+    if col_metric == "correlation" and n_rows < 2 and cluster_cols:
+        logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
+        cluster_cols = False
     return cluster_rows, cluster_cols
+
+
+def _auto_cluster_flags(
+    cluster_rows: bool,
+    cluster_cols: bool,
+    *,
+    rows_asked: bool,
+    cols_asked: bool,
+    row_labels: list[str],
+    col_labels: list[str],
+) -> tuple[bool, bool]:
+    """Clustering of a long list's axes: an ordered axis stays ordered unless asked.
+
+    A year, a date or any numeric axis has a natural order; clustering it draws
+    2019, 2018, 2021... An axis the author did set (``cluster_*`` in the config or
+    the toggle) is honoured as given.
+    """
+    from depictio.api.v1.services.advanced_viz.heatmap_long import ordered_axis_keys
+
+    if not rows_asked and ordered_axis_keys(row_labels) is not None:
+        cluster_rows = False
+    if not cols_asked and ordered_axis_keys(col_labels) is not None:
+        cluster_cols = False
+    return cluster_rows, cluster_cols
+
+
+def _is_long_heatmap(payload: dict) -> bool:
+    """Whether the payload reads a long-format table (both axes named)."""
+    return bool(payload.get("long_row_column") and payload.get("long_col_column"))
+
+
+def _pivot_long_heatmap_frame(
+    df: Any,
+    payload: dict,
+    index_column: str,
+    row_annotation_cols: list[str],
+) -> tuple[Any, str, list[str]]:
+    """The heatmap's matrix frame: the table itself, or its long-format pivot.
+
+    Returns ``(frame, index_column, row_annotation_cols)``.
+
+    With ``long_row_column`` and ``long_col_column`` in the payload the table is
+    one line per (row, column) pair and is pivoted to one row per row value;
+    the row column becomes the index and the row annotations ride along (first
+    value per row). Without them all three come back as is.
+
+    An axis of the long list picked as a row annotation (the builder offers
+    every categorical column, those included) is dropped: the column axis and
+    the value vary along a row, so the pivot has no such column, and the row
+    axis already is the index. Kept, each failed the tile's select.
+    """
+    if not _is_long_heatmap(payload):
+        return df, index_column, row_annotation_cols
+    row_col = payload["long_row_column"]
+    col_col = payload["long_col_column"]
+    from depictio.api.v1.services.advanced_viz.heatmap_long import pivot_long_to_wide
+
+    value_col = payload.get("long_value_column") or None
+    axes = {str(row_col), str(col_col), *([str(value_col)] if value_col else [])}
+    annotations = [c for c in row_annotation_cols if c not in axes]
+    if len(annotations) != len(row_annotation_cols):
+        logger.info(
+            "long-format heatmap: not annotating rows by %s (an axis of the long list)",
+            [c for c in row_annotation_cols if c in axes],
+        )
+    wide, _ = pivot_long_to_wide(
+        df,
+        row_column=str(row_col),
+        col_column=str(col_col),
+        value_column=value_col,
+        aggregation=str(payload.get("long_aggregation") or "mean"),
+        carry_columns=annotations,
+    )
+    return wide, str(row_col), annotations
 
 
 def _empty_heatmap_figure(message: str) -> Any:
@@ -2213,6 +2359,15 @@ def _shared_heatmap_reference(
                 index_column,
                 payload.get("value_columns"),
                 payload.get("value_columns_pattern"),
+                [
+                    payload.get(k)
+                    for k in (
+                        "long_row_column",
+                        "long_col_column",
+                        "long_value_column",
+                        "long_aggregation",
+                    )
+                ],
                 row_annotation_cols,
                 bool(cluster_rows),
                 cluster_method,
@@ -2237,11 +2392,15 @@ def _shared_heatmap_reference(
         metadata=shared_filters or None,
         init_data=init_data,
     )
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
     value_columns = _resolve_heatmap_value_columns(
         df,
         payload.get("value_columns"),
         payload.get("value_columns_pattern") or None,
         excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
     )
     narrowed = _narrow_wide_matrix_columns(
         value_columns, shared_filters, what="shared heatmap columns"
@@ -2402,6 +2561,7 @@ def _resolve_heatmap_value_columns(
     value_columns_pattern: str | None,
     *,
     excluded: set[str],
+    long_format: bool = False,
 ) -> list[str]:
     """The matrix columns a heatmap draws: the listed ones, else the numeric ones.
 
@@ -2409,6 +2569,10 @@ def _resolve_heatmap_value_columns(
     `excluded` (the row labels and row annotations), in frame order. A template
     whose columns are one per sample of the run cannot list them, so it names
     them by pattern, matched with `re.search` against those candidates.
+
+    With ``long_format`` the frame is the pivot of a long list, whose columns
+    are the values of ``long_col_column``: a listed column outside it (sample
+    columns picked while the heatmap read a matrix) is named in the error.
     """
     import re
 
@@ -2432,7 +2596,17 @@ def _resolve_heatmap_value_columns(
     }
     numeric = [c for c in df.columns if c not in excluded and df[c].dtype in numeric_dtypes]
     if not value_columns_pattern:
-        return numeric if value_columns is None else list(value_columns)
+        if value_columns is None:
+            return numeric
+        if long_format:
+            absent = [c for c in value_columns if c not in df.columns]
+            if absent:
+                raise ValueError(
+                    f"compute_complex_heatmap: value_columns {absent[:20]} are not columns of "
+                    "the long-format pivot (its columns are the values of long_col_column: "
+                    f"{numeric[:20]}); clear value_columns or name values of that column"
+                )
+        return list(value_columns)
     matcher = re.compile(value_columns_pattern)
     matched = [c for c in numeric if matcher.search(c)]
     if not matched:
@@ -3095,6 +3269,125 @@ def compute_coverage_track(payload: dict) -> dict:
     }
 
 
+# The renderer's node padding as a fraction of the plot height, assumed when
+# the positions are computed without one: 26px on a plot ~370px tall. Plotly
+# scales the nodes to fill the busiest column less its pads, so a stack laid
+# out for one pad only fits a plot whose pad is close to it. The live renderer
+# re-fits ``y`` once it knows its own height (``fitSankeyNodeY`` in
+# packages/depictio-react-core).
+SANKEY_PAD_FRACTION = 0.07
+
+# d3-sankey's cap: the pads of the longest column take at most this share of
+# the height, whatever ``node.pad`` asks for.
+_SANKEY_MAX_PADDED_SPACE = 2 / 3
+
+
+def _sankey_node_positions(
+    node_rows: list[dict],
+    n_steps: int,
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    pad_fraction: float = SANKEY_PAD_FRACTION,
+) -> tuple[list[float], list[float]]:
+    """Explicit ``node.x`` / ``node.y`` that pin the sort order on the canvas.
+
+    Plotly lays a Sankey out itself and pays no attention to the order of the
+    node array, so ordering the nodes alone left ``sort_mode`` without effect.
+    Each step gets a column, evenly spaced; within a step the nodes stack top
+    to bottom in sort order. ``x`` stays inside (0.001, 0.999): Plotly ignores
+    a position of exactly 0. ``arrangement: "snap"`` still lets a reader drag
+    them.
+
+    ``y`` is the node's centre, and the stack follows Plotly's own sizing, or
+    a pinned column runs off the plot: a node's height is ``value * k`` with
+    ``k = min over columns of (1 - (n - 1) * pad) / column total`` (the
+    busiest column fills the height less its pads), and Plotly only ever
+    pushes an overlapping pinned node *down*. So every column stacks its
+    nodes at that height and spreads what is left of the height evenly
+    between them: the busiest column then runs exactly from 0 to 1 with
+    ``pad_fraction`` between its nodes, the others with at least that.
+
+    Mirrored by ``sankeyNodePositions`` in packages/depictio-static-core/src/
+    sankey.ts (fixture parity) and, from the trace alone, by ``fitSankeyNodeY``
+    in packages/depictio-react-core.
+    """
+    n = len(node_rows)
+    incoming = [0.0] * n
+    outgoing = [0.0] * n
+    for s_i, t_i, v in zip(sources, targets, values):
+        outgoing[s_i] += v
+        incoming[t_i] += v
+    node_value = [max(incoming[i], outgoing[i]) for i in range(n)]
+
+    by_step: dict[int, list[int]] = {}
+    for i, row in enumerate(node_rows):
+        by_step.setdefault(int(row["step_index"]), []).append(i)
+
+    lo, span = 0.001, 0.998
+    xs = [0.0] * n
+    for step_index, members in by_step.items():
+        x = lo + span * step_index / (n_steps - 1) if n_steps > 1 else 0.5
+        for i in members:
+            xs[i] = x
+    ys = _sankey_stack_y(list(by_step.values()), node_value, pad_fraction)
+    return xs, ys
+
+
+def _sankey_stack_y(
+    columns: list[list[int]], node_value: list[float], pad_fraction: float
+) -> list[float]:
+    """Node centres, column by column, for a pad of ``pad_fraction`` of the height."""
+    ys = [0.5] * len(node_value)
+    longest = max((len(c) for c in columns), default=0)
+    pad = pad_fraction
+    if longest > 1:
+        pad = min(pad, _SANKEY_MAX_PADDED_SPACE / (longest - 1))
+    scales = [
+        (1.0 - pad * (len(c) - 1)) / total
+        for c in columns
+        if (total := sum(node_value[i] for i in c)) > 0
+    ]
+    scale = min(scales) if scales else 0.0
+    for members in columns:
+        heights = [node_value[i] * scale for i in members]
+        count = len(members)
+        slack = 1.0 - sum(heights)
+        gap = slack / (count - 1) if count > 1 else 0.0
+        cursor = 0.0 if count > 1 else slack / 2
+        for i, h in zip(members, heights):
+            ys[i] = min(0.999, max(0.001, cursor + h / 2))
+            cursor += h + gap
+    return ys
+
+
+def _sankey_drop_unlinked(
+    node_rows: list[dict],
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    link_labels: list[str],
+) -> tuple[list[dict], list[int], list[int], list[float], list[str]]:
+    """Drop the links Plotly drops (value not > 0) and the nodes no link is left on.
+
+    Plotly removes such a node before it reads ``node.x`` / ``node.y``, and
+    indexes those arrays by the nodes it kept: one unlinked node (a category
+    whose flow sums to 0, a value every link of which ``min_link_value``
+    removed) hands every later node the position of the one after it, so a
+    pinned column runs off the plot. Without them, the arrays line up.
+    """
+    keep_links = [k for k, v in enumerate(values) if v > 0]
+    linked = sorted({sources[k] for k in keep_links} | {targets[k] for k in keep_links})
+    remap = {old: new for new, old in enumerate(linked)}
+    return (
+        [node_rows[i] for i in linked],
+        [remap[sources[k]] for k in keep_links],
+        [remap[targets[k]] for k in keep_links],
+        [values[k] for k in keep_links],
+        [link_labels[k] for k in keep_links],
+    )
+
+
 def _sankey_result_from_frame(
     df,
     *,
@@ -3240,6 +3533,14 @@ def _sankey_result_from_frame(
         values.append(float(row["value"]))
         link_labels.append(f"{row['source_value']} → {row['target_value']}")
 
+    node_rows, sources, targets, values, link_labels = _sankey_drop_unlinked(
+        node_rows, sources, targets, values, link_labels
+    )
+
+    # Plotly ignores the order of the node array, so the sort order is pinned
+    # with explicit positions (see `_sankey_node_positions`).
+    node_x, node_y = _sankey_node_positions(node_rows, len(step_cols), sources, targets, values)
+
     # Plotly figure — minimal layout, renderer adds template / dark mode.
     fig_dict = {
         "data": [
@@ -3248,6 +3549,8 @@ def _sankey_result_from_frame(
                 "arrangement": "snap",
                 "node": {
                     "label": [n["label"] for n in node_rows],
+                    "x": node_x,
+                    "y": node_y,
                     "pad": 14,
                     "thickness": 18,
                 },
@@ -3963,7 +4266,7 @@ def export_static_bundle(payload: dict) -> dict:
 
     Args:
         payload: ``{"job_id", "dashboard_id", "user": {"id", "email", "is_admin",
-            "is_anonymous"}, "single_tab"?, "python_runtime"?, "state"?}``,
+            "is_anonymous", "is_temporary"?}, "single_tab"?, "python_runtime"?, "state"?}``,
             JSON-serializable throughout. The job id is part of the S3 key.
             ``state`` is the exported analysis state, when the dispatch was
             sent one: the tiles freeze on it and the bundle opens on it.

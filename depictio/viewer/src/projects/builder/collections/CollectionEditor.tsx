@@ -60,6 +60,7 @@ import {
   suggestedType,
   suggestionDiffers,
   withGlob,
+  formGlobIssue,
   withMode,
   withRegex,
   withSuggestedPattern,
@@ -422,6 +423,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
               placeholder={dc.regex && !dc.glob ? '(a hand-written regex below)' : '*.tsv'}
               value={dc.glob ?? ''}
               onChange={(e) => onChange(withGlob(form, e.currentTarget.value, state))}
+              error={formGlobIssue(form) ?? undefined}
               leftSection={<Icon icon="mdi:file-search-outline" width={16} />}
               styles={MONO}
               spellCheck={false}
@@ -454,7 +456,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
               spellCheck={false}
               data-testid="builder-dc-regex"
             />
-            <WildcardsEditor form={form} suggestion={suggestion} onChange={onChange} />
+            <WildcardsEditor form={form} suggestion={suggestion} files={matchResultOf(match)?.files} onChange={onChange} />
           </>
         )}
 
@@ -474,6 +476,7 @@ export const CollectionEditor: React.FC<CollectionEditorProps> = ({
             capabilities,
             mode,
             store: suggestion?.store ?? null,
+            hints: suggestion?.hints,
             manifest: {
               ...manifest,
               mode,

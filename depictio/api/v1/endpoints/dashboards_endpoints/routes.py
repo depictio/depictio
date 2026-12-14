@@ -4893,6 +4893,15 @@ def render_map_endpoint(
                 # when the viewport was authored rather than derived, which is
                 # the viewer's signal to leave it alone.
                 "fit": data_info.get("fit"),
+                # choropleth_country only: the distinct location values that
+                # matched no country (capped list, exact total), so the tile
+                # can say what the map left out instead of drawing less.
+                "unmatched_locations": data_info.get("unmatched_locations"),
+                "unmatched_total": data_info.get("unmatched_total"),
+                # ... and those that matched a country too small to have a
+                # shape on the world outline (Singapore, Malta...).
+                "undrawn_locations": data_info.get("undrawn_locations"),
+                "undrawn_total": data_info.get("undrawn_total"),
             },
         }
     except HTTPException:
@@ -5351,6 +5360,12 @@ def dcs_being_ingested(tags: Collection[str]) -> Iterator[None]:
         _dc_tags_being_ingested.reset(token)
 
 
+# The DC types whose rows land in a delta table, so that a missing delta table means
+# "the run lacked the inputs". A `genomic_tracks` DC is a manifest table (one row per
+# track file); MultiQC and phylogeny DCs register none and are never judged on it.
+_DELTA_BACKED_DC_TYPES = frozenset({"table", "genomic_tracks"})
+
+
 def _is_unpopulated_optional_dc(dc: dict) -> bool:
     """An optional, delta-backed table that holds no data: the run lacked its inputs.
 
@@ -5358,7 +5373,8 @@ def _is_unpopulated_optional_dc(dc: dict) -> bool:
     (skipped at ingestion, not removed), so a reader that looks a DC up by tag
     must pass over it, or a `locus_from` naming it reads a table that is not there.
     """
-    if not dc.get("optional") or str((dc.get("config") or {}).get("type") or "").lower() != "table":
+    dc_type = str((dc.get("config") or {}).get("type") or "").lower()
+    if not dc.get("optional") or dc_type not in _DELTA_BACKED_DC_TYPES:
         return False
     if dc.get("data_collection_tag") in _dc_tags_being_ingested.get():
         return False
@@ -7099,14 +7115,16 @@ def render_multiqc_endpoint(
 
             if not prerender_ready or build_running:
                 if not build_running:
-                    from depictio.api.celery_app import build_multiqc_prerender
+                    from depictio.api.celery_app import enqueue_multiqc_prerender_once
 
                     try:
-                        build_multiqc_prerender.delay(str(dc_id))
-                        logger.info(
-                            f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
-                            f"→ enqueued build_multiqc_prerender({dc_id})"
-                        )
+                        # The viewer re-polls every 1.5 s while it gets 202: only
+                        # the first poll enqueues (atomic marker, see celery_app).
+                        if enqueue_multiqc_prerender_once(str(dc_id), cache=cache):
+                            logger.info(
+                                f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
+                                f"→ enqueued build_multiqc_prerender({dc_id})"
+                            )
                     except Exception as exc:
                         logger.warning(
                             f"render_multiqc: failed to enqueue build task for dc={dc_id}: {exc}"
@@ -7201,7 +7219,7 @@ def render_multiqc_endpoint(
                             },
                         )
                     if dc_id and cache.get(rebuild_lock_key) is None:
-                        from depictio.api.celery_app import build_multiqc_prerender
+                        from depictio.api.celery_app import enqueue_multiqc_prerender_once
                         from depictio.api.v1.db import multiqc_prerender_collection
 
                         try:
@@ -7216,15 +7234,18 @@ def render_multiqc_endpoint(
                             # nobody started. Mark the ledger stale first, the
                             # same way an upload does, so the task rebuilds
                             # what we have just proved is missing.
-                            multiqc_prerender_collection.update_one(
-                                {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
-                            )
-                            build_multiqc_prerender.delay(str(dc_id))
-                            logger.info(
-                                f"render_multiqc cid={component_id} dc={dc_id}: "
-                                f"ready-but-missing figure → re-enqueued "
-                                f"build_multiqc_prerender({dc_id})"
-                            )
+                            if enqueue_multiqc_prerender_once(
+                                str(dc_id),
+                                cache=cache,
+                                before_enqueue=lambda: multiqc_prerender_collection.update_one(
+                                    {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
+                                ),
+                            ):
+                                logger.info(
+                                    f"render_multiqc cid={component_id} dc={dc_id}: "
+                                    f"ready-but-missing figure → re-enqueued "
+                                    f"build_multiqc_prerender({dc_id})"
+                                )
                         except Exception as exc:
                             logger.warning(
                                 f"render_multiqc: failed to re-enqueue build task "
@@ -7917,17 +7938,37 @@ def _build_dc_meta(project_id: PyObjectId | None) -> dict[str, dict]:
                 entry["mqc_plots"] = plots
                 entry["mqc_general_stats"] = general_stats
             meta[tag] = entry
+    # A join's result is a collection of the project too, tagged `joined_<name>`. It is
+    # only registered once the join has run (after the reference dashboards are seeded,
+    # or whenever the CLI runs it), yet the project already declares it: a tile reading
+    # it is waiting for data, not bound to a collection that does not exist.
+    from depictio.api.v1.endpoints.joins_endpoints.service import JOINED_TAG_PREFIX
+
+    for join in proj.get("joins") or []:
+        if join.get("name"):
+            meta.setdefault(
+                f"{JOINED_TAG_PREFIX}{join['name']}",
+                {"type": "table", "metatype": "aggregate", "optional": False, "ingesting": False},
+            )
     return meta
 
 
-def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
+def _component_has_data(
+    component: dict, dc_meta: dict[str, dict], *, require_dc_id: bool = True
+) -> bool:
     """Whether a component's data collection is present in the project and populated.
 
     Self-adapting-dashboard gating (hide only *authorized* gaps):
       - No data_collection_tag (text/header) -> always kept.
       - DC tag did not resolve (dc_id unset) -> DC was removed by template
         conditionals / optional-file pruning -> absent -> DROP.
-      - DC present but declared `optional` AND a delta-backed Table AND has no
+      - DC tag absent from the project's collections (while the project does list
+        some) -> the collection was never created, e.g. a seed dashboard whose
+        recipe collection was dropped for lack of data -> DROP. A DC the project
+        does hold, non-optional, is never hidden here. An empty `dc_meta` (project
+        unknown or without collections) says nothing, so nothing is dropped.
+      - DC present but declared `optional` AND delta-backed (a Table, or the manifest
+        of a genomic-tracks DC, which the genome-browser tile reads) AND has no
         deltatables record (processing skipped it, no data) AND not queued for
         ingestion (see `dcs_being_ingested`) -> DROP.
       - Otherwise KEEP. In particular a NON-optional DC is always kept so a genuine
@@ -7937,7 +7978,9 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
     dc_tag = component.get("data_collection_tag")
     if not dc_tag:
         return True
-    if not component.get("dc_id"):
+    if require_dc_id and not component.get("dc_id"):
+        return False
+    if dc_meta and dc_tag not in dc_meta:
         return False
 
     info = dc_meta.get(dc_tag, {})
@@ -7970,8 +8013,9 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
         return True
 
     # Stored config.type is normalised lower-case (e.g. "table"); MultiQC/phylogeny
-    # types don't register delta tables, so only delta-backed Table DCs are checked.
-    if not info.get("optional") or (info.get("type") or "").lower() != "table":
+    # types don't register delta tables, so only delta-backed DCs (tables and
+    # genomic-track manifests) are checked.
+    if not info.get("optional") or (info.get("type") or "").lower() not in _DELTA_BACKED_DC_TYPES:
         return True
     if info.get("ingesting"):
         return True
@@ -8121,7 +8165,7 @@ def _data_bound_sections(components: list[dict]) -> set[tuple[str, str]]:
 
 
 def _filter_unresolved_components(
-    dashboard_dict: dict, project_id: PyObjectId | None = None
+    dashboard_dict: dict, project_id: PyObjectId | None = None, *, require_dc_id: bool = True
 ) -> None:
     """Drop components whose DC is absent or (optional &) unpopulated; prune their layout.
 
@@ -8140,6 +8184,10 @@ def _filter_unresolved_components(
 
     After pruning, the main grid (`right_panel_layout_data`) is re-compacted so a
     dropped component never leaves a half-width card alone on a row.
+
+    `require_dc_id=False` stops an unset `dc_id` from counting as an unresolved tag.
+    A bundled seed carries tag-only tiles (the conformance project's text tiles) that
+    nothing resolves before the viewer does; there the tag alone is judged.
     """
     components = dashboard_dict.get("stored_metadata")
     if not components:
@@ -8153,7 +8201,7 @@ def _filter_unresolved_components(
                 f"Hiding text tile (index='{component.get('index')}'): every line citing a "
                 "live value was removed, nothing else is left"
             )
-        elif _component_has_data(component, dc_meta):
+        elif _component_has_data(component, dc_meta, require_dc_id=require_dc_id):
             kept.append(component)
         else:
             dropped.append(component.get("index"))
@@ -9936,18 +9984,25 @@ async def export_dashboard_family_as_yaml(
             "Use the parent dashboard ID for family export.",
         )
 
-    # Check permissions (read access)
+    # Check permissions (read access): same rule as export_dashboard_as_yaml
     project_id = main_dashboard.get("project_id")
     if project_id:
         project = projects_collection.find_one({"_id": ObjectId(project_id)})
         is_public = project.get("is_public", False) if project else False
         project_name = project.get("name", "") if project else ""
+        if not is_public and not check_project_permission(project_id, current_user, "viewer"):
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
     else:
         is_public = main_dashboard.get("is_public", False)
         project_name = ""
-
-    if not is_public and current_user is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
+        if not is_public:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
 
     # Get all child tabs
     child_tabs = list(

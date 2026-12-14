@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { CHAPTERS } from './chapters';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * What a visitor has seen of the coach, in this browser.
@@ -131,7 +132,7 @@ export function startChapterAt(id: string, href: string): void {
   } catch {
     /* the chapter is offered there instead */
   }
-  window.location.assign(href);
+  window.location.assign(appUrl(href));
 }
 
 /** The chapter on screen, if any: the landing card steps aside for it. */

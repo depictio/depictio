@@ -923,8 +923,8 @@ def process_multiqc_data_collection(
             all_plots.update(metadata.get("plots", {}))
 
         # Remove duplicates
-        unique_samples = list(set(all_samples))
-        unique_modules = list(set(all_modules))
+        unique_samples = sorted(set(all_samples))
+        unique_modules = sorted(set(all_modules))
 
         logger.info(
             f"Extracted metadata across all files: {len(unique_samples)} samples, "

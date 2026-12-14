@@ -29,6 +29,10 @@ from depictio.models.components.constants import (
     FLOATING_PANEL_STATES,
     INTERACTIVE_COMPATIBILITY,
     INTERACTIVE_PLACEMENTS,
+    MAP_AGGREGATIONS,
+    MAP_GEO_PROJECTIONS,
+    MAP_GEO_SCOPES,
+    MAP_LOCATION_MODES,
     MAP_PLACEMENTS,
     MAP_STYLES,
     MAP_TYPES,
@@ -2247,7 +2251,9 @@ class MapLiteComponent(BaseLiteComponent):
     """Lite map component for user definition.
 
     Supports scatter_map, density_map, and choropleth_map visualizations
-    using Plotly Express tile-based map functions (no API key required).
+    using Plotly Express tile-based map functions (no API key required),
+    plus choropleth_country: a world map from a column of country codes or
+    names, drawn with Plotly's own country geometry (no GeoJSON, no tiles).
 
     Example YAML:
         - tag: sample-locations
@@ -2269,7 +2275,8 @@ class MapLiteComponent(BaseLiteComponent):
     # Map type
     map_type: str = Field(
         default="scatter_map",
-        description="Map visualization type (scatter_map, density_map, choropleth_map)",
+        description="Map visualization type (scatter_map, density_map, choropleth_map, "
+        "choropleth_country)",
     )
 
     # Column mappings (required for scatter_map and density_map, not for choropleth_map)
@@ -2304,7 +2311,26 @@ class MapLiteComponent(BaseLiteComponent):
 
     # Choropleth map specific
     locations_column: str | None = Field(
-        default=None, description="Column matching GeoJSON feature IDs"
+        default=None,
+        description="Column matching GeoJSON feature IDs (choropleth_map), or holding "
+        "country codes / names (choropleth_country)",
+    )
+    location_mode: str = Field(
+        default="iso3",
+        description="choropleth_country only: how locations_column is written "
+        "(iso3, iso2, country_names). Values that match no country are listed on the "
+        "tile rather than silently dropped.",
+    )
+    geo_scope: str = Field(
+        default="world",
+        description="choropleth_country only: the region the map frames (world, europe, "
+        "africa, asia, north america, south america). Countries outside it are not drawn.",
+    )
+    geo_projection: str = Field(
+        default="auto",
+        description="choropleth_country only: the map projection (auto, robinson, "
+        "natural earth, equal earth, mercator). auto is Robinson for the world and the "
+        "region's own projection (Lambert conic for Europe, Mercator elsewhere) otherwise.",
     )
     featureidkey: str = Field(
         default="id", description="Property path in GeoJSON features to match locations"
@@ -2326,11 +2352,20 @@ class MapLiteComponent(BaseLiteComponent):
     )
     choropleth_aggregation: str | None = Field(
         default=None,
-        description="Aggregation function for choropleth (count, sum, mean, min, max). "
-        "Groups data by locations_column and aggregates color_column.",
+        description="Aggregation function for choropleth (count, sum, mean, min, max, mode). "
+        "Groups data by locations_column and aggregates color_column; 'mode' keeps each "
+        "location's most frequent value and colours the map by category.",
     )
     color_continuous_scale: str | None = Field(
-        default=None, description="Named Plotly color scale (e.g., 'Viridis')"
+        default=None,
+        description="Named Plotly color scale (e.g., 'Viridis'), or 'theme_sequential' / "
+        "'theme_diverging' for the dashboard palette's own ramps. Unset: the palette's "
+        "sequential ramp on a country map, Plotly's default elsewhere.",
+    )
+    value_format: str | None = Field(
+        default=None,
+        description="choropleth_country only: d3 number format of the value on the colour "
+        "bar and in the tooltip (e.g. '.0%', ',.0f', '~s').",
     )
     range_color: list[float] | None = Field(
         default=None, description="[min, max] for continuous color scale"
@@ -2407,6 +2442,36 @@ class MapLiteComponent(BaseLiteComponent):
         if self.map_type == "density_map" and not self.z_column:
             raise ValueError("z_column is required when map_type='density_map'")
 
+        # choropleth_country: country codes or names; Plotly ships the geometry,
+        # so no GeoJSON and no lat/lon. color_column is optional (rows are
+        # counted per country without one).
+        if self.map_type == "choropleth_country":
+            if not self.locations_column:
+                raise ValueError("locations_column is required when map_type='choropleth_country'")
+            if self.location_mode not in MAP_LOCATION_MODES:
+                valid = ", ".join(MAP_LOCATION_MODES)
+                raise ValueError(
+                    f"Invalid location_mode '{self.location_mode}'. Valid values: {valid}"
+                )
+            if self.geo_scope not in MAP_GEO_SCOPES:
+                valid = ", ".join(MAP_GEO_SCOPES)
+                raise ValueError(f"Invalid geo_scope '{self.geo_scope}'. Valid values: {valid}")
+            if self.geo_projection not in MAP_GEO_PROJECTIONS:
+                valid = ", ".join(MAP_GEO_PROJECTIONS)
+                raise ValueError(
+                    f"Invalid geo_projection '{self.geo_projection}'. Valid values: {valid}"
+                )
+            if self.selection_enabled:
+                raise ValueError(
+                    "selection_enabled is not supported for choropleth_country "
+                    "(Plotly does not support lasso/click selection on choropleth traces)"
+                )
+            if self.choropleth_aggregation not in (None, "count") and not self.color_column:
+                raise ValueError(
+                    f"color_column is required when choropleth_aggregation="
+                    f"'{self.choropleth_aggregation}' (only 'count' needs no value column)"
+                )
+
         # choropleth_map requires locations_column, geojson source, color_column
         if self.map_type == "choropleth_map":
             if not self.locations_column:
@@ -2424,16 +2489,10 @@ class MapLiteComponent(BaseLiteComponent):
                     "(Plotly does not support lasso/click selection on choropleth traces)"
                 )
 
-        if self.choropleth_aggregation and self.choropleth_aggregation not in (
-            "count",
-            "sum",
-            "mean",
-            "min",
-            "max",
-        ):
+        if self.choropleth_aggregation and self.choropleth_aggregation not in MAP_AGGREGATIONS:
             raise ValueError(
                 f"Invalid choropleth_aggregation '{self.choropleth_aggregation}'. "
-                "Valid values: count, sum, mean, min, max"
+                f"Valid values: {', '.join(MAP_AGGREGATIONS)}"
             )
 
         if self.range_color is not None and len(self.range_color) != 2:

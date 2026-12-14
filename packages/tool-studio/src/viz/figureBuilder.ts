@@ -150,6 +150,15 @@ function buildBasicFigure(fixture: ParsedFixture, render: FigureRender): Preview
   if (render.code != null) {
     return { unavailable: true, reason: 'Code-mode figure — run it in Code Mode or depictio.' };
   }
+  // A sunburst / treemap sums a `path` hierarchy, and a list `y` or a `y2`
+  // series draws more than this quick preview's one trace per group: the exact
+  // (Pyodide) preview renders them; this one says so rather than drawing a lookalike.
+  if (render.visu_type === 'sunburst' || render.visu_type === 'treemap') {
+    return { unavailable: true, reason: 'Hierarchies render in the exact preview only.' };
+  }
+  if (Array.isArray(render.dict_kwargs?.y) || render.dict_kwargs?.y2) {
+    return { unavailable: true, reason: 'Several series render in the exact preview only.' };
+  }
   const kw = render.dict_kwargs ?? {};
   const x = kw.x;
   const y = kw.y;

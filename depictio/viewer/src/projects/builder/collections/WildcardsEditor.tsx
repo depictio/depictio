@@ -4,11 +4,11 @@
  * its folder, say). When the ticked examples differ in one folder, the
  * suggestion offers that folder as a `sample` column in one click.
  */
-import React from 'react';
-import { ActionIcon, Button, Code, Group, Stack, Text, TextInput, Tooltip } from '@mantine/core';
+import React, { useMemo } from 'react';
+import { ActionIcon, Badge, Button, Code, Group, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { useBrandAccents, wildcardIssues } from 'depictio-react-core';
+import { builderWildcardValues, useBrandAccents, wildcardIssues } from 'depictio-react-core';
 import type { BuilderSuggestion, BuilderWildcard } from 'depictio-react-core';
 
 import { usesPathWildcard, withPathWildcard } from './dcForm';
@@ -18,13 +18,30 @@ import { MONO } from '../styles';
 export const WildcardsEditor: React.FC<{
   form: DcFormState;
   suggestion: BuilderSuggestion | null;
+  /** The files the collection matches: what each wildcard captures in them is listed. */
+  files?: string[];
   onChange: (form: DcFormState) => void;
-}> = ({ form, suggestion, onChange }) => {
+}> = ({ form, suggestion, files = [], onChange }) => {
   const accent = useBrandAccents();
   const wildcards = form.dc.wildcards ?? [];
   const issues = wildcardIssues(form.dc);
   const pathWildcard = suggestion?.path_wildcard ?? null;
   const offer = pathWildcard && !usesPathWildcard(form, pathWildcard);
+  // Every distinct value each wildcard takes over the matched files.
+  const found = useMemo(() => {
+    const declared = wildcards.filter((w) => w.name.trim() && w.regex.trim());
+    const regex = form.dc.regex ?? '';
+    const byName = new Map<string, string[]>();
+    for (const file of files) {
+      const values = builderWildcardValues(regex, declared, file);
+      for (const [name, value] of Object.entries(values)) {
+        const list = byName.get(name) ?? [];
+        if (!list.includes(value)) list.push(value);
+        byName.set(name, list);
+      }
+    }
+    return byName;
+  }, [wildcards, form.dc.regex, files]);
   const set = (next: BuilderWildcard[]) => onChange({ ...form, dc: { ...form.dc, wildcards: next } });
 
   return (
@@ -106,6 +123,31 @@ export const WildcardsEditor: React.FC<{
           </Tooltip>
         </Group>
       ))}
+      {wildcards.map((w) => {
+        const values = found.get(w.name.trim());
+        if (!values?.length) return null;
+        return (
+          <Group key={`found-${w.name}`} gap={6} wrap="wrap" data-testid="builder-dc-wildcard-values" data-wildcard={w.name}>
+            <Text size="xs" c="dimmed">
+              Values found for{' '}
+              <Text span ff="monospace" size="xs" inherit>
+                {w.name.trim()}
+              </Text>
+              :
+            </Text>
+            {values.slice(0, 8).map((value) => (
+              <Badge key={value} size="sm" variant="light" color="teal" radius="sm" tt="none" ff="monospace">
+                {value}
+              </Badge>
+            ))}
+            {values.length > 8 && (
+              <Text size="xs" c="dimmed">
+                +{values.length - 8} more
+              </Text>
+            )}
+          </Group>
+        );
+      })}
       {issues.map((message) => (
         <Text key={message} size="xs" c="red" data-testid="builder-dc-wildcard-error">
           {message}

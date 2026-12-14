@@ -1,0 +1,170 @@
+name: security watch
+
+# Daily, light check for known vulnerabilities (CVE / GHSA) in what Depictio ships:
+#   - lockfiles (uv.lock, pnpm-lock.yaml) scanned with OSV-Scanner,
+#   - the published container images scanned with Trivy (OS packages, base images).
+# Findings go into ONE rolling issue (label `security-watch`) that is edited in place. A comment is
+# added only when a new HIGH or CRITICAL finding reaches a shipped artifact, so the notification
+# is the signal. Pull requests get a dependency-review check instead of a full scan.
+#
+# The scanners are downloaded as release binaries and verified against the release checksums
+# (no third-party action runs with our token). Accepted risks: osv-scanner.toml, with an expiry.
+# Reading the report and reacting: docs/security-monitoring.md.
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag of the published images to scan."
+        required: false
+        default: "next"
+      publish:
+        description: "Update the rolling issue (off = report as a workflow artifact only)."
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "uv.lock"
+      - "pnpm-lock.yaml"
+      - "pyproject.toml"
+      - "package.json"
+      - "**/package.json"
+
+permissions:
+  contents: read
+
+env:
+  OSV_SCANNER_VERSION: v2.7.1
+  TRIVY_VERSION: 0.77.0
+  IMAGE_TAG: ${{ inputs.image_tag || 'next' }}
+
+jobs:
+  dependency-review:
+    # Blocks a PR that introduces a dependency with a known HIGH or CRITICAL advisory.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  lockfiles:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install OSV-Scanner (checksum verified)
+        run: |
+          base="https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}"
+          curl -fsSL -o osv-scanner_linux_amd64 "$base/osv-scanner_linux_amd64"
+          curl -fsSL -o osv-scanner_SHA256SUMS "$base/osv-scanner_SHA256SUMS"
+          grep ' osv-scanner_linux_amd64$' osv-scanner_SHA256SUMS | sha256sum -c -
+          install -m 0755 osv-scanner_linux_amd64 /usr/local/bin/osv-scanner
+
+      - name: Scan lockfiles
+        # Exit 1 means "vulnerabilities found": expected, the report decides what matters.
+        run: |
+          osv-scanner scan source -L uv.lock -L pnpm-lock.yaml \
+            --config osv-scanner.toml --format json --output-file osv.json || test $? -eq 1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: osv
+          path: osv.json
+          retention-days: 7
+
+  images:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [depictio-api, depictio-worker, depictio-viewer, depictio-cli]
+    steps:
+      - name: Install Trivy (checksum verified)
+        run: |
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$tarball" "$base/$tarball"
+          curl -fsSL -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " $tarball\$" checksums.txt | sha256sum -c -
+          tar -xzf "$tarball" trivy
+          install -m 0755 trivy /usr/local/bin/trivy
+
+      - name: Scan ${{ matrix.image }}
+        # A missing image (not yet published, private) must not fail the whole watch.
+        continue-on-error: true
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          trivy image --quiet --format json --output "trivy-${{ matrix.image }}.json" \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${IMAGE_TAG}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trivy-${{ matrix.image }}
+          path: trivy-${{ matrix.image }}.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  report:
+    needs: [lockfiles, images]
+    if: always() && needs.lockfiles.result == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: scans
+
+      - name: Build the report (and update the rolling issue)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: |
+          publish=""
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$PUBLISH_INPUT" = "true" ]; then
+            publish="--publish"
+          fi
+          python3 .github/scripts/security_watch.py \
+            --osv scans/osv/osv.json \
+            --trivy $(find scans -name 'trivy-*.json' | sort) \
+            --out security-report.md $publish
+          cat security-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: security-report
+          path: security-report.md
+          retention-days: 14

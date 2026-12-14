@@ -16,7 +16,7 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
-import { isUsageOptedOut, setUsageOptOut } from 'depictio-react-core';
+import { isUsageOptedOut, setUsageOptOut, appUrl } from 'depictio-react-core';
 import { GlassPage, useGlassPages } from '../chrome/variants/glass/pages';
 
 import { AppSidebar } from '../chrome';
@@ -62,7 +62,7 @@ const AboutCard: React.FC<AboutCardProps> = ({
       <Center h={MEDIA_HEIGHT}>
         {imagePath ? (
           <img
-            src={imagePath}
+            src={appUrl(imagePath)}
             alt={title}
             style={{ maxHeight: MEDIA_HEIGHT, maxWidth: '100%', objectFit: 'contain' }}
           />
@@ -76,7 +76,7 @@ const AboutCard: React.FC<AboutCardProps> = ({
       <Text size="sm" c="dimmed">
         {description}
       </Text>
-      <Anchor href={href} target="_blank" rel="noreferrer" mt="auto">
+      <Anchor href={appUrl(href)} target="_blank" rel="noreferrer" mt="auto">
         <Button
           variant="default"
           size="sm"

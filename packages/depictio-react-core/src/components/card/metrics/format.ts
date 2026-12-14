@@ -205,6 +205,18 @@ export function axisNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
+/** Below this share the remainder rounds to "0%": shown, it reads as a
+ *  category that holds nothing. */
+export const MIN_OTHER_SHARE = 0.005;
+
+/** The share an "other" entry shows for, or 0 when it would print as 0%.
+ *  Derived from `top_share`, which the server computed over the whole
+ *  distribution. */
+export function otherShareOf(topShare: number): number {
+  const share = Math.max(0, 1 - topShare);
+  return share >= MIN_OTHER_SHARE ? share : 0;
+}
+
 /** Percent from a 0–1 share, without the false precision of "33.333%". */
 export function percent(share: number, digits = 0): string {
   if (!Number.isFinite(share)) return '—';

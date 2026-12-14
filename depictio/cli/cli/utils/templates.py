@@ -1479,6 +1479,8 @@ def _read_head_lines(location: str, root: DataRoot | None, max_lines: int) -> li
             text = raw.decode("utf-8", errors="replace")
             return [line.rstrip("\r") for line in text.split("\n", max_lines)[:max_lines]]
 
+    if location.lower().startswith("https://"):
+        return _read_https_head_lines(location, max_lines)
     if "://" in location:
         # A URL outside the root: we cannot read it from here. Falling through
         # to the filesystem would only mis-report it as absent.
@@ -1500,6 +1502,27 @@ def _read_head_lines(location: str, root: DataRoot | None, max_lines: int) -> li
     except OSError as exc:
         logger.warning(f"Could not read metadata file for column detection: {exc}")
         return None
+
+
+def _read_https_head_lines(url: str, max_lines: int) -> list[str] | None:
+    """The first ``max_lines`` lines of a public https file, or None when it cannot be read.
+
+    Through the remote-fetch gateway in server context (scheme, private
+    addresses, size cap), directly in the CLI, the same split the url-mode
+    scan makes.
+    """
+    from depictio.api.v1.remote_fetch import (
+        direct_fetch_text,
+        fetch_validated_text,
+        is_server_context,
+    )
+
+    try:
+        text = fetch_validated_text(url) if is_server_context() else direct_fetch_text(url)
+    except Exception as exc:
+        logger.warning(f"Could not read metadata file for column detection: {exc}")
+        return None
+    return [line.rstrip("\r") for line in text.split("\n", max_lines)[:max_lines]]
 
 
 def _pick_group_column(cols: list[str], rows: list[list[str]], default: str | None) -> str | None:

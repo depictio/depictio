@@ -8,6 +8,7 @@ import type {
 
 import { cn } from './cn';
 import { Glyph } from './icons';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Where a control sits decides its shape:
@@ -243,7 +244,7 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, ChromeButtonRende
       return (
         <A
           ref={ref as unknown as React.Ref<HTMLAnchorElement>}
-          href={disabled ? undefined : href}
+          href={appUrl(disabled ? undefined : href)}
           target={target}
           rel={rel}
           className={classes}

@@ -18,7 +18,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { classifyLoadError } from 'depictio-react-core';
+import { classifyLoadError, appUrl } from 'depictio-react-core';
 import type { LoadErrorInfo, LoadErrorKind } from 'depictio-react-core';
 
 import { SIGN_IN_PATH, rememberHere } from '../auth/guestSignIn';
@@ -206,7 +206,7 @@ export const LoadErrorCard: React.FC<DashboardLoadErrorProps> = ({
           {subject.back && (
             <Button
               component="a"
-              href={subject.back.href}
+              href={appUrl(subject.back.href)}
               leftSection={<Icon icon={subject.back.icon} width={16} />}
               data-testid="load-error-back"
             >
@@ -226,7 +226,7 @@ export const LoadErrorCard: React.FC<DashboardLoadErrorProps> = ({
           {info.kind === 'forbidden' && (
             <Button
               component="a"
-              href={SIGN_IN_PATH}
+              href={appUrl(SIGN_IN_PATH)}
               onClick={rememberHere}
               variant="default"
               leftSection={<Icon icon="mdi:login" width={16} />}

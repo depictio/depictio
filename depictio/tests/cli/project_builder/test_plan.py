@@ -238,7 +238,9 @@ class TestPlanInlineLocal:
         rows = plan.plan_inline(_template(), root)["data_collections"]
         assert [r["data_collection_tag"] for r in rows] == ["sheet", "quant"]
         for row in rows:
-            assert set(row) == set(FromRunDCPreview.model_fields)
+            assert set(row) - {"ingest_ok", "ingest_failed", "ingest_errors"} == set(
+                FromRunDCPreview.model_fields
+            )
             FromRunDCPreview.model_validate(row)
         sheet, quant = rows
         assert (sheet["kind"], sheet["mode"], sheet["status"]) == ("scan", "single", "ok")

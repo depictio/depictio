@@ -79,6 +79,10 @@ main_dashboard:
       disruptive_inframe_deletion: '#1c7ed6'
       conservative_inframe_deletion: '#74c0fc'
       intergenic_region: '#adb5bd'
+    # The sample sheet's group column (METADATA_FILE, e.g. site): the server gives
+    # each of its values a palette colour at import. Without a sheet it names no
+    # column and colours nothing.
+    '{GROUP_COL}': auto
   # Persistent: drawn in every tab's filter panel, picks kept across tabs. Bound
   # to summary_metrics, the source of every sample link in template.yaml.
   filter_sections:
@@ -501,6 +505,24 @@ main_dashboard:
     index: sample-filters-sample
     title: Sample ID
     layout: {x: 0, y: 3, w: 1, h: 3}
+  # The sample sheet's group (METADATA_FILE): pruned with the metadata collection
+  # when the run has no sheet. It follows the lineage and sample filters so their
+  # positions stay as they were.
+  - component_type: interactive
+    workflow_tag: viralrecon
+    data_collection_tag: metadata
+    interactive_component_type: MultiSelect
+    column_name: '{GROUP_COL}'
+    column_type: object
+    display:
+      icon_name: mdi:shape-outline
+      custom_color: violet
+    section: Sample filters
+    group: Sample scope
+    tag: vr-filter-group
+    index: sample-filters-group
+    title: '{GROUP_COL_DISPLAY}'
+    layout: {x: 0, y: 6, w: 1, h: 2}
   # QC floors, persistent and collapsed: the links carry a pick here to every
   # tab, so a reader can set a floor once and read the rest above it.
   - component_type: interactive
@@ -1121,6 +1143,40 @@ tabs:
     title: Genome covered at 1x and 10x per sample
     description: The gap between the two bars is genome covered, but not deeply enough to call.
     layout: {x: 0, y: 0, w: 8, h: 4}
+  # Coloured by the sample sheet's group (METADATA_FILE), on the summary copy that
+  # carries that column; pruned with it when the run has no sheet. Follows
+  # Analysis mode's groups when it has some.
+  - component_type: figure
+    workflow_tag: viralrecon
+    data_collection_tag: summary_by_group
+    visu_type: scatter
+    mode: code
+    code_content: |-
+      # Depth against 10x breadth, one point per sample, coloured by the sample sheet's group.
+      # The dashed lines are the 80% breadth and 10x depth floors of the Verdict scatter above.
+      grp = depictio_group_by[0] if depictio_group_by else '{GROUP_COL}'
+      colors = depictio_group_kwargs.get('color_discrete_map') or depictio_category_colors.get('{GROUP_COL}') or {}
+      # Depth on a log axis, with the same explicit range as the Verdict scatter: left
+      # to itself, the axis follows the dashed 10x line and the points and stretches
+      # over orders of magnitude no sample reaches.
+      d = df.filter(pl.col('coverage_median').is_not_null() & (pl.col('coverage_median') > 0) & pl.col('pct_genome_covered_10x').is_not_null())
+      low = min(d['coverage_median'].min() or 10, 10) / 2
+      top = max(d['coverage_median'].max() or 10, 10) * 2
+      fig = px.scatter(d.to_pandas(), x='coverage_median', y='pct_genome_covered_10x', color=grp if grp in d.columns else None, color_discrete_map=colors, log_x=True, hover_data=['sample'], labels={'coverage_median': 'Median depth', 'pct_genome_covered_10x': 'Genome at 10x (%)', grp: '{GROUP_COL_DISPLAY}'})
+      fig.add_hline(y=80, line_dash='dash', line_width=1, opacity=0.6, annotation_text='80%')
+      fig.add_vline(x=10, line_dash='dash', line_width=1, opacity=0.6, annotation_text='10x')
+      fig.update_traces(marker=dict(size=12))
+      fig.update_xaxes(range=[np.log10(low), np.log10(top)])
+      fig.update_yaxes(range=[0, 105])
+      fig.update_layout(margin=dict(t=10))
+    selection_enabled: true
+    selection_column: sample
+    section: Breadth per sample
+    tag: vr-qc-depth-breadth-group
+    index: qc-depth-breadth-group
+    title: Depth and breadth by group
+    description: The same scatter, coloured by the sample sheet's group, to see whether a group sits low or thin.
+    layout: {x: 0, y: 4, w: 8, h: 5}
 - title: Coverage & Depth
   subtitle: Where along the genome does each sample lose depth?
   tab_group: Data & QC
@@ -1445,7 +1501,7 @@ tabs:
   - name: Variant table
     icon: mdi:table
     color: gray
-    description: Every call with its support and annotation; a row click centres the genome browser on it
+    description: Every call with its support and annotation
     collapsed: true
   components:
   # The tab's intro: the method, with its link, and how to read the tab.
@@ -1455,9 +1511,7 @@ tabs:
       Every variant call ([iVar](https://andersen-lab.github.io/ivar/html/) by default) with its
       [snpEff](https://pcingola.github.io/SnpEff/) effect, one row per sample and mutation. A
       call at an allele frequency of 0.75 or more enters the consensus. Pick a dot or a table
-      row to open that position in the genome browser, which opens on the best supported call (the
-      highest allele frequency, then depth, intergenic calls last); the left panel narrows the calls
-      by gene, effect and support.
+      row to see its details; the left panel narrows the calls by gene, effect and support.
     tag: vr-var-intro
     index: var-intro
     layout: {x: 0, y: 0, w: 8, h: 1}
@@ -1818,7 +1872,7 @@ tabs:
     tag: vr-var-table
     index: var-table
     title: Variant calls
-    description: Pick a row to open its position in the genome browser.
+    description: Every call with its support and annotation. Pick a row to see its details.
     layout: {x: 0, y: 0, w: 8, h: 6}
 - title: Gene
   subtitle: Which mutations does this gene carry, and where do they sit?
@@ -2677,6 +2731,32 @@ tabs:
     index: lin-clade-bar
     title: Samples per clade
     layout: {x: 4, y: 0, w: 4, h: 4, fit: auto}
+  # Per group of the sample sheet (METADATA_FILE); pruned with the summary copy
+  # that carries it when the run has no sheet.
+  - component_type: figure
+    workflow_tag: viralrecon
+    data_collection_tag: summary_by_group
+    visu_type: bar
+    mode: code
+    code_content: |-
+      # Samples per lineage within each group of the sample sheet: the eight largest lineages,
+      # the rest folded into Other, in the family's lineage colours.
+      grp = depictio_group_by[0] if depictio_group_by else '{GROUP_COL}'
+      # A sample with no Pangolin call reads NA (no Pangolin output for it): left out, unlike
+      # Unassigned, which Pangolin did report.
+      d = df.filter(pl.col('lineage').is_not_null() & (pl.col('lineage') != 'NA'))
+      top = d.group_by('lineage').agg(pl.len().alias('n')).sort(['n', 'lineage'], descending=[True, False])['lineage'].head(8).to_list()
+      d = d.with_columns(pl.when(pl.col('lineage').is_in(top)).then(pl.col('lineage')).otherwise(pl.lit('Other')).alias('lineage'))
+      d = d.group_by([grp, 'lineage']).agg(pl.len().alias('samples')) if grp in d.columns else d.group_by('lineage').agg(pl.len().alias('samples'))
+      fig = px.bar(d.to_pandas(), x=grp if grp in d.columns else 'lineage', y='samples', color='lineage', color_discrete_map=depictio_category_colors.get('lineage') or {}, labels={grp: '{GROUP_COL_DISPLAY}', 'samples': 'Samples', 'lineage': 'Pangolin lineage'})
+      fig.update_layout(margin=dict(t=10))
+      fig.update_yaxes(dtick=max(1, round((d['samples'].sum() or 0) / 10)))
+    section: Calls per lineage and clade
+    tag: vr-lin-lineage-by-group
+    index: lin-lineage-by-group
+    title: Lineages per group
+    description: Samples per Pangolin lineage in each group of the sample sheet.
+    layout: {x: 0, y: 4, w: 8, h: 4, fit: auto}
   - component_type: table
     workflow_tag: viralrecon
     data_collection_tag: pangolin_lineages

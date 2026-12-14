@@ -232,7 +232,49 @@
   function scrolled() {
     queued = false;
     bar = bar || document.querySelector('.dpx-appbar');
-    if (bar) bar.classList.toggle('dpx-scrolled', window.scrollY > 8);
+    if (!bar) return;
+    bar.classList.toggle('dpx-scrolled', window.scrollY > 8);
+    barActions();
+  }
+
+  // ── "Dashboard" and "Code" stay in the bar. They sit in the title, which
+  // scrolls away; once it has, the bar shows them as icons that click the real
+  // buttons (the combined file's Dashboard button arrives after the page loads,
+  // so each is looked up again until it exists).
+  var BAR_ACTIONS = [
+    { selector: '.dpx-open-dashboard', label: 'Dashboard',
+      icon: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>' },
+    { selector: '#quarto-code-tools-source', label: 'Code',
+      icon: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>' }
+  ];
+  function barActions() {
+    var end = document.querySelector('.dpx-appbar-end');
+    if (!end || !bar) return;
+    var anyAway = false;
+    BAR_ACTIONS.forEach(function (a) {
+      var source = document.querySelector(a.selector);
+      if (!source) return;
+      var proxy = end.querySelector('[data-dpx-bar-action="' + a.label + '"]');
+      if (!proxy) {
+        proxy = document.createElement('button');
+        proxy.type = 'button';
+        proxy.className = 'dpx-bar-action';
+        proxy.setAttribute('data-dpx-bar-action', a.label);
+        proxy.setAttribute('aria-label', a.label);
+        proxy.title = source.getAttribute('title') || a.label;
+        proxy.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+          'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + a.icon + '</svg>';
+        proxy.addEventListener('click', function () { source.click(); });
+        // In the title's order, whichever button turned up first.
+        var later = BAR_ACTIONS.slice(BAR_ACTIONS.indexOf(a) + 1).map(function (n) {
+          return '[data-dpx-bar-action="' + n.label + '"]';
+        }).concat(['.dpx-toc-modes', '.dpx-powered']).join(',');
+        end.insertBefore(proxy, end.querySelector(later));
+      }
+      // Away when the real button is above the bar's lower edge.
+      if (source.getBoundingClientRect().bottom < bar.getBoundingClientRect().bottom) anyAway = true;
+    });
+    bar.classList.toggle('dpx-bar-actions', anyAway);
   }
   window.addEventListener('scroll', function () {
     if (queued) return;

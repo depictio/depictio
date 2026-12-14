@@ -671,3 +671,70 @@ def test_invalid_cap_setting_falls_back_to_the_default(monkeypatch):
     assert ce._code_mode_max_memory_mb() == 1024
     monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "2048")
     assert ce._code_mode_max_memory_mb() == 2048
+
+
+# --- malloc arenas under the cap ---------------------------------------------
+#
+# RLIMIT_AS counts reserved address space. On glibc each new thread reserves a
+# 64 MiB malloc arena (+ an 8 MiB stack), and pyarrow/polars size their thread
+# pools by the host's cores, so on a big node ``to_pandas`` alone overruns the
+# 1 GiB growth budget: ``ArrowMemoryError: malloc of size N failed`` or a
+# SIGABRT of the child (``std::system_error``). ``enable_memory_cap`` therefore
+# caps the number of arenas.
+
+_THREADS_UNDER_CAP = """
+import resource, sys, threading
+from depictio.api.v1.services.figure import code_executor as ce
+
+if sys.argv[1] == "capped":
+    ce.enable_memory_cap()
+now = ce._current_address_space_bytes()
+resource.setrlimit(resource.RLIMIT_AS, (now + 512 * 1024 * 1024, resource.RLIM_INFINITY))
+n = 24
+barrier = threading.Barrier(n)
+def work():
+    buf = bytearray(100_000)  # > pymalloc's limit: goes through glibc malloc
+    barrier.wait(timeout=30)
+    del buf
+threads = [threading.Thread(target=work, daemon=True) for _ in range(n)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(timeout=60)
+print("ok")
+"""
+
+
+def _run_threads_under_cap(mode: str, env_extra: dict[str, str] | None = None):
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "MALLOC_ARENA_MAX"}
+    env.update(env_extra or {})
+    return subprocess.run(
+        [sys.executable, "-c", _THREADS_UNDER_CAP, mode],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+
+
+@pytest.mark.skipif(
+    not __import__("sys").platform.startswith("linux"), reason="glibc malloc arenas are Linux-only"
+)
+def test_many_threads_fit_in_the_budget_once_arenas_are_capped():
+    """24 threads each allocating (a 48-core node's pools) stay within +512 MiB."""
+    result = _run_threads_under_cap("capped")
+    assert result.returncode == 0, result.stderr[-500:]
+    assert "ok" in result.stdout
+
+
+def test_arena_cap_defers_to_malloc_arena_max_and_rejects_nonsense(monkeypatch):
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "8")
+    assert ce._limit_malloc_arenas() is False  # an explicit setting wins
+    monkeypatch.delenv("MALLOC_ARENA_MAX")
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MALLOC_ARENAS", "0")
+    assert ce._limit_malloc_arenas() is False  # 0 switches it off

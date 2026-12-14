@@ -13,9 +13,11 @@ file in the deployment's bucket. Tried in this order, first hit wins:
 The data that leaves the server is exactly the accession, the gene name and
 taxon, or the sequence. That is why ``settings.structure_resolver.enabled``
 defaults to False and the route answers 403 until an operator turns it on.
-Signed-in users only: the anonymous visitor of a public instance gets a 403
-(single-user mode, whose one user is the anonymous account, keeps working),
-so an open dashboard cannot be used to fill the bucket.
+Only signed-in users trigger them. A visitor of a public instance, anonymous or
+on the temporary account the viewer creates for them, is served a structure
+already in the bucket cache and gets a 403 otherwise, so an open dashboard
+cannot be used to call the upstreams or fill the bucket (single-user mode, whose
+one user is the anonymous account, is not restricted).
 
 Only the upstream hosts named in the settings are ever contacted, redirects
 included, and every response is capped at ``max_bytes``. One request spends at
@@ -97,7 +99,7 @@ _THREE_TO_ONE = {
 }
 
 
-#: Detail of the 403 an anonymous visitor gets; the viewer matches on it.
+#: Detail of the 403 a visitor who is not signed in gets; the viewer matches on it.
 ANONYMOUS_REFUSAL = "Sign in to look up protein structures on this server."
 
 
@@ -566,6 +568,15 @@ def _single_flight(digest: str) -> Iterator[None]:
 # ---------------------------------------------------------------------------
 
 
+def _is_visitor(user: Any) -> bool:
+    """True for a caller nobody signed in as: the anonymous identity, or the
+    temporary account a public instance hands every visitor. Single-user mode has
+    no visitors."""
+    if settings.auth.is_single_user_mode:
+        return False
+    return getattr(user, "is_anonymous", False) or getattr(user, "is_temporary", False)
+
+
 def _upstream(cfg: StructureResolverSettings, origin: str | None) -> dict[str, str | None] | None:
     """Host, origin URL and endpoint of the service that produced a model, for the
     viewer's "this was an external call" note. ``url`` is scheme and host only.
@@ -626,12 +637,15 @@ def resolve_structure(
                 "(set DEPICTIO_STRUCTURE_RESOLVER_ENABLED=true to allow it)."
             ),
         )
-    # 403, not 401: the browser client treats a 401 as an expired session and
-    # sends the visitor to the login page.
-    if getattr(current_user, "is_anonymous", False) and not settings.auth.is_single_user_mode:
-        raise HTTPException(status_code=403, detail=ANONYMOUS_REFUSAL)
     query = _normalise(payload, cfg)
     digest = query.cache_key()
+    if _is_visitor(current_user):
+        sidecar = _cache_lookup(cfg, digest)
+        if sidecar is None:
+            # 403, not 401: the browser client treats a 401 as an expired session
+            # and sends the visitor to the login page.
+            raise HTTPException(status_code=403, detail=ANONYMOUS_REFUSAL)
+        return _response(cfg, digest, sidecar, "cache")
     with _single_flight(digest):
         sidecar = _cache_lookup(cfg, digest)
         if sidecar is not None:

@@ -11,6 +11,7 @@ import {
   exportDashboardJson,
   listAllDashboards,
   listAllProjects,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   AdminDashboard,
@@ -185,7 +186,7 @@ const AdminDashboardsPanel: React.FC = () => {
 
   const handleView = useCallback((dashboard: DashboardListEntry) => {
     recordDashboardOpen(String(dashboard.dashboard_id));
-    window.location.assign(`/dashboard/${dashboard.dashboard_id}`);
+    window.location.assign(appUrl(`/dashboard/${dashboard.dashboard_id}`));
   }, []);
 
   const handleExport = useCallback(async (dashboard: DashboardListEntry) => {

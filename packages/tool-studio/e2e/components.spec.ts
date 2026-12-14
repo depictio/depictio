@@ -208,5 +208,6 @@ test('a table previews at the size it would have on a dashboard', async ({ page 
   const preview = page.locator('[data-studio-preview]').first();
   await expect(preview).toBeVisible();
   const box = await preview.boundingBox();
-  expect(box?.height).toBeCloseTo(5 * 100 + 4 * 4, 0);
+  // 5 rows of 100px and the four 12px gaps between them.
+  expect(box?.height).toBeCloseTo(5 * 100 + 4 * 12, 0);
 });

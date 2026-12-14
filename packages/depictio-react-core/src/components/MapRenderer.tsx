@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Badge,
   Box,
   Button,
   Group,
   NumberInput,
   Paper,
+  Popover,
   Select,
   Slider,
   Text,
@@ -31,7 +33,12 @@ import ComponentSkeleton from './ComponentSkeleton';
 import { useReportLoadStatus } from './DashboardLoadingProvider';
 import GroupStatusBadge from './GroupStatusBadge';
 import type { GroupRenderState } from '../selectionGroups';
+import { TileSubtitle, TileTitleRow } from './chrome/ComponentInfo';
+import { titleCarriesDescription } from './chrome/descriptionText';
 import { collapseMapAttribution } from './map/collapseMapAttribution';
+import { ensureGeoTopojson, hasGeoSubplot } from './map/geoAssets';
+import { leftOffTotal, parseLeftOff } from './map/leftOff';
+import type { LeftOff, LocationList } from './map/leftOff';
 import MapSplit from './map/MapSplit';
 import type { MapPanelShared } from './map/MapSplit';
 import { figureSignature, mapGroupBadgeReasons, mapGroupPlan } from './map/split';
@@ -137,6 +144,8 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   const plotRef = useRef<HTMLDivElement | null>(null);
   const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
   const [fitSpec, setFitSpec] = useState<MapFitSpec | null>(null);
+  // Country map only: the location values it could not draw.
+  const [unmatched, setUnmatched] = useState<LeftOff | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { colorScheme } = useMantineColorScheme();
@@ -188,13 +197,17 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     setLoading(true);
     setError(null);
     renderMap(dashboardId, metadata.index, filtersForFetch, theme, versionBody)
-      .then((res) => {
+      .then(async (res) => {
+        // A country map draws on a geo subplot whose outline must be in place
+        // before Plotly asks for it (see `geoAssets.ts`).
+        await ensureGeoTopojson(res.figure);
         if (cancelled) return;
         // Keep the previous map mounted while the next response is in
         // flight; Plotly diffs props so swapping data/layout in place
         // avoids the full tile-layer teardown the old loader pattern caused.
         setFigure(res.figure);
         setFitSpec(parseMapFit(res.metadata));
+        setUnmatched(parseLeftOff(res.metadata));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -395,7 +408,10 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     // covered too; both carry the same marker / radius properties.
     const point = traces.find((t) => typeOf(t).startsWith('scattermap'));
     const density = traces.find((t) => typeOf(t).startsWith('densitymap'));
-    const region = traces.find((t) => typeOf(t).startsWith('choroplethmap'));
+    // `choropleth` (no `map`) is the geo-subplot trace of a country map.
+    const region = traces.find(
+      (t) => typeOf(t).startsWith('choroplethmap') || typeOf(t) === 'choropleth',
+    );
     const rawSize = point?.marker?.size;
     const mapLayout =
       ((figure?.layout?.map || figure?.layout?.mapbox) as Record<string, unknown>) || {};
@@ -438,7 +454,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         };
       }
       const isPoint = type.startsWith('scattermap');
-      if (!isPoint && !type.startsWith('choroplethmap')) return trace;
+      if (!isPoint && !type.startsWith('choroplethmap') && type !== 'choropleth') return trace;
       const marker: Record<string, unknown> = {};
       if (opacityOverride != null) marker.opacity = opacityOverride;
       if (isPoint && sizeOverride != null) {
@@ -458,6 +474,8 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     [sizeOverride, opacityOverride, shown],
   );
 
+  const isGeo = useMemo(() => hasGeoSubplot(figure), [figure]);
+
   const settingsControls = useMemo<React.ReactNode>(() => {
     // Nothing to restyle before the first figure lands, and a choropleth has
     // neither points nor a density layer to size.
@@ -466,14 +484,17 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
     const touched = sizeOverride != null || opacityOverride != null || styleOverride != null;
     return (
       <Stack gap="xs">
-        <Select
-          size="xs"
-          label="Basemap"
-          value={styleOverride ?? shown.style}
-          onChange={(v) => v && setStyleOverride(v)}
-          data={MAP_STYLE_OPTIONS}
-          allowDeselect={false}
-        />
+        {/* A country map has no basemap: its outlines are the map. */}
+        {!isGeo && (
+          <Select
+            size="xs"
+            label="Basemap"
+            value={styleOverride ?? shown.style}
+            onChange={(v) => v && setStyleOverride(v)}
+            data={MAP_STYLE_OPTIONS}
+            allowDeselect={false}
+          />
+        )}
         {canSize && (
           <NumberInput
             size="xs"
@@ -518,7 +539,7 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         </Text>
       </Stack>
     );
-  }, [figure, shown, sizeOverride, opacityOverride, styleOverride]);
+  }, [figure, isGeo, shown, sizeOverride, opacityOverride, styleOverride]);
 
   // Keyed because the host flattens `extraActions` through
   // `React.Children.toArray`, which keys an unkeyed child by position: the
@@ -547,7 +568,13 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   // phone, a half-width tile on a small screen) cannot spare: the fit, which
   // only knows the container, then crops the outermost points. Narrow tiles
   // float it over the map the way a bare host always does.
-  const floatLegend = bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX);
+  //
+  // Not a country map: there is no fit to crop (the server frames the region)
+  // and no basemap to read the legend off, and its legend (under the map) and
+  // colour bar (short, beside it) are laid out by the server for that frame.
+  // Floated, the bar was stretched down the whole tile, over the countries.
+  const floatLegend =
+    !isGeo && (bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX));
 
   const layout = useMemo<Record<string, unknown>>(() => {
     const base: Record<string, unknown> = {
@@ -782,6 +809,11 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
   const Shell = bare ? Box : Paper;
   // `Box` takes no Paper props; keep the bordered card for the grid path only.
   const shellProps = bare ? {} : { p: 'sm' as const, withBorder: true, radius: 'md' as const };
+  // A titled map carries its description in its header, as a figure does: the
+  // chrome leaves its toolbar icon out then (`titleCarriesDescription`).
+  const infoDescription = titleCarriesDescription('map', metadata)
+    ? String(metadata.description).trim()
+    : '';
 
   return (
     <Shell
@@ -794,16 +826,35 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         flexDirection: 'column',
       }}
     >
-      {metadata.title && !bare && (
-        // The title leads the row: `dc-tile-head` (see FigureRenderer).
-        <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
-          <Text fw={600} size="sm">
-            {metadata.title}
-          </Text>
-          {annotations.badges}
-          {groupBadge}
-        </Group>
+      {metadata.title && !bare && infoDescription ? (
+        // Title, info icon and a one-line subtitle, as a figure draws them.
+        <Stack gap={2} mb="xs" className="dc-tile-head">
+          <TileTitleRow
+            title={metadata.title as string}
+            description={infoDescription}
+            badges={
+              <>
+                {annotations.badges}
+                {groupBadge}
+              </>
+            }
+          />
+          <TileSubtitle description={infoDescription} />
+        </Stack>
+      ) : (
+        metadata.title &&
+        !bare && (
+          // The title leads the row: `dc-tile-head` (see FigureRenderer).
+          <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
+            <Text fw={600} size="sm">
+              {metadata.title}
+            </Text>
+            {annotations.badges}
+            {groupBadge}
+          </Group>
+        )
       )}
+      {unmatched && <UnmatchedLocations {...unmatched} bare={bare} />}
       {showInitialLoader && <ComponentSkeleton variant="block" />}
       {error && isInitialLoad && (
         <Stack style={{ flex: 1 }} justify="center" align="center">
@@ -811,7 +862,13 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         </Stack>
       )}
       {figure && (
-        <div ref={plotRef} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <div
+          ref={plotRef}
+          style={{ flex: 1, minHeight: 0, position: 'relative' }}
+          // A country map lays its legend out under the map, not over it: the
+          // chrome styles leave it as drawn (see glass.css).
+          data-geo-map={isGeo || undefined}
+        >
           {holding && (
             <div style={{ position: 'absolute', inset: 0, zIndex: 2 }}>
               <ComponentSkeleton variant="block" />
@@ -850,6 +907,69 @@ const MapPanelRenderer: React.FC<MapPanelProps> = ({
         </div>
       )}
     </Shell>
+  );
+};
+
+const LocationListText: React.FC<{ list: LocationList; testId: string }> = ({ list, testId }) => (
+  <Text size="xs" data-testid={testId} style={{ wordBreak: 'break-word' }}>
+    {list.values.join(', ')}
+    {list.total > list.values.length ? ` and ${list.total - list.values.length} more` : ''}
+  </Text>
+);
+
+/** What a country map left out: the distinct location values no country
+ *  matched, so a typo or the wrong location mode shows up instead of a map
+ *  that quietly has fewer countries than the data; and the countries too small
+ *  to have a shape at world scale, which Plotly drops without a word. */
+const UnmatchedLocations: React.FC<LeftOff & { bare: boolean }> = ({
+  unmatched,
+  undrawn,
+  bare,
+}) => {
+  const total = leftOffTotal({ unmatched, undrawn });
+  return (
+    <Group gap={4} mb={bare ? 4 : 'xs'} className="map-unmatched-locations">
+      <Popover width={280} position="bottom-start" withArrow shadow="md">
+        <Popover.Target>
+          <Badge
+            size="sm"
+            variant="light"
+            color="yellow"
+            style={{ cursor: 'pointer' }}
+            data-testid="map-unmatched-badge"
+          >
+            {total} {total === 1 ? 'location' : 'locations'} not shown
+          </Badge>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <Stack gap="xs">
+            {unmatched && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Not matched to a country
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Check the spelling, or the location mode (ISO codes or country names) in the
+                  map&apos;s settings.
+                </Text>
+                <LocationListText list={unmatched} testId="map-unmatched-list" />
+              </Stack>
+            )}
+            {undrawn && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Too small to draw at world scale
+                </Text>
+                <Text size="xs" c="dimmed">
+                  These countries are matched, but the world outline has no shape for them.
+                </Text>
+                <LocationListText list={undrawn} testId="map-undrawn-list" />
+              </Stack>
+            )}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+    </Group>
   );
 };
 

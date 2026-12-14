@@ -1,7 +1,7 @@
 import { Button, Loader, Stack, Text } from '@mantine/core';
 import { UserRound } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { createTemporaryUser, getAnonymousSession, persistSession } from 'depictio-react-core';
+import { createTemporaryUser, getAnonymousSession, persistSession, appUrl, appPathname } from 'depictio-react-core';
 
 import AuthBackground from './components/AuthBackground';
 import AuthCard from './components/AuthCard';
@@ -37,7 +37,7 @@ function detectView(pathname: string): View {
 }
 
 export default function AuthApp() {
-  const initialView = useMemo<View>(() => detectView(window.location.pathname), []);
+  const initialView = useMemo<View>(() => detectView(appPathname()), []);
   const [view, setView] = useState<View>(initialView);
   const { loading, status: served, error } = useAuthMode();
   const status = useMemo(() => withAuthPreview(served), [served]);
@@ -50,7 +50,7 @@ export default function AuthApp() {
   // `/auth` mints a guest session and moves on; here the form is shown
   // instead, so a guest can swap that session for an account.
   const wantsSignIn = useMemo(
-    () => window.location.pathname.replace(/\/+$/, '') === SIGN_IN_PATH,
+    () => appPathname().replace(/\/+$/, '') === SIGN_IN_PATH,
     [],
   );
 
@@ -91,7 +91,7 @@ export default function AuthApp() {
         } else if (!status.user) {
           return; // let the login form render
         }
-        window.location.assign(postAuthDestination());
+        window.location.assign(appUrl(postAuthDestination()));
       } catch (err) {
         console.error(err);
         if (!cancelled) {
@@ -107,7 +107,7 @@ export default function AuthApp() {
 
   const providers = status?.sso_providers ?? [];
 
-  const handleSuccess = () => window.location.assign(postAuthDestination());
+  const handleSuccess = () => window.location.assign(appUrl(postAuthDestination()));
 
   if (glass) {
     const appName = branding?.app_name || 'depictio';

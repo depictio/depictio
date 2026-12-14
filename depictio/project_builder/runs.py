@@ -26,8 +26,9 @@ from typing import Any
 
 from depictio.cli.cli.utils.data_root import DataRoot
 from depictio.models.local_access import is_hidden_name
-from depictio.project_builder import tree
+from depictio.project_builder import siblings, tree
 from depictio.project_builder.errors import BuilderRefused
+from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import check_runs_regex
 
 _SEPARATORS = re.compile(r"([-_. ])")
@@ -39,7 +40,8 @@ MAX_RUNS_READ = 200
 MAX_FILES_PER_RUN = 3000
 MAX_DEPTH = 8
 MAX_RUNS_SHOWN = 60
-MAX_SHAPES = 40
+# Shapes the layout names (a full pipeline output holds a few hundred files per run).
+MAX_SHAPES = 200
 MAX_DEVIATING = 20
 MAX_DIFFS_SHOWN = 6
 
@@ -159,19 +161,22 @@ def _wild(segment: str, last: bool) -> str:
     return f"*{suffix}" if suffix else "*"
 
 
-def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[str]]:
-    """Each run's files as shapes: the path with the names that belong to one
-    run only (a sample, a batch) replaced by ``*`` and the file's extension kept.
+def _shape_files(
+    per_run: dict[str, list[tuple[str, ...]]],
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Each run's files as shapes, ``{run: {shape: its first file's path parts}}``.
 
-    A name is part of the layout when it sits under the same folder shape in at
-    least half of the runs (and in two of them). Read depth by depth, so
+    The path with the names that belong to one run only (a sample, a batch)
+    replaced by ``*`` and the file's extension kept. A name is part of the
+    layout when it sits under the same folder shape in at least half of the
+    runs (and in two of them). Read depth by depth, so
     ``<sample>/counts/<sample>.tsv`` is ``*/counts/*.tsv`` whatever the samples
     are called.
     """
     threshold = _threshold(len(per_run))
     # (run, path parts, shape prefix so far)
     live = [(run, parts, ()) for run, files in per_run.items() for parts in files]
-    shapes: dict[str, set[str]] = defaultdict(set)
+    shapes: dict[str, dict[str, tuple[str, ...]]] = defaultdict(dict)
     depth = 0
     while live:
         seen: dict[tuple[str, ...], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -184,12 +189,17 @@ def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[st
             literal = len(seen[prefix][name]) >= threshold
             shape = (*prefix, name if literal else _wild(name, last))
             if last:
-                shapes[run].add("/".join(shape))
+                shapes[run].setdefault("/".join(shape), parts)
             else:
                 advanced.append((run, parts, shape))
         live = advanced
         depth += 1
     return shapes
+
+
+def layout_shapes(per_run: dict[str, list[tuple[str, ...]]]) -> dict[str, set[str]]:
+    """Each run's files as shapes (see :func:`_shape_files`): ``{run: {shape}}``."""
+    return {run: set(found) for run, found in _shape_files(per_run).items()}
 
 
 def _runs_in_the_root(root: DataRoot, runs_regex: str | None) -> tuple[list[str], list[str], bool]:
@@ -201,6 +211,75 @@ def _runs_in_the_root(root: DataRoot, runs_regex: str | None) -> tuple[list[str]
     runs = root.runs(runs_regex)
     taken = set(runs)
     return runs, [name for name in folders if name not in taken], truncated
+
+
+def group_siblings(
+    found: dict[str, dict[str, tuple[str, ...]]],
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The shapes of a run with per-sample files grouped: ``nextclade/S1_PE.csv``,
+    ``nextclade/S2_PE.csv`` become the one shape ``nextclade/*.csv``.
+
+    With one run there is nothing to compare names against, so every file is its
+    own shape; the names of one folder that are the same kind of file for
+    different samples (``siblings``) are what a ``*`` stands for.
+    """
+    from depictio.project_builder import infer
+
+    grouped: dict[str, dict[str, tuple[str, ...]]] = {}
+    for run, shapes in found.items():
+        by_folder: dict[str, list[str]] = defaultdict(list)
+        for shape in shapes:
+            folder, _sep, name = shape.rpartition("/")
+            by_folder[folder].append(name)
+        out: dict[str, tuple[str, ...]] = {}
+        for folder, names in by_folder.items():
+            groups = siblings.group_names(names)
+            member_of = {m: first for first, members in groups.items() for m in members}
+            emitted: set[str] = set()
+            for name in sorted(names):
+                key = f"{folder}/{name}" if folder else name
+                first = member_of.get(name)
+                if first is None:
+                    out.setdefault(key, shapes[key])
+                    continue
+                if first in emitted:
+                    continue
+                emitted.add(first)
+                wild = infer.anti_unify(groups[first])
+                shape = f"{folder}/{wild}" if folder else wild
+                source = f"{folder}/{first}" if folder else first
+                out.setdefault(shape, shapes[source])
+        grouped[run] = out
+    return grouped
+
+
+def shape_kind(shape: str) -> dict[str, Any]:
+    """What a collection for the files of ``shape`` could be, by the shape's file name.
+
+    ``kind``: ``table`` (csv, tsv, parquet), ``multiqc``, ``maybe_table`` (a
+    ``.txt`` or an unknown suffix: its text decides), ``other`` (a type of its
+    own: tracks, tree, GeoJSON) or ``not_table``; ``rank`` orders them for
+    "Add all"; ``reason`` says why a shape is no table.
+    """
+    from depictio.project_builder import infer
+
+    name = PurePosixPath(shape).name
+    guessed = infer.guess_type(name)
+    if guessed == "multiqc":
+        return {"kind": "multiqc", "rank": 0, "reason": None}
+    if guessed != "table":
+        return {"kind": "other", "rank": 2, "reason": None}
+    reason = infer.non_table_reason(name)
+    if reason:
+        return {"kind": "not_table", "rank": 3, "reason": reason}
+    fmt, _separator = infer.table_format(name)
+    if (
+        fmt
+        and PurePosixPath(name.lower()).suffix != ".txt"
+        and not name.lower().endswith(".txt.gz")
+    ):
+        return {"kind": "table", "rank": 0, "reason": None}
+    return {"kind": "maybe_table", "rank": 1, "reason": None}
 
 
 def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
@@ -215,23 +294,35 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
     truncated = truncated or len(runs) > len(read)
     per_run: dict[str, list[tuple[str, ...]]] = {}
     files_total = 0
+    ignored_total = 0
     for run in read:
         files = root.match(".*", within=run, max_depth=MAX_DEPTH)
-        parts = [
+        visible = [
             rel_parts
             for rel in files
             if (rel_parts := PurePosixPath(rel).relative_to(run).parts)
             and not any(is_hidden_name(part) for part in rel_parts)
         ]
+        # The pipeline's own bookkeeping, logs, reports and BAMs are no layout to read.
+        parts = sorted(p for p in visible if not ignored_reason("/".join(p)))
+        ignored_total += len(visible) - len(parts)
         if len(parts) > MAX_FILES_PER_RUN:
             parts = parts[:MAX_FILES_PER_RUN]
             truncated = True
         per_run[run] = parts
         files_total += len(parts)
-    shapes = layout_shapes({run: files for run, files in per_run.items() if files})
+    found_files = _shape_files({run: files for run, files in per_run.items() if files})
+    if len(read) <= 1:
+        found_files = group_siblings(found_files)
+    shapes = {run: set(found) for run, found in found_files.items()}
     presence: Counter[str] = Counter()
     for found in shapes.values():
         presence.update(found)
+    # A file to stand for each shape: the first run's (by run order) that holds it.
+    example: dict[str, str] = {}
+    for run in read:
+        for shape, parts in found_files.get(run, {}).items():
+            example.setdefault(shape, "/".join((run, *parts)))
     needed = _threshold(len(read))
     core = {shape for shape, count in presence.items() if count >= needed}
     deviating = []
@@ -248,7 +339,21 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
                     "extra": extra[:MAX_DIFFS_SHOWN],
                 }
             )
-    layout = sorted(presence.items(), key=lambda item: (-item[1], item[0]))[:MAX_SHAPES]
+    entries = []
+    for shape, count in presence.items():
+        kind = shape_kind(shape)
+        entries.append(
+            {
+                "shape": shape,
+                "runs": count,
+                "example": example[shape],
+                "large": is_large(root.size(example[shape])),
+                **kind,
+            }
+        )
+    # Tables first (csv, tsv, parquet), then by how many runs hold the shape.
+    entries.sort(key=lambda e: (e["rank"], -e["runs"], e["shape"]))
+    layout = entries[:MAX_SHAPES]
     return {
         "regex": runs_regex,
         "runs_total": len(runs),
@@ -256,7 +361,9 @@ def overview(root: DataRoot, runs_regex: str | None) -> dict[str, Any]:
         "runs_read": len(read),
         "skipped": others[:MAX_SKIPPED_SHOWN],
         "files": files_total,
-        "layout": [{"shape": shape, "runs": count} for shape, count in layout],
+        "layout": layout,
+        "layout_total": len(entries),
+        "ignored_files": ignored_total,
         "consistent": len(read) - len(deviating),
         "deviating": deviating[:MAX_DEVIATING],
         "deviating_total": len(deviating),

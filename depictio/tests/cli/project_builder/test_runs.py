@@ -131,6 +131,19 @@ class TestOverview:
         assert shapes == {"*/table/*.tsv": 4, "*/labels/labels.csv": 4, "summary.txt": 4}
         assert answer["files"] == 4 * 5
 
+    def test_every_shape_carries_a_real_file_of_the_first_run_that_has_it(self, tmp_path):
+        base = write_tree(tmp_path / "root", _runs_tree(3, drop={"run_1/summary.txt": ""}))
+        answer = runs.overview(LocalDataRoot(str(base)), r"^run_\d+$")
+        examples = {item["shape"]: item["example"] for item in answer["layout"]}
+        assert examples == {
+            "*/table/*.tsv": "run_1/s1a/table/s1a.tsv",
+            "*/labels/labels.csv": "run_1/s1a/labels/labels.csv",
+            # run_1 lacks it: the next run that holds it stands for it.
+            "summary.txt": "run_2/summary.txt",
+        }
+        for example in examples.values():
+            assert (base / example).is_file()
+
     def test_a_run_that_departs_is_named_with_what_differs(self, tmp_path):
         tree_ = _runs_tree(
             4,

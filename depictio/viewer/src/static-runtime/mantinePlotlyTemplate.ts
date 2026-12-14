@@ -11,7 +11,10 @@
  * (`palettes.ts`, one source with the Python side), so a frozen figure and a
  * live one wear the same colours.
  */
-import { PLOT_FONT_FAMILY } from '../../../../packages/depictio-react-core/src/palettes.generated';
+import {
+  PLOT_FONT_FAMILY,
+  PLOT_FONT_SIZES,
+} from '../../../../packages/depictio-react-core/src/palettes.generated';
 import {
   categoricalPalette,
   plotChrome,
@@ -48,20 +51,25 @@ export function mantinePlotlyTemplate(theme: ThemeName): Record<string, unknown>
     zerolinecolor: chrome.zero,
     linecolor: chrome.axis_line,
     color: chrome.text,
+    tickfont: { size: PLOT_FONT_SIZES.tick },
+    title: { font: { size: PLOT_FONT_SIZES.axis_title } },
   };
   return {
     layout: {
       colorway,
       paper_bgcolor: bg,
       plot_bgcolor: bg,
-      font: { family: PLOT_FONT_FAMILY, color: chrome.text },
+      font: { family: PLOT_FONT_FAMILY, color: chrome.text, size: PLOT_FONT_SIZES.base },
+      title: { font: { size: PLOT_FONT_SIZES.title } },
+      legend: { font: { size: PLOT_FONT_SIZES.legend } },
+      coloraxis: { colorbar: { tickfont: { size: PLOT_FONT_SIZES.colorbar_tick } } },
       xaxis: axis,
       yaxis: axis,
       geo: { bgcolor: bg },
       hoverlabel: {
         bgcolor: chrome.hover_bg,
         bordercolor: chrome.hover_border,
-        font: { color: chrome.hover_text },
+        font: { color: chrome.hover_text, size: PLOT_FONT_SIZES.hover },
       },
       colorscale: { sequential: SEQUENTIAL },
     },

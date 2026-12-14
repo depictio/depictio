@@ -178,6 +178,11 @@ export const MatchesPanel: React.FC<{
             </Badge>
           </Tooltip>
         )}
+        {result && result.ingest_ok === false && (
+          <Badge size="sm" variant="filled" color="red" tt="none" data-testid="builder-matches-ingest-badge">
+            won&apos;t ingest
+          </Badge>
+        )}
         {loading && <Loader size={12} />}
         {onRefresh && (
           <Tooltip label="Match again: S3 listings are not watched" withArrow>
@@ -202,6 +207,28 @@ export const MatchesPanel: React.FC<{
         </Alert>
       )}
 
+      {result && result.ingest_ok === false && (
+        <Alert
+          color="red"
+          variant="light"
+          p="xs"
+          icon={<Icon icon="mdi:alert-circle-outline" width={14} />}
+          data-testid="builder-matches-ingest"
+        >
+          <Text size="xs" fw={600} mb={2}>
+            Ingestion would refuse {result.ingest_failed ?? 1} of the files read. The collection can still be
+            added: set the reader options below so the file reads, or leave it out.
+          </Text>
+          <Stack gap={2}>
+            {(result.ingest_errors ?? []).map((e) => (
+              <Text key={e.file} size="xs" c="dimmed" ff="monospace" style={{ wordBreak: 'break-all' }}>
+                {e.file}: {e.error}
+              </Text>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+
       {result && result.count === 0 && (
         <Text size="xs" c="dimmed">
           Nothing in the root matches. A pattern without a <code>/</code> matches file names; one
@@ -216,7 +243,7 @@ export const MatchesPanel: React.FC<{
               {result.files.map((file, i) => {
                 const issue = issues.get(file);
                 const noIndex = missingIndexes.has(file);
-                const flagged = Boolean(issue) || noIndex;
+                const flagged = Boolean(issue) || noIndex || (result?.ingest_errors ?? []).some((e) => e.file === file);
                 return (
                   <Group
                     key={file}

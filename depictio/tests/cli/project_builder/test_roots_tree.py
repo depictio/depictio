@@ -242,6 +242,8 @@ class TestListFolder:
             "is_dir": True,
             "size": None,
             "store": None,
+            "ignored": None,
+            "large": False,
         }
         assert top["alpha.tsv"]["path"] == "alpha.tsv"
         assert top["alpha.tsv"]["size"] == len(LISTED["alpha.tsv"])

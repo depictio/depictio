@@ -104,6 +104,16 @@ def compute_linkage(
         )
         return linkage(dist, method=method, optimal_ordering=optimal_ordering)
 
+    if metric in ("correlation", "cosine"):
+        # A constant row (a country with no award in any year, a long list's
+        # all-zero pair) has no correlation or angle: pdist says NaN and the
+        # whole axis would stay unclustered. Such a row is related to nothing,
+        # so it sits at the neutral distance 1 from every other row.
+        dist = pdist(arr, metric=metric)
+        if not np.isfinite(dist).all():
+            dist = np.where(np.isfinite(dist), dist, 1.0)
+            return linkage(dist, method=method, optimal_ordering=optimal_ordering)
+
     if _HAS_FASTCLUSTER:
         return np.asarray(fastcluster.linkage(arr, method=method, metric=metric))
 

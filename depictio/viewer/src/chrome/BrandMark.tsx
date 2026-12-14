@@ -2,6 +2,7 @@ import React from 'react';
 import { Anchor, Tooltip } from '@mantine/core';
 
 import DepictioLogo from './DepictioLogo';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * The depictio mark, as app identity rather than as a credit.
@@ -17,7 +18,7 @@ import DepictioLogo from './DepictioLogo';
  */
 const BrandMark: React.FC = () => (
   <Tooltip label="Back to dashboards" withArrow>
-    <Anchor href="/dashboards" underline="never" style={{ display: 'flex', flexShrink: 0 }}>
+    <Anchor href={appUrl('/dashboards')} underline="never" style={{ display: 'flex', flexShrink: 0 }}>
       <DepictioLogo height={22} />
     </Anchor>
   </Tooltip>

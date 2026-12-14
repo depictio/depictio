@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import types
 
-import pytest
 from typer.testing import CliRunner
 
 from depictio.cli.cli.commands import project_builder as command
@@ -117,49 +116,6 @@ CODESPACE = {
     "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev",
 }
 CODESPACE_URL = "https://cs-abc-8129.app.github.dev/projects/build"
-
-
-@pytest.mark.parametrize(
-    ("opt", "environ", "expected"),
-    [
-        (None, {}, ("", None)),
-        (None, {"JUPYTERHUB_SERVICE_PREFIX": "/user/x/"}, ("/user/x/proxy/8129", None)),
-        (None, {"VSCODE_PROXY_URI": CODE_SERVER}, (CODE_SERVER_BASE, CODE_SERVER_URL)),
-        (
-            None,
-            {"VSCODE_PROXY_URI": CODE_SERVER, "JUPYTERHUB_SERVICE_PREFIX": "/user/y/"},
-            (CODE_SERVER_BASE, CODE_SERVER_URL),
-        ),
-        (
-            "/p/q/",
-            {"VSCODE_PROXY_URI": CODE_SERVER, "JUPYTERHUB_SERVICE_PREFIX": "/user/y/"},
-            ("/p/q", None),
-        ),
-        ("", {"VSCODE_PROXY_URI": CODE_SERVER, "JUPYTERHUB_SERVICE_PREFIX": "/u/"}, ("", None)),
-        (
-            None,
-            {"VSCODE_PROXY_URI": "https://h/user/x/", "JUPYTERHUB_SERVICE_PREFIX": "/user/y/"},
-            ("/user/y/proxy/8129", None),
-        ),
-        (None, {"VSCODE_PROXY_URI": "https://h/user/x/"}, ("", None)),
-        (
-            None,
-            {"VSCODE_PROXY_URI": "https://{{port}}-x.example.com/"},
-            ("", "https://8129-x.example.com/projects/build"),
-        ),
-        (None, CODESPACE, ("", CODESPACE_URL)),
-        (None, {"CODESPACE_NAME": "cs"}, ("", None)),
-        (
-            None,
-            {**CODESPACE, "VSCODE_PROXY_URI": CODE_SERVER, "JUPYTERHUB_SERVICE_PREFIX": "/u/"},
-            (CODE_SERVER_BASE, CODE_SERVER_URL),
-        ),
-        (None, {**CODESPACE, "JUPYTERHUB_SERVICE_PREFIX": "/u/"}, ("", CODESPACE_URL)),
-        ("", CODESPACE, ("", None)),
-    ],
-)
-def test_resolve_proxy(opt, environ, expected):
-    assert command.resolve_proxy(opt, 8129, environ) == expected
 
 
 def test_behind_code_server_the_full_url_is_shown_and_opened_with_browser(monkeypatch, tmp_path):

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-import { useIsStaticBundle } from 'depictio-react-core';
+import { useIsStaticBundle, appUrl } from 'depictio-react-core';
 
 import DepictioRose from '../components/rose/DepictioRose';
 // Bundled copy of public/logos/logo_black.svg. Static bundles open from
@@ -139,7 +139,7 @@ const DepictioWordmark: React.FC<DepictioWordmarkProps> = ({
     >
       <img
         ref={imgRef}
-        src={isStaticBundle ? inlineWordmark : WORDMARK_SRC}
+        src={appUrl(isStaticBundle ? inlineWordmark : WORDMARK_SRC)}
         alt={alt}
         data-testid={testId}
         style={{

@@ -600,6 +600,12 @@ async function stubBuilder(
     calls.capabilities += 1;
     await answer(route, { json: options.capabilities ?? CAPABILITIES });
   });
+  // The runs default reads the folders of a fresh draft: a flat start, nothing found.
+  // Unstubbed, a session-less page (the standalone builder) is answered 401 by a
+  // multi-user server and the app leaves for /auth.
+  await page.route("**/api/v1/projects/builder/runs_regex", (route) =>
+    answer(route, { json: { regex: null, runs: [], folders: 0, skipped: [], truncated: false } }),
+  );
   await page.route("**/api/v1/projects/builder/tree", async (route) => {
     const b = body(route);
     calls.tree.push(b);
@@ -714,6 +720,15 @@ async function pickFile(page: Page, path: string): Promise<void> {
   await treeItem(page, path).locator("[data-testid='builder-tree-file']").click();
 }
 
+/** From the source step to the Data collections step, through the Workflow step
+ *  (its defaults are enough: a name and an engine are already there). */
+async function goToCollections(page: Page): Promise<void> {
+  await byTestId(page, "builder-next").click();
+  await expect(byTestId(page, "builder-workflow-editor")).toBeVisible();
+  await byTestId(page, "builder-next").click();
+  await expect(byTestId(page, "builder-tree-panel")).toBeVisible();
+}
+
 /** The live matches settled on `count` files. */
 async function expectMatches(page: Page, count: number): Promise<void> {
   await expect(byTestId(page, "builder-matches-count")).toHaveAttribute("data-count", String(count));
@@ -748,8 +763,11 @@ async function addTwoCollections(page: Page, calls: BuilderCalls): Promise<void>
   await expectMatches(page, 3);
   expect(calls.suggest.at(-1)).toMatchObject({ path: "quant/S1.tsv", examples: ["quant/S2.tsv"] });
   expect(calls.match.at(-1)?.collection).toMatchObject({ tag: "quant", mode: "recursive", regex: QUANT_REGEX });
-  // Every file the scan matches is tinted in the tree, the unticked one too.
+  // Every file the scan matches is tinted in the tree, the unticked one too,
+  // and its checkbox shows checked (it is read, though not an example).
   await expect(treeItem(page, "quant/S3.tsv")).toHaveAttribute("data-matched", "true");
+  await expect(treeItem(page, "quant/S3.tsv")).not.toHaveAttribute("data-picked", "true");
+  await expect(treeItem(page, "quant/S3.tsv").getByRole("checkbox")).toBeChecked();
 
   await byTestId(page, "builder-add-dc").click();
   await expect(page.locator("[data-testid='builder-dc-card'][data-tag='quant']")).toBeVisible();
@@ -856,9 +874,21 @@ test.describe("Project Builder", () => {
     );
     expect(new Set(asked)).toEqual(new Set([AMPLISEQ_TEMPLATE_ID]));
 
-    // Data collections: the template's, read-only, each removable.
+    // The dialog's name came with the folder, shown as entered: the first step can
+    // be left. Renaming goes through Edit; a name emptied blocks it again.
+    await expect(byTestId(page, "builder-project-summary")).toBeVisible();
+    await expect(byTestId(page, "builder-step-1")).not.toHaveAttribute("data-blocked", "true");
+    await byTestId(page, "builder-project-edit").click();
+    await byTestId(page, "builder-project-name").fill("");
+    await expect(byTestId(page, "builder-step-1")).toHaveAttribute("data-blocked", "true");
+    await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
+    await expect(byTestId(page, "builder-step-1")).not.toHaveAttribute("data-blocked", "true");
+
+    // Workflow: the template's settings; Data collections: its collections, each removable.
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible({ timeout: 20_000 });
+    await byTestId(page, "builder-next").click();
+    await expect(byTestId(page, "builder-template-collections-step")).toBeVisible();
     const row = (tag: string) =>
       page.locator(`[data-testid='builder-base-collection'][data-tag='${tag}']`);
     await expect(page.locator("[data-testid='builder-base-collection']")).toHaveCount(3);
@@ -885,13 +915,16 @@ test.describe("Project Builder", () => {
       "1 from the template (2 removed)",
     );
 
-    // Back on the first step the card says what was changed of the template.
+    // Back on the first step (two steps back) the card says what was changed of the template.
+    await byTestId(page, "builder-previous").click();
     await byTestId(page, "builder-previous").click();
     await expect(byTestId(page, "builder-template-changes")).toContainText(
       "Your changes: 2 collections removed.",
     );
     await byTestId(page, "builder-next").click();
     await expect(byTestId(page, "builder-template-workflow")).toBeVisible();
+    await byTestId(page, "builder-next").click();
+    await expect(byTestId(page, "builder-template-collections-step")).toBeVisible();
 
     // Only the reader's own removal can be restored; the dependant follows.
     // Removed collections are folded away under "Removed (n)".
@@ -1043,7 +1076,7 @@ test.describe("Project Builder", () => {
     await chooseRoot(page, DATA_ROOT);
     expect(calls.tree[0]).toEqual({ root: { data_root: DATA_ROOT }, path: "" });
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await addTwoCollections(page, calls);
 
@@ -1107,7 +1140,7 @@ test.describe("Project Builder", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     // A tree is one file: the page does not offer to scan for it.
     await pickFile(page, "tree.nwk");
@@ -1255,6 +1288,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
 
+    await byTestId(page, "builder-project-more-toggle").click();
     const realtime = byTestId(page, "builder-project-realtime");
     await expect(realtime).toBeDisabled();
     await expect(realtime).not.toBeChecked();
@@ -1273,7 +1307,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await pickFile(page, "samples.csv");
     await expect(byTestId(page, "builder-dc-tag")).toHaveValue("samples");
@@ -1311,7 +1345,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await pickFile(page, "runs/S1/counts.tsv");
     await expect(byTestId(page, "builder-dc-tag")).toHaveValue("runs_counts");
@@ -1355,6 +1389,7 @@ test.describe("Project Builder, capabilities", () => {
                 tag: "counts",
                 type: "table",
                 mode: "recursive",
+                glob: "runs/*/counts.tsv",
                 regex: RUNS_PATTERN,
                 wildcards: [SAMPLE_WILDCARD],
                 props: { kind: "table", format: "tsv", separator: "\t" },
@@ -1375,7 +1410,7 @@ test.describe("Project Builder, capabilities", () => {
     await page.goto("/projects/build");
     await chooseRoot(page, DATA_ROOT);
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
     await addTwoCollections(page, calls);
 
     await byTestId(page, "builder-next").click();
@@ -1458,6 +1493,9 @@ test.describe("Project Builder, standalone", () => {
           mode: "standalone",
           data_root: DATA_ROOT,
           out_dir: OUT_DIR,
+          project_file: BUNDLE,
+          launch_dir: "/data",
+          home: "/home/e2e",
           writable: true,
           ingest_command: INGEST,
           watch_command: WATCH,
@@ -1467,6 +1505,11 @@ test.describe("Project Builder, standalone", () => {
     const calls = await stubBuilder(page, DATA_ROOT, undefined, {
       capabilities: STANDALONE_CAPABILITIES,
     });
+    // The review step checks the draft's links against the files. Unstubbed, a page
+    // with no session is answered 401 by a multi-user server and leaves for /auth.
+    await page.route("**/api/v1/projects/builder/links_check", (route) =>
+      answer(route, { json: { suggestions: [], checks: [], columns: [], pairs: [], collections: {} } }),
+    );
     const plans: Json[] = [];
     await page.route("**/api/v1/projects/builder/plan", async (route) => {
       plans.push((route.request().postDataJSON() ?? {}) as Json);
@@ -1503,16 +1546,19 @@ test.describe("Project Builder, standalone", () => {
     });
 
     await page.goto("/projects/build");
-    await expect(byTestId(page, "builder-root-fixed")).toHaveText(DATA_ROOT);
+    // Shown relative to where the builder was started; the whole path on hover.
+    await expect(byTestId(page, "builder-root-fixed")).toHaveText("e2e-survey");
+    await expect(byTestId(page, "builder-root-fixed")).toHaveAttribute("data-full-path", DATA_ROOT);
     await expect(byTestId(page, "builder-root-input")).toHaveCount(0);
     expect(calls.capabilities, "the capabilities are read once").toBe(1);
     // No server to ask whether real-time events are on: offered, with a warning.
+    await byTestId(page, "builder-project-more-toggle").click();
     await expect(byTestId(page, "builder-project-realtime")).toBeEnabled();
     await expect(byTestId(page, "builder-project-realtime-warning")).toContainText(
       "Takes effect only on a server with real-time events on",
     );
     await byTestId(page, "builder-project-name").fill(PROJECT_NAME);
-    await byTestId(page, "builder-next").click();
+    await goToCollections(page);
 
     await addTwoCollections(page, calls);
     await byTestId(page, "builder-next").click();
@@ -1525,6 +1571,11 @@ test.describe("Project Builder, standalone", () => {
     ).toBeVisible();
     expect(plans[0]?.template).toEqual(TEMPLATE);
 
+    await expect(byTestId(page, "builder-write-where")).toContainText(
+      "Writes e2e-survey/project.yaml next to your data. Then ingest it:",
+    );
+    await expect(byTestId(page, "builder-ingest-preview")).toContainText(INGEST);
+
     // A bundle is there already: replacing it is confirmed first.
     const write = byTestId(page, "builder-write");
     await expect(write).toBeEnabled();
@@ -1532,7 +1583,8 @@ test.describe("Project Builder, standalone", () => {
     await expect(byTestId(page, "builder-overwrite-confirm")).toBeVisible();
     await byTestId(page, "builder-overwrite-confirm-button").click();
 
-    await expect(byTestId(page, "builder-written-path")).toHaveText(BUNDLE);
+    await expect(byTestId(page, "builder-written-path")).toHaveText("e2e-survey/project.yaml");
+    await expect(byTestId(page, "builder-written-path")).toHaveAttribute("data-full-path", BUNDLE);
     await expect(byTestId(page, "builder-ingest-command")).toHaveText(INGEST);
     // Not a realtime project: no watcher to run.
     await expect(byTestId(page, "builder-watch-command")).toHaveCount(0);

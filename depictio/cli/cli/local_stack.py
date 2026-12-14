@@ -38,6 +38,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import TextIO
 
+from depictio.base_path import resolve_proxy
 from depictio.cli.cli_logging import logger
 
 # The major series of the images in docker-compose.yaml (mongo, redis,
@@ -496,6 +497,16 @@ class State:
     # Whether a watcher restarts the API and the worker when a .py file under
     # code_path changes (`up --reload`). False in older files.
     reload: bool = False
+    # The path prefix and the public root URL a proxy publishes the API port under
+    # (depictio.base_path.resolve_proxy); both empty on a plain machine.
+    base_path: str = ""
+    public_url: str = ""
+
+    @property
+    def dashboards_url(self) -> str:
+        """Where the reader opens the dashboards. A path alone when a proxy's
+        host is unknown (JupyterHub)."""
+        return f"{self.public_url or self.base_path or self.url}/dashboards"
 
     @property
     def api_port(self) -> int:
@@ -534,6 +545,8 @@ class State:
                 raise ValueError("code_path is not text")
             if not isinstance(state.reload, bool):
                 raise ValueError("reload is not true or false")
+            if not isinstance(state.base_path, str) or not isinstance(state.public_url, str):
+                raise ValueError("base_path or public_url is not text")
             if state.data_roots is not None and not (
                 isinstance(state.data_roots, list)
                 and all(isinstance(root, str) for root in state.data_roots)
@@ -848,6 +861,7 @@ def server_env(
     screenshots: bool,
     data_roots: Sequence[str] = (),
     code: str | Path | None = None,
+    base_path: str = "",
 ) -> dict:
     """The environment of the API and the worker. ``data_roots`` are the folders the
     web UI may read run folders from (see local_data_roots). ``code``: a checkout
@@ -918,6 +932,8 @@ def server_env(
     )
     if data_roots:
         env["DEPICTIO_LOCAL_DATA_ROOTS"] = ",".join(data_roots)
+    if base_path:
+        env["DEPICTIO_FASTAPI_BASE_PATH"] = base_path
     if seed == "none":
         env["DEPICTIO_DISABLE_EXAMPLE_DASHBOARDS"] = "true"
     else:
@@ -1408,6 +1424,7 @@ def restart_app_processes(paths: Paths, log=print) -> State | None:
         bool(state.screenshots),
         state.data_roots or (),
         code=state.code_path or None,
+        base_path=state.base_path,
     )
     commands = {"api": api_command(state.ports), "worker": worker_command()}
     with _signals_held():
@@ -2432,6 +2449,7 @@ def start_stack(
     data_roots: list[str] | None = None,
     code: Path | None = None,
     reload: bool = False,
+    base_url: str | None = None,
 ) -> State:
     """Start every service and wait until the API answers; returns what was recorded.
 
@@ -2440,14 +2458,17 @@ def start_stack(
     propagates, with those signals ignored meanwhile. Each PID is saved as soon as
     its process starts. ``data_roots`` defaults to the home folder alone. ``code``: a
     checkout the API and the worker import depictio from (``up --code``); ``reload``
-    starts the watcher that restarts them when its Python files change.
+    starts the watcher that restarts them when its Python files change. ``base_url``:
+    the path a proxy serves the app under (``up --base-url``), detected when None.
     """
     warn = warn or log
     if data_roots is None:
         data_roots = local_data_roots(paths)
     with _signals_interrupt():
         try:
-            return _start_stack(paths, port, seed, screenshots, log, warn, data_roots, code, reload)
+            return _start_stack(
+                paths, port, seed, screenshots, log, warn, data_roots, code, reload, base_url
+            )
         except BaseException as exc:
             logger.debug("Startup failed (%s): stopping what this run started", type(exc).__name__)
             with _signals_ignored():
@@ -2465,6 +2486,7 @@ def _start_stack(
     data_roots: list[str],
     code: Path | None = None,
     reload: bool = False,
+    base_url: str | None = None,
 ) -> State:
     stop_all(paths, log=log)
     ensure_binaries(paths, log=log)
@@ -2481,8 +2503,20 @@ def _start_stack(
         log("Installing Chromium for dashboard thumbnails")
         install_chromium()
     secret_values = load_secrets(paths)
-    env = server_env(paths, ports, secret_values, seed, screenshots, data_roots, code=code)
+    base_path, public_url = resolve_proxy(base_url, ports["api"], os.environ)
+    env = server_env(
+        paths,
+        ports,
+        secret_values,
+        seed,
+        screenshots,
+        data_roots,
+        code=code,
+        base_path=base_path,
+    )
     state = State(
+        base_path=base_path,
+        public_url=public_url or "",
         ports=ports,
         home=str(paths.home),
         examples=seed,

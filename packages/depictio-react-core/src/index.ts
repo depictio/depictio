@@ -678,6 +678,7 @@ export {
   builderRunsRegex,
   builderRunsOverview,
   builderMatch,
+  builderLinksCheck,
   builderTemplate,
   builderFromTemplate,
   builderMetadata,
@@ -929,6 +930,22 @@ export type { GenomeRegionSelection } from './selection';
 // need this too — plotly leaves every map's basemap credit expanded on first
 // paint. See the helper's own docstring.
 export { collapseMapAttribution } from './components/map/collapseMapAttribution';
+export { ensureGeoTopojson } from './components/map/geoAssets';
+export {
+  GEO_FRAMES,
+  GEO_PROJECTIONS,
+  GEO_RESOLUTION,
+  categoriesByCount,
+  categoryChip,
+  countryCategoryLegend,
+  countryColorscale,
+  countryGeoLayout,
+  countryScaleLegend,
+  geoFrame,
+  noDataColor,
+  noDataLegendTrace,
+  valueTicks,
+} from './components/map/countryMapStyle';
 export { default as MapPanelControl } from './components/mapPanel/MapPanelControl';
 export type { MapPanelControlProps } from './components/mapPanel/MapPanelControl';
 export { default as MapPanelSurface } from './components/mapPanel/MapPanelSurface';
@@ -1336,8 +1353,15 @@ export type {
   BuilderSuggestion,
   BuilderRunsRegex,
   BuilderRunsOverview,
+  BuilderRunsShape,
   BuilderSchemaMismatch,
   BuilderMatchResult,
+  BuilderColumnInfo,
+  BuilderColumnPair,
+  BuilderLinkCheck,
+  BuilderLinkCheckRef,
+  BuilderLinkSuggestion,
+  BuilderLinksCheck,
   BuilderTemplateResult,
   BuilderBaseCollection,
   BuilderBaseCollectionKind,
@@ -1493,6 +1517,8 @@ export type {
   // Advanced viz types
   AdvancedVizKind,
   AdvancedVizKindDescriptor,
+  KindExampleTable,
+  KindExpectedShape,
   AdvancedVizDataResponse,
 } from './api';
 
@@ -1646,9 +1672,12 @@ export {
   defaultDcProps,
   defaultLinkResolver,
   builderDcColumns,
+  builderWildcardValues,
+  acceptsRunsDefault,
   defaultLinkTargetField,
   fallbackBuilderCapabilities,
   findBuilderDc,
+  globIssue,
   globToRegex,
   initialBuilderState,
   isStorePath,
@@ -1662,6 +1691,7 @@ export {
   loadBuilderDraft,
   newLinkDraft,
   normalizeDcDraft,
+  normalizeReaderOptions,
   offeredDcTypes,
   parseBuilderState,
   regexToGlob,
@@ -1990,7 +2020,9 @@ export { CARD_FRAME, CARD_RULE } from './components/cardFrame';
 // Shared plot palettes and chrome tokens (one source with the Python side).
 export {
   PLOT_FONT_FAMILY,
+  PLOT_FONT_SIZES,
 } from './palettes.generated';
+export type { PlotFontSizes } from './palettes.generated';
 export {
   DEFAULT_PALETTE_ID,
   PALETTE_IDS,
@@ -2015,3 +2047,4 @@ export {
 // How a table draws a coloured value: the dashboard's dot, or a report's chip.
 export { CategoryCellStyleContext } from './components/tableCategoryCell';
 export type { CategoryCellStyle } from './components/tableCategoryCell';
+export { appPathname, appUrl, BASE_PATH, stripBasePath, withBasePath } from './basePath';

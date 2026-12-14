@@ -58,7 +58,18 @@ const PLOTLY_EXPRESS_VIZ = new Set([
   'density_contour',
   'scatter_matrix',
   'strip',
+  'sunburst',
+  'treemap',
 ]);
+
+/** Column-list params whose value keeps the order the columns were picked in
+ *  (a sunburst `path` is outermost level first). */
+const ORDERED_COLUMN_LISTS = new Set(['path']);
+
+/** Column-list params stored as a bare column name while one is picked, so a
+ *  single-series figure is stored exactly as before (`y: "count"`); several
+ *  become a list, which px draws as one series per column. */
+const SCALAR_WHEN_SINGLE = new Set(['y']);
 
 function plotlyDocsUrl(visuType: string): string | null {
   if (!PLOTLY_EXPRESS_VIZ.has(visuType)) return null;
@@ -85,6 +96,17 @@ const ParameterField: React.FC<Props> = ({ param }) => {
         .map((c) => ({ value: c.name, label: `${c.name} (${c.type})` })),
     [cols],
   );
+
+  // A param that only means something once another is set (the secondary
+  // axis's type and aggregation follow `y2`) stays hidden until then.
+  if (
+    param.depends_on?.some((dep) => {
+      const v = dictKwargs[dep];
+      return v == null || v === '' || (Array.isArray(v) && v.length === 0);
+    })
+  ) {
+    return null;
+  }
 
   // The visible field label is the human name (e.g. "X axis"). Hovering it
   // opens a card with the original Plotly parameter name, the description,
@@ -188,7 +210,9 @@ const ParameterField: React.FC<Props> = ({ param }) => {
         param.name === 'hover_data' ||
         param.name === 'custom_data' ||
         param.name === 'features' ||
-        param.name === 'dimensions';
+        param.name === 'dimensions' ||
+        ORDERED_COLUMN_LISTS.has(param.name) ||
+        SCALAR_WHEN_SINGLE.has(param.name);
       const isNumericColList =
         param.name === 'features' || param.name === 'dimensions';
       const opts = isColList
@@ -199,19 +223,43 @@ const ParameterField: React.FC<Props> = ({ param }) => {
             value: String(o),
             label: String(o),
           }));
-      const arr = Array.isArray(value) ? (value as string[]) : [];
+      // A figure saved before the param took several columns holds one name.
+      const arr = Array.isArray(value)
+        ? (value as string[])
+        : typeof value === 'string' && value
+          ? [value]
+          : [];
+      const store = (v: string[]) => {
+        if (SCALAR_WHEN_SINGLE.has(param.name)) {
+          patchDictKwargs({
+            [param.name]: v.length === 0 ? null : v.length === 1 ? v[0] : v,
+          });
+        } else {
+          patchDictKwargs({ [param.name]: v });
+        }
+      };
+      // Mantine appends each pick, so the stored list is the picking order.
       const sel = (
         <MultiSelect
           data={opts}
           value={arr}
-          onChange={(v) => patchDictKwargs({ [param.name]: v })}
+          onChange={store}
           placeholder={`Select ${param.label.toLowerCase()}...`}
           searchable
           comboboxProps={{ withinPortal: false }}
           style={{ width: '100%', flex: 1, minWidth: 0 }}
         />
       );
-      input = isNumericColList ? (
+      input = ORDERED_COLUMN_LISTS.has(param.name) ? (
+        <Stack gap={4}>
+          {sel}
+          {arr.length > 1 && (
+            <Text size="xs" c="dimmed">
+              {arr.join(' → ')}
+            </Text>
+          )}
+        </Stack>
+      ) : isNumericColList ? (
         <Group gap="xs" wrap="nowrap" style={{ width: '100%' }}>
           {sel}
           <Button

@@ -439,10 +439,9 @@ async def _update_dc_specific_properties(
         array_filters=[{"dc._id": dc_oid}],
     )
 
-    if result.modified_count == 0:
-        raise HTTPException(
-            status_code=404, detail="Data collection not found or no changes applied"
-        )
+    # Not modified_count: a refresh stores the values already there, and that succeeds.
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Data collection not found")
 
     logger.info(
         f"Updated dc_specific_properties for DC {data_collection_id}: {list(properties.keys())}"

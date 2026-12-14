@@ -148,10 +148,10 @@ def test_a_run_without_its_inputs_falls_back_to_the_whole_table(env, monkeypatch
     # run_b's inputs are missing: found once run_a's batches are being written.
     real_resolve = recipes.resolve_sources
 
-    def resolve(module, data_dir, overrides=None):
+    def resolve(module, data_dir, overrides=None, read_files=None):
         if getattr(data_dir, "location", "").endswith("run_b"):
             raise recipes.RecipeSourceMissing("Source 'x': file not found: run_b/x.tsv")
-        return real_resolve(module, data_dir, overrides)
+        return real_resolve(module, data_dir, overrides, read_files)
 
     monkeypatch.setattr(recipes, "resolve_sources", resolve)
     result = _process(env)

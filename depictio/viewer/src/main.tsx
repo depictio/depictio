@@ -87,6 +87,8 @@ import {
   persistSession,
   startSessionKeepAlive,
   validateSession,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import { UiScaleContext, useChromeStyle } from 'depictio-react-core';
 import BootSplash from './components/BootSplash';
@@ -118,49 +120,49 @@ function resolveTree(): React.ReactElement {
   if (STANDALONE_BUILDER) {
     return <ProjectBuilderPage mode="standalone" />;
   }
-  if (window.location.pathname.startsWith('/auth')) {
+  if (appPathname().startsWith('/auth')) {
     return <AuthApp />;
   }
   // The report editor lives under /dashboard-report/, which is neither the
   // /dashboards listing nor an editor route: match it before both.
-  if (/^\/dashboard-report\/[^/]+/.test(window.location.pathname)) {
+  if (/^\/dashboard-report\/[^/]+/.test(appPathname())) {
     return <ReportEditorApp />;
   }
-  if (window.location.pathname.startsWith('/dashboards')) {
+  if (appPathname().startsWith('/dashboards')) {
     return <DashboardsApp />;
   }
-  if (window.location.pathname.startsWith('/projects')) {
+  if (appPathname().startsWith('/projects')) {
     // /projects                  → list page
     // /projects/build            → project builder (before the detail match)
     // /projects/{id}             → data-collections detail
     // /projects/{id}/permissions → permissions editor
-    if (isProjectBuilderPath(window.location.pathname)) {
+    if (isProjectBuilderPath(appPathname())) {
       return <ProjectBuilderPage mode="server" />;
     }
     if (
-      /\/projects\/[^/]+\/permissions(\/|$)/.test(window.location.pathname)
+      /\/projects\/[^/]+\/permissions(\/|$)/.test(appPathname())
     ) {
       return <PermissionsApp />;
     }
-    const detailMatch = window.location.pathname.match(/^\/projects\/[^/]+/);
+    const detailMatch = appPathname().match(/^\/projects\/[^/]+/);
     return detailMatch ? <ProjectDetailApp /> : <ProjectsApp />;
   }
-  if (window.location.pathname.startsWith('/about')) {
+  if (appPathname().startsWith('/about')) {
     return <AboutApp />;
   }
-  if (window.location.pathname.startsWith('/admin')) {
+  if (appPathname().startsWith('/admin')) {
     return <AdminApp />;
   }
-  if (window.location.pathname.startsWith('/profile')) {
+  if (appPathname().startsWith('/profile')) {
     return <ProfileApp />;
   }
-  if (window.location.pathname.startsWith('/activity')) {
+  if (appPathname().startsWith('/activity')) {
     return <ActivityApp />;
   }
-  if (window.location.pathname.startsWith('/groups')) {
+  if (appPathname().startsWith('/groups')) {
     return <GroupsApp />;
   }
-  if (window.location.pathname.startsWith('/cli-agents')) {
+  if (appPathname().startsWith('/cli-agents')) {
     // CLI agents became a section of the account settings page. Rewrite the
     // address before rendering so a refresh, bookmark or copied link stays on
     // the new URL; replace (not push) so Back does not return to a redirect.
@@ -168,15 +170,15 @@ function resolveTree(): React.ReactElement {
     window.history.replaceState(
       window.history.state,
       '',
-      `/profile${window.location.search}#cli-agents`,
+      appUrl(`/profile${window.location.search}#cli-agents`),
     );
     return <ProfileApp />;
   }
-  if (window.location.pathname.startsWith('/embed/')) {
+  if (appPathname().startsWith('/embed/')) {
     // One component, standalone — for headless figure extraction and notebook embeds.
     return <ComponentFrameApp />;
   }
-  const route = matchEditorRoute(window.location.pathname);
+  const route = matchEditorRoute(appPathname());
   if (!route) return <App />;
   if (route.kind === 'create') {
     return (
@@ -344,7 +346,7 @@ function consumeCrossOriginSessionHandoff(): void {
  *  lands there rather than on the listing once they are through. */
 function redirectToAuth(): void {
   rememberReturnTo();
-  window.location.replace('/auth');
+  window.location.replace(appUrl('/auth'));
 }
 
 /** An admin created this account with a password the person did not choose:
@@ -352,12 +354,12 @@ function redirectToAuth(): void {
  *  lock — the page they land on is the only one that needs no other call. */
 function redirectToPasswordChangeIfRequired(user: { must_change_password?: boolean }): void {
   if (!user.must_change_password) return;
-  if (window.location.pathname.startsWith('/profile')) return;
-  window.location.replace('/profile#password');
+  if (appPathname().startsWith('/profile')) return;
+  window.location.replace(appUrl('/profile#password'));
 }
 
 async function bootstrapSession(): Promise<void> {
-  if (window.location.pathname.startsWith('/auth')) return;
+  if (appPathname().startsWith('/auth')) return;
 
   // Run BEFORE validateSession so a freshly-handed-off token is the one
   // we check against the backend.
@@ -444,7 +446,7 @@ function bootstrapPublicConfig(): void {
 // `/dashboard`, `/dashboard/`) to the list page; if the visitor
 // isn't logged in, `bootstrapSession` on the next load routes them through
 // `/auth`, and `AuthApp.POST_AUTH_REDIRECT` brings them back here.
-const isBareRoot = /^\/(dashboard\/?)?$/.test(window.location.pathname);
+const isBareRoot = /^\/(dashboard\/?)?$/.test(appPathname());
 if (STANDALONE_BUILDER) {
   // No session, public config or keep-alive: the standalone server has no
   // auth, and every route (`/` included) renders the builder.
@@ -455,7 +457,7 @@ if (STANDALONE_BUILDER) {
   );
 } else if (isBareRoot) {
   // The query rides along so a `?chrome=` look-and-feel pick survives the hop.
-  window.location.replace(`/dashboards${window.location.search}`);
+  window.location.replace(appUrl(`/dashboards${window.location.search}`));
 } else {
   bootstrapPublicConfig();
   bootstrapSession().finally(() => {

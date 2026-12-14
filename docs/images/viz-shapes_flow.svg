@@ -1,0 +1,411 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1120" viewBox="0 0 1640 1120">
+  <rect width="1640" height="1120" fill="#ffffff"/>
+  <text x="40.0" y="52.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="25" fill="#1e1e1e" text-anchor="start" font-weight="normal">Sankey and ComplexHeatmap: data in the shape people have</text>
+  <text x="40.0" y="78.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="start" font-weight="normal">A heatmap from a long list, pivoted by the worker; a Sankey weighted by a column; and a kind picker that shows the shape it expects.</text>
+  <text x="40.0" y="132.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">ComplexHeatmap · Table shape: Long list</text>
+  <rect x="40.0" y="156.0" width="360.0" height="164.0" rx="6" fill="#ffffff"/>
+  <path d="M39.2,156.1 C158.6,155.1 281.1,154.5 399.7,155.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.7,156.5 C160.3,155.0 278.5,157.2 399.5,155.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M399.9,155.7 C400.4,209.1 400.4,264.8 399.9,319.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M399.9,156.6 C401.2,209.8 400.3,264.0 399.5,319.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M399.2,320.3 C280.8,320.5 159.9,320.0 39.4,319.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M400.2,319.5 C280.3,319.9 160.7,319.4 40.3,320.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.6,320.1 C40.4,264.3 39.4,211.8 40.4,155.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.7,320.0 C41.3,266.1 41.3,209.2 40.5,156.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="48.0" y="166.0" width="344.0" height="28.0" rx="4" fill="#f1f3f5" fill-opacity="1.0"/>
+  <text x="62.0" y="185.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">funder</tspan></text>
+  <text x="172.0" y="185.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">country</tspan></text>
+  <text x="280.0" y="185.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">success_rate</tspan></text>
+  <text x="62.0" y="222.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">ERC</text>
+  <text x="172.0" y="222.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">FRA</text>
+  <text x="280.0" y="222.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">0.30</text>
+  <text x="62.0" y="250.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">ERC</text>
+  <text x="172.0" y="250.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">FRA</text>
+  <text x="280.0" y="250.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">0.40</text>
+  <text x="62.0" y="278.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">ERC</text>
+  <text x="172.0" y="278.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">DEU</text>
+  <text x="280.0" y="278.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">0.20</text>
+  <text x="62.0" y="306.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">MSCA</text>
+  <text x="172.0" y="306.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">DEU</text>
+  <text x="280.0" y="306.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">0.50</text>
+  <circle cx="40.0" cy="156.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="40.0" y="161.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">1</text>
+  <text x="40.0" y="344.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">row, column, value: one line per pair</text>
+  <path d="M404.1,237.2 C426.2,238.5 448.0,238.3 472.5,238.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M404.8,238.6 C425.7,237.1 448.3,236.9 472.3,237.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M471.8,238.3 C467.0,235.7 462.9,232.7 459.8,231.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M472.1,237.6 C468.0,240.1 463.4,241.7 459.2,244.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="474.0" y="156.0" width="470.0" height="220.0" rx="6" fill="#fff9db"/>
+  <path d="M474.3,156.2 C629.9,154.4 786.1,156.6 944.7,156.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M474.0,156.5 C631.6,155.6 787.5,155.7 944.4,155.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.9,155.9 C944.8,230.1 945.6,303.6 944.3,376.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.5,156.5 C943.7,230.8 944.5,303.5 944.1,376.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.4,376.6 C787.3,376.4 631.3,377.3 474.7,376.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.9,375.4 C788.9,374.5 629.3,375.2 474.2,376.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M473.8,376.4 C472.6,304.1 475.2,229.4 474.4,156.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M473.6,375.3 C472.5,301.3 474.9,228.4 474.5,155.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="794.0" y="168.0" width="136.0" height="46.0" rx="6" fill="#ffe8cc"/>
+  <path d="M794.3,167.2 C840.1,169.3 885.6,169.5 930.2,168.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M794.7,167.8 C840.9,167.3 884.8,167.4 929.8,168.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M930.3,167.4 C929.3,181.8 929.2,198.2 929.9,214.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M930.5,168.6 C929.2,184.5 930.2,198.5 929.7,214.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M930.7,213.3 C884.5,214.1 839.3,213.3 794.6,214.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M929.6,213.8 C885.5,213.1 840.6,212.7 794.3,214.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M794.8,213.5 C793.1,199.0 792.8,184.7 793.8,167.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M794.5,213.2 C792.9,200.0 793.1,184.0 794.7,168.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M922.0,181.0 L921.8,182.3 L921.4,183.6 L920.7,184.7 L919.7,185.7 L918.6,186.4 L917.3,186.8 L916.0,187.0 L914.7,186.8 L913.4,186.4 L912.3,185.7 L911.3,184.7 L910.6,183.6 L910.2,182.3 L910.0,181.0 L910.2,179.7 L910.6,178.4 L911.3,177.3 L912.3,176.3 L913.4,175.6 L914.7,175.2 L916.0,175.0 L917.3,175.2 L918.6,175.6 L919.7,176.3 L920.7,177.3 L921.4,178.4 L921.8,179.7 Z" fill="#ffffff" stroke="none"/>
+  <path d="M921.9,180.9 C921.7,180.9 922.7,181.7 921.7,182.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M922.3,181.3 C921.5,181.9 921.8,181.8 921.7,182.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.9,181.9 C921.5,182.1 921.7,183.2 921.7,183.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M922.2,182.1 C921.2,182.2 920.8,183.3 921.1,183.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.0,183.3 C921.4,183.8 920.6,184.4 920.7,184.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.5,183.4 C921.1,183.7 921.5,184.5 921.1,185.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.0,184.5 C920.7,185.5 920.5,184.6 919.6,185.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M920.8,184.4 C920.8,185.7 919.4,185.6 920.1,185.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M919.8,185.9 C918.9,185.9 918.3,185.9 918.3,186.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M919.9,186.0 C918.7,185.4 919.4,186.6 918.7,186.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M918.5,186.5 C917.9,186.0 917.5,186.0 917.7,186.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M919.0,186.7 C918.9,187.0 918.5,186.7 917.4,187.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M917.4,186.6 C916.7,186.3 916.3,187.0 916.1,186.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M917.0,186.5 C916.9,186.4 916.2,186.8 916.3,186.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M916.0,187.2 C916.3,186.4 915.6,187.7 914.9,186.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M915.9,186.9 C915.7,187.1 914.9,187.2 915.0,186.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M914.8,187.2 C913.9,186.5 913.3,186.9 913.8,186.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M914.3,187.0 C914.0,186.4 913.5,187.2 913.1,186.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M913.7,186.1 C912.8,186.2 912.4,186.1 912.6,185.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M913.1,186.7 C912.5,185.6 912.1,186.3 911.9,185.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M912.6,185.8 C911.5,185.4 911.6,185.3 911.7,184.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M912.1,185.6 C911.6,185.2 911.4,185.7 911.7,184.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M911.6,184.7 C911.6,184.5 910.1,183.3 910.4,183.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M911.3,184.7 C911.5,184.9 910.1,183.7 910.4,183.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.8,183.4 C909.7,183.5 910.9,182.0 910.0,182.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.5,183.6 C910.0,183.7 910.4,183.2 910.0,182.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.2,182.2 C910.6,181.3 909.7,182.2 909.7,181.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.2,182.4 C910.6,181.2 910.3,181.8 910.3,180.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M909.7,181.2 C909.6,180.7 909.6,180.8 910.5,180.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.1,180.6 C909.8,181.3 910.8,179.4 909.8,179.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M909.8,179.6 C909.7,179.9 909.9,179.3 910.2,178.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.4,179.9 C910.7,179.9 911.0,179.3 910.6,178.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.5,178.2 C911.3,177.7 910.7,178.4 911.5,177.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.9,178.3 C910.3,178.8 911.1,178.1 911.7,177.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M910.9,177.3 C911.7,177.7 911.9,177.3 912.1,176.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M911.3,176.9 C912.1,177.0 911.5,176.3 912.5,176.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M912.5,176.7 C913.0,175.5 912.7,176.2 913.1,175.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M912.3,176.3 C912.0,175.3 912.8,176.6 913.4,175.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M913.1,176.0 C913.3,175.9 914.6,175.0 915.0,175.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M913.2,175.6 C913.5,176.1 914.9,175.4 914.7,175.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M915.0,175.4 C915.7,174.8 916.0,175.1 916.2,174.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M914.6,175.3 C914.6,175.6 916.2,174.4 916.2,174.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M916.2,175.0 C916.8,175.6 916.4,175.2 917.0,175.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M915.7,175.0 C916.4,175.0 917.4,174.8 917.7,174.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M917.6,175.3 C918.3,176.0 918.1,175.2 918.4,175.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M917.4,175.2 C917.9,175.0 918.1,175.9 918.4,175.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M918.9,175.3 C918.5,175.3 919.8,176.1 919.4,176.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M918.6,175.8 C919.0,175.5 918.6,175.4 920.0,176.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M919.8,176.1 C919.4,176.1 921.0,177.4 920.8,177.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M919.5,176.7 C919.9,176.4 919.6,176.8 920.7,177.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M920.9,177.3 C920.1,176.9 920.9,178.6 921.6,178.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M920.5,177.2 C921.1,177.0 921.2,178.7 921.6,178.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.4,178.7 C920.9,178.5 922.1,179.6 921.7,179.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.6,178.2 C921.9,179.4 922.0,179.9 921.9,179.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M921.5,179.9 C921.2,179.8 922.1,181.3 921.8,181.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M922.2,179.4 C922.7,180.5 921.5,180.0 922.0,181.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M922.0,181.0 C922.8,180.8 924.0,180.8 924.9,181.0" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M918.9,186.2 C919.7,186.8 920.1,187.8 920.4,188.8" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M913.0,186.3 C912.3,187.3 912.2,188.1 911.4,188.9" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M910.0,181.1 C909.0,181.1 908.0,181.0 906.9,181.1" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M913.1,175.9 C912.4,174.7 911.7,174.0 911.6,173.3" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M919.1,175.9 C919.6,174.9 920.0,173.9 920.5,173.2" fill="none" stroke="#1e1e1e" stroke-width="1.4" stroke-linecap="round"/>
+  <text x="802.0" y="199.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1e1e1e" text-anchor="start" font-weight="normal">Celery worker</text>
+  <circle cx="474.0" cy="156.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="474.0" y="161.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">2</text>
+  <text x="496.0" y="190.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13.2">compute_complex_heatmap</tspan></text>
+  <text x="496.0" y="212.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">pivots server-side, before clustering</text>
+  <text x="496.0" y="248.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">long_row_column</tspan></text>
+  <text x="922.0" y="248.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">funder</text>
+  <text x="496.0" y="274.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">long_col_column</tspan></text>
+  <text x="922.0" y="274.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">country</text>
+  <text x="496.0" y="300.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">long_value_column</tspan></text>
+  <text x="922.0" y="300.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">success_rate</text>
+  <text x="496.0" y="326.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">long_aggregation</tspan></text>
+  <text x="922.0" y="326.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">mean · sum · count · first</text>
+  <text x="496.0" y="360.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">two lines on ERC · FRA: mean = 0.35</text>
+  <path d="M947.1,239.0 C970.0,236.9 991.3,239.5 1010.1,237.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M947.0,237.2 C970.1,237.8 988.7,236.7 1009.3,238.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1009.9,238.4 C1005.0,235.8 1002.5,234.6 997.6,231.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1010.2,237.7 C1006.0,240.9 1001.0,242.1 997.6,244.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="1012.0" y="156.0" width="300.0" height="220.0" rx="6" fill="#ffffff"/>
+  <path d="M1011.7,156.2 C1112.1,155.9 1212.7,157.3 1311.4,155.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1012.8,155.6 C1110.5,156.0 1212.5,155.2 1312.6,156.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1311.8,155.7 C1311.6,229.7 1310.9,303.8 1312.1,375.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1312.5,156.4 C1311.1,230.9 1310.5,302.5 1311.2,375.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1311.4,375.9 C1212.6,377.0 1111.1,375.0 1011.4,375.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1311.4,375.2 C1213.2,377.3 1111.4,374.9 1012.5,376.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1012.2,375.9 C1012.0,302.1 1013.5,230.1 1012.2,156.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1012.5,376.6 C1011.2,303.5 1010.4,230.5 1012.0,156.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="1012.0" cy="156.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="1012.0" y="161.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">3</text>
+  <text x="1153.0" y="196.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="middle" font-weight="normal">FRA</text>
+  <text x="1243.0" y="196.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="middle" font-weight="normal">DEU</text>
+  <text x="1096.0" y="244.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">ERC</text>
+  <rect x="1108.0" y="208.0" width="86.0" height="58.0" rx="4" fill="#74c0fc" fill-opacity="1.0"/>
+  <path d="M1108.0,208.0 C1137.3,208.8 1166.2,207.8 1194.2,208.0" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1194.1,208.2 C1194.4,226.6 1194.6,247.4 1194.1,265.8" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1193.8,266.2 C1165.9,265.8 1136.7,266.6 1107.7,265.7" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1108.0,266.0 C1108.2,245.8 1108.7,227.9 1108.4,207.5" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="1151.0" y="242.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="middle" font-weight="normal">0.35</text>
+  <rect x="1198.0" y="208.0" width="86.0" height="58.0" rx="4" fill="#d0ebff" fill-opacity="1.0"/>
+  <path d="M1197.5,207.8 C1226.5,207.2 1254.5,207.8 1284.0,207.6" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1284.3,208.0 C1283.8,226.4 1283.8,246.8 1283.8,265.9" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1283.6,265.9 C1255.5,265.4 1225.9,266.7 1198.0,265.7" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1198.1,266.1 C1198.9,247.6 1198.8,226.5 1198.0,208.2" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="1241.0" y="242.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="middle" font-weight="normal">0.20</text>
+  <text x="1096.0" y="306.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="end" font-weight="normal">MSCA</text>
+  <rect x="1108.0" y="270.0" width="86.0" height="58.0" rx="4" fill="#f1f3f5" fill-opacity="1.0"/>
+  <path d="M1107.5,270.3 C1136.4,269.1 1165.2,270.6 1193.6,270.1" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1193.6,270.5 C1193.2,288.6 1193.6,308.8 1193.8,328.3" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1193.8,328.3 C1166.3,327.6 1135.9,327.8 1108.4,328.5" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1107.8,327.7 C1107.1,308.4 1107.1,288.8 1107.6,270.2" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="1151.0" y="304.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="middle" font-weight="normal">no data</text>
+  <rect x="1198.0" y="270.0" width="86.0" height="58.0" rx="4" fill="#228be6" fill-opacity="1.0"/>
+  <path d="M1198.3,270.0 C1227.6,269.4 1255.0,269.3 1284.3,270.4" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1283.9,270.5 C1283.5,288.5 1284.2,307.8 1284.2,327.6" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1283.5,327.6 C1254.8,327.9 1225.8,328.2 1197.8,327.6" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M1197.8,328.3 C1198.5,308.1 1198.2,289.5 1198.3,269.9" fill="none" stroke="#adb5bd" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="1241.0" y="304.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="normal">0.50</text>
+  <text x="1162.0" y="358.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="middle" font-weight="normal">rows and columns clustered as before</text>
+  <rect x="1330.0" y="156.0" width="270.0" height="220.0" rx="6" fill="#f1f3f5"/>
+  <path d="M1330.0,155.8 C1419.9,156.1 1508.6,154.7 1600.2,155.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1329.6,155.7 C1419.3,156.9 1508.9,155.3 1600.1,155.4" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1599.5,156.0 C1598.6,230.1 1599.1,303.8 1599.5,375.9" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1600.5,156.3 C1598.5,229.8 1600.5,302.0 1599.7,376.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1600.7,375.7 C1509.7,377.0 1419.2,377.0 1329.5,376.5" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1599.4,375.8 C1511.5,376.7 1421.2,374.9 1330.8,376.4" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1330.1,376.1 C1331.1,303.5 1331.3,228.4 1329.2,155.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1330.7,375.6 C1329.0,304.2 1330.8,228.5 1330.5,155.9" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <text x="1348.0" y="188.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold">A missing pair is no data</text>
+  <text x="1348.0" y="218.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">MSCA · FRA has no line:</text>
+  <text x="1348.0" y="239.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">the cell is a hole, painted</text>
+  <text x="1348.0" y="260.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">grey and hovered "no data",</text>
+  <text x="1348.0" y="281.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">not a 0 that would cluster.</text>
+  <text x="1348.0" y="302.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal"></text>
+  <text x="1348.0" y="323.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">count</tspan> is the exception:</text>
+  <text x="1348.0" y="344.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">no line is a count of 0.</text>
+  <text x="40.0" y="452.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">Sankey · optional Flow weight column</text>
+  <rect x="40.0" y="476.0" width="360.0" height="136.0" rx="6" fill="#ffffff"/>
+  <path d="M39.6,476.3 C159.5,475.3 280.0,476.0 400.1,475.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.9,475.7 C160.0,475.8 281.5,474.5 399.5,476.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M400.1,476.8 C399.3,521.0 400.3,566.7 400.5,612.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M400.0,476.7 C399.9,522.3 398.5,566.7 399.9,612.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M399.5,611.7 C278.9,613.5 161.2,611.0 39.3,612.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M399.7,612.0 C279.8,611.4 160.9,612.7 40.4,611.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.7,611.3 C39.5,565.7 38.7,520.4 39.5,476.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M40.0,612.7 C41.3,566.8 40.5,520.3 39.8,476.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="48.0" y="486.0" width="344.0" height="28.0" rx="4" fill="#f1f3f5" fill-opacity="1.0"/>
+  <text x="62.0" y="505.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">continent</tspan></text>
+  <text x="172.0" y="505.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">grant</tspan></text>
+  <text x="280.0" y="505.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#1e1e1e" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">funding_meur</tspan></text>
+  <text x="62.0" y="542.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Europe</text>
+  <text x="172.0" y="542.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Starting</text>
+  <text x="280.0" y="542.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">5 100</text>
+  <text x="62.0" y="570.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Europe</text>
+  <text x="172.0" y="570.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Advanced</text>
+  <text x="280.0" y="570.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">3 200</text>
+  <text x="62.0" y="598.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Asia</text>
+  <text x="172.0" y="598.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">Starting</text>
+  <text x="280.0" y="598.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#1e1e1e" text-anchor="start" font-weight="normal">900</text>
+  <circle cx="40.0" cy="476.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="40.0" y="481.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">1</text>
+  <path d="M404.5,543.9 C428.3,543.1 451.3,544.9 472.0,544.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M404.4,543.1 C426.1,544.4 448.7,542.6 471.4,543.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M471.6,544.0 C468.1,541.4 464.3,539.5 459.4,537.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M471.6,543.6 C468.3,545.5 463.4,549.1 460.1,550.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="474.0" y="476.0" width="470.0" height="172.0" rx="6" fill="#f3f0ff"/>
+  <path d="M473.3,476.4 C630.3,475.4 786.2,476.8 944.6,476.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M473.2,476.5 C631.0,476.0 788.6,474.6 944.2,476.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.6,476.5 C943.8,532.7 944.0,592.1 943.4,648.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.3,476.7 C944.0,532.5 945.4,590.5 944.5,648.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M943.3,647.5 C788.7,647.8 630.5,649.5 474.7,647.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M944.2,648.7 C788.2,648.5 629.1,648.6 474.3,648.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M473.7,647.9 C475.0,590.2 474.2,532.9 473.8,475.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M473.9,647.7 C474.4,591.2 473.4,534.1 473.2,475.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="474.0" cy="476.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="474.0" y="481.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">2</text>
+  <text x="496.0" y="510.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold">weight = <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13.2">value_col</tspan> (funding_meur)</text>
+  <text x="496.0" y="538.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">each flow sums the weight column;</text>
+  <text x="496.0" y="560.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">left empty, every row counts as 1</text>
+  <text x="496.0" y="586.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">steps run left to right, nodes sorted</text>
+  <path d="M947.5,544.7 C969.2,546.0 987.6,545.3 1010.4,543.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M948.9,544.6 C968.2,545.9 988.2,544.1 1009.6,543.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1010.5,543.8 C1006.4,540.9 1001.1,539.2 998.1,537.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1010.0,544.1 C1006.5,546.2 1002.0,548.5 997.9,551.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="1012.0" y="476.0" width="300.0" height="172.0" rx="6" fill="#ffffff"/>
+  <path d="M1011.8,475.3 C1113.2,475.4 1213.0,476.6 1312.5,476.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1012.7,476.0 C1112.9,474.6 1211.6,475.5 1312.3,476.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1312.5,476.1 C1312.5,533.6 1310.5,590.5 1312.4,647.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1311.6,475.7 C1311.6,534.2 1312.9,591.2 1312.4,648.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1311.6,647.3 C1211.8,647.4 1112.6,648.6 1012.5,647.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1312.2,647.2 C1211.4,648.2 1112.5,646.7 1011.4,647.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1012.8,648.0 C1011.2,590.6 1012.0,532.0 1012.2,475.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1011.7,648.6 C1012.2,590.0 1010.6,534.0 1012.5,475.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="1012.0" cy="476.0" r="14" fill="#ffd43b" stroke="#1e1e1e" stroke-width="1.8"/>
+  <text x="1012.0" y="481.5" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">3</text>
+  <path d="M1104,534 C1156,534 1156,530 1208,530" fill="none" stroke="#a5d8ff" stroke-width="56" stroke-opacity="0.8"/>
+  <path d="M1104,580 C1156,580 1156,604 1208,604" fill="none" stroke="#d0bfff" stroke-width="36" stroke-opacity="0.8"/>
+  <path d="M1104,616 C1156,616 1156,562 1208,562" fill="none" stroke="#a5d8ff" stroke-width="10" stroke-opacity="0.8"/>
+  <rect x="1092.0" y="506.0" width="12.0" height="92.0" rx="6" fill="#adb5bd"/>
+  <path d="M1092.5,505.5 C1097.3,504.7 1101.5,507.6 1104.2,505.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1091.3,506.4 C1095.0,504.7 1101.6,506.6 1104.6,506.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1103.6,505.9 C1103.6,538.0 1103.1,568.4 1103.6,598.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.6,505.6 C1103.1,536.8 1104.5,568.1 1103.6,597.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.3,597.3 C1100.4,596.5 1095.7,599.0 1092.0,598.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.1,597.7 C1099.3,598.8 1097.0,598.3 1091.6,597.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1091.4,597.4 C1092.9,566.3 1092.4,536.1 1091.4,505.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1092.8,597.9 C1093.6,565.8 1091.6,538.1 1091.9,506.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1084.0" y="556.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1e1e1e" text-anchor="end" font-weight="normal">Europe</text>
+  <rect x="1092.0" y="610.0" width="12.0" height="12.0" rx="6" fill="#adb5bd"/>
+  <path d="M1091.9,609.3 C1096.8,608.6 1100.2,610.7 1104.1,610.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1091.4,609.5 C1096.1,608.5 1098.7,609.5 1104.6,610.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.6,610.5 C1105.3,615.6 1103.0,617.9 1104.0,622.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.4,610.7 C1103.0,615.2 1103.0,619.4 1103.8,622.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1103.4,621.7 C1100.6,622.9 1094.9,623.0 1091.2,622.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1104.2,622.0 C1099.6,621.3 1096.6,620.8 1091.8,622.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1092.5,621.7 C1090.9,618.3 1093.1,615.0 1091.6,609.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1092.3,621.8 C1092.2,619.5 1091.5,612.9 1091.3,610.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1084.0" y="620.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1e1e1e" text-anchor="end" font-weight="normal">Asia</text>
+  <rect x="1208.0" y="502.0" width="12.0" height="66.0" rx="6" fill="#adb5bd"/>
+  <path d="M1208.2,502.2 C1212.9,500.6 1214.6,502.7 1219.2,502.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1207.4,502.2 C1212.8,500.9 1216.8,501.7 1220.4,501.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1220.7,501.3 C1219.8,524.5 1221.5,545.0 1220.6,568.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1219.6,502.4 C1220.3,525.5 1220.3,546.7 1220.7,568.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1220.0,568.4 C1216.0,568.2 1212.6,567.9 1208.7,567.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1219.4,568.0 C1215.6,569.4 1210.9,566.8 1208.1,567.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1208.8,568.1 C1209.4,546.0 1209.1,522.9 1208.8,501.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1208.0,568.2 C1206.7,544.9 1209.3,523.6 1208.5,501.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1228.0" y="539.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1e1e1e" text-anchor="start" font-weight="normal">Starting</text>
+  <rect x="1208.0" y="586.0" width="12.0" height="36.0" rx="6" fill="#adb5bd"/>
+  <path d="M1208.0,586.0 C1211.6,584.9 1215.2,584.5 1220.5,585.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1208.8,585.2 C1211.6,584.4 1214.6,587.6 1219.3,585.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1220.5,585.5 C1219.0,599.2 1218.6,609.1 1219.7,622.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1219.5,586.6 C1220.5,599.0 1218.8,609.2 1219.8,621.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1219.8,621.3 C1215.8,622.4 1212.7,621.7 1207.4,622.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1220.7,622.6 C1216.6,623.0 1212.4,622.5 1207.7,621.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1207.2,621.3 C1208.1,609.3 1206.6,599.6 1207.8,585.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1207.4,621.7 C1207.0,611.2 1209.2,597.2 1207.9,585.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1228.0" y="608.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#1e1e1e" text-anchor="start" font-weight="normal">Advanced</text>
+  <rect x="1330.0" y="476.0" width="270.0" height="172.0" rx="6" fill="#f1f3f5"/>
+  <path d="M1330.1,475.7 C1420.2,474.7 1510.2,477.0 1600.2,476.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1330.1,476.0 C1418.4,474.9 1509.9,476.5 1599.9,476.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1599.3,475.4 C1600.0,534.7 1598.9,591.6 1600.4,648.5" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1599.7,475.5 C1600.1,533.8 1599.3,589.6 1599.4,648.1" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1600.0,647.9 C1509.1,648.7 1420.7,648.7 1329.9,648.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1600.1,648.7 C1509.2,646.7 1420.5,648.9 1329.6,647.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1330.1,648.0 C1330.0,591.5 1328.9,534.0 1330.0,476.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1329.9,647.5 C1330.3,589.2 1328.6,533.8 1329.6,475.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <text x="1348.0" y="508.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold">Money reads as money</text>
+  <text x="1348.0" y="538.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">"Funding (M EUR)" gives M€:</text>
+  <text x="1348.0" y="560.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">8 300 M€ is shown 8.3 B€,</text>
+  <text x="1348.0" y="582.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">not 8.3 k M€</text>
+  <text x="1348.0" y="610.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">hover: Europe → Starting: 5.1 B€</text>
+  <text x="40.0" y="720.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="19" fill="#1e1e1e" text-anchor="start" font-weight="bold">Kind picker · what each kind expects</text>
+  <rect x="40.0" y="744.0" width="420.0" height="190.0" rx="6" fill="#fff9db"/>
+  <path d="M39.9,743.9 C178.6,744.7 319.9,745.6 459.6,744.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.5,743.9 C178.6,743.7 321.3,742.8 459.5,744.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M459.3,743.7 C460.1,807.7 459.3,871.5 460.0,934.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M459.3,743.7 C460.3,807.1 458.9,869.7 460.2,934.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M459.9,933.7 C321.5,934.7 178.9,933.4 40.7,934.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M459.4,934.7 C319.1,935.6 179.2,935.1 40.1,934.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.8,934.3 C38.9,869.1 39.4,806.2 40.4,743.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M39.5,934.2 C41.1,869.3 39.2,807.1 39.8,744.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="62.0" y="778.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13.2">GET /advanced_viz/kinds</tspan></text>
+  <text x="62.0" y="806.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">now carries <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">expected_shape</tspan> for</text>
+  <text x="62.0" y="828.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#5c5c5c" text-anchor="start" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">sankey</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.9">complex_heatmap</tspan>:</text>
+  <text x="62.0" y="856.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">a sentence, example tables, a CSV</text>
+  <text x="62.0" y="894.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">(also in tool-studio's <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.0">kinds.json</tspan>)</text>
+  <path d="M463.7,838.2 C485.1,838.3 506.5,837.6 525.5,839.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M464.5,838.3 C484.5,837.2 504.0,838.7 526.2,838.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M526.5,838.7 C521.9,836.4 518.5,835.5 513.6,832.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M526.3,839.3 C522.0,841.5 516.8,843.5 513.5,845.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="528.0" y="744.0" width="1072.0" height="300.0" rx="6" fill="#ffffff"/>
+  <path d="M528.1,743.8 C884.0,742.9 1242.8,743.7 1600.7,744.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M528.3,743.7 C885.6,745.3 1241.6,743.7 1599.9,744.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.2,744.7 C1598.8,845.4 1600.4,943.7 1600.6,1044.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.5,743.8 C1600.7,842.8 1601.5,945.4 1599.6,1043.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1600.4,1043.3 C1243.1,1044.9 886.2,1044.7 528.8,1043.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1599.6,1043.9 C1243.9,1045.1 886.3,1044.6 527.7,1043.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M528.2,1043.7 C526.8,944.9 527.4,845.0 527.5,743.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M527.9,1043.5 C527.8,944.8 527.9,845.0 527.6,744.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M527.8,772.3 C885.2,772.2 1243.1,772.0 1600.0,772.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="544.0" cy="758.0" r="5" fill="#ff8787"/>
+  <circle cx="560.0" cy="758.0" r="5" fill="#ffd43b"/>
+  <circle cx="576.0" cy="758.0" r="5" fill="#69db7c"/>
+  <rect x="548.0" y="790.0" width="240.0" height="90.0" rx="6" fill="#ebfbee"/>
+  <path d="M548.3,790.7 C629.1,791.1 707.8,789.2 788.0,789.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M548.6,789.6 C628.3,790.9 706.9,789.1 787.9,789.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M787.5,790.1 C786.5,819.1 787.4,849.0 788.4,880.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M788.6,789.8 C788.5,819.4 788.6,849.3 788.8,880.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M788.0,880.0 C709.3,880.5 628.9,881.4 547.5,880.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M787.9,880.6 C707.5,878.9 628.4,878.4 547.6,879.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M548.3,880.1 C547.3,848.9 549.2,821.0 548.6,790.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M547.4,879.9 C548.5,848.6 546.4,820.6 547.7,789.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="668.0" y="824.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Sankey</text>
+  <text x="668.0" y="852.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#2f9e44" text-anchor="middle" font-weight="normal">recommended</text>
+  <rect x="798.0" y="790.0" width="240.0" height="90.0" rx="6" fill="#ebfbee"/>
+  <path d="M797.9,789.5 C878.5,788.9 956.6,791.0 1038.5,789.5" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M798.0,790.4 C876.5,791.5 958.8,789.8 1037.2,790.6" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1037.4,790.1 C1036.5,820.9 1038.3,851.4 1037.6,880.0" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1038.2,789.3 C1038.0,818.6 1036.7,851.4 1037.7,880.0" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1037.5,880.6 C958.0,880.4 876.8,880.3 797.5,879.9" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1038.5,880.8 C958.8,879.8 877.6,879.9 798.8,879.8" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M798.5,879.5 C799.4,848.7 799.3,820.4 798.2,790.2" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M798.3,880.6 C797.1,851.2 799.2,819.2 798.6,789.6" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="918.0" y="824.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="middle" font-weight="bold">ComplexHeatmap</text>
+  <text x="918.0" y="852.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#2f9e44" text-anchor="middle" font-weight="normal">recommended</text>
+  <rect x="1048.0" y="790.0" width="240.0" height="90.0" rx="6" fill="#ffffff"/>
+  <path d="M1048.7,790.6 C1129.3,790.9 1208.2,788.7 1288.2,789.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1047.2,789.7 C1128.5,789.7 1208.1,791.0 1288.4,789.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1288.1,789.3 C1286.6,820.2 1288.9,849.5 1287.4,880.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1288.0,790.5 C1287.4,819.2 1287.0,850.0 1287.4,880.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1288.4,880.5 C1208.1,879.9 1126.9,878.6 1047.9,879.2" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1287.6,880.6 C1209.1,880.6 1127.0,878.5 1048.2,879.7" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1047.9,879.5 C1048.8,850.9 1048.8,819.5 1047.8,789.9" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1048.4,879.4 C1048.6,850.6 1046.6,819.0 1048.0,789.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1168.0" y="824.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="middle" font-weight="bold">Volcano</text>
+  <text x="1168.0" y="852.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#e8590c" text-anchor="middle" font-weight="normal">missing: significance</text>
+  <rect x="1298.0" y="790.0" width="240.0" height="90.0" rx="6" fill="#ffffff"/>
+  <path d="M1297.6,789.3 C1377.6,788.9 1459.6,789.5 1537.8,790.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1298.1,790.6 C1379.2,791.2 1456.7,789.5 1538.1,789.4" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1537.9,790.0 C1538.1,820.8 1539.4,849.8 1537.4,879.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1538.2,790.5 C1538.4,820.6 1539.5,848.7 1538.2,879.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1538.8,879.6 C1458.8,879.2 1379.3,881.0 1297.9,880.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1538.4,880.1 C1458.6,878.8 1376.7,879.8 1297.6,879.3" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1297.5,879.9 C1297.8,849.2 1297.4,820.2 1298.1,790.0" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1298.1,879.3 C1299.4,850.9 1296.5,819.3 1297.9,789.6" fill="none" stroke="#adb5bd" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1418.0" y="824.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="middle" font-weight="bold">Embedding</text>
+  <text x="1418.0" y="852.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#e8590c" text-anchor="middle" font-weight="normal">needs a wide numeric matrix</text>
+  <text x="1538.0" y="904.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12.5" fill="#e8590c" text-anchor="end" font-weight="normal">why-not text, on the tile, in orange</text>
+  <rect x="548.0" y="920.0" width="760.0" height="108.0" rx="6" fill="#e7f5ff"/>
+  <path d="M548.4,919.6 C802.8,921.1 1053.3,921.4 1308.0,919.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M547.2,920.2 C802.2,920.0 1055.0,921.3 1308.5,920.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1307.3,920.7 C1307.6,956.5 1309.4,990.8 1307.8,1028.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1307.3,919.2 C1308.5,954.8 1308.2,990.8 1308.2,1028.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1308.0,1027.3 C1053.1,1028.7 801.6,1026.8 547.8,1027.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1307.9,1028.8 C1055.6,1026.8 802.3,1027.2 548.4,1027.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M547.2,1027.3 C547.5,991.2 548.8,955.3 547.8,920.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M548.0,1028.0 C547.5,993.3 546.6,956.5 547.5,920.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="566.0" y="948.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#1e1e1e" text-anchor="start" font-weight="bold">Expected shape · ComplexHeatmap</text>
+  <text x="566.0" y="974.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Matrix: one row per item, one numeric column per sample</text>
+  <text x="566.0" y="998.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#5c5c5c" text-anchor="start" font-weight="normal">Long list: row, column, value; one line per pair</text>
+  <text x="566.0" y="1018.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="12" fill="#5c5c5c" text-anchor="start" font-weight="normal">each example with a preview of its first rows</text>
+  <rect x="1338.0" y="958.0" width="230.0" height="30.0" rx="6" fill="#ebfbee"/>
+  <path d="M1337.4,957.3 C1415.2,956.8 1492.9,957.3 1567.2,958.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1337.9,958.1 C1416.0,957.7 1490.6,958.7 1567.9,958.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1568.2,958.2 C1567.6,968.0 1567.5,978.6 1567.3,987.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1568.2,957.7 C1566.9,966.7 1567.1,976.4 1568.3,987.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1567.5,988.0 C1491.9,987.3 1414.3,987.0 1337.5,987.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1568.1,987.9 C1490.5,987.0 1414.6,986.8 1338.4,988.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1337.6,987.3 C1339.6,977.3 1337.5,969.3 1337.5,958.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1338.1,987.9 C1337.8,976.6 1339.2,968.0 1337.6,958.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1453.0" y="978.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Example CSV</text>
+  <text x="40.0" y="1074.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="start" font-weight="normal">Also in the viewer: no-data cells repainted for the theme on show, a bottom margin sized to the column labels, and per-axis clustering settings on the heatmap tile.</text>
+</svg>

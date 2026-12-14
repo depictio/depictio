@@ -266,10 +266,10 @@ def classify_component(comp: dict[str, Any]) -> PlannedTier:
             "MultiQC rendering needs the multiqc Python package (producer A)",
         )
     if ctype == "map":
-        from depictio.serverless.maps import MAP_FROZEN_DETAIL, TABLE_ONLY_MAP_TYPES
+        from depictio.serverless.maps import TABLE_ONLY_MAP_TYPES, map_frozen_detail
 
         if (comp.get("map_type") or "scatter_map") in TABLE_ONLY_MAP_TYPES:
-            return PlannedTier(ComponentTier.FROZEN, TierReason.MAP_TILES, MAP_FROZEN_DETAIL)
+            return PlannedTier(ComponentTier.FROZEN, TierReason.MAP_TILES, map_frozen_detail(comp))
         return PlannedTier(
             ComponentTier.OMITTED,
             TierReason.UNSUPPORTED,

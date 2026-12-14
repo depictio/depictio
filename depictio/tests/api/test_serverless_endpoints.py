@@ -622,6 +622,7 @@ def test_dispatch_creates_job_and_enqueues(
                     "email": owner.email,
                     "is_admin": False,
                     "is_anonymous": False,
+                    "is_temporary": False,
                 },
                 "python_runtime": "off",
             }

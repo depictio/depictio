@@ -8,6 +8,7 @@ import { Icon } from '@iconify/react';
 import type { BuilderCatalogName } from 'depictio-react-core';
 
 import { FactBadge } from '../../badges';
+import { appUrl } from 'depictio-react-core';
 
 const LOGO = (name: string) => `${import.meta.env.BASE_URL}logos/workflows/${name}`;
 
@@ -58,7 +59,7 @@ export const WorkflowLogo: React.FC<{
   if (src) {
     return (
       <img
-        src={src}
+        src={appUrl(src)}
         alt={catalog || engine || 'workflow'}
         width={size}
         height={size}

@@ -58,14 +58,15 @@ describe('read-only rows', () => {
     );
 
   it('stops text within half a stored row of its content', () => {
-    // 521px: six whole rows (620px), eleven half rows (568px).
-    expect(fit({ text: 521 }).text).toBe(11);
-    // 210px: three whole rows (308px), five half rows (256px).
-    expect(fit({ framed: 210 }).framed).toBe(5);
+    // 450px: five whole rows (548px), nine half rows (492px).
+    expect(fit({ text: 450 }).text).toBe(9);
+    // 230px: three whole rows (324px), five half rows (268px).
+    expect(fit({ framed: 230 }).framed).toBe(5);
   });
 
   it('grows a card from its stored height and leaves figures alone', () => {
     expect(fit({ card: 150 })).toMatchObject({ card: 4, fig: 10 });
-    expect(fit({ card: 260 }).card).toBe(6);
+    // 290px: six half rows (324px).
+    expect(fit({ card: 290 }).card).toBe(6);
   });
 });

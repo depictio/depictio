@@ -29,6 +29,7 @@ import {
   fetchDeltaShape,
   fetchSpecs,
   fetchDataCollectionConfig,
+  appUrl,
 } from 'depictio-react-core';
 import type { WorkflowEntry } from 'depictio-react-core';
 import { useGlassPages } from '../../chrome/variants/glass/pages';
@@ -69,14 +70,16 @@ const StepData: React.FC = () => {
   const [workflowsError, setWorkflowsError] = useState<string | null>(null);
   // Hand-added collections are each wrapped in a synthetic workflow
   // (`{tag}_workflow_{ts}`); asking for that is noise. The two-step workflow
-  // picker only appears once a project has more than one real workflow (a
-  // pipeline engine or catalog); otherwise one flat DC select is shown and the
-  // workflow id is stamped under the hood.
+  // picker appears as soon as a project has a real workflow (a pipeline engine
+  // or catalog), even a single one: the workflow is the level that owns the
+  // collections, and hiding it leaves nothing to say where they come from.
+  // Without one, a flat DC select is shown and the workflow id is stamped
+  // under the hood.
   const realWorkflowCount = useMemo(
     () => workflows.filter(isRealWorkflow).length,
     [workflows],
   );
-  const twoStep = realWorkflowCount > 1;
+  const twoStep = realWorkflowCount > 0;
 
   const [shape, setShape] = useState<{
     num_rows?: number;
@@ -99,9 +102,10 @@ const StepData: React.FC = () => {
         // and filtered next to the genome browser.
         return ['table', 'genomic_tracks'];
       case 'map':
-        // Map binds to a table DC; the further coord requirement is enforced
-        // by `dcHasCoordinates` below, since a "table with lat/lon" is still
-        // dc_type='table' (DCTableCoordinatesConfig is a DCTableConfig subclass).
+        // Map binds to a table DC. A point or density map also wants lat/lon,
+        // which `dcHasCoordinates` below only *prefers*: a country map reads a
+        // column of country codes or names and needs no coordinates, so any
+        // table has to stay pickable.
         return ['table'];
       case 'multiqc':
         return ['multiqc'];
@@ -125,19 +129,26 @@ const StepData: React.FC = () => {
     }
   }, [componentType]);
 
-  // Filter DCs by component compatibility. For Map components this also enforces
-  // the lat/lon hint requirement (mirrors validation.py:dc_has_coordinates) —
-  // dc_type='table' alone isn't enough since regular and geographic tables share it.
-  const isDcCompatible = (dc: { config?: Record<string, unknown> }): boolean => {
-    if (!allowedDcTypes) return true;
-    const t = (dc.config?.type as string | undefined)?.toLowerCase();
-    if (!t || !allowedDcTypes.includes(t)) return false;
-    if (componentType !== 'map') return true;
+  // Whether a table DC carries lat/lon hints (mirrors validation.py:dc_has_coordinates).
+  // dc_type='table' alone doesn't say so, since regular and geographic tables share it.
+  const dcHasCoordinates = (dc: { config?: Record<string, unknown> }): boolean => {
     const props = dc.config?.dc_specific_properties as
       | Record<string, unknown>
       | undefined;
     return Boolean(props?.lat_column) && Boolean(props?.lon_column);
   };
+
+  // Filter DCs by component compatibility.
+  const isDcCompatible = (dc: { config?: Record<string, unknown> }): boolean => {
+    if (!allowedDcTypes) return true;
+    const t = (dc.config?.type as string | undefined)?.toLowerCase();
+    return Boolean(t) && allowedDcTypes.includes(t as string);
+  };
+
+  // What the stepper lands on without being asked: for a Map, a table with
+  // coordinates when there is one (the common map), else any compatible table.
+  const isPreferredDc = (dc: { config?: Record<string, unknown> }): boolean =>
+    isDcCompatible(dc) && (componentType !== 'map' || dcHasCoordinates(dc));
 
   useEffect(() => {
     if (!dashboardId) {
@@ -158,14 +169,15 @@ const StepData: React.FC = () => {
           // This avoids landing the user on a multiqc DC after picking Card,
           // and (for Map) avoids landing on a table without lat/lon.
           const wfWithDc =
-            wfs.find((w) =>
-              (w.data_collections || []).some((dc) => isDcCompatible(dc)),
-            ) || wfs[0];
+            wfs.find((w) => (w.data_collections || []).some((dc) => isPreferredDc(dc))) ||
+            wfs.find((w) => (w.data_collections || []).some((dc) => isDcCompatible(dc))) ||
+            wfs[0];
           setWorkflow(
             wfWithDc._id,
             (wfWithDc.project_id as string) || (project._id as string) || null,
           );
           const compatDc =
+            (wfWithDc.data_collections || []).find((dc) => isPreferredDc(dc)) ||
             (wfWithDc.data_collections || []).find((dc) => isDcCompatible(dc)) ||
             wfWithDc.data_collections?.[0];
           if (compatDc) {
@@ -497,7 +509,7 @@ const StepData: React.FC = () => {
             leftSection={
               componentMeta.type === 'multiqc' ? (
                 <img
-                  src="/dashboard/logos/multiqc_icon_white.svg"
+                  src={appUrl('/dashboard/logos/multiqc_icon_white.svg')}
                   alt=""
                   style={{ width: 14, height: 14, objectFit: 'contain' }}
                 />

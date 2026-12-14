@@ -88,6 +88,15 @@ export default defineConfig({
   // SPA is mounted at /dashboard/ by FastAPI in depictio/api/main.py.
   // The leading slash + trailing slash matter for bundle asset resolution.
   base: '/dashboard/',
+  // Chunks, their preloads and CSS url()s resolve against the file that names
+  // them, so the built bundle works under any proxy prefix without rewriting.
+  // index.html keeps `/dashboard/...` (it answers at nested routes); the server
+  // prefixes it there (depictio/base_path.py).
+  experimental: {
+    renderBuiltUrl(_filename, { hostType }) {
+      return hostType === 'html' ? undefined : { relative: true };
+    },
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
@@ -107,6 +116,10 @@ export default defineConfig({
         // chunk instead of duplicating it per lazy renderer.
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
+          // The world outline a country map draws on (`geoAssets.ts`, 1:50m,
+          // ~230 kB gzipped): its own chunk, fetched only when a country map
+          // renders, not with every Plotly figure.
+          if (id.includes('plotly.js/dist/topojson/')) return 'plotly-geo-world';
           // `plotly.js` matches the aliased `plotly.js/dist/plotly` too, and
           // react-plotly.js pulls the same instance — keep them together.
           if (id.includes('plotly.js') || id.includes('react-plotly.js')) {

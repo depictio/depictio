@@ -506,15 +506,16 @@
   right: auto !important;
 }
 
-/* The map's legend: a small Glass card over the map. */
-:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .legend .bg {
+/* The map's legend: a small Glass card over the map. Not a country map's,
+   which sits under the map and is laid out by the server ([data-geo-map]). */
+:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] :not([data-geo-map]) > .js-plotly-plot .legend .bg {
   fill: var(--gl-surface) !important;
   fill-opacity: 1 !important;
   stroke: var(--gl-hair) !important;
   stroke-width: 1px !important;
   rx: 10px;
 }
-:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .legend text {
+:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] :not([data-geo-map]) > .js-plotly-plot .legend text {
   fill: var(--gl-fg) !important;
 }
 :root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .js-plotly-plot {
@@ -920,7 +921,11 @@
   --ag-border-color: transparent;
   --ag-row-border-color: var(--gl-hair);
   --ag-secondary-border-color: var(--gl-hair);
-  --ag-header-column-separator-display: none;
+  /* A faint rule between header cells: without it a column's filter icon
+     floated between two labels with nothing to say which it belonged to. */
+  --ag-header-column-separator-display: block;
+  --ag-header-column-separator-color: var(--gl-hair);
+  --ag-header-column-separator-height: 40%;
   --ag-header-column-resize-handle-color: var(--gl-hair);
   --ag-cell-horizontal-padding: 14px;
   --ag-borders: none;

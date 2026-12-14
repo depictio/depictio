@@ -27,6 +27,8 @@ export interface PropsFormContext {
   mode: BuilderMode;
   /** What `/suggest` read of a picked store. */
   store: BuilderStoreSummary | null;
+  /** Columns of numbers written as text, from the suggestion. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
   /** A genomic tracks collection's manifest helpers. */
   manifest: ManifestTools;
 }
@@ -36,7 +38,7 @@ export const PropsForm: React.FC<{
   onChange: (props: BuilderDcProps) => void;
   context: PropsFormContext;
 }> = ({ props, onChange, context }) => {
-  const { columns, remote, tables, capabilities, mode, store } = context;
+  const { columns, remote, tables, capabilities, mode, store, hints } = context;
   switch (props.kind) {
     case 'table':
       return (
@@ -47,6 +49,7 @@ export const PropsForm: React.FC<{
           capabilities={capabilities}
           remote={remote}
           store={store}
+          hints={hints}
         />
       );
     case 'multiqc':

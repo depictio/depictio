@@ -19,8 +19,13 @@ import {
   hasOwnSelection,
 } from '../../selection';
 import { adaptGlTrace, useWebglSlot } from '../../webglBudget';
-import { useCategoryColorMap, usePinnedCategoryColors } from '../../hooks/useCategoryColors';
-import { NEUTRAL_CATEGORY_COLOR } from '../../categoryColors';
+import {
+  useCategoryColorSource,
+  useCategoryPalette,
+  usePinnedCategoryColors,
+} from '../../hooks/useCategoryColors';
+import { categoryColorMap, NEUTRAL_CATEGORY_COLOR } from '../../categoryColors';
+import { mantineCategoricalPalette } from '../../colors';
 import { useHighlight, usePublishHighlight } from '../../highlight/bus';
 import {
   hoverInterval,
@@ -322,7 +327,20 @@ const ManhattanRenderer: React.FC<Props> = ({
     if (!column || column.find((v) => v != null) == null) return [];
     return typeof column.find((v) => v != null) === 'number' ? [] : column;
   }, [rows, colorByColumn]);
-  const colorByColors = useCategoryColorMap(colorByColumn, colorByUniverse);
+  // The default palette when no brand or dashboard names a colorway, or every
+  // category comes out grey.
+  const colorSource = useCategoryColorSource();
+  const dashboardPalette = useCategoryPalette();
+  const colorByColors = useMemo(
+    () =>
+      categoryColorMap(
+        colorSource,
+        colorByColumn,
+        colorByUniverse,
+        dashboardPalette ?? mantineCategoricalPalette(theme, isDark),
+      ),
+    [colorSource, colorByColumn, colorByUniverse, dashboardPalette, theme, isDark],
+  );
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
