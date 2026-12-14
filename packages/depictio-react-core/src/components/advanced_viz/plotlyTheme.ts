@@ -15,7 +15,7 @@ import type { MantineTheme } from '@mantine/core';
 import { withReadableTitle } from './axisTitle';
 
 import { brandColorway } from '../../colors';
-import { PLOT_FONT_FAMILY } from '../../palettes.generated';
+import { PLOT_FONT_FAMILY, PLOT_FONT_SIZES } from '../../palettes.generated';
 import { categoricalPalette, plotChrome } from '../../palettes';
 import { applyChromePlotly } from '../../chrome/plotlyPatch';
 
@@ -56,7 +56,7 @@ export function plotlyThemeFragment(isDark: boolean, theme: MantineTheme) {
     template: isDark ? 'plotly_dark' : 'plotly_white',
     plot_bgcolor: c.bgColor,
     paper_bgcolor: c.bgColor,
-    font: { family: PLOT_FONT_FAMILY, color: c.textColor },
+    font: { family: PLOT_FONT_FAMILY, size: PLOT_FONT_SIZES.base, color: c.textColor },
     colorway: c.colorway,
   };
 }
@@ -70,8 +70,8 @@ export function plotlyAxisOverrides(isDark: boolean, theme: MantineTheme) {
     gridcolor: c.gridColor,
     zerolinecolor: c.zeroLineColor,
     linecolor: c.gridColor,
-    tickfont: { color: c.textColor },
-    title: { font: { color: c.textColor } },
+    tickfont: { size: PLOT_FONT_SIZES.tick, color: c.textColor },
+    title: { font: { size: PLOT_FONT_SIZES.axis_title, color: c.textColor } },
   };
 }
 
@@ -82,14 +82,16 @@ function retintAxis(axis: unknown, c: PlotlyThemeColors): Record<string, unknown
   a.zerolinecolor = c.zeroLineColor;
   a.linecolor = c.gridColor;
   const tickfont = (a.tickfont || {}) as Record<string, unknown>;
-  a.tickfont = { ...tickfont, color: c.textColor };
+  // Sizes are the shared plot palette's where the figure set none of its own.
+  a.tickfont = { size: PLOT_FONT_SIZES.tick, ...tickfont, color: c.textColor };
   if (a.title != null) {
+    const size = PLOT_FONT_SIZES.axis_title;
     if (typeof a.title === 'string') {
-      a.title = { text: a.title, font: { color: c.textColor } };
+      a.title = { text: a.title, font: { size, color: c.textColor } };
     } else {
       const t = a.title as Record<string, unknown>;
       const tf = (t.font || {}) as Record<string, unknown>;
-      a.title = { ...t, font: { ...tf, color: c.textColor } };
+      a.title = { ...t, font: { size, ...tf, color: c.textColor } };
     }
   }
   return a;
@@ -98,7 +100,10 @@ function retintAxis(axis: unknown, c: PlotlyThemeColors): Record<string, unknown
 function retintColorbar(holder: Record<string, unknown>, c: PlotlyThemeColors): Record<string, unknown> {
   const cb = ((holder.colorbar || {}) as Record<string, unknown>) ?? {};
   const tickfont = (cb.tickfont || {}) as Record<string, unknown>;
-  const next: Record<string, unknown> = { ...cb, tickfont: { ...tickfont, color: c.textColor } };
+  const next: Record<string, unknown> = {
+    ...cb,
+    tickfont: { size: PLOT_FONT_SIZES.colorbar_tick, ...tickfont, color: c.textColor },
+  };
   if (cb.title != null) {
     if (typeof cb.title === 'string') {
       next.title = { text: cb.title, font: { color: c.textColor } };
@@ -146,7 +151,7 @@ export function applyLayoutTheme(
         // Only retint annotations that didn't pick an explicit colour — leave
         // colour-coded ones (tier badges, signed-effect labels) untouched.
         if (font.color != null) return a;
-        return { ...a, font: { ...font, color: c.textColor } };
+        return { ...a, font: { size: PLOT_FONT_SIZES.annotation, ...font, color: c.textColor } };
       });
     } else if (key === 'legend' && typeof out[key] === 'object' && out[key] != null) {
       const legend = out[key] as Record<string, unknown>;
@@ -155,7 +160,7 @@ export function applyLayoutTheme(
       const titleFont = (titleObj.font || {}) as Record<string, unknown>;
       out[key] = {
         ...legend,
-        font: { ...font, color: c.textColor },
+        font: { size: PLOT_FONT_SIZES.legend, ...font, color: c.textColor },
         bgcolor: c.bgColor,
         title:
           legend.title != null
@@ -165,7 +170,7 @@ export function applyLayoutTheme(
     } else if (key === 'title' && typeof out[key] === 'object' && out[key] != null) {
       const t = out[key] as Record<string, unknown>;
       const tf = (t.font || {}) as Record<string, unknown>;
-      out[key] = { ...t, font: { ...tf, color: c.textColor } };
+      out[key] = { ...t, font: { size: PLOT_FONT_SIZES.title, ...tf, color: c.textColor } };
     }
   }
 
@@ -177,13 +182,19 @@ export function applyLayoutTheme(
     template: isDark ? 'plotly_dark' : 'plotly_white',
     plot_bgcolor: c.bgColor,
     paper_bgcolor: c.bgColor,
-    font: { family: PLOT_FONT_FAMILY, ...((out.font || {}) as Record<string, unknown>), color: c.textColor },
+    font: {
+      family: PLOT_FONT_FAMILY,
+      size: PLOT_FONT_SIZES.base,
+      ...((out.font || {}) as Record<string, unknown>),
+      color: c.textColor,
+    },
     // A figure's own hover label keeps what it set; the rest is the palette's.
     hoverlabel: {
       bgcolor: c.hoverBg,
       bordercolor: c.hoverBorder,
       ...((out.hoverlabel || {}) as Record<string, unknown>),
       font: {
+        size: PLOT_FONT_SIZES.hover,
         color: c.hoverText,
         ...(((out.hoverlabel || {}) as Record<string, unknown>).font as Record<string, unknown> | undefined),
       },

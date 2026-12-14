@@ -696,14 +696,18 @@ def _light_chrome(
     template_layout = template.get("layout") if isinstance(template, dict) else None
     template_font = (template_layout or {}).get("font") or {}
     # A brand font lives in the template; only the stock one is ours to replace.
+    sizes = palettes.font_sizes()
     if set_font and template_font.get("family") in (None, STOCK_FONT_FAMILY):
-        _sub(layout, "font").setdefault("family", palettes.font_family())
+        font = _sub(layout, "font")
+        font.setdefault("family", palettes.font_family())
+        font.setdefault("size", sizes["base"])
 
     hover = _sub(layout, "hoverlabel")
     hover.setdefault("bgcolor", chrome["hover_bg"])
     hover.setdefault("bordercolor", chrome["hover_border"])
     hover_font = dict(hover["font"]) if isinstance(hover.get("font"), dict) else {}
     hover_font.setdefault("color", chrome["hover_text"])
+    hover_font.setdefault("size", sizes["hover"])
     hover["font"] = hover_font
 
 
