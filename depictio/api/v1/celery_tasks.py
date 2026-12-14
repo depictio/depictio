@@ -182,7 +182,10 @@ def build_figure_preview(payload: dict) -> dict:
     # are whole-frame visus, whose column sets we can't reason about.
     import polars as pl
 
-    from depictio.api.v1.services.figure.figure_builder import _WHOLE_FRAME_VISU
+    from depictio.api.v1.services.figure.figure_builder import (
+        _WHOLE_FRAME_VISU,
+        draws_series_per_column,
+    )
     from depictio.api.v1.services.figure.groups import (
         CODE_GROUP_BY,
         CODE_GROUP_KWARGS,
@@ -204,7 +207,14 @@ def build_figure_preview(payload: dict) -> dict:
         with_overall_rows,
     )
 
-    coloring_allowed = mode != "code" and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+    # Several Y columns draw one series per column and drop any colour column
+    # (#1522): a "Colour by" override would be silently ignored, and the
+    # response would still say it was applied.
+    coloring_allowed = (
+        mode != "code"
+        and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+        and not draws_series_per_column(dict_kwargs)
+    )
     # Code mode owns the figure it builds, so the server must never rewrite its
     # kwargs. What it can do is hand over the very kwargs UI mode gets and let
     # the author spread them: `**depictio_group_kwargs`. Those come out of

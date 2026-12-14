@@ -122,7 +122,15 @@ def _automatic(traces: list[dict], layout: dict) -> dict:
     barmode = layout.get("barmode")
     bars = [t for t in traces if _kind(t) == "bar"]
     stacked = barmode in ("stack", "relative") and len(bars) > 1
-    if bars and not stacked:
+    # Bars under a line (a secondary-axis series, #1522): the line runs through
+    # the bar ends, where the labels would sit, and the axis carries the values.
+    # (The legend-only keys of a reference line are scatter traces too.)
+    under_a_line = any(
+        _kind(t) in ("scatter", "scattergl")
+        and not str(t.get("legendgroup") or "").startswith("__reference__")
+        for t in traces
+    )
+    if bars and not stacked and not under_a_line:
         total = 0
         for trace in bars:
             # The categories are one per bar: x on a vertical bar, y on a horizontal one.

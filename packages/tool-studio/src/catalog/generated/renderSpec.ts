@@ -16,6 +16,8 @@ export const VISU_TYPES = [
   'funnel',
   'density_heatmap',
   'density_contour',
+  'sunburst',
+  'treemap',
   'heatmap',
 ] as const;
 export type VisuType = (typeof VISU_TYPES)[number];
