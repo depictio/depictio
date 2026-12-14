@@ -25,6 +25,12 @@ const IRREGULAR_BINDINGS: readonly { kind?: string; role: string; key: string }[
   // `<role>_col` — emitting `index_col` would be dropped and the compute task
   // would fall back to its "sample_id" default and fail the select.
   { kind: 'complex_heatmap', role: 'index', key: 'index_column' },
+  // The heatmap's long-format input (one line per row/column pair). Roles of
+  // the builder's "Table shape" step; the aggregation is a plain viz-control
+  // extra (`long_aggregation`), not a column.
+  { kind: 'complex_heatmap', role: 'long_row', key: 'long_row_column' },
+  { kind: 'complex_heatmap', role: 'long_col', key: 'long_col_column' },
+  { kind: 'complex_heatmap', role: 'long_value', key: 'long_value_column' },
   // List-typed config fields whose key already matches the model field.
   { role: 'value_columns', key: 'value_columns' },
   { role: 'row_annotation_cols', key: 'row_annotation_cols' },
@@ -33,6 +39,12 @@ const IRREGULAR_BINDINGS: readonly { kind?: string; role: string; key: string }[
 ];
 
 const scoped = (b: { kind?: string }, vizKind: string | undefined) => !b.kind || b.kind === vizKind;
+
+/** The config key a role is saved under: its irregular key, else `<role>_col`. */
+export function bindingKey(vizKind: string | undefined, role: string): string {
+  const irregular = IRREGULAR_BINDINGS.find((b) => b.role === role && scoped(b, vizKind));
+  return irregular ? irregular.key : `${role}_col`;
+}
 
 /** Column keys a kind's settings panel writes (`ProteinBindingSettings.tsx` and
  *  `protein/*.tsx`), as opposed to the role table.
@@ -111,8 +123,7 @@ export function buildAdvancedVizConfigBlob(
 ): Record<string, unknown> {
   const blob: Record<string, unknown> = { viz_kind: vizKind };
   for (const [role, value] of Object.entries(columnMapping)) {
-    const irregular = IRREGULAR_BINDINGS.find((b) => b.role === role && scoped(b, vizKind));
-    blob[irregular ? irregular.key : `${role}_col`] = value;
+    blob[bindingKey(vizKind, role)] = value;
   }
   // Persist a sensible default view_mode so the renderer never has to
   // auto-detect from live data (which may differ from the catalog fixture).
@@ -331,6 +342,40 @@ export function patchOverrides(
     else if (inherited?.[key] != null) next[key] = null;
     else delete next[key];
   }
+  return next;
+}
+
+/** The author's overrides after the heatmap's "Table shape" switch.
+ *
+ *  The long-format keys are unset either way (the mapping re-binds them in long
+ *  mode; `long_aggregation` is not nullable, so its default stands for unset).
+ *  The matrix's value list and pattern belong to the shape being left:
+ *   - to the long list they are unset too. A saved matrix's sample columns, or
+ *     a template's pattern, are not columns of the pivot (its columns are the
+ *     values of the column column), and the save path refills a role-derived
+ *     key the mapping no longer produces from the saved config, so leaving
+ *     them failed the tile on its first render;
+ *   - back to the matrix the overrides on them are dropped, which restores
+ *     whatever the saved or catalog config had. */
+export function heatmapShapeOverrides(
+  inherited: Record<string, unknown> | null | undefined,
+  overrides: Record<string, unknown> | null | undefined,
+  shape: 'matrix' | 'long',
+): Record<string, unknown> {
+  const next = patchOverrides(inherited, overrides, {
+    long_row_column: undefined,
+    long_col_column: undefined,
+    long_value_column: undefined,
+    long_aggregation: 'mean',
+  });
+  if (shape === 'long') {
+    return patchOverrides(inherited, next, {
+      value_columns: undefined,
+      value_columns_pattern: undefined,
+    });
+  }
+  delete next.value_columns;
+  delete next.value_columns_pattern;
   return next;
 }
 
