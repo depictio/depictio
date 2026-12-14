@@ -1148,6 +1148,9 @@ def client_aggregate_data(
             workflow,
             keep_unchanged=bool(command_parameters.get("keep_unchanged", False)),
             ingestion_run_id=command_parameters.get("ingestion_run_id"),
+            removed_runs=list(
+                (command_parameters.get("scan_signal") or {}).get("removed_runs") or []
+            ),
         )
 
     # Handle GeoJSON data collections - upload file to S3 and store location

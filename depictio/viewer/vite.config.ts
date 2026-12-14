@@ -105,6 +105,10 @@ export default defineConfig({
     // turned OFF in the Docker viewer-builder stage via VITE_NO_SOURCEMAP
     // so the image build fits inside typical container memory caps.
     sourcemap: process.env.VITE_NO_SOURCEMAP !== 'true',
+    // A local `depictio local up` build can skip minification (opt-in, never the
+    // default: CI, the images and PyPI keep it). Rollup holds and minifies the whole
+    // module graph, which is most of the peak memory of a build.
+    ...(process.env.VITE_NO_MINIFY === 'true' ? { minify: false } : {}),
     rollupOptions: {
       output: {
         // Split the heavy visualisation vendors into their own chunks so the

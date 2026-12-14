@@ -15,7 +15,9 @@ from depictio.api.v1 import remote_fetch
 from depictio.cli.cli.utils.api_calls import (
     api_check_duplicate_multiqc_report,
     api_create_multiqc_report,
+    api_delete_multiqc_report,
     api_get_multiqc_s3_locations,
+    api_list_multiqc_reports,
     api_update_multiqc_report,
 )
 from depictio.cli.cli.utils.file_utils import compute_file_hash
@@ -688,6 +690,56 @@ def _unchanged_report(data_collection, registered_file, CLI_config) -> dict | No
     }
 
 
+def drop_reports_of_removed_runs(
+    data_collection,
+    CLI_config,
+    removed_runs: list[str],
+    registered_locations: set[str],
+    run_tag_of,
+) -> int:
+    """Delete the stored reports of runs a refresh found gone.
+
+    A refresh that removes a run deletes its registered files, but a report
+    lives in its own collection, so it stayed behind and kept being counted.
+    Only a report of a removed run goes, and only when no registered file still
+    points at it: a run replaced by one of the same name keeps the reports its
+    new files own. Reports are matched on ``original_file_path`` (never by
+    ``_id``: an append recreates every report document). The S3 object is left
+    to the usual orphan cleanup.
+
+    Returns how many reports were deleted.
+    """
+    removed = set(removed_runs)
+    if not removed:
+        return 0
+    reports = api_list_multiqc_reports(str(data_collection.id), CLI_config)
+    if reports is None:
+        logger.warning("Could not list MultiQC reports; reports of removed runs are kept")
+        return 0
+    deleted = 0
+    for report in reports:
+        location = report.get("original_file_path") or ""
+        if location in registered_locations:
+            continue
+        run_tag = report.get("run_tag") or run_tag_of(location)
+        if run_tag not in removed:
+            continue
+        response = api_delete_multiqc_report(str(report.get("id")), False, CLI_config)
+        if response is not None and response.status_code == 200:
+            deleted += 1
+            logger.info(f"Deleted MultiQC report of removed run {run_tag}: {location}")
+        else:
+            logger.warning(f"Could not delete MultiQC report {report.get('id')} ({location})")
+    if deleted:
+        from depictio.cli.cli.utils.rich_utils import console
+
+        console.print(
+            f"[yellow]Removed {deleted} MultiQC report(s) of removed run(s):[/yellow] "
+            f"[cyan]{escape(', '.join(sorted(removed)))}[/cyan]"
+        )
+    return deleted
+
+
 def process_multiqc_data_collection(
     data_collection,  # DataCollection type hint avoided to prevent circular imports
     CLI_config,  # CLIConfig type hint avoided to prevent circular imports
@@ -695,6 +747,7 @@ def process_multiqc_data_collection(
     workflow=None,  # Workflow object for accessing data locations
     keep_unchanged: bool = False,
     ingestion_run_id: Optional[str] = None,
+    removed_runs: Optional[list[str]] = None,
 ) -> Dict[str, str]:
     """
     Process MultiQC data collection by copying parquet files to S3 and extracting metadata.
@@ -715,6 +768,9 @@ def process_multiqc_data_collection(
             moved since it was read (see ``_unchanged_report``) instead of
             reading it again. A refresh sets it; a full refresh and the CLI
             do not, so they rebuild every report.
+        removed_runs: Runs the scan found gone and deleted. With ``overwrite``,
+            their stored reports are deleted too (see
+            ``drop_reports_of_removed_runs``).
 
     Any report that could not be uploaded or stored makes the result an error:
     a refresh that recorded it as a success would leave it alone next time.
@@ -740,6 +796,22 @@ def process_multiqc_data_collection(
             files = fetch_file_data(str(data_collection.id), CLI_config)
         except Exception as e:
             logger.info(f"No files found in database: {e}")
+
+        # A refresh that removed runs: their reports go before anything else, so
+        # they go even when no file is left to process.
+        if overwrite and removed_runs:
+            _removed_data_location = getattr(workflow, "data_location", None)
+            _removed_locations = list(getattr(_removed_data_location, "locations", None) or [])
+            _removed_structure = getattr(_removed_data_location, "structure", None)
+            drop_reports_of_removed_runs(
+                data_collection,
+                CLI_config,
+                removed_runs,
+                {f.file_location for f in files},
+                lambda location: run_tag_from_path(
+                    location, _removed_locations, _removed_structure
+                ),
+            )
 
         # If no files found in database, try to discover MultiQC parquet files directly
         if not files:
