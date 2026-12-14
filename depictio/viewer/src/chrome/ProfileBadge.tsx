@@ -4,6 +4,7 @@ import { Icon } from '@iconify/react';
 
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { initialsOf, useMyAvatar } from './account';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Profile badge — initials avatar + email-name for logged-in users; outlined
@@ -24,7 +25,7 @@ const ProfileBadge: React.FC = () => {
     return (
       <Button
         component="a"
-        href="/auth/login"
+        href={appUrl('/auth/login')}
         variant="light"
         color="gray"
         size="xs"
@@ -39,7 +40,7 @@ const ProfileBadge: React.FC = () => {
     <Tooltip label="Account settings" withArrow openDelay={300}>
       <UnstyledButton
         component="a"
-        href="/profile"
+        href={appUrl('/profile')}
         style={{ color: 'inherit' }}
         aria-label="Account settings"
         data-testid="profile-badge"
@@ -90,7 +91,7 @@ function renderBadgeContent(
   const localPart = user.email.split('@')[0] || user.email;
   return (
     <Group gap="xs" wrap="nowrap">
-      <Avatar size="sm" radius="xl" color="blue" src={avatarUrl} alt="">
+      <Avatar size="sm" radius="xl" color="blue" src={appUrl(avatarUrl)} alt="">
         {initialsOf(user.email)}
       </Avatar>
       <Text size="sm" truncate maw={120}>

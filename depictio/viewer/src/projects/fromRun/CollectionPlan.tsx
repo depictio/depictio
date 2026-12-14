@@ -18,6 +18,7 @@ import React, { createContext, useContext, useState } from 'react';
 import {
   Accordion,
   ActionIcon,
+  Badge,
   Code,
   Group,
   Stack,
@@ -110,6 +111,24 @@ const DetailLine: React.FC<{ label: string; children: React.ReactNode }> = ({ la
       {children}
     </Stack>
   </Group>
+);
+
+/** Ingestion would refuse some of the files read: which, and why. A warning,
+ *  the project can still be written. */
+export const IngestRefusal: React.FC<{ dc: Pick<FromRunDCPreview, 'data_collection_tag' | 'ingest_failed' | 'ingest_errors'> }> = ({
+  dc,
+}) => (
+  <Stack gap={2} data-testid={`run-preview-ingest-${dc.data_collection_tag}`}>
+    <Text size="xs" fw={600} c="red">
+      Ingestion would refuse {plural(dc.ingest_failed ?? 1, 'file')} of this collection. Fix the reader
+      options, or leave the collection out.
+    </Text>
+    {(dc.ingest_errors ?? []).map((e) => (
+      <Text key={e.file} size="xs" c="dimmed" ff="monospace" style={{ wordBreak: 'break-all' }}>
+        {e.file}: {e.error}
+      </Text>
+    ))}
+  </Stack>
 );
 
 /** The first matches, each previewable, then how many more there are. */
@@ -264,6 +283,7 @@ const CollectionDetails: React.FC<{ dc: FromRunDCPreview; dataRoot: string }> = 
     relativeToRunFolder(dataRoot, samples[0]) === ruleRelative;
   return (
     <Stack gap={6} data-testid={`run-preview-details-${dc.data_collection_tag}`}>
+      {dc.ingest_ok === false && <IngestRefusal dc={dc} />}
       {rule && !ruleIsTheFile && (
         <DetailLine label="Looks for">
           <Code
@@ -337,7 +357,8 @@ function foundIn(dc: FromRunDCPreview, byTag: Map<string, FromRunDCPreview>): st
 function hasDetails(dc: FromRunDCPreview): boolean {
   if (dc.status === 'pruned') return false;
   return Boolean(
-    dc.rule || dc.recipe || (dc.samples && dc.samples.length > 0) || dc.missing_sources.length > 0,
+    dc.ingest_ok === false ||
+      dc.rule || dc.recipe || (dc.samples && dc.samples.length > 0) || dc.missing_sources.length > 0,
   );
 }
 
@@ -449,6 +470,18 @@ const CollectionRow: React.FC<{
         </Table.Td>
         <Table.Td>
           <Group gap={2} justify="flex-end" wrap="nowrap">
+            {dc.ingest_ok === false && (
+              <Tooltip
+                label={(dc.ingest_errors ?? [])[0]?.error ?? 'Ingestion would refuse this file'}
+                withArrow
+                multiline
+                maw={320}
+              >
+                <Badge size="xs" color="red" variant="light" data-testid={`run-preview-ingest-badge-${tag}`}>
+                  won&apos;t ingest
+                </Badge>
+              </Tooltip>
+            )}
             <Text size="xs" c="dimmed" truncate data-testid={`run-preview-count-${tag}`}>
               {countText(dc, meta.unit)}
             </Text>

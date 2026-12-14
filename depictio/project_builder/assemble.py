@@ -35,6 +35,11 @@ class ReaderOptions(BaseModel):
     null_values: list[str] | None = Field(default=None, max_length=50)
     quote_char: str | None = Field(default=None, max_length=1)
     decimal_comma: bool | None = None
+    # A second row that is not data (qiime2's ``#q2:types``), the names of the
+    # columns when the header is missing or one name short, ragged lines cut.
+    skip_rows_after_header: int | None = Field(default=None, ge=0, le=100)
+    new_columns: list[str] | None = Field(default=None, max_length=2000)
+    truncate_ragged_lines: bool | None = None
 
     def polars_kwargs(self) -> dict[str, Any]:
         return {

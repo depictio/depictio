@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Polls /depictio/api/v1/utils/status every 30 seconds. Auth-tolerant:
@@ -13,7 +14,7 @@ export interface ServerStatus {
   version: string | null;
 }
 
-const STATUS_URL = '/depictio/api/v1/utils/status';
+const STATUS_URL = appUrl('/depictio/api/v1/utils/status');
 const POLL_INTERVAL_MS = 30_000;
 
 export function useServerStatus(): ServerStatus {

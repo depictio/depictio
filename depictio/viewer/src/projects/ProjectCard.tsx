@@ -13,10 +13,16 @@ import {
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 
-import { exportProjectZip, useBrandAccents } from 'depictio-react-core';
+import { exportProjectZip, useBrandAccents, appUrl } from 'depictio-react-core';
 import type { ProjectListEntry } from 'depictio-react-core';
 
-import { parseTemplate, TemplateChip, type ParsedTemplate } from './template';
+import {
+  CustomWorkflowsChip,
+  parseTemplate,
+  projectWorkflows,
+  TemplateChip,
+  type ParsedTemplate,
+} from './template';
 
 /** Single-line row that navigates on click. Replaces the previous
  *  collapsible Workflows & Data / Roles and permissions accordion items —
@@ -30,7 +36,7 @@ const NavRow: React.FC<{
 }> = ({ icon, iconColor, label, href }) => (
   <Paper
     component="a"
-    href={href}
+    href={appUrl(href)}
     withBorder
     radius="sm"
     px="md"
@@ -147,7 +153,13 @@ const ProjectCard: React.FC<ProjectCardProps> = ({
            *  whether or not the project is template-derived. When the
            *  source has a known homepage, the chip becomes a link. */}
           <Group gap="xs" wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
-            {tmpl && <TemplateChip parsed={tmpl} />}
+            {tmpl ? (
+              <TemplateChip parsed={tmpl} workflows={projectWorkflows(project)} />
+            ) : (
+              projectWorkflows(project).some((w) => w.name.trim()) && (
+                <CustomWorkflowsChip workflows={projectWorkflows(project)} />
+              )
+            )}
             <Text fw={600} size="sm" truncate style={{ flex: 1 }}>
               {project.name}
             </Text>
@@ -178,14 +190,14 @@ const ProjectCard: React.FC<ProjectCardProps> = ({
               icon="mdi:database-outline"
               iconColor="var(--mantine-color-cyan-6)"
               label="Workflows & Data"
-              href={`/projects/${projectId}`}
+              href={appUrl(`/projects/${projectId}`)}
             />
 
             <NavRow
               icon="mdi:shield-account-outline"
               iconColor="var(--mantine-color-blue-6)"
               label="Roles and permissions"
-              href={`/projects/${projectId}/permissions`}
+              href={appUrl(`/projects/${projectId}/permissions`)}
             />
 
             <Accordion.Item value="management">
@@ -280,13 +292,22 @@ const ProjectDetailsPanel: React.FC<{
         link={dmpUrl || undefined}
       />
       <DetailRow label="Created at" value={created || 'Unknown'} />
-      {parsedTemplate && (
+      {parsedTemplate ? (
         <Group gap="xs" align="center">
           <Text size="sm" fw={600} miw={140}>
             Pipeline:
           </Text>
-          <TemplateChip parsed={parsedTemplate} verbose />
+          <TemplateChip parsed={parsedTemplate} verbose workflows={projectWorkflows(project)} />
         </Group>
+      ) : (
+        projectWorkflows(project).some((w) => w.name.trim()) && (
+          <Group gap="xs" align="center">
+            <Text size="sm" fw={600} miw={140}>
+              Workflows:
+            </Text>
+            <CustomWorkflowsChip workflows={projectWorkflows(project)} />
+          </Group>
+        )
       )}
       <DetailRow
         label="Owners"
@@ -326,7 +347,7 @@ const DetailRow: React.FC<{
       {label}:
     </Text>
     {link ? (
-      <Anchor href={link} target="_blank" rel="noreferrer" size="sm">
+      <Anchor href={appUrl(link)} target="_blank" rel="noreferrer" size="sm">
         {value}
       </Anchor>
     ) : (

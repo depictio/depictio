@@ -136,7 +136,7 @@ from depictio.serverless.binding import (
     planned_figure_miss,
 )
 from depictio.serverless.companions import filter_expr_companionable
-from depictio.serverless.maps import MAP_FROZEN_DETAIL, freeze_map_payload
+from depictio.serverless.maps import freeze_map_payload, map_frozen_detail
 from depictio.serverless.objects import IMAGE_SNAPSHOT_MAX, IMAGE_THUMB_PX, ObjectBudget
 from depictio.serverless.preflight import (
     LINK_TIER_A,
@@ -501,12 +501,14 @@ def _response():
 @dataclass
 class ExportUser:
     """The minimal user surface ``check_project_permission`` and the endpoint
-    bodies read (``id`` / ``is_admin`` / ``is_anonymous``)."""
+    bodies read (``id`` / ``is_admin`` / ``is_anonymous`` / ``is_temporary``)."""
 
     id: Any
     email: str = ""
     is_admin: bool = False
     is_anonymous: bool = False
+    #: A guest account of a public instance; the structure resolver reads it.
+    is_temporary: bool = False
 
 
 def resolve_user(user: Any = None) -> ExportUser:
@@ -523,6 +525,7 @@ def resolve_user(user: Any = None) -> ExportUser:
             email=getattr(user, "email", "") or "",
             is_admin=bool(getattr(user, "is_admin", False)),
             is_anonymous=bool(getattr(user, "is_anonymous", False)),
+            is_temporary=bool(getattr(user, "is_temporary", False)),
         )
 
     # No email: the default admin, as `_default_admin()` resolves it (oldest by _id).
@@ -540,6 +543,7 @@ def resolve_user(user: Any = None) -> ExportUser:
         email=doc.get("email") or "",
         is_admin=bool(doc.get("is_admin", False)),
         is_anonymous=bool(doc.get("is_anonymous", False)),
+        is_temporary=bool(doc.get("is_temporary", False)),
     )
 
 
@@ -822,7 +826,7 @@ def classify_stored_component(comp: dict[str, Any]) -> PlannedTier:
         return PlannedTier(
             ComponentTier.FROZEN,
             TierReason.MAP_TILES,
-            MAP_FROZEN_DETAIL,
+            map_frozen_detail(comp),
         )
     if ctype == "image":
         return PlannedTier(
@@ -1777,12 +1781,35 @@ def celery_compute_request(
             "row_annotation_cols": list(config.get("row_annotation_cols") or []),
             "col_annotations": config.get("col_annotations") or None,
             "col_annotation_colors": config.get("col_annotation_colors") or None,
-            "cluster_rows": bool(config.get("cluster_rows", True)),
-            "cluster_cols": bool(config.get("cluster_cols", True)),
+            # None is "not set": the task decides (an ordered axis of a long list
+            # stays in its order), as for the live renderer.
+            "cluster_rows": config.get("cluster_rows"),
+            "cluster_cols": config.get("cluster_cols"),
             "cluster_method": config.get("cluster_method") or "ward",
             "cluster_metric": config.get("cluster_metric") or "euclidean",
             "normalize": config.get("normalize") or "none",
             "colorscale": config.get("colorscale") or None,
+            # Sent only when set, as the live renderer does: the same payload
+            # shape means the same figure, and the pivot / per-axis clustering
+            # run in the one task both hosts dispatch.
+            **{
+                key: config[key]
+                for key in (
+                    "row_cluster_method",
+                    "row_cluster_metric",
+                    "col_cluster_method",
+                    "col_cluster_metric",
+                    "long_row_column",
+                    "long_col_column",
+                    "long_value_column",
+                )
+                if config.get(key)
+            },
+            **(
+                {"long_aggregation": config["long_aggregation"]}
+                if config.get("long_row_column") and config.get("long_aggregation")
+                else {}
+            ),
         }
 
     if kind in ("upset", "upset_plot"):

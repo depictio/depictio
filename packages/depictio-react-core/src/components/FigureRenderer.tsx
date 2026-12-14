@@ -42,6 +42,7 @@ import { tintSingleSeries } from '../figureTint';
 import { useTabHue } from '../tabColor';
 import { useUiScale } from '../uiScale';
 import { applyChromePlotly } from '../chrome/plotlyPatch';
+import { PLOT_FONT_SIZES } from '../palettes.generated';
 import { useChromeStyle } from '../chrome/chromeStyle';
 import { useContentDemand } from './autofit';
 import { usePlotlyFollowsBox } from './usePlotlyFollowsBox';
@@ -558,13 +559,14 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
       base.margin = { ...(base.margin as Record<string, unknown>), t: 10 };
     }
     if (effectiveFontScale !== 1) {
-      // The mantine templates set font family only, so server figures land at
-      // Plotly's default 12px base. Scale it with the dashboard-wide font
+      // The mantine templates set the shared plot base size
+      // (`PLOT_FONT_SIZES.base`). Scale it with the dashboard-wide font
       // preference times this figure's own `font_scale` (labels, ticks and
       // legend all inherit layout.font); per-figure size overrides (if any)
       // are preserved by scaling whatever base the server sent.
       const serverFont = (srcLayout.font as Record<string, unknown>) || {};
-      const serverSize = typeof serverFont.size === 'number' ? serverFont.size : 12;
+      const serverSize =
+        typeof serverFont.size === 'number' ? serverFont.size : PLOT_FONT_SIZES.base;
       base.font = { ...serverFont, size: serverSize * effectiveFontScale };
     }
     if (selectionEnabled && !base.dragmode && selectsByDrag(metadata.visu_type)) {

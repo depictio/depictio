@@ -314,7 +314,12 @@ class Workflow(MongoModel):
         catalog = values.get("catalog")
 
         # Special case: nf-core workflows ALWAYS use nf-core/{name} format
-        if isinstance(catalog, WorkflowCatalog) and catalog.name == "nf-core":
+        # The catalog is a model once validated and a mapping before (a project
+        # file's ``catalog: {name: nf-core}``): both name it.
+        catalog_name = (
+            catalog.get("name") if isinstance(catalog, dict) else getattr(catalog, "name", None)
+        )
+        if catalog_name == "nf-core" and name:
             values["workflow_tag"] = f"nf-core/{name}"
             return values
 

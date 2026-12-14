@@ -3,6 +3,7 @@ import { Anchor, Divider, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import type { BundleManifest } from 'depictio-static-core';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Export provenance for the sidebar footer — who built this bundle, from where,
@@ -122,7 +123,7 @@ const StaticProvenance: React.FC = () => {
               >
                 {row.href ? (
                   <Anchor
-                    href={row.href}
+                    href={appUrl(row.href)}
                     target="_blank"
                     rel="noreferrer"
                     size="xs"
@@ -199,7 +200,7 @@ export const StaticSnapshotDetails: React.FC<{ manifest: BundleManifest }> = ({ 
       )}
       {live?.href && (
         <Anchor
-          href={live.href}
+          href={appUrl(live.href)}
           target="_blank"
           rel="noreferrer"
           size="xs"

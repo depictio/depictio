@@ -26,6 +26,8 @@ import {
   useBranding,
   useChromeStyle,
   Z_LAYERS,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type { BrandTheme, DashboardSummary } from 'depictio-react-core';
 import { paletteVar } from 'depictio-react-core';
@@ -241,7 +243,7 @@ export function useTabNav({
   const brand = useBranding();
   const projectPage = useBundleProjectPage();
   const pageOver = Boolean(guide?.open || projectPage?.open);
-  const linkMode: 'view' | 'edit' = window.location.pathname.startsWith('/dashboard-edit/')
+  const linkMode: 'view' | 'edit' = appPathname().startsWith('/dashboard-edit/')
     ? 'edit'
     : 'view';
   const sections = groupTabs(tabs).map((section) => ({
@@ -257,7 +259,7 @@ export function useTabNav({
           : d.title || d.dashboard_id,
         href: dashboardHref(d.dashboard_id, linkMode, versionId),
         icon: image ? (
-          <img src={image} alt="" width={18} height={18} style={{ objectFit: 'contain' }} />
+          <img src={appUrl(image)} alt="" width={18} height={18} style={{ objectFit: 'contain' }} />
         ) : (
           <Icon
             icon={resolveTabIcon(d, isParent)}
@@ -459,7 +461,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   // anchor's default navigation, so this onChange only needs to handle the
   // synthetic "+ Add tab" pill — regular tab switches just let the browser
   // follow the link.
-  const linkMode: 'view' | 'edit' = window.location.pathname.startsWith(
+  const linkMode: 'view' | 'edit' = appPathname().startsWith(
     '/dashboard-edit/',
   )
     ? 'edit'
@@ -502,7 +504,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         }}
       >
         <img
-          src={yamlImage}
+          src={appUrl(yamlImage)}
           alt=""
           style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
         />
@@ -559,7 +561,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         renderRoot={(props) => (
           <a
             {...props}
-            href={dashboardHref(d.dashboard_id, linkMode, versionId)}
+            href={appUrl(dashboardHref(d.dashboard_id, linkMode, versionId))}
             // With the Guide open, the tab it was opened from is one click
             // away: a plain click closes the Guide rather than reloading the
             // tab underneath it.
@@ -591,7 +593,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       {!isStaticBundle && (
       <Stack gap="sm" align="stretch">
         <Anchor
-          href="/dashboards"
+          href={appUrl('/dashboards')}
           size="sm"
           fw={500}
           underline="hover"
@@ -803,7 +805,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     renderRoot={(props) => (
                       <a
                         {...props}
-                        href={guide.href}
+                        href={appUrl(guide.href)}
                         onClick={(e: React.MouseEvent<HTMLAnchorElement>) => {
                           props.onClick?.(e);
                           dashboardLinkClickHandler(guide.open ? guide.onClose : guide.onOpen)(e);

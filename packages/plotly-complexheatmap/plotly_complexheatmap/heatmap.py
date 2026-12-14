@@ -26,6 +26,20 @@ _WEBGL_THRESHOLD = 100_000
 # down the side of the map.
 _MIN_ROW_LABEL_PITCH_PX = 11
 
+# A cell with no value (a pair a long list never names, a hole in a distance
+# matrix) is NaN in ``z``, which Plotly leaves unpainted: on a white paper it
+# reads as the scale's white middle, i.e. as a value. It is drawn instead by a
+# second, single-colour heatmap holding only those cells, marked with this
+# ``meta`` so a consumer restyling the value heatmap can tell it apart.
+MISSING_CELLS_META = {"complexheatmap": "missing"}
+MISSING_CELL_HOVER = "row: %{customdata[0]}<br>col: %{customdata[1]}<br>no data<extra></extra>"
+_DEFAULT_MISSING_COLOR = "#DEE2E6"
+
+
+def _no_gap_hover(trace_cls: type) -> dict[str, bool]:
+    """``hoverongaps=False`` where the trace type has it (Plotly <6 Heatmapgl does not)."""
+    return {"hoverongaps": False} if trace_cls is go.Heatmap else {}
+
 
 class ComplexHeatmap:
     """Clustered heatmap with dendrograms, annotation tracks, and split support.
@@ -51,7 +65,12 @@ class ComplexHeatmap:
         Split the heatmap into horizontal groups.  Either a list of group
         labels (one per row), or a string naming an annotation track.
     cluster_method / cluster_metric:
-        Parameters forwarded to ``scipy.cluster.hierarchy``.
+        Parameters forwarded to ``scipy.cluster.hierarchy``. They apply to both
+        axes unless an axis-specific override below is set.
+    row_cluster_method / row_cluster_metric / col_cluster_method / col_cluster_metric:
+        Optional per-axis overrides of ``cluster_method`` / ``cluster_metric``.
+        ``None`` (the default) keeps the shared value, so a heatmap built
+        without them clusters exactly as before.
     dendro_ratio:
         Fraction of figure allocated to each dendrogram axis.
     name:
@@ -65,6 +84,9 @@ class ComplexHeatmap:
     show_row_labels:
         ``None`` (auto — draw them only where the row pitch leaves room),
         ``True`` or ``False`` to force it either way.
+    missing_color:
+        Fill of a cell with no value (NaN). Such a cell is never coloured as a
+        value, never clustered as one, and its hover says "no data".
     """
 
     def __init__(
@@ -83,6 +105,10 @@ class ComplexHeatmap:
         split_rows_by: Sequence[str] | str | None = None,
         cluster_method: str = "ward",
         cluster_metric: str = "euclidean",
+        row_cluster_method: str | None = None,
+        row_cluster_metric: str | None = None,
+        col_cluster_method: str | None = None,
+        col_cluster_metric: str | None = None,
         dendro_ratio: float = 0.08,
         name: str = "",
         title: str = "",
@@ -90,6 +116,7 @@ class ComplexHeatmap:
         width: int = 900,
         height: int = 700,
         show_row_labels: bool | None = None,
+        missing_color: str | None = None,
     ) -> None:
         arr, row_labels, col_labels = validate_data(data)
         self._raw = arr
@@ -108,6 +135,10 @@ class ComplexHeatmap:
         self.split_rows_by = split_rows_by
         self.cluster_method = cluster_method
         self.cluster_metric = cluster_metric
+        self.row_cluster_method = row_cluster_method or cluster_method
+        self.row_cluster_metric = row_cluster_metric or cluster_metric
+        self.col_cluster_method = col_cluster_method or cluster_method
+        self.col_cluster_metric = col_cluster_metric or cluster_metric
         self.dendro_ratio = dendro_ratio
         self.name = name
         self.title = title
@@ -115,6 +146,7 @@ class ComplexHeatmap:
         self.width = width
         self.height = height
         self.show_row_labels = show_row_labels
+        self.missing_color = missing_color or _DEFAULT_MISSING_COLOR
 
         # Computed during to_plotly()
         self._row_labels_visible: bool = True
@@ -312,8 +344,8 @@ class ComplexHeatmap:
         if self.cluster_cols:
             self._col_dendro = compute_dendrogram(
                 self._data.T,
-                method=self.cluster_method,
-                metric=self.cluster_metric,
+                method=self.col_cluster_method,
+                metric=self.col_cluster_metric,
             )
             self._col_order = self._col_dendro.leaf_order
         else:
@@ -324,8 +356,8 @@ class ComplexHeatmap:
         elif self.cluster_rows:
             self._row_dendro = compute_dendrogram(
                 self._data,
-                method=self.cluster_method,
-                metric=self.cluster_metric,
+                method=self.row_cluster_method,
+                metric=self.row_cluster_metric,
             )
             self._row_order = self._row_dendro.leaf_order
         else:
@@ -344,8 +376,8 @@ class ComplexHeatmap:
             if self.cluster_rows and len(idx) > 1:
                 dn = compute_dendrogram(
                     self._data[idx],
-                    method=self.cluster_method,
-                    metric=self.cluster_metric,
+                    method=self.row_cluster_method,
+                    metric=self.row_cluster_metric,
                 )
                 ordered_per_group[g] = idx[dn.leaf_order]
                 self._group_dendros[g] = dn
@@ -500,12 +532,15 @@ class ComplexHeatmap:
                 colorbar=self._colorbar_props(),
                 hovertemplate="row: %{customdata[0]}<br>col: %{customdata[1]}<br>value: %{z:.3f}<extra></extra>",
                 customdata=self._hover_custom(self._row_labels, self._col_labels),
+                # A cell with no value is the missing-cell trace's to hover.
+                **_no_gap_hover(HeatmapTrace),
                 # Same density guard as the annotation strips: a half-pixel gap
                 # on a one-pixel cell washes the map out to a faint band.
                 xgap=brick_gap(self._col_pitch_px(layout, (r, c), self._data.shape[1]), 0.5),
                 ygap=brick_gap(self._row_pitch_px(layout, (r, c), self._data.shape[0]), 0.5),
             )
             fig.add_trace(trace, row=r, col=c)
+            self._add_missing_cells(fig, trace, HeatmapTrace, r, c)
 
     def _add_split_heatmaps(self, fig: go.Figure, layout: GridLayout, HeatmapTrace: type) -> None:
         assert self._split_groups is not None
@@ -531,11 +566,43 @@ class ComplexHeatmap:
                 colorbar=self._colorbar_props() if show_colorbar else None,
                 hovertemplate="row: %{customdata[0]}<br>col: %{customdata[1]}<br>value: %{z:.3f}<extra></extra>",
                 customdata=self._hover_custom(rl, self._col_labels),
+                **_no_gap_hover(HeatmapTrace),
                 xgap=brick_gap(self._col_pitch_px(layout, (r, c), self._data.shape[1]), 0.5),
                 ygap=brick_gap(self._row_pitch_px(layout, (r, c), gs), 0.5),
             )
             fig.add_trace(trace, row=r, col=c)
+            self._add_missing_cells(fig, trace, HeatmapTrace, r, c)
             offset += gs
+
+    def _add_missing_cells(self, fig: go.Figure, trace: Any, HeatmapTrace: type, r: int, c: int) -> None:
+        """Paint the cells of *trace* that hold no value in ``missing_color``.
+
+        Nothing is added when every cell has a value. The value trace keeps its
+        NaN (no colour, no text); this one holds 1 where it is NaN and NaN
+        elsewhere, on the same positions and gaps, so it covers exactly those.
+        """
+        z = np.asarray(trace.z, dtype=float)
+        missing = ~np.isfinite(z)
+        if not missing.any():
+            return
+        fig.add_trace(
+            HeatmapTrace(
+                z=np.where(missing, 1.0, np.nan),
+                x=trace.x,
+                y=trace.y,
+                colorscale=[[0.0, self.missing_color], [1.0, self.missing_color]],
+                showscale=False,
+                hovertemplate=MISSING_CELL_HOVER,
+                **_no_gap_hover(HeatmapTrace),
+                customdata=trace.customdata,
+                xgap=trace.xgap,
+                ygap=trace.ygap,
+                name="no data",
+                meta=MISSING_CELLS_META,
+            ),
+            row=r,
+            col=c,
+        )
 
     @staticmethod
     def _hover_custom(row_labels: list[str], col_labels: list[str]) -> NDArray[np.object_]:

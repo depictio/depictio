@@ -263,8 +263,15 @@ function uiHueTuples(
   return { light, other: { palette: paletteId, dark } };
 }
 
+/**
+ * Inter (the viewer bundles it as `@fontsource-variable/inter`, which names it
+ * "Inter Variable"; a locally installed static Inter is next), then the system
+ * stack, which is also what a page without the bundled face (a static export)
+ * falls back to. Headings use it too; a brand's `font_family` /
+ * `headings_font_family` still wins.
+ */
 const DEFAULT_FONT_FAMILY =
-  '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif';
+  '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif';
 
 /**
  * The Depictio Mantine theme, branded when a theme is supplied.

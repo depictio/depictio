@@ -21,6 +21,7 @@ import { Icon } from '@iconify/react';
 import {
   fetchMultiQCBuilderOptions,
   previewMultiQC,
+  appUrl,
 } from 'depictio-react-core';
 import type { MultiQCBuilderOptions } from 'depictio-react-core';
 import Plot from 'react-plotly.js';
@@ -268,7 +269,7 @@ const MultiQCViewerPreview: React.FC<{ dcId: string }> = ({ dcId }) => {
             style={{ width: '100%', height: '100%' }}
           />
           <img
-            src={logoSrc}
+            src={appUrl(logoSrc)}
             title="Generated with MultiQC"
             alt=""
             style={{

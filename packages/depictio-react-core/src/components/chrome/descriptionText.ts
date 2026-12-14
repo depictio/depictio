@@ -394,9 +394,9 @@ export function linkifySource(entry: string): string {
  * a tile has one place that opens its description and not two.
  *
  * True where the renderer draws a title row: a figure in the default style, a
- * table, an advanced viz outside the `minimal` style (whose header shows the
- * short `subtitle` field instead). Cards, maps, images and the rest keep the
- * toolbar icon. Renderers and the chrome both ask this, so they cannot drift.
+ * table, a titled map, an advanced viz outside the `minimal` style (whose header
+ * shows the short `subtitle` field instead). Cards, images and the rest keep
+ * the toolbar icon. Renderers and the chrome both ask this, so they cannot drift.
  */
 export function titleCarriesDescription(
   componentType: string,
@@ -412,6 +412,7 @@ export function titleCarriesDescription(
     case 'figure':
       return !minimal && Boolean(metadata.title);
     case 'table':
+    case 'map':
       return Boolean(metadata.title);
     default:
       return false;

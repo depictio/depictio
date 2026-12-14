@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Anchor, Group, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { ArrowUpRight, LayoutDashboard, Layers } from 'lucide-react';
-import { listDashboards } from 'depictio-react-core';
+import { listDashboards, appUrl } from 'depictio-react-core';
 import type { DashboardListEntry } from 'depictio-react-core';
 
 import { STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
@@ -25,7 +25,7 @@ interface DashboardRow {
 const DashboardGlyph: React.FC<{ row: DashboardRow; size: number }> = ({ row, size }) =>
   isImagePath(row.icon) ? (
     <img
-      src={resolveAssetUrl(row.icon)}
+      src={appUrl(resolveAssetUrl(row.icon))}
       alt=""
       width={size}
       height={size}
@@ -105,7 +105,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
               <a
                 key={r.id}
                 className="pd-wf-card pd-dash-card"
-                href={`/dashboard/${r.id}`}
+                href={appUrl(`/dashboard/${r.id}`)}
                 data-testid="project-dashboard-link"
               >
                 <span className="pd-wf-chip">
@@ -131,7 +131,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
             {rows.map((r) => (
               <Group key={r.id} gap="xs" wrap="nowrap">
                 <DashboardGlyph row={r} size={18} />
-                <Anchor href={`/dashboard/${r.id}`} fw={600} data-testid="project-dashboard-link">
+                <Anchor href={appUrl(`/dashboard/${r.id}`)} fw={600} data-testid="project-dashboard-link">
                   {r.title}
                 </Anchor>
                 <Text size="sm" c="dimmed" truncate>

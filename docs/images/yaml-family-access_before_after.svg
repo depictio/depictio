@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="560" viewBox="0 0 1360 560">
+  <rect width="1360" height="560" fill="#ffffff"/>
+  <text x="50.0" y="58.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="25" fill="#1e1e1e" text-anchor="start" font-weight="normal">Dashboard family export: who gets the ZIP</text>
+  <text x="50.0" y="84.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="start" font-weight="normal">The deprecated <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13.2">/yaml/family</tspan> route now runs the same access check as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13.2">/yaml</tspan>.</text>
+  <text x="60.0" y="140.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="22" fill="#c92a2a" text-anchor="start" font-weight="bold">Before</text>
+  <rect x="60.0" y="160.0" width="560.0" height="50.0" rx="6" fill="#ffffff"/>
+  <path d="M60.4,160.7 C247.1,160.8 434.3,161.4 619.2,159.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.0,159.6 C248.1,160.5 434.6,158.8 620.1,160.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M620.4,159.5 C618.4,175.8 619.3,194.7 620.5,209.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.5,159.5 C620.4,175.5 618.4,194.5 620.8,210.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.5,210.7 C432.7,211.5 246.8,210.6 60.3,210.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.4,209.3 C434.6,209.4 246.2,208.9 59.7,210.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.5,210.0 C58.4,193.9 59.5,176.1 59.7,160.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.4,210.6 C60.7,191.9 61.5,175.1 59.2,160.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="340.0" y="192.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="16" fill="#1e1e1e" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14.1">GET /dashboards/{id}/yaml/family</tspan></text>
+  <path d="M339.4,216.9 C339.5,231.0 338.0,243.5 339.4,260.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M340.0,216.6 C341.7,232.4 339.4,244.8 339.2,260.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M339.6,259.8 C342.8,256.6 343.5,252.7 346.7,248.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M339.8,259.7 C337.5,256.7 335.7,251.4 333.0,247.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="60.0" y="262.0" width="560.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M60.8,262.1 C247.3,263.6 432.3,260.6 619.8,261.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M59.3,262.7 C247.0,263.0 433.2,261.7 619.3,262.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M620.2,262.5 C621.1,289.5 620.7,320.8 619.4,347.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M620.8,262.6 C618.9,291.8 619.3,319.2 620.8,347.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.8,347.4 C433.3,348.7 246.6,347.3 59.8,348.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.3,347.6 C434.8,348.4 246.7,347.5 60.5,348.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.3,348.4 C59.6,320.2 60.9,291.3 59.8,262.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M59.7,348.7 C59.3,319.3 60.9,291.3 60.2,262.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="340.0" y="289.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15.8">current_user is None</tspan> ?</text>
+  <text x="340.0" y="313.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">never true: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">get_user_or_anonymous</tspan> always</text>
+  <text x="340.0" y="334.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">returns a user, the anonymous one at worst</text>
+  <path d="M339.9,354.6 C338.0,368.9 339.0,384.0 340.3,398.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M339.7,354.7 C339.4,369.2 341.0,384.6 340.7,398.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M339.7,398.3 C343.1,394.8 344.4,389.8 347.0,385.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M340.3,398.1 C338.2,394.3 336.1,389.1 333.6,385.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="60.0" y="404.0" width="560.0" height="65.0" rx="6" fill="#ffe3e3"/>
+  <path d="M59.2,403.5 C247.1,404.9 433.8,404.7 619.9,404.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.0,403.6 C245.8,404.6 433.8,402.5 619.3,403.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.9,403.8 C619.4,424.6 619.0,445.8 620.2,469.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.6,403.9 C619.2,427.0 618.4,447.0 619.4,469.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M620.1,468.7 C432.9,467.5 247.0,467.7 60.1,469.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.8,468.4 C434.4,468.7 247.7,469.5 60.2,469.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M60.6,468.2 C61.5,448.8 60.3,425.2 59.4,404.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M59.8,468.9 C60.4,446.2 60.4,426.9 59.6,403.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="340.0" y="431.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">ZIP for any signed-in account</text>
+  <text x="340.0" y="455.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">even with no right at all on the project</text>
+  <path d="M81.1,418.7 C88.1,424.7 94.1,432.0 99.6,437.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M80.7,437.0 C86.8,430.6 94.2,425.0 98.5,419.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="740.0" y="140.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="22" fill="#2f9e44" text-anchor="start" font-weight="bold">After</text>
+  <rect x="740.0" y="160.0" width="560.0" height="50.0" rx="6" fill="#ffffff"/>
+  <path d="M739.2,160.1 C926.5,159.3 1114.2,161.0 1299.6,160.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.8,159.7 C927.6,159.2 1112.6,158.9 1300.2,160.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.4,159.7 C1300.5,177.0 1300.8,192.1 1300.1,209.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.4,160.1 C1299.3,176.8 1299.9,192.9 1299.3,209.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.2,210.4 C1113.2,211.3 927.9,210.1 739.9,210.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.8,209.8 C1114.0,210.4 926.6,211.3 740.6,209.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.3,209.9 C739.3,194.4 738.6,177.7 739.7,160.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.0,209.7 C741.3,192.2 739.9,176.8 739.4,160.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1020.0" y="192.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="16" fill="#1e1e1e" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14.1">GET /dashboards/{id}/yaml/family</tspan></text>
+  <path d="M1020.6,216.3 C1021.2,228.9 1018.9,246.6 1019.1,260.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1020.7,215.4 C1021.9,232.7 1020.8,243.5 1020.3,260.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1019.6,260.1 C1022.6,255.1 1024.0,252.6 1026.5,247.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1019.6,259.6 C1018.1,255.0 1014.8,251.5 1013.5,247.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="740.0" y="262.0" width="560.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M740.2,262.0 C927.9,260.8 1113.1,261.4 1300.7,261.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.0,262.7 C925.2,262.6 1112.2,262.4 1300.1,262.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.0,261.4 C1299.2,290.8 1299.2,320.1 1299.6,347.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.3,262.3 C1300.8,289.6 1300.7,319.8 1299.3,347.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.7,348.5 C1113.6,347.2 927.9,347.9 739.2,348.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.6,347.4 C1111.9,346.9 928.1,348.6 740.8,348.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M739.6,347.7 C741.0,318.2 740.4,290.2 740.2,261.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.5,347.9 C739.6,318.2 741.1,291.1 740.6,262.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1020.0" y="289.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Same check as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15.8">/yaml</tspan></text>
+  <text x="1020.0" y="313.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">public project, or <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">viewer</tspan> on the project;</text>
+  <text x="1020.0" y="334.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">no project: the dashboard must be public</text>
+  <path d="M899.2,353.1 C883.7,369.0 867.6,382.9 849.4,397.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M899.9,354.8 C884.9,368.6 867.7,381.3 850.2,397.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M849.9,397.9 C854.5,396.1 858.4,395.2 864.0,394.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M849.7,398.0 C851.2,393.2 852.6,388.8 854.5,385.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1139.9,354.9 C1156.1,370.4 1174.1,384.0 1189.2,398.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1139.4,353.0 C1155.8,369.4 1174.3,382.0 1189.5,397.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.0,397.8 C1188.2,394.6 1186.4,388.9 1185.3,385.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.1,397.9 C1184.8,396.4 1181.3,396.7 1176.9,394.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="740.0" y="404.0" width="250.0" height="65.0" rx="6" fill="#ebfbee"/>
+  <path d="M740.1,404.8 C821.9,404.9 906.4,402.5 990.0,403.8" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.7,403.3 C822.0,402.6 907.9,404.0 989.6,403.3" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M989.7,403.3 C989.7,424.3 989.2,447.0 989.3,469.8" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M989.3,403.7 C989.0,425.7 989.7,447.4 989.4,469.1" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M989.2,469.1 C908.0,469.3 824.5,468.1 740.0,469.1" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M989.7,468.9 C906.3,469.4 824.1,470.3 740.5,468.6" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M740.5,468.7 C738.8,446.7 738.7,426.5 739.4,403.3" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M739.6,468.3 C739.2,446.0 739.8,425.9 740.3,403.3" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="865.0" y="431.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">ZIP</text>
+  <text x="865.0" y="455.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">access granted</text>
+  <path d="M761.8,425.6 C762.6,427.3 765.1,428.7 767.8,432.5" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M767.2,433.0 C772.5,428.2 775.5,423.1 778.3,418.9" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <rect x="1050.0" y="404.0" width="250.0" height="65.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1049.8,403.4 C1134.1,404.6 1215.9,405.0 1299.3,403.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1050.4,404.1 C1132.6,404.6 1216.0,402.6 1299.2,403.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.2,403.6 C1298.8,425.2 1301.2,448.8 1299.9,468.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.4,403.4 C1299.5,424.1 1300.3,448.4 1300.0,468.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1299.4,468.7 C1217.3,468.8 1134.7,469.9 1050.7,468.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1300.1,469.8 C1216.5,468.8 1134.2,470.4 1050.2,468.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1049.3,469.1 C1051.0,447.1 1048.6,427.2 1050.0,404.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1050.1,468.8 C1049.7,446.4 1049.3,424.7 1050.4,403.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1175.0" y="431.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">403</text>
+  <text x="1175.0" y="455.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">otherwise</text>
+  <path d="M1071.4,419.1 C1076.6,424.4 1084.2,431.8 1088.9,436.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1070.5,437.3 C1077.8,431.0 1081.9,424.2 1089.5,418.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="50.0" y="524.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14.5" fill="#5c5c5c" text-anchor="start" font-weight="normal">The route is kept for now; removing it is a separate topic.</text>
+</svg>

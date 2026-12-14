@@ -8,7 +8,6 @@ description: >-
   the sheet.
 find:
   path_glob: "**/input/samplesheet*.csv"
-  path_glob_alt: ["**/samplesheet*.csv"]
 # no recipe → declare the columns:
 fixture: samplesheet.tsv # co-located bundled sample (grounds the preview)
 columns:

@@ -866,10 +866,13 @@ const Gallery: React.FC<{
   initialToolFilter?: string[];
   /** Back to the site's front page (the rose and "Tools catalog" in the bar). */
   onHome?: () => void;
+  /** The shell's part of showing the tool list: drop the open output and the
+   *  tool/type/category routes from its state and the URL. */
+  onShowTools?: () => void;
   /** Component types to pre-filter on (from a `#type=` link, the front page's cards). */
   initialTypeFilter?: string[];
   initialCategoryFilter?: string[];
-}> = ({ tools, selected = null, onOpen, theme, initialToolFilter, onHome, initialTypeFilter, initialCategoryFilter }) => {
+}> = ({ tools, selected = null, onOpen, theme, initialToolFilter, onHome, onShowTools, initialTypeFilter, initialCategoryFilter }) => {
   const { paper, tone } = useCatalogPaper();
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string[]>(initialTypeFilter ?? []);
@@ -964,6 +967,23 @@ const Gallery: React.FC<{
     setToolFilter([]);
     setCategoryFilter([]);
     setFixtureOnly(false);
+  };
+
+  /** The "Tools" key of the bar: the tool list, whatever is open. An opened
+   *  output, a tool picked from the front page and every filter are dropped,
+   *  from the page and from the URL, and the page starts at its top. */
+  const showToolList = () => {
+    clearAll();
+    setViewMode('tools');
+    onShowTools?.();
+    requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      document
+        .querySelectorAll<HTMLElement>('.cp-main, .gp-main, .cp-pane')
+        .forEach((el) => {
+          el.scrollTop = 0;
+        });
+    });
   };
 
   const shown = groups.reduce((n, g) => n + g.entries.length, 0);
@@ -1201,12 +1221,14 @@ const Gallery: React.FC<{
       size="xs"
       className="cp-views"
       value={viewMode}
-      onChange={(v) => setViewMode(v as ViewMode)}
+      onChange={(v) => (v === 'tools' ? showToolList() : setViewMode(v as ViewMode))}
       data={[
         {
           value: 'tools',
           label: (
-            <Group gap={6} wrap="nowrap">
+            // Also on a click of the key already pressed: "Tools" while the
+            // tool list shows a filter is still a way back to the whole list.
+            <Group gap={6} wrap="nowrap" onClick={viewMode === 'tools' ? showToolList : undefined}>
               {viewIcon('mdi:view-grid-outline', LayoutGrid)}
               <span>Tools</span>
             </Group>
@@ -1248,7 +1270,7 @@ const Gallery: React.FC<{
    * credit and the icon keys (Tool Studio, docs, source). */
   const paperTopBar = (
     <CatalogHeader
-      onHome={onHome}
+      onHome={onHome ?? showToolList}
       context={`${tools.length} tools · ${totalOutputs} outputs · ${totalRenders} renders`}
       extras={
         <>

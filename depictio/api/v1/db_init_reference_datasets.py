@@ -631,8 +631,8 @@ class ReferenceDatasetRegistry:
 
     # Dataset name → relative path under depictio/projects/. Versioned template
     # projects (nf-core) are declared without a version: the seeding resolves the
-    # highest version directory at run time so a new template drop (e.g. ampliseq
-    # 2.18.0) is picked up with zero code changes.
+    # highest version directory at run time so a new template drop is picked up
+    # with zero code changes, unless SEED_TEMPLATE_VERSION_PINS pins it.
     DATASET_PATHS: dict[str, str] = {
         "iris": os.path.join("init", "iris"),
         "penguins": os.path.join("init", "penguins"),
@@ -643,12 +643,22 @@ class ReferenceDatasetRegistry:
         "catalog_conformance": os.path.join("init", "catalog_conformance"),
     }
 
+    # Seed-only version pins. A dataset listed here is seeded from that template
+    # version instead of the highest one. ampliseq stays on 2.18.0: the workshop
+    # and showcase instances hold 2.18.0 run data, which the 2.18.0 seeds
+    # (template, .db_seeds, FW_primer/RV_primer keys) match and the 3.1.0 ones do
+    # not. Switch back to 3.1.0 (delete the entry) after regenerating the 3.1.0
+    # seeds and ingesting a real 3.1.0 run. Only db_init reads this: the template
+    # catalog, the CLI and the UI resolve their own versions.
+    SEED_TEMPLATE_VERSION_PINS: dict[str, str] = {"ampliseq": "2.18.0"}
+
     @classmethod
     def resolve_dataset_rel_path(cls, dataset_name: str) -> str:
         """Relative path under depictio/projects/ with the version dir resolved.
 
         Non-versioned datasets pass through; versioned ones (no template YAML at
-        the declared path) get their highest version directory appended.
+        the declared path) get their pinned version (``SEED_TEMPLATE_VERSION_PINS``)
+        or else their highest version directory appended.
         """
         from depictio.cli.cli.utils.templates import latest_template_version
 
@@ -656,6 +666,14 @@ class ReferenceDatasetRegistry:
         base_dir = Path(__file__).resolve().parents[2] / "projects" / rel_path
         if any((base_dir / f).is_file() for f in ("template.yaml", "project.yaml")):
             return rel_path
+        pinned = cls.SEED_TEMPLATE_VERSION_PINS.get(dataset_name)
+        if pinned is not None:
+            if not (base_dir / pinned / "template.yaml").is_file():
+                raise FileNotFoundError(
+                    f"Seed version pin {pinned} for dataset '{dataset_name}' has no "
+                    f"template.yaml under {base_dir}"
+                )
+            return os.path.join(rel_path, pinned)
         version = latest_template_version(base_dir)
         if version is None:
             raise FileNotFoundError(

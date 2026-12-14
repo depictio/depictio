@@ -3,6 +3,289 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.24.15
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.15</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.14 → 1.24.15 [897223229]
+* ci(security): daily CVE watch and security-only dependency fixes ([#1556](https://github.com/depictio/depictio/pull/1556)) [965d0bd9e]
+* fix(report): open the HTML report in light, keep Dashboard/Code icons in the sticky bar ([#1520](https://github.com/depictio/depictio/pull/1520)) [96c76c338]
+* fix(helm): forward the offline export flags to the API and the worker ([#1519](https://github.com/depictio/depictio/pull/1519)) [4e75757d1]
+* fix(api): enforce project access on deprecated /dashboards/{id}/yaml/family ([#1534](https://github.com/depictio/depictio/pull/1534)) [8e15ede2f]
+* Update CHANGELOG.md for v1.24.14 [45a2ae4c7]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.14
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.14</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.13 → 1.24.14 [2f3ddb217]
+* fix(manhattan): categories are coloured when no colorway is set ([#1573](https://github.com/depictio/depictio/pull/1573)) [5dd4ef586]
+* fix(builder): link check shows how many more values it counts ([#1571](https://github.com/depictio/depictio/pull/1571)) [012b5c14b]
+* fix(structure): temporary users read the structure cache only ([#1568](https://github.com/depictio/depictio/pull/1568)) [9a931ee29]
+* fix(catalog): the preview iframe loads on instances that require sign-in ([#1572](https://github.com/depictio/depictio/pull/1572)) [c2f08cbe2]
+* Update CHANGELOG.md for v1.24.13 [0547d78d0]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.13
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.13</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: refreshing an unchanged MultiQC collection succeeds; seed the UpSet note ([#1570](https://github.com/depictio/depictio/pull/1570)) [00d8d7bbb]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.12 → 1.24.13 [c10131710]
+* feat(local): serve depictio under a proxy path prefix (JupyterHub) ([#1565](https://github.com/depictio/depictio/pull/1565)) [6c2dbd185]
+* fix(scan): store the run of a flat S3 prefix, with what each scan found ([#1569](https://github.com/depictio/depictio/pull/1569)) [836e59214]
+* fix(projects): show what a recipe collection was built from ([#1567](https://github.com/depictio/depictio/pull/1567)) [7d1861a75]
+* fix(ampliseq): regenerate the reference dashboards after the UpSet note ([#1566](https://github.com/depictio/depictio/pull/1566)) [bab2ed452]
+* Update CHANGELOG.md for v1.24.12 [aa2283209]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.12
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.12</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.11 → 1.24.12 [11e0ed8b7]
+* docs(ampliseq): the UpSet tile says it follows the group filter, not a sample pick ([#1562](https://github.com/depictio/depictio/pull/1562)) [94ecfcb0b]
+* fix(viewer): active-filter clear cross stays under the pointer; builder shows the workflow picker ([#1561](https://github.com/depictio/depictio/pull/1561)) [64c689cf6]
+* Codespace workshop-cli: DEPICTIO_VERSION 1.24.11, the version the workshop server runs ([#1559](https://github.com/depictio/depictio/pull/1559)) [9ff021fe2]
+* Update CHANGELOG.md for v1.24.11 [b0d1c98d4]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.11
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.11</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.10 → 1.24.11 [60dc5bb3e]
+* MultiQC: dedupe build_multiqc_prerender enqueue, prewarm skips S3-prerendered DCs and DCs under build ([#1558](https://github.com/depictio/depictio/pull/1558)) [d53c06ad1]
+* Builder links check: read a wildcard column from every file name, mark sampled counts as partial ([#1557](https://github.com/depictio/depictio/pull/1557)) [6fd5b7594]
+* Export: one modal for every output, the dashboard alone included ([#1555](https://github.com/depictio/depictio/pull/1555)) [b1c6976df]
+* Update CHANGELOG.md for v1.24.10 [a4c401b53]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.10
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.10</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.9 → 1.24.10 [13d6cc2d6]
+* Project builder and catalog: the Day 2 builder flow (feat/builder-project-file) ([#1550](https://github.com/depictio/depictio/pull/1550)) [675ba0323]
+* Update CHANGELOG.md for v1.24.9 [53a8d1f9e]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.9
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.9</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.8 → 1.24.9 [eb9b97c0d]
+* fix(upset): annotation tracks keep their category colours under per-set intersection colouring ([#1553](https://github.com/depictio/depictio/pull/1553)) [309756c9d]
+* Update CHANGELOG.md for v1.24.8 [4f43a15e8]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.8
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.8</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.7 → 1.24.8 [76f4c3da3]
+* test(ampliseq): guard the shared filter panel of the reference seeds ([#1551](https://github.com/depictio/depictio/pull/1551)) [64db413c3]
+* ampliseq: habitat colours as on showcases, phylum colour on the Overview tree ([#1549](https://github.com/depictio/depictio/pull/1549)) [fec066d51]
+* fix(figure): cap glibc malloc arenas so the code-mode RLIMIT_AS cap holds on many-core hosts ([#1548](https://github.com/depictio/depictio/pull/1548)) [4d4ee8498]
+* Update CHANGELOG.md for v1.24.7 [c1e03d318]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.7
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.7</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: https METADATA_FILE from a run, and columns after a UI table replace ([#1538](https://github.com/depictio/depictio/pull/1538)) [95ad2e209]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.6 → 1.24.7 [fd795420f]
+* fix(dashboards): hide the genome browser and seed tiles bound to a collection the project does not hold ([#1544](https://github.com/depictio/depictio/pull/1544)) [4d1a8488e]
+* viralrecon 3.0.0 template 2.6.0: optional sample metadata, group colours, tracks optional ([#1547](https://github.com/depictio/depictio/pull/1547)) [d93a8db1a]
+* Seed: pin the ampliseq reference project and dashboards to template 2.18.0 ([#1546](https://github.com/depictio/depictio/pull/1546)) [b08248f6b]
+* fix(ampliseq 3.1.0): text tiles read primer_fwd / primer_rev, not FW_primer / RV_primer ([#1545](https://github.com/depictio/depictio/pull/1545)) [75f2962ad]
+* Catalog CLI and site: remote fallback, readable info, preview fixes ([#1518](https://github.com/depictio/depictio/pull/1518)) [1c71206e4]
+* fix(viewer): keep the coach card's arrow on the card's edge ([#1537](https://github.com/depictio/depictio/pull/1537)) [fbb5df07c]
+* fix(annotations): a link declared by tag makes its table eligible for Metadata ([#1521](https://github.com/depictio/depictio/pull/1521)) [18db4f3e5]
+* fix(cli): a project ingested from a template is Private unless --public ([#1516](https://github.com/depictio/depictio/pull/1516)) [733f94b9a]
+* feat(project-builder): the CLI builder writes project.yaml next to the data ([#1512](https://github.com/depictio/depictio/pull/1512)) [50449762b]
+* Update CHANGELOG.md for v1.24.6 [473b63703]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.24.6
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable

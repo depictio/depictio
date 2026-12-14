@@ -52,6 +52,7 @@ import {
   storageForLocation,
   useBrandAccents,
   writeBuilderHandoff,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   CreateProjectInput,
@@ -779,7 +780,7 @@ const RunFolderTab: React.FC<RunFolderTabProps> = ({
         ? { name: trimmedName, description: projectInfo.description || null, isPublic }
         : null,
     });
-    window.location.assign(PROJECT_BUILDER_ROUTE);
+    window.location.assign(appUrl(PROJECT_BUILDER_ROUTE));
   };
   // Custom workflows are defined in the builder: Next goes there at once.
   const leavesForBuilder = step === 0 && customLevel;

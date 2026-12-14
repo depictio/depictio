@@ -1,0 +1,8 @@
+# OSV-Scanner configuration, read by .github/workflows/security-watch.yaml.
+#
+# Accept a risk here only with a reason and an expiry date, so it comes back for review:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-01
+# reason = "Not reachable: we never call the affected function; waiting for the upstream major."

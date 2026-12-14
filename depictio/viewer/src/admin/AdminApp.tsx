@@ -14,7 +14,7 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
-import { ADMIN_TABS, MONITORING_PANES, adminUrl, parseAdminUrl } from 'depictio-react-core';
+import { ADMIN_TABS, MONITORING_PANES, adminUrl, parseAdminUrl, appUrl, appPathname } from 'depictio-react-core';
 import type { AdminRoute, AdminTab, MonitoringPane } from 'depictio-react-core';
 import {
   ArchiveRestore,
@@ -132,7 +132,7 @@ function readStoredTab(): AdminTab {
  *  a Log & Task pane, with the Ingestion filters in the query string (codec:
  *  `adminUrlState` in depictio-react-core). */
 function readAdminRoute(): AdminRoute {
-  const parsed = parseAdminUrl(window.location.pathname, window.location.search);
+  const parsed = parseAdminUrl(appPathname(), window.location.search);
   return { ...parsed, tab: parsed.tab ?? readStoredTab() };
 }
 
@@ -141,8 +141,8 @@ function readAdminRoute(): AdminRoute {
  *  (`replace`, so typing in the search box doesn't bury the previous page). */
 function writeAdminUrl(route: AdminRoute, mode: 'push' | 'replace'): void {
   const next = adminUrl(route);
-  if (next === `${window.location.pathname}${window.location.search}`) return;
-  const url = `${next}${window.location.hash}`;
+  if (next === `${appPathname()}${window.location.search}`) return;
+  const url = appUrl(`${next}${window.location.hash}`);
   if (mode === 'push') window.history.pushState(window.history.state, '', url);
   else window.history.replaceState(window.history.state, '', url);
 }
@@ -224,7 +224,7 @@ const AdminApp: React.FC = () => {
             </Text>
             <Button
               component="a"
-              href="/dashboards"
+              href={appUrl('/dashboards')}
               variant="light"
               leftSection={<Icon icon="material-symbols:dashboard" width={16} />}
             >

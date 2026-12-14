@@ -506,15 +506,16 @@
   right: auto !important;
 }
 
-/* The map's legend: a small Glass card over the map. */
-:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .legend .bg {
+/* The map's legend: a small Glass card over the map. Not a country map's,
+   which sits under the map and is laid out by the server ([data-geo-map]). */
+:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] :not([data-geo-map]) > .js-plotly-plot .legend .bg {
   fill: var(--gl-surface) !important;
   fill-opacity: 1 !important;
   stroke: var(--gl-hair) !important;
   stroke-width: 1px !important;
   rx: 10px;
 }
-:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .legend text {
+:root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] :not([data-geo-map]) > .js-plotly-plot .legend text {
   fill: var(--gl-fg) !important;
 }
 :root[data-chrome='glass'] [data-testid='dashboard-content'] .depictio-component-chrome[data-component-type='map'] .js-plotly-plot {

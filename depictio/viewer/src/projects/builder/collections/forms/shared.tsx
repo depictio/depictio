@@ -146,7 +146,9 @@ export const ReaderOptionsFields: React.FC<{
   reader: BuilderReaderOptions | null | undefined;
   allowed: readonly string[];
   onChange: (reader: BuilderReaderOptions) => void;
-}> = ({ format, reader, allowed, onChange }) => {
+  /** Columns holding numbers written as text, which ingestion reads as text. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
+}> = ({ format, reader, allowed, onChange, hints }) => {
   const options = allowed.filter((k) => k !== 'separator');
   if (!READER_FORMATS.has(format) || options.length === 0) return null;
   const r = reader ?? {};
@@ -156,8 +158,8 @@ export const ReaderOptionsFields: React.FC<{
   return (
     <FoldSection
       label="How the file is read"
-      description="header, skipped lines, decimal comma, missing values"
-      initiallyOpen={touched}
+      description="header, skipped lines, column names, decimal comma, missing values"
+      initiallyOpen={touched || Boolean(hints?.length)}
       testId="builder-props-reader"
     >
       <Group grow align="flex-start">
@@ -212,6 +214,45 @@ export const ReaderOptionsFields: React.FC<{
           />
         )}
       </Group>
+      <Group grow align="flex-start">
+        {has('skip_rows_after_header') && (
+          <NumberInput
+            label="Skip rows after the header"
+            description="Rows under the names that are not data (qiime2's #q2:types)"
+            min={0}
+            allowDecimal={false}
+            value={r.skip_rows_after_header ?? ''}
+            onChange={(v) => set({ skip_rows_after_header: typeof v === 'number' ? v : undefined })}
+            data-testid="builder-props-reader-skip-after-header"
+          />
+        )}
+        {has('truncate_ragged_lines') && (
+          <Switch
+            label="Cut lines with extra fields"
+            checked={r.truncate_ragged_lines ?? false}
+            onChange={(e) => set({ truncate_ragged_lines: e.currentTarget.checked })}
+            mt={8}
+          />
+        )}
+      </Group>
+      {has('new_columns') && (
+        <TagsInput
+          label="Column names"
+          description="Names replacing the file's own, in order (Enter to add)"
+          placeholder="index, sample, count"
+          value={r.new_columns ?? []}
+          onChange={(new_columns) => set({ new_columns })}
+          data-testid="builder-props-reader-new-columns"
+        />
+      )}
+      {hints && hints.length > 0 && (
+        <Text size="xs" c="dimmed" data-testid="builder-props-reader-hints">
+          {hints
+            .map((h) => `${h.column} holds ${h.kind === 'percent' ? 'percentages (45%)' : 'numbers with a thousands separator (1,234)'}`)
+            .join('; ')}
+          . Ingestion reads them as text.
+        </Text>
+      )}
       {has('null_values') && (
         <TagsInput
           label="Null values"

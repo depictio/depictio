@@ -545,7 +545,7 @@ class TestStores:
             "ome-tiff",
             None,
         )
-        assert infer.suggest(imaging, "plain.tif")["type"] == "table"
+        assert infer.suggest(imaging, "plain.tif")["type"] is None
 
     def test_a_plain_folder_is_not_picked(self, imaging):
         with pytest.raises(BuilderRefused) as exc:

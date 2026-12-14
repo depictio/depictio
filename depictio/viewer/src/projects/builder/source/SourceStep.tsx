@@ -16,9 +16,10 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Badge,
   Box,
   Button,
-  Code,
+  Collapse,
   Group,
   Loader,
   Paper,
@@ -37,6 +38,7 @@ import type { BuilderAction, BuilderProjectFields } from 'depictio-react-core';
 import { plural } from '../../fromRun/plural';
 import { useBuilderCapabilities } from '../BuilderCapabilitiesContext';
 import { useBuilderMode } from '../BuilderModeContext';
+import { ShownPath } from '../ShownPath';
 import type { RootProbe, ServerRoot } from './useServerRoot';
 import type { StandaloneRoot } from './useStandaloneRoot';
 
@@ -176,6 +178,36 @@ const RealtimeSwitch: React.FC<{
   );
 };
 
+/** Settings most projects leave alone, folded away. */
+const MoreOptions: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid="builder-project-more">
+      <Button
+        variant="subtle"
+        size="compact-sm"
+        color="gray"
+        justify="flex-start"
+        leftSection={<Icon icon={open ? 'mdi:chevron-down' : 'mdi:chevron-right'} width={16} />}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        data-testid="builder-project-more-toggle"
+      >
+        <Group gap={8} wrap="nowrap" component="span">
+          <Text span size="sm" fw={600} inherit>
+            More options
+          </Text>
+        </Group>
+      </Button>
+      <Collapse in={open}>
+        <Stack gap="sm" pt={6} pl={4}>
+          {children}
+        </Stack>
+      </Collapse>
+    </div>
+  );
+};
+
 export const SourceStep: React.FC<SourceStepProps> = ({
   server,
   standalone,
@@ -265,15 +297,22 @@ export const SourceStep: React.FC<SourceStepProps> = ({
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Data root
                     </Text>
-                    <Code style={{ wordBreak: 'break-all' }} data-testid="builder-root-fixed">
-                      {standalone.context.data_root}
-                    </Code>
+                    <ShownPath
+                      path={standalone.context.data_root}
+                      launchDir={standalone.context.launch_dir}
+                      home={standalone.context.home}
+                      testId="builder-root-fixed"
+                    />
                   </Group>
                   <Group gap="xs" wrap="nowrap" align="flex-start">
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase" w={96} pt={4} style={{ flexShrink: 0 }}>
                       Writes to
                     </Text>
-                    <Code style={{ wordBreak: 'break-all' }}>{standalone.context.out_dir}</Code>
+                    <ShownPath
+                      path={standalone.context.out_dir}
+                      launchDir={standalone.context.launch_dir}
+                      home={standalone.context.home}
+                    />
                     <StatusBadge color={standalone.context.writable ? 'green' : 'yellow'}>
                       {standalone.context.writable ? 'writable' : 'read-only'}
                     </StatusBadge>
@@ -353,19 +392,48 @@ export const SourceStep: React.FC<SourceStepProps> = ({
             maxRows={5}
             data-testid="builder-project-description"
           />
-          <Switch
-            label="Public project"
-            description="Visible to every user of the instance"
-            checked={project.is_public}
-            onChange={(e) => patch({ is_public: e.currentTarget.checked })}
-            color={accent.secondary}
-            data-testid="builder-project-public"
-          />
-          <RealtimeSwitch
-            checked={project.realtime}
-            remote={remote}
-            onChange={(realtime) => patch({ realtime })}
-          />
+          <MoreOptions>
+            <Stack gap={4}>
+              {/* As the projects table shows visibility: earth on green, lock on grape. */}
+              <Group gap={6} role="radiogroup" aria-label="Visibility" data-testid="builder-project-public">
+                {(['private', 'public'] as const).map((kind) => {
+                  const active = (project.is_public ? 'public' : 'private') === kind;
+                  const isPublic = kind === 'public';
+                  return (
+                    <Badge
+                      key={kind}
+                      component="button"
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      size="md"
+                      radius="sm"
+                      tt="none"
+                      color={isPublic ? 'green' : 'grape'}
+                      variant={active ? 'light' : 'default'}
+                      leftSection={<Icon icon={isPublic ? 'mdi:earth' : 'mdi:lock-outline'} width={13} />}
+                      onClick={() => patch({ is_public: isPublic })}
+                      style={{ cursor: 'pointer', opacity: active ? 1 : 0.7 }}
+                      data-testid={`builder-project-${kind}`}
+                      data-active={active || undefined}
+                    >
+                      {isPublic ? 'Public' : 'Private'}
+                    </Badge>
+                  );
+                })}
+              </Group>
+              <Text size="xs" c="dimmed">
+                {project.is_public
+                  ? 'Public: every user of the instance can see this project.'
+                  : 'Private: only you, and whoever you share it with, can see this project.'}
+              </Text>
+            </Stack>
+            <RealtimeSwitch
+              checked={project.realtime}
+              remote={remote}
+              onChange={(realtime) => patch({ realtime })}
+            />
+          </MoreOptions>
         </Stack>
       </Paper>
       )}

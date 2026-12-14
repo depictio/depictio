@@ -39,10 +39,20 @@ def _stdout_off_the_wire() -> Iterator[None]:
 dev_app = typer.Typer()
 
 
+def _short(text: str, limit: int) -> str:
+    """The first sentence of ``text``, cut to ``limit`` characters."""
+    text = " ".join(text.split())
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
+
+
 @app.command("list")
 def catalog_list() -> None:
-    """List every tool + output with its recipe and render targets."""
-    from depictio.cli.cli.utils.rich_utils import console, render_records_table
+    """List every tool with its output and render counts."""
+    from rich import box
+    from rich.table import Table
+
+    from depictio.cli.cli.utils.rich_utils import console
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
     entries = load_catalog_entries()
@@ -50,27 +60,81 @@ def catalog_list() -> None:
         console.print("[yellow]No catalog entries found.[/yellow]")
         return
     # "Tool" is the id you pass to `catalog info <Tool>` (the display name adds
-    # nothing — id and name are near-identical — so it's dropped).
-    records = [
-        {
-            "Tool": entry.id,
-            "Output": out.id,
-            "Keyword": out.mode or "—",
-            "Source": out.recipe or ("columns" if out.columns else "—"),
-            "Renders as": ", ".join(r.kind or r.component for r in out.renders_as) or "—",
-        }
-        for entry in entries
-        for out in entry.outputs
-    ]
-    render_records_table(records, title=f"Catalog tools ({len(entries)})")
+    # nothing: id and name are near-identical, so it is dropped).
+    table = Table(
+        title=f"Catalog tools ({len(entries)})",
+        box=box.SIMPLE_HEAD,
+        header_style="bold magenta",
+        title_justify="left",
+    )
+    table.add_column("Tool", style="cyan", no_wrap=True)
+    table.add_column("Outputs", justify="right", no_wrap=True, min_width=7)
+    table.add_column("Renders", justify="right", no_wrap=True)
+    table.add_column("Description", overflow="ellipsis", no_wrap=True)
+    # What the description may take: the width left by the other three columns.
+    room = max(30, console.width - max(len(e.id) for e in entries) - 26)
+    for entry in entries:
+        renders = sum(len(o.renders_as) for o in entry.outputs)
+        table.add_row(
+            entry.id, str(len(entry.outputs)), str(renders), _short(entry.description, room) or "—"
+        )
+    console.print(table)
     example = entries[0].id
     console.print(
-        f"\n[dim]Details for one tool:[/dim] [cyan]depictio catalog info <Tool>[/cyan]"
-        f"  [dim](e.g. depictio catalog info {example})[/dim]"
+        f"[dim]One tool, with its files, columns and renders:[/dim] "
+        f"[cyan]depictio catalog info <Tool>[/cyan]  [dim](e.g. depictio catalog info {example})[/dim]"
     )
 
 
 GITHUB_BLOB = "https://github.com/depictio/depictio/blob"
+
+CATALOG_SITE_URL = "https://depictio.github.io/depictio-catalog/"
+CATALOG_SITE_ENV = "DEPICTIO_CATALOG_SITE_URL"
+
+
+def catalog_site_url(*, tool_id: str | None = None, output_id: str | None = None) -> str:
+    """The published catalog site, deep-linked to a tool or an output when given.
+
+    A release build points at its own copy (``v1.24.6/``), a development build at
+    the site root, which forwards to the latest published release. The site reads
+    ``#output=<id>`` and ``#tool=<id>`` on load. ``DEPICTIO_CATALOG_SITE_URL``
+    replaces the base, as given (no version added). Nothing is fetched here: the
+    URL is only built.
+    """
+    import os
+    from urllib.parse import quote
+
+    from depictio.version import get_version
+
+    base = os.environ.get(CATALOG_SITE_ENV, "").strip()
+    if not base:
+        release = get_version()
+        slot = f"v{release}/" if re.fullmatch(r"\d+\.\d+\.\d+", release) else ""
+        base = CATALOG_SITE_URL + slot
+    if not base.endswith("/"):
+        base += "/"
+    if output_id:
+        return f"{base}#output={quote(output_id, safe='')}"
+    if tool_id:
+        return f"{base}#tool={quote(tool_id, safe='')}"
+    return base
+
+
+def _open_published_catalog(url: str, no_open: bool, what: str) -> None:
+    """Fallback when the prebuilt bundle is not in this install (a PyPI wheel does
+    not ship it): send the reader to the published catalog. The URL is always
+    printed, as a browser launched from JupyterHub or a remote VS Code may open
+    nothing."""
+    import webbrowser
+
+    if no_open:
+        typer.echo(f"The {what} bundle is not in this install: the published catalog is at {url}")
+    else:
+        typer.echo(
+            f"The {what} bundle is not in this install: opening the published catalog, {url}"
+        )
+    if not no_open:
+        webbrowser.open(url)
 
 
 def recipe_source_url(
@@ -105,54 +169,334 @@ def recipe_source_url(
     return f"{GITHUB_BLOB}/{ref}/{relative}"
 
 
-@app.command("info")
-def catalog_info(
-    tool_id: Annotated[str, typer.Argument(help="Tool id, e.g. qiime2 or pangolin")],
-) -> None:
-    """Show one tool's identity (clickable URLs) + every output in detail."""
+_ROLE_LIST_MAX = 3
+
+
+def _join_cols(cols: list[str]) -> str:
+    """``a+b+c``, with the tail folded once a list runs past a few columns."""
+    shown = cols[:_ROLE_LIST_MAX]
+    more = f"+{len(cols) - _ROLE_LIST_MAX}" if len(cols) > _ROLE_LIST_MAX else ""
+    return "+".join(shown) + more
+
+
+def describe_render(render, columns: dict[str, str] | None = None) -> tuple[str, str, str, str]:
+    """A render as ``(component, kind, title, binding)``, each a short plain string.
+
+    The kind is the advanced_viz kind or what the figure draws (see `figure_shape`;
+    ``columns`` are the output's ``name -> dtype``); the binding says which columns
+    it reads and how: ``x=sample color=lineage`` for a plot, ``count by lineage,
+    color=qc_status`` for a counted bar, ``nunique(lineage) +count`` for a card.
+    """
+    from depictio.models.components.advanced_viz.catalog import figure_shape
+
+    c = str(render.component)
+    kind = str(render.kind or render.visu_type or ("code" if render.code else ""))
+    title = render.title or render.id or ""
+    binding: list[str] = []
+    if c == "advanced_viz":
+        for role, value in render.roles.items():
+            binding.append(f"{role}={_join_cols(value) if isinstance(value, list) else value}")
+    elif c == "figure":
+        kind, shape = figure_shape(render, columns)
+        binding = [shape]
+    elif c == "card":
+        hero = f"{render.aggregation}({render.column})"
+        extras = "".join(f" +{a}" for a in render.aggregations)
+        layout = ""
+        if render.secondary_layout:
+            layout = f" · {render.secondary_layout}"
+            if render.breakdown_col:
+                layout += f" by {render.breakdown_col}"
+        binding = [f"{hero}{extras}{layout}"]
+    elif c == "table":
+        binding = (
+            [f"{len(render.columns)} columns: {_join_cols(render.columns)}"]
+            if (render.columns)
+            else ["all columns"]
+        )
+    elif c == "interactive":
+        binding = [f"{render.interactive_type} on {render.column_name}"]
+    elif c == "multiqc" and render.section:
+        binding = [f"section={render.section}"]
+    return c, kind, title, " ".join(binding)
+
+
+def _find_words(find) -> list[str]:
+    """The find rule as lines a reader can follow, not a dict."""
+    if find.filename and find.path_glob:
+        lines = [f"files named {find.filename}, under {find.path_glob}"]
+    elif find.filename:
+        lines = [f"files named {find.filename}"]
+    else:
+        lines = [f"path matching {find.path_glob}"]
+    lines += [f"or under {g}" for g in find.path_globs()[1:]]
+    return lines
+
+
+def _close_matches(ref: str, entries) -> list[tuple[str, str]]:
+    """``(kind, id)`` of the tools and outputs nearest to ``ref``, tools first on a tie."""
+    import difflib
+
+    names: dict[str, str] = {}
+    for entry in entries:
+        names.setdefault(entry.id, "tool")
+        for out in entry.outputs:
+            names.setdefault(out.id, "output")
+    close = difflib.get_close_matches(ref, list(names), n=5, cutoff=0.5)
+    close += [n for n in names if ref.lower() in n.lower() and n not in close][:5]
+    return [(names[n], n) for n in close[:6]]
+
+
+def resolve_ref(ref: str, entries=None):
+    """A tool or an output by the one name a reader types: ``(entry, output | None)``.
+
+    Order: an output id, a tool id, then the output's short form (its id without
+    the ``<tool>_`` prefix, or ``<tool>/<short>``). A short form shared by several
+    tools, or a name that is none of these, prints the candidates (tools and
+    outputs both) and exits 1.
+    """
     from depictio.cli.cli.utils.rich_utils import console
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    entry = next((e for e in load_catalog_entries() if e.id == tool_id), None)
-    if entry is None:
-        console.print(f"[red]No tool '{tool_id}'.[/red] Try [bold]depictio catalog list[/bold].")
-        raise typer.Exit(code=1)
-    console.print(f"[bold magenta]{entry.name}[/bold magenta]  ([cyan]{entry.id}[/cyan])")
-    console.print(f"  {entry.description}")
-    if entry.homepage:
-        console.print(f"  [dim]homepage:[/dim]  {entry.homepage}", soft_wrap=True)
-    if entry.biotools_url:
-        console.print(f"  [dim]bio.tools:[/dim] {entry.biotools_url}", soft_wrap=True)
-    if entry.nf_core_url:
-        console.print(f"  [dim]nf-core:[/dim]   {entry.nf_core_url}", soft_wrap=True)
-    for t in entry.edam_topics:
-        console.print(f"  [dim]EDAM:[/dim]      {t}")
+    if entries is None:
+        with _stdout_off_the_wire():
+            entries = load_catalog_entries()
+    for entry in entries:
+        for out in entry.outputs:
+            if out.id == ref:
+                return entry, out
+    for entry in entries:
+        if entry.id == ref:
+            return entry, None
+    tool_part, _, short = ref.partition("/")
+    shorts = [
+        (entry, out)
+        for entry in entries
+        for out in entry.outputs
+        if (not short and out.id.removeprefix(f"{entry.id}_") == ref)
+        or (short and entry.id == tool_part and out.id.removeprefix(f"{entry.id}_") == short)
+    ]
+    if len(shorts) == 1:
+        return shorts[0]
+    from rich.markup import escape as e
+
+    if shorts:
+        console.print(f"[red]'{e(ref)}' is ambiguous.[/red] It matches:")
+        for entry, out in shorts:
+            console.print(f"  output {e(out.id)}")
+    else:
+        console.print(f"[red]No tool or output '{e(ref)}'.[/red]")
+        close = _close_matches(ref, entries)
+        if close:
+            console.print("Close matches:")
+            for kind, name in close:
+                console.print(f"  {kind} {e(name)}")
+        console.print("Try [bold]depictio catalog list[/bold].")
+    raise typer.Exit(code=1)
+
+
+def _find_output(entry, ref: str):
+    """An output by its full id, or by the short one without the tool's prefix."""
     for out in entry.outputs:
-        mode = f"  [{out.mode}]" if out.mode else ""
-        console.print(f"\n  [bold]── {out.id}{mode}[/bold]")
-        console.print(f"     {out.description}")
-        if out.mode:
-            console.print(f"     [dim]keyword:[/dim] {out.mode}")
-        console.print(f"     [dim]find:[/dim]    {out.find.model_dump(exclude_none=True)}")
+        if ref in (out.id, out.id.removeprefix(f"{entry.id}_")):
+            return out
+    return None
+
+
+def _entry_json(entry, outputs) -> dict:
+    """The entry as plain JSON for scripts: every field, plus the links this CLI builds."""
+    from depictio.models.components.advanced_viz.catalog import display_kind, output_columns
+
+    data = entry.model_dump(mode="json", exclude_none=True)
+    data["catalog_url"] = catalog_site_url(tool_id=entry.id)
+    by_id = {o.id: o for o in outputs}
+    data["outputs"] = [o for o in data["outputs"] if o["id"] in by_id]
+    for item in data["outputs"]:
+        out = by_id[item["id"]]
+        item["catalog_url"] = catalog_site_url(output_id=out.id)
+        columns, _ = output_columns(out)
+        for raw, render in zip(item.get("renders_as", []), out.renders_as, strict=True):
+            raw["display_kind"] = display_kind(render, columns)
         if out.recipe:
-            url = recipe_source_url(out.recipe, search_dir=out._source_dir)
-            if url:
-                console.print(f"     [dim]recipe:[/dim]  [link={url}]{out.recipe}[/link]")
-                # The URL in full too: not every terminal makes linked text clickable.
-                console.print(f"     [dim]source:[/dim]  {url}", soft_wrap=True)
-            else:
-                console.print(f"     [dim]recipe:[/dim]  {out.recipe}")
-        if out.columns:
+            item["recipe_source_url"] = recipe_source_url(out.recipe, search_dir=out._source_dir)
+    return data
+
+
+def _print_header(entry, console) -> None:
+    from rich.markup import escape as e
+
+    version = f"  [dim]v{entry.version}[/dim]"
+    console.print(
+        f"[bold magenta]{e(entry.name)}[/bold magenta] ([cyan]{e(entry.id)}[/cyan]){version}"
+    )
+    if entry.description:
+        console.print(e(" ".join(entry.description.split())))
+    links = [
+        ("homepage", entry.homepage),
+        ("bio.tools", entry.biotools_url),
+        ("nf-core module", entry.nf_core_url),
+    ]
+    links = [(label, url) for label, url in links if url]
+    if links:
+        if console.is_terminal:
+            # Clickable labels where the terminal can follow them.
+            console.print(" · ".join(f"[link={url}]{label}[/link]" for label, url in links))
+        else:
+            # Piped or captured: the labels would lose their targets, so give the URLs.
+            for label, url in links:
+                console.print(f"[dim]{label}:[/dim] {e(url)}", soft_wrap=True)
+    console.print(f"[dim]catalog:[/dim] {catalog_site_url(tool_id=entry.id)}", soft_wrap=True)
+
+
+def _print_output(out, console) -> None:
+    from rich.markup import escape as e
+    from rich.padding import Padding
+    from rich.table import Table
+
+    from depictio.models.components.advanced_viz.catalog import output_columns
+
+    headline = _short(out.description or out.name or "", 110)
+    sep = f" — {e(headline)}" if headline else ""
+    console.print(f"\n[bold]{e(out.id)}[/bold]{sep}")
+
+    info = Table.grid(padding=(0, 2))
+    info.add_column(style="dim", no_wrap=True)
+    info.add_column(overflow="fold")
+
+    words = _find_words(out.find)
+    info.add_row("Files", e(words[0]) + "".join(f"\n{e(w)}" for w in words[1:]))
+
+    recipe_url = None
+    if out.recipe:
+        recipe_url = recipe_source_url(out.recipe, search_dir=out._source_dir)
+        built = f"recipe [cyan]{e(out.recipe)}[/cyan]"
+    else:
+        built = "read as is (no recipe)"
+    info.add_row("Built by", built)
+
+    columns, origin = output_columns(out)
+    if columns:
+        cols = "  ".join(f"{e(n)}[dim]:{e(t)}[/dim]" for n, t in columns.items())
+        info.add_row(
+            f"Columns ({len(columns)})", cols + (f"\n[dim]{origin}[/dim]" if origin else "")
+        )
+
+    console.print(info)
+
+    renders = Table(box=None, show_header=False, padding=(0, 1), pad_edge=False)
+    renders.add_column(style="cyan", no_wrap=True)
+    renders.add_column(style="green", no_wrap=True)
+    renders.add_column(overflow="fold")
+    renders.add_column(style="dim", overflow="fold")
+    for render in out.renders_as:
+        comp, kind, title, binding = describe_render(render, columns)
+        renders.add_row(comp, kind or "·", f'"{e(title)}"' if title else "·", e(binding))
+    console.print(f"[dim]Renders ({len(out.renders_as)})[/dim]")
+    console.print(Padding(renders, (0, 0, 0, 2)))
+
+    if recipe_url:
+        console.print(f"[dim]Source[/dim]   {e(recipe_url)}", soft_wrap=True)
+    console.print(f"[dim]Preview[/dim]  depictio catalog preview {e(out.id)}")
+    console.print(f"         {catalog_site_url(output_id=out.id)}", soft_wrap=True)
+
+
+def _print_brief(entry, outputs, console) -> None:
+    from rich import box
+    from rich.markup import escape as e
+    from rich.table import Table
+
+    # The mode is left out when it only repeats the output's own name (every MultiQC
+    # section does): a column that says nothing new costs the files their room.
+    def redundant(out) -> bool:
+        return not out.mode or out.mode == out.id.removeprefix(f"{entry.id}_")
+
+    show_mode = not all(redundant(o) for o in outputs)
+    table = Table(
+        box=box.SIMPLE_HEAD, header_style="bold magenta", pad_edge=False, collapse_padding=True
+    )
+    table.add_column("Output", style="cyan", no_wrap=True)
+    if show_mode:
+        table.add_column("Mode", style="yellow", overflow="ellipsis", no_wrap=True, max_width=14)
+    table.add_column("Files", overflow="fold")
+    table.add_column("Renders", justify="right")
+    for out in outputs:
+        files = out.find.filename or out.find.path_glob or ""
+        if out.find.filename and out.find.path_glob:
+            files = f"{out.find.filename} in {out.find.path_glob}"
+        row = [e(out.id)]
+        if show_mode:
+            row.append("·" if redundant(out) else e(out.mode))
+        table.add_row(*row, e(files), str(len(out.renders_as)))
+    console.print(table)
+
+
+@app.command("info")
+def catalog_info(
+    tool_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="TOOL_OR_OUTPUT",
+            help="A tool id (pangolin) or an output id (pangolin_report): "
+            "an output shows its tool and that output only",
+        ),
+    ],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output", "-o", help="Show only this output (full id, or without the tool prefix)"
+        ),
+    ] = None,
+    brief: Annotated[
+        bool, typer.Option("--brief", help="One line per output: id, mode, files, renders")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="The entry as JSON, for scripts")] = False,
+) -> None:
+    """Show a tool and its outputs: the files it reads, its columns and what each one renders.
+
+    Takes a tool id or an output id, the same names `catalog preview` takes.
+    """
+    import json
+
+    from depictio.cli.cli.utils.rich_utils import console
+
+    entry, picked = resolve_ref(tool_id)
+    if picked is not None:
+        if output and _find_output(entry, output) is not picked:
             console.print(
-                f"     [dim]columns:[/dim] {', '.join(f'{c}:{t}' for c, t in out.columns.items())}"
+                f"[red]'{tool_id}' is an output; --output '{output}' names another.[/red]"
             )
-        for r in out.renders_as:
-            tgt = f"{r.component}:{r.kind}" if r.kind else r.component
-            roles = f"  roles={r.roles}" if r.roles else ""
-            console.print(f"     [dim]render:[/dim]  {tgt}{roles}")
+            raise typer.Exit(code=1)
+        output = picked.id
+    outputs = list(entry.outputs)
+    if output:
+        chosen = _find_output(entry, output)
+        if chosen is None:
+            ids = ", ".join(o.id for o in entry.outputs)
+            console.print(f"[red]No output '{output}' in {entry.id}.[/red] Outputs: {ids}")
+            raise typer.Exit(code=1)
+        outputs = [chosen]
+    if as_json:
+        with _stdout_off_the_wire():
+            data = _entry_json(entry, outputs)
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    _print_header(entry, console)
+    if brief:
+        console.print()
+        _print_brief(entry, outputs, console)
+        console.print(f"[dim]Detail:[/dim] depictio catalog info {entry.id} --output <id>")
+        return
+    for out in outputs:
+        _print_output(out, console)
 
 
-def _require_bundle() -> None:
+def _bundle_missing() -> bool:
+    from depictio.catalog.payload import TEMPLATE_PATH
+
+    return not TEMPLATE_PATH.exists()
+
+
+def _require_bundle(remote_url: str) -> None:
     """Stop now when the prebuilt bundle the page goes into is missing, rather than
     after building every output for it: some 20 seconds for the gallery."""
     from rich.markup import escape
@@ -163,7 +507,8 @@ def _require_bundle() -> None:
     if not TEMPLATE_PATH.exists():
         rich_print_checked_statement(
             f"The catalog-preview bundle is not built: {escape(str(TEMPLATE_PATH))} is "
-            "missing. Build it with `cd depictio/viewer && pnpm run build:catalog-preview`.",
+            "missing. Build it with `cd depictio/viewer && pnpm run build:catalog-preview`. "
+            f"The published catalog is at {escape(remote_url)}.",
             "error",
         )
         raise typer.Exit(code=1)
@@ -223,7 +568,13 @@ def _serve_html(html: str, label: str, no_open: bool, port: int) -> None:
 
 @app.command("preview")
 def catalog_preview(
-    output_id: Annotated[str, typer.Argument(help="Output id, e.g. qiime2_alpha_diversity")],
+    output_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="TOOL_OR_OUTPUT",
+            help="An output id (qiime2_alpha_diversity) or a tool id (qiime2: all its outputs)",
+        ),
+    ],
     theme: Annotated[str, typer.Option("--theme", "-t", help="Theme: light or dark")] = "light",
     out: Annotated[
         str | None,
@@ -238,38 +589,53 @@ def catalog_preview(
 ) -> None:
     """Preview an output's components in the browser, on its bundled fixture.
 
+    Takes an output id, or a tool id to preview all of that tool's outputs on one
+    page (the gallery, filtered to the tool; a tool with one output opens it).
+
     Served on an ephemeral localhost server (Ctrl-C to stop); --out FILE exports a
     portable, self-contained HTML instead.
 
     Renders every renders_as target through the depictio React viewer's real
     ComponentRenderer (figure/card/table today). The data is computed Dash-free from
     the output's bundled fixture. Needs the prebuilt bundle
-    (cd depictio/viewer && pnpm run build:catalog-preview).
+    (cd depictio/viewer && pnpm run build:catalog-preview); without it (a PyPI
+    install), opens the output in the published catalog instead.
     """
-    from depictio.catalog.payload import CatalogPayloadError, render_html
-    from depictio.models.components.advanced_viz.catalog import load_catalog_entries
+    from depictio.catalog.payload import CatalogPayloadError, render_gallery_html, render_html
 
-    _require_bundle()
-    pair = next(
-        ((e, o) for e in load_catalog_entries() for o in e.outputs if o.id == output_id),
-        None,
-    )
-    if pair is None:
-        typer.echo(f"No output '{output_id}'. Try `depictio catalog list`.")
-        raise typer.Exit(code=1)
-    entry, output = pair
+    entry, output = resolve_ref(output_id)
+    if output is None and len(entry.outputs) == 1:
+        output = entry.outputs[0]
+    whole_tool = output is None
 
+    if _bundle_missing():
+        remote = (
+            catalog_site_url(tool_id=entry.id)
+            if whole_tool
+            else catalog_site_url(output_id=output.id)
+        )
+        if out:
+            _require_bundle(remote)
+        _open_published_catalog(remote, no_open, "preview")
+        return
+
+    label = f"catalog preview: {entry.id} ({len(entry.outputs)} outputs)" if whole_tool else None
     try:
         with _quiet_multiqc():
-            html = render_html(output, theme, tool=entry)
+            html = (
+                render_gallery_html([entry], theme)
+                if whole_tool
+                else render_html(output, theme, tool=entry)
+            )
     except CatalogPayloadError as exc:
         typer.echo(f"  could not preview {output_id!r}: {exc}")
         raise typer.Exit(code=1)
 
+    label = label or f"catalog preview: {output.id}"
     if out:
         _emit_html(html, Path(out), f"  Wrote preview to {out}", no_open)
     else:
-        _serve_html(html, f"catalog preview: {output_id}", no_open, port)
+        _serve_html(html, label, no_open, port)
 
 
 @app.command("gallery")
@@ -297,12 +663,18 @@ def catalog_gallery(
     instead.
 
     Served or exported, the page needs the prebuilt bundle
-    (cd depictio/viewer && pnpm run build:catalog-preview).
+    (cd depictio/viewer && pnpm run build:catalog-preview); without it (a PyPI
+    install), opens the published catalog instead (--out then fails).
     """
     from depictio.catalog.payload import CatalogPayloadError, render_gallery_html
     from depictio.models.components.advanced_viz.catalog import load_catalog_entries
 
-    _require_bundle()
+    if _bundle_missing():
+        remote = catalog_site_url()
+        if out:
+            _require_bundle(remote)
+        _open_published_catalog(remote, no_open, "gallery")
+        return
     entries = load_catalog_entries()
     if not entries:
         typer.echo("No catalog entries found.")

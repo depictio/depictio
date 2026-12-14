@@ -23,7 +23,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { useCommentsControl } from 'depictio-react-core';
+import { useCommentsControl, appUrl } from 'depictio-react-core';
 import type { CommentChange, DashboardChange, DataChange, FailedIngestion } from 'depictio-react-core';
 
 import ChangesModeSelect from './ChangesModeSelect';
@@ -253,7 +253,7 @@ const RowActions: React.FC<{
         <FeedIconAction
           icon="tabler:external-link"
           label="Open in project"
-          href={newRowsHref(projectId, change.dc_id, change.new_run_tags)}
+          href={appUrl(newRowsHref(projectId, change.dc_id, change.new_run_tags))}
           testId="changes-open-in-project"
         />
       )}
@@ -392,7 +392,7 @@ const RunRow: React.FC<{
             <FeedIconAction
               icon="tabler:external-link"
               label="Open the run in its project"
-              href={projectRunsHref(projectId, news.run)}
+              href={appUrl(projectRunsHref(projectId, news.run))}
               testId="changes-run-open"
             />
           )}
@@ -527,7 +527,7 @@ const CommentRow: React.FC<{ comment: CommentChange; ctx: ChangesSinceValue; onD
   const { sameTab, tabHref } = commentTarget(comment, ctx.tabId);
   const open = () => {
     if (!sameTab && tabHref) {
-      window.location.assign(tabHref);
+      window.location.assign(appUrl(tabHref));
       return;
     }
     onDone();

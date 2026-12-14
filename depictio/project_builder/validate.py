@@ -36,6 +36,9 @@ READER_OPTION_TYPES: dict[str, type | tuple[type, ...]] = {
     "null_values": list,
     "quote_char": str,
     "decimal_comma": bool,
+    "skip_rows_after_header": int,
+    "new_columns": list,
+    "truncate_ragged_lines": bool,
 }
 ALLOWED_POLARS_KWARGS = frozenset(READER_OPTION_TYPES)
 TEXT_TABLE_FORMATS = frozenset({"csv", "tsv"})
@@ -305,6 +308,10 @@ def _check_reader_options(properties: dict, where: str) -> None:
         raise _refuse(f"{where}: skip_rows can't be negative.")
     if "null_values" in kwargs and not all(isinstance(v, str) for v in kwargs["null_values"]):
         raise _refuse(f"{where}: null_values is a list of strings.")
+    if "new_columns" in kwargs and not all(isinstance(v, str) for v in kwargs["new_columns"]):
+        raise _refuse(f"{where}: new_columns is a list of names.")
+    if "skip_rows_after_header" in kwargs and kwargs["skip_rows_after_header"] < 0:
+        raise _refuse(f"{where}: skip_rows_after_header can't be negative.")
 
 
 def _check_coordinates(properties: dict, where: str) -> None:

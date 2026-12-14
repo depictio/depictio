@@ -44,6 +44,7 @@ import {
   useChromeStyle,
   useIsStaticBundle,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 
 import { CONTENT_WIDTHS, useContentWidthPref } from '../../../hooks/useContentWidthPref';
@@ -579,7 +580,7 @@ const DeskLayout: React.FC<DashboardShellProps> = ({
                 icon={<BookOpenText size={ICON} strokeWidth={stroke} aria-hidden />}
                 label="Guide"
                 tooltip={nav.model.guide.open ? 'Close the guide' : 'Guide'}
-                href={nav.model.guide.href}
+                href={appUrl(nav.model.guide.href)}
                 onClick={nav.model.guide.onClick}
                 active={nav.model.guide.open}
                 tourId="guide"
@@ -606,7 +607,7 @@ const DeskLayout: React.FC<DashboardShellProps> = ({
                   open={sideOpen}
                   icon={<ArrowLeft size={ICON - 1} strokeWidth={stroke} aria-hidden />}
                   label="All dashboards"
-                  href={nav.model.backHref}
+                  href={appUrl(nav.model.backHref)}
                 />
               </>
             )}

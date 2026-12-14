@@ -13,6 +13,7 @@ import typer
 from rich.markup import escape
 from rich.text import Text
 
+from depictio.base_path import normalize_base_url
 from depictio.cli.cli import local_homes
 from depictio.cli.cli.local_clone import clone_home
 from depictio.cli.cli.local_compose import export_compose
@@ -256,6 +257,7 @@ def _warn_ignored_flags(
     screenshots: bool | None,
     data_roots: list[str],
     reload: bool = False,
+    base_url: str | None = None,
 ) -> None:
     """Name the flags that differ from what the running server was started with:
     they apply at startup only. --examples is covered by _wait_for_examples."""
@@ -266,6 +268,8 @@ def _warn_ignored_flags(
         ignored.append("--screenshots" if screenshots else "--no-screenshots")
     if reload and not state.reload:
         ignored.append("--reload")
+    if base_url is not None and normalize_base_url(base_url) != state.base_path:
+        ignored.append("--base-url")
     for flag in ignored:
         _warn(f"{flag} is ignored: the server is already running (depictio local down first)")
     # Unknown for a server started before they were recorded.
@@ -352,6 +356,7 @@ def _start_or_reuse(
     data_roots: list[str],
     code: Path | None = None,
     reload: bool = False,
+    base_url: str | None = None,
 ) -> State:
     """The server already running, else a new one; exits 1 on failure, and 130 on
     Ctrl-C (128 + the signal for SIGTERM and SIGHUP).
@@ -383,7 +388,7 @@ def _start_or_reuse(
                     "depictio local down first, or use another DEPICTIO_LOCAL_HOME"
                 )
             _info(f"Depictio is already running at {state.url}")
-            _warn_ignored_flags(state, port, screenshots, data_roots, reload)
+            _warn_ignored_flags(state, port, screenshots, data_roots, reload, base_url)
             _prepare_viewer(paths, running=True, code=code)
             _restore_cli_config(paths, state)
             return state
@@ -406,6 +411,7 @@ def _start_or_reuse(
                 data_roots=data_roots,
                 code=code,
                 reload=reload,
+                base_url=base_url,
             )
     except LocalStackError as exc:
         _fail(str(exc))
@@ -483,7 +489,7 @@ def _wait_for_examples(paths: Paths, state: State, asked: list[str]) -> list[str
 
 def _print_summary(paths: Paths, state: State, examples: list[str]) -> None:
     """Where things are, then what to run next, as two blocks of aligned rows."""
-    rich_print_checked_statement(f"Depictio is ready: {escape(state.url)}/dashboards", "success")
+    rich_print_checked_statement(f"Depictio is ready: {escape(state.dashboards_url)}", "success")
     where = [("Examples", ", ".join(examples))] if examples else []
     where += [("Data", str(paths.home)), ("Logs", str(paths.logs))]
     # --server local reads the CLI configuration this home holds, admin token included.
@@ -509,11 +515,22 @@ def _print_summary(paths: Paths, state: State, examples: list[str]) -> None:
 
 def _open_dashboards(state: State, announce: bool = False) -> None:
     """Open the dashboards page in a browser, or say how to reach it without a display."""
-    url = f"{state.url}/dashboards"
-    if _has_display():
+    url = state.dashboards_url
+    if state.base_path and not state.public_url:
+        # A proxy whose host this machine does not know.
+        _info(
+            f"Behind this JupyterHub, open https://<your hub>{url} in your browser "
+            "(it needs jupyter-server-proxy)"
+        )
+        return
+    # code-server sets $BROWSER to open tabs on the reader's machine.
+    if _has_display() or (state.public_url and os.environ.get("BROWSER")):
         if announce:
             _info(f"Opening {url}")
         webbrowser.open(url)
+        return
+    if state.public_url:
+        _info(f"Open {url}")
         return
     api_port = state.api_port
     _info(
@@ -581,6 +598,14 @@ def up(
             "(native file events, needs watchfiles). Off by default.",
         ),
     ] = False,
+    base_url: Annotated[
+        str | None,
+        typer.Option(
+            "--base-url",
+            help="URL path the app is served under, behind a proxy. Detected on "
+            "JupyterHub, code-server and Codespaces; '' for none.",
+        ),
+    ] = None,
     # Moved to `depictio ingest --server local`: parsed only to say so.
     template: Annotated[str | None, typer.Option("--template", hidden=True)] = None,
     data_root: Annotated[str | None, typer.Option("--data-root", hidden=True)] = None,
@@ -615,7 +640,7 @@ def up(
     except LocalStackError as exc:
         _fail(str(exc))
     with lock:
-        state = _start_or_reuse(paths, port, seed, screenshots, data_roots, code, reload)
+        state = _start_or_reuse(paths, port, seed, screenshots, data_roots, code, reload, base_url)
     present = _wait_for_examples(paths, state, seed.split(",") if examples else [])
     _print_summary(paths, state, present)
     if open_browser:
@@ -709,7 +734,7 @@ def status():
         f"API at {escape(state.url)} {'is reachable' if healthy else 'is not reachable'}",
         "success" if healthy else "error",
     )
-    rows = [("Dashboards", f"{state.url}/dashboards"), ("Logs", str(Path(state.home) / "logs"))]
+    rows = [("Dashboards", state.dashboards_url), ("Logs", str(Path(state.home) / "logs"))]
     if state.code_path:
         rows.append(("Code", state.code_path + (" (reload on change)" if state.reload else "")))
     _print_rows(rows)

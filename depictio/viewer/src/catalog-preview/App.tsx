@@ -151,6 +151,20 @@ const CatalogApp: React.FC<{ g: CatalogGlobal }> = ({ g }) => {
     setLanding(false);
     window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
   }, []);
+  // "Tools" in the bar: the tool list, with nothing open and no tool, type or
+  // category route left in the state or the URL. `#browse` names the route so a
+  // forward step back to it lands here, not on the front page.
+  const showToolList = useCallback(() => {
+    setLanding(false);
+    setSelected(null);
+    setToolRoute(null);
+    setTypeRoute(null);
+    setCategoryRoute(null);
+    const next = hashWith('browse', '1', ['output', 'tool', 'type', 'category']);
+    if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.pushState({ outputId: null }, '', next);
+    }
+  }, []);
   const goHome = useCallback(() => {
     setLanding(true);
     setSelected(null);
@@ -230,6 +244,7 @@ const CatalogApp: React.FC<{ g: CatalogGlobal }> = ({ g }) => {
         theme={g.theme}
         initialToolFilter={toolRoute ? [toolRoute] : undefined}
         onHome={siteFront ? goHome : undefined}
+        onShowTools={showToolList}
         initialTypeFilter={typeRoute ? [typeRoute] : undefined}
         initialCategoryFilter={categoryRoute ? [categoryRoute] : undefined}
         key={`${typeRoute ?? 'all'}|${categoryRoute ?? 'all'}`}

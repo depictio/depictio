@@ -37,9 +37,11 @@ import type {
   CatalogOutputMatch,
   CatalogRender,
 } from 'depictio-react-core';
-import { catalogToolUrl, componentTypeVisual, defaultLayoutForType } from 'depictio-react-core';
+import { catalogToolUrl, componentTypeVisual, defaultLayoutForType, appUrl } from 'depictio-react-core';
+import { figureKindLabel } from '../../catalog-shared/renderKind';
 import {
   buildTileSnippet,
+  catalogRenderId,
   snippetNeedsBinding,
 } from '../../catalog-shared/tileSnippet';
 import PreviewLoading from '../shared/PreviewLoading';
@@ -61,7 +63,7 @@ interface CatalogPreviewPanelProps {
 /** What distinguishes one render of an output from its siblings. */
 export function renderVariant(render: CatalogRender, vizKinds: VizKinds): string {
   if (render.kind) return vizKinds.get(render.kind)?.label ?? render.kind.replace(/_/g, ' ');
-  if (render.visu_type) return render.visu_type;
+  if (render.visu_type) return figureKindLabel(render);
   if (render.aggregation)
     return render.column ? `${render.aggregation} · ${render.column}` : render.aggregation;
   if (render.code) return 'custom code';
@@ -89,7 +91,7 @@ export function matchTitle(match: CatalogOutputMatch): string {
   return match.origin_tool ? `${name} (${match.origin_tool})` : name;
 }
 
-const PREVIEW_BASE = '/depictio/api/v1/catalog/output';
+const PREVIEW_BASE = appUrl('/depictio/api/v1/catalog/output');
 
 // DashboardGrid's lg-breakpoint geometry (see DashboardGrid.tsx). Mirrored here
 // so the preview frame is the same box the component gets on the dashboard.
@@ -182,7 +184,7 @@ const OutLink: React.FC<{ href: string; icon: string; label: string }> = ({
   icon,
   label,
 }) => (
-  <Anchor href={href} target="_blank" rel="noreferrer" size="xs" title={href}>
+  <Anchor href={appUrl(href)} target="_blank" rel="noreferrer" size="xs" title={href}>
     <Group gap={4} wrap="nowrap" component="span" display="inline-flex">
       <Icon icon={icon} width={13} />
       <Text span>{label}</Text>
@@ -272,7 +274,9 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   }, [viewportEl]);
 
   const current = renders[selectedIdx] ?? renders[0];
-  const renderId = `${match.output_id}-${selectedIdx}`;
+  // The bundle numbers renders over the output's full list; a columns match
+  // offers only some, so use the position the server sent, not the tab's.
+  const renderId = catalogRenderId(match.output_id, current, selectedIdx);
   const tileBox = defaultLayoutForType(current?.component ?? '', 'right', 0);
   const box = { ...tileBox, ...(PREVIEW_BOX[current?.component ?? ''] ?? {}) };
   const tileHeight = box.h * GRID_ROW_HEIGHT + (box.h - 1) * GRID_MARGIN_Y;
@@ -370,7 +374,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
         className="bgl-cat-bar"
         style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
       >
-        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: '1 1 0' }}>
           <Badge variant="dot" color={tone} size="sm" style={{ flexShrink: 0 }}>
             {toolName}
           </Badge>
@@ -386,7 +390,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
             </Code>
           </Tooltip>
           {match.description && (
-            <Text size="xs" c="dimmed" lineClamp={1} style={{ minWidth: 0 }}>
+            <Text size="xs" c="dimmed" truncate="end" style={{ minWidth: 0, flex: '1 1 0' }}>
               {match.description}
             </Text>
           )}
@@ -474,8 +478,10 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                   </ActionIcon>
                 </Tooltip>
               </Popover.Target>
-              <Popover.Dropdown p="sm">
-                <Stack gap={6}>
+              {/* Bounded: a long line scrolls inside the box, the popover never
+                  widens past the viewport. */}
+              <Popover.Dropdown p="sm" style={{ maxWidth: 'min(640px, calc(100vw - 32px))' }}>
+                <Stack gap={6} style={{ minWidth: 0 }}>
                   <Group justify="space-between" wrap="nowrap" gap="xs">
                     <Text size="xs" c="dimmed">
                       Paste under a dashboard&rsquo;s <Code fz={10}>components:</Code>
@@ -492,7 +498,16 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                       </ActionIcon>
                     </Tooltip>
                   </Group>
-                  <Code block fz={11} style={{ whiteSpace: 'pre', overflowX: 'auto' }}>
+                  <Code
+                    block
+                    fz={11}
+                    style={{
+                      whiteSpace: 'pre',
+                      overflow: 'auto',
+                      maxWidth: '100%',
+                      maxHeight: 'min(60vh, 420px)',
+                    }}
+                  >
                     {useSnippet}
                   </Code>
                   {snippetUnbound ? (
@@ -627,7 +642,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
           {previewLoading && <PreviewLoading label="Loading preview…" />}
           <iframe
             key={previewUrl}
-            src={previewUrl}
+            src={appUrl(previewUrl)}
             onLoad={() => setLoadedUrl(previewUrl)}
             style={{
               width: '100%',

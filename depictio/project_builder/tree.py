@@ -7,6 +7,7 @@ from typing import Any
 from depictio.cli.cli.utils.data_root import DataRoot
 from depictio.models.local_access import is_hidden_name
 from depictio.project_builder.errors import BuilderRefused
+from depictio.project_builder.ignore import ignored_reason, is_large
 from depictio.project_builder.roots import confine_rel
 from depictio.project_builder.stores import is_store_name
 
@@ -37,6 +38,12 @@ def list_folder(root: DataRoot, rel: str = "") -> dict[str, Any]:
                 "is_dir": entry.is_dir,
                 "size": entry.size,
                 "store": "zarr" if entry.is_dir and is_store_name(entry.name) else None,
+                # On the default ignore list (pipeline bookkeeping, logs, reports),
+                # and a file too large to be added on its own.
+                "ignored": ignored_reason(
+                    f"{rel}/{entry.name}" if rel else entry.name, is_dir=entry.is_dir
+                ),
+                "large": not entry.is_dir and is_large(entry.size),
             }
             for entry in shown
         ],

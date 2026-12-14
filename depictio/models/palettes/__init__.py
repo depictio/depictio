@@ -173,6 +173,18 @@ def font_family() -> str:
     return load()["chrome"]["font_family"]
 
 
+def font_sizes() -> dict[str, int]:
+    """Plot text sizes in px: ``base``, ``tick``, ``axis_title``, ``legend``,
+    ``colorbar_tick``, ``hover``, ``annotation``, ``title``."""
+    sizes = load()["chrome"]["font_sizes"]
+    return {k: v for k, v in sizes.items() if not k.startswith("$")}
+
+
+def font_size(role: str) -> int:
+    """One plot text size by role (see :func:`font_sizes`)."""
+    return font_sizes()[role]
+
+
 def style() -> dict[str, Any]:
     """The overview style's constants: ``bar_corner_radius``, ``top_n``, ``scatter_markers``."""
     return load()["style"]

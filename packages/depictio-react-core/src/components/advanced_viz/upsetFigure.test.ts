@@ -169,6 +169,33 @@ describe('colourUpsetSets', () => {
     expect(colorOf(one)).toEqual(['#333333', '#f5a11b', '#1a4f8f', '#333333']);
   });
 
+  it('never gives a set colour to the annotation tracks, whatever the colouring mode', () => {
+    // The Kingdom track: one stacked-bar trace per category, drawn on its own
+    // axes below the intersection bars, a single colour per trace.
+    const bacteria = {
+      type: 'bar',
+      name: 'Kingdom: Bacteria',
+      legendgroup: 'Kingdom',
+      x: [0, 1, 2, 3],
+      y: [1, 0.8, 0.9, 1],
+      marker: { color: '#925FC4' },
+      xaxis: 'x4',
+      yaxis: 'y4',
+    };
+    const archaea = { ...bacteria, name: 'Kingdom: Archaea', y: [0, 0.2, 0.1, 0], marker: { color: '#EBD244' } };
+    const single = { ...intersectionBars, marker: { color: '#333333' } };
+    for (const perSet of [true, false]) {
+      for (const bars of [intersectionBars, single]) {
+        const [, kingdom, , size] = colourUpsetSets([bars, bacteria, archaea, setSizes], layout, SITES, perSet);
+        expect(kingdom).toBe(bacteria);
+        expect(colorOf(kingdom)).toBe('#925FC4');
+        expect(colorOf(size)).toEqual(['#1a4f8f', '#f5a11b', '#00a550']);
+      }
+    }
+    const [, , second] = colourUpsetSets([single, bacteria, archaea], layout, SITES, true);
+    expect(colorOf(second)).toBe('#EBD244');
+  });
+
   it('returns the figure unchanged without colours, and never mutates it', () => {
     expect(colourUpsetSets(figure, layout, null)).toBe(figure);
     expect(setSizes.marker.color).toBe('#333333');

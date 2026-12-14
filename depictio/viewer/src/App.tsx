@@ -96,6 +96,8 @@ import {
   GenomeDebugPanel,
   bundleOpeningFilters,
   useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   DashboardData,
@@ -186,14 +188,13 @@ import { LandingHost } from './landing';
 import { DashboardSpotlight } from './spotlight';
 import { useLayoutOverride } from './layoutOverride';
 import type { SettingsSectionKey } from './chrome/SettingsDrawer';
-import ExportStaticModal from './chrome/ExportStaticModal';
 import VersionPreviewBanner from './versions/VersionPreviewBanner';
 import { dashboardHref } from './dashboards/lib/dashboardLinks';
 import ChangeMarksProvider from './changes/ChangeMarksProvider';
 import ChangesHeaderButton from './changes/ChangesHeaderButton';
 import type { NewsSplit } from './changes/newsSplit';
 import type { BulkComputeOptions } from 'depictio-react-core';
-import { panelsFromGroups } from 'depictio-react-core';
+import { ChromeButton, panelsFromGroups } from 'depictio-react-core';
 import { useFocusFromUrl } from './lib/focusComponent';
 
 /**
@@ -351,8 +352,6 @@ const App: React.FC = () => {
   const [mobileOpened, { toggle: toggleMobile }] = useDisclosure(false);
   const [settingsOpened, { open: openSettings, close: closeSettings }] = useDisclosure(false);
   const [searchOpened, { open: openSearch, close: closeSearch }] = useDisclosure(false);
-  const [exportStaticOpened, { open: openExportStatic, close: closeExportStatic }] =
-    useDisclosure(false);
   // The section the settings open on when something asks for one (the Guide's
   // "Open Your view"); unset, they open on the one last visited.
   const [settingsSection, setSettingsSection] = useState<SettingsSectionKey | undefined>();
@@ -2035,7 +2034,7 @@ const App: React.FC = () => {
                 <Group gap={8} wrap="nowrap" style={{ flexShrink: 0 }}>
                   <Button
                     component="a"
-                    href={`/projects/${ingestionProjectId}#ingestion`}
+                    href={appUrl(`/projects/${ingestionProjectId}#ingestion`)}
                     size="xs"
                     radius="xl"
                     variant="white"
@@ -2154,13 +2153,13 @@ const App: React.FC = () => {
                     width: 72,
                     height: 72,
                     borderRadius: '50%',
-                    background: 'var(--mantine-color-gray-1)',
+                    background: 'light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5))',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Icon icon="mdi:view-dashboard-outline" width={36} color="var(--mantine-color-gray-5)" />
+                  <Icon icon="mdi:view-dashboard-outline" width={36} color="light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))" />
                 </Box>
                 <Stack gap={4} align="center">
                   <Title order={4} fw={700} ta="center">
@@ -2172,15 +2171,12 @@ const App: React.FC = () => {
                   </Text>
                 </Stack>
                 {canEditNow && (
-                  <Button
-                    component="a"
-                    href={`/dashboard-edit/${dashboardId}`}
-                    leftSection={<Icon icon="mdi:pencil" width={16} />}
-                    size="md"
-                    variant="filled"
-                  >
-                    Start editing
-                  </Button>
+                  <ChromeButton
+                    role="primary"
+                    icon="edit"
+                    label="Start editing"
+                    href={appUrl(`/dashboard-edit/${dashboardId}`)}
+                  />
                 )}
               </Stack>
             </Center>
@@ -2368,13 +2364,7 @@ const App: React.FC = () => {
         dashboard={dashboard}
         initialSection={settingsSection}
         dashboardId={dashboardId}
-        // Hand off rather than stack: a Modal opened over a still-open
-        // settings modal leaves two Mantine focus traps and two overlays
-        // fighting each other.
-        onExportStatic={() => {
-          closeSettings();
-          openExportStatic();
-        }}
+        staticExport
         getAnalysisState={getAnalysisState}
         previewing={Boolean(previewVersionId)}
         canEditReport={canEditNow || reportEditable}
@@ -2388,13 +2378,6 @@ const App: React.FC = () => {
               }
             : undefined
         }
-      />
-      <ExportStaticModal
-        opened={exportStaticOpened}
-        onClose={closeExportStatic}
-        dashboardId={dashboardId}
-        dashboardTitle={dashboard?.title ?? null}
-        getAnalysisState={getAnalysisState}
       />
       {/* Opens on a dashboard's `params:` links. */}
       <RunParametersHost dashboard={dashboard} />
@@ -2612,7 +2595,7 @@ export default App;
 // ---------------------------------------------------------------------------
 
 function extractDashboardId(): string | null {
-  const path = window.location.pathname;
+  const path = appPathname();
   const match = path.match(/\/dashboard\/([^/?#]+)/);
   if (match?.[1]) return match[1];
   // Serverless static bundles have no /dashboard/<id> route (they load from

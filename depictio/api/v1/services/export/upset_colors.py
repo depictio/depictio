@@ -159,6 +159,20 @@ def resolve_upset_set_colors(
     return merged or None
 
 
+def _axes_key(t: Trace) -> str:
+    return f"{t.get('xaxis') or 'x'}|{t.get('yaxis') or 'y'}"
+
+
+def _intersection_bar_axes(data: list[Trace]) -> str | None:
+    """The axes of the intersection-size bars: plotly-upset adds them before
+    every annotation track, so they are the first vertical bar trace's. The
+    annotation tracks draw on their own axes and are never recoloured by set."""
+    for t in data:
+        if t.get("type") == "bar" and not _is_set_size_bars(t):
+            return _axes_key(t)
+    return None
+
+
 def _colour_at(original: Any, i: int) -> Any:
     if isinstance(original, (list, tuple)):
         return original[i] if i < len(original) else None
@@ -198,6 +212,7 @@ def colour_upset_sets(
     axes = _set_name_axes(layout)
     names = upset_set_names(layout)
     column_sets = _upset_column_sets(data, layout)
+    bar_axes = _intersection_bar_axes(data)
 
     def set_of_row(y: Any) -> str | None:
         row = _integer(y)
@@ -211,7 +226,7 @@ def colour_upset_sets(
             out.append(_recoloured(t, lambda i, ys=ys: set_of_row(ys[i]) if i < len(ys) else None))
             continue
         per_bar = isinstance((t.get("marker") or {}).get("color"), (list, tuple))
-        if t.get("type") == "bar" and per_bar:
+        if t.get("type") == "bar" and per_bar and _axes_key(t) == bar_axes:
             xs = _values(t.get("x"))
 
             def single_set_colour(i: int, xs=xs) -> str | None:

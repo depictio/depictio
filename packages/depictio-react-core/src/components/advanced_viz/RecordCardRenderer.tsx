@@ -37,6 +37,7 @@ import {
 } from './record_card/recordDefault';
 import { usePersistedVizControl } from './usePersistedVizControl';
 import { demandForPx } from './contentDemand';
+import { appUrl } from '../../basePath';
 
 /** One `label / value` line inside a card, at `size="xs"` with `gap={2}`. */
 const FIELD_LINE_PX = 20;
@@ -501,7 +502,7 @@ const RecordCardRenderer: React.FC<Props> = ({ metadata, filters, refreshTick })
                             style={{ textTransform: 'none' }}
                           >
                             <Anchor
-                              href={link.href}
+                              href={appUrl(link.href)}
                               target="_blank"
                               rel="noreferrer noopener"
                               size="xs"

@@ -787,7 +787,7 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-08-29T00:00:00.000000",
-      "description": "Which lineages make up the community, and do the groups carry them in different shares? Each tip is one of the eight largest phyla, coloured by kingdom, with a dot whose area is its mean share of a sample's reads. The strip of dots beside it gives the same share inside each Habitat group.\nHow to read: a large dot is a dominant phylum, and dots of similar size across the strip mean the groups carry that phylum alike. A dot that shrinks or vanishes in one group means the phylum is found mostly elsewhere. Open [Phylogeny](tab:Phylogeny) for the tree of every ASV and [Differential Abundance](tab:Differential Abundance) to test the differences.\nLines and annotations: branches join each phylum to its neighbours in the ASV tree, placed at its largest clean clade, and their lengths are not to scale. A line under the tree states how many further phyla are not shown and their combined share. No cut-off is drawn.\nNote: with more than 3,000 ASVs, the tree keeps only the 3,000 most abundant, a readability cap of this dashboard.",
+      "description": "Which lineages make up the community, and do the groups carry them in different shares? Each tip is one of the eight largest phyla, coloured by phylum, with a dot whose area is its mean share of a sample's reads. The strip of dots beside it gives the same share inside each Habitat group.\nHow to read: a large dot is a dominant phylum, and dots of similar size across the strip mean the groups carry that phylum alike. A dot that shrinks or vanishes in one group means the phylum is found mostly elsewhere. Open [Phylogeny](tab:Phylogeny) for the tree of every ASV and [Differential Abundance](tab:Differential Abundance) to test the differences.\nLines and annotations: branches join each phylum to its neighbours in the ASV tree, placed at its largest clean clade, and their lengths are not to scale. A line under the tree states how many further phyla are not shown and their combined share. No cut-off is drawn.\nNote: with more than 3,000 ASVs, the tree keeps only the 3,000 most abundant, a readability cap of this dashboard.",
       "title_size": "sm",
       "title_align": "left",
       "section": "Findings",
@@ -810,7 +810,7 @@
         },
         "metadata_dc_tag": "phylogenetic_tree_metadata_canonical",
         "taxon_col": "taxon",
-        "color_col": "Kingdom",
+        "color_col": "Phylum",
         "label_col": null,
         "extra_color_cols": [
           "dominant_habitat"
@@ -1798,22 +1798,22 @@
       "Eukaryota": "#E53935"
     },
     "Phylum": {
-      "Pseudomonadota": "#F68B33",
-      "Acidobacteriota": "#37ADA1",
+      "Pseudomonadota": "#6EC863",
+      "Acidobacteriota": "#632F90",
       "Unclassified": "#868e96",
-      "Bacteroidota": "#F288C0",
-      "Desulfobacterota": "#6495ED",
-      "Actinomycetota": "#6EC863",
-      "Verrucomicrobiota": "#632F90",
+      "Bacteroidota": "#B85E00",
+      "Desulfobacterota": "#007A70",
+      "Actinomycetota": "#BB578E",
+      "Verrucomicrobiota": "#3664B7",
       "Thermoproteota": "#B69F00",
       "Chloroflexota": "#A2000E",
       "Other": "#adb5bd"
     },
     "habitat": {
-      "Groundwater": "#B85E00",
-      "Riverwater": "#007A70",
-      "Sediment": "#BB578E",
-      "Soil": "#3664B7"
+      "Groundwater": "#F68B33",
+      "Riverwater": "#37ADA1",
+      "Sediment": "#F288C0",
+      "Soil": "#6495ED"
     }
   },
   "funnel_filtering": true,

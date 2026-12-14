@@ -281,7 +281,7 @@ class TestMapLiteComponentValidation:
 
     def test_valid_choropleth_aggregation(self):
         """Valid choropleth_aggregation values should pass."""
-        for agg in ("count", "sum", "mean", "min", "max"):
+        for agg in ("count", "sum", "mean", "min", "max", "mode"):
             comp = MapLiteComponent(
                 tag=f"agg-{agg}",
                 lat_column="lat",
@@ -481,3 +481,256 @@ class TestMapPlacementExport:
         comp = comp if isinstance(comp, dict) else comp.model_dump()
         assert comp["placement"] == "floating"
         assert comp["floating_initial_state"] == "hidden"
+
+
+# ============================================================================
+# Country-level map (choropleth_country): Plotly's own geometry, no GeoJSON
+# ============================================================================
+
+
+class TestMapLiteComponentCountry:
+    def test_minimal_country_map_needs_no_geojson_lat_lon_or_color(self):
+        comp = MapLiteComponent(
+            tag="by-country", map_type="choropleth_country", locations_column="country"
+        )
+        assert comp.location_mode == "iso3"
+        assert comp.lat_column is None and comp.color_column is None
+        assert comp.geojson_data is None and comp.geojson_url is None
+
+    @pytest.mark.parametrize("mode", ["iso3", "iso2", "country_names"])
+    def test_location_modes(self, mode: str):
+        comp = MapLiteComponent(
+            tag="m",
+            map_type="choropleth_country",
+            locations_column="c",
+            location_mode=mode,
+            color_column="amount",
+            choropleth_aggregation="sum",
+        )
+        assert comp.location_mode == mode
+
+    def test_requires_locations_column(self):
+        with pytest.raises(ValidationError, match="locations_column is required"):
+            MapLiteComponent(tag="m", map_type="choropleth_country")
+
+    def test_rejects_unknown_location_mode(self):
+        with pytest.raises(ValidationError, match="Invalid location_mode"):
+            MapLiteComponent(
+                tag="m",
+                map_type="choropleth_country",
+                locations_column="c",
+                location_mode="fips",
+            )
+
+    def test_value_aggregation_needs_a_value_column(self):
+        with pytest.raises(ValidationError, match="color_column is required"):
+            MapLiteComponent(
+                tag="m",
+                map_type="choropleth_country",
+                locations_column="c",
+                choropleth_aggregation="mean",
+            )
+
+    def test_count_needs_no_value_column(self):
+        comp = MapLiteComponent(
+            tag="m",
+            map_type="choropleth_country",
+            locations_column="c",
+            choropleth_aggregation="count",
+        )
+        assert comp.choropleth_aggregation == "count"
+
+    def test_selection_is_refused(self):
+        with pytest.raises(ValidationError, match="not supported for choropleth_country"):
+            MapLiteComponent(
+                tag="m",
+                map_type="choropleth_country",
+                locations_column="c",
+                selection_enabled=True,
+                selection_column="c",
+            )
+
+    def test_geojson_choropleth_is_unchanged(self):
+        with pytest.raises(ValidationError, match="geojson_data, geojson_url, or geojson_dc_id"):
+            MapLiteComponent(
+                tag="m", map_type="choropleth_map", locations_column="c", color_column="v"
+            )
+
+    def test_location_mode_round_trips_through_the_dashboard(self):
+        base = {
+            "tag": "by-country",
+            "component_type": "map",
+            "workflow_tag": "wf/x",
+            "data_collection_tag": "dc",
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "location_mode": "country_names",
+            "color_column": "amount",
+            "choropleth_aggregation": "sum",
+        }
+        full = _dashboard_with(base).to_full()
+        stored = full["stored_metadata"][0]
+        assert stored["map_type"] == "choropleth_country"
+        assert stored["location_mode"] == "country_names"
+
+        lite = DashboardDataLite.from_full(
+            {
+                "dashboard_id": "d1",
+                "title": "T",
+                "project_id": "p1",
+                "version": "1.0.0",
+                "stored_metadata": [stored],
+            }
+        )
+        reimported = DashboardDataLite(**yaml.safe_load(lite.to_yaml()))
+        comp = reimported.components[0]
+        comp = comp if isinstance(comp, dict) else comp.model_dump()
+        assert comp["map_type"] == "choropleth_country"
+        assert comp["location_mode"] == "country_names"
+        assert comp["choropleth_aggregation"] == "sum"
+
+    @pytest.mark.parametrize(
+        "scope", ["world", "europe", "africa", "asia", "north america", "south america"]
+    )
+    def test_geo_scopes(self, scope: str):
+        comp = MapLiteComponent(
+            tag="m", map_type="choropleth_country", locations_column="c", geo_scope=scope
+        )
+        assert comp.geo_scope == scope
+
+    def test_geo_scope_defaults_to_world(self):
+        comp = MapLiteComponent(tag="m", map_type="choropleth_country", locations_column="c")
+        assert comp.geo_scope == "world"
+
+    def test_rejects_unknown_geo_scope(self):
+        with pytest.raises(ValidationError, match="Invalid geo_scope"):
+            MapLiteComponent(
+                tag="m", map_type="choropleth_country", locations_column="c", geo_scope="mars"
+            )
+
+    @pytest.mark.parametrize(
+        "projection", ["auto", "robinson", "natural earth", "equal earth", "mercator"]
+    )
+    def test_geo_projections(self, projection: str):
+        comp = MapLiteComponent(
+            tag="m",
+            map_type="choropleth_country",
+            locations_column="c",
+            geo_projection=projection,
+        )
+        assert comp.geo_projection == projection
+
+    def test_geo_projection_defaults_to_auto(self):
+        comp = MapLiteComponent(tag="m", map_type="choropleth_country", locations_column="c")
+        assert comp.geo_projection == "auto"
+
+    def test_rejects_unknown_geo_projection(self):
+        with pytest.raises(ValidationError, match="Invalid geo_projection"):
+            MapLiteComponent(
+                tag="m",
+                map_type="choropleth_country",
+                locations_column="c",
+                geo_projection="azimuthal equal area",
+            )
+
+    def test_default_projection_round_trips_as_auto(self):
+        base = {
+            "tag": "by-country",
+            "component_type": "map",
+            "workflow_tag": "wf/x",
+            "data_collection_tag": "dc",
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+        }
+        stored = _dashboard_with(base).to_full()["stored_metadata"][0]
+        assert stored["geo_projection"] == "auto"
+        lite = DashboardDataLite.from_full(
+            {
+                "dashboard_id": "d1",
+                "title": "T",
+                "project_id": "p1",
+                "version": "1.0.0",
+                "stored_metadata": [stored],
+            }
+        )
+        comp = DashboardDataLite(**yaml.safe_load(lite.to_yaml())).components[0]
+        comp = comp if isinstance(comp, dict) else comp.model_dump()
+        assert comp.get("geo_projection", "auto") == "auto"
+
+    def test_mode_is_a_valid_aggregation_and_needs_a_value_column(self):
+        comp = MapLiteComponent(
+            tag="m",
+            map_type="choropleth_country",
+            locations_column="c",
+            color_column="field",
+            choropleth_aggregation="mode",
+        )
+        assert comp.choropleth_aggregation == "mode"
+        with pytest.raises(ValidationError, match="color_column is required"):
+            MapLiteComponent(
+                tag="m",
+                map_type="choropleth_country",
+                locations_column="c",
+                choropleth_aggregation="mode",
+            )
+
+    def test_scope_scale_and_format_round_trip_through_the_dashboard(self):
+        base = {
+            "tag": "by-country",
+            "component_type": "map",
+            "workflow_tag": "wf/x",
+            "data_collection_tag": "dc",
+            "map_type": "choropleth_country",
+            "locations_column": "country",
+            "color_column": "rate",
+            "choropleth_aggregation": "mean",
+            "geo_scope": "europe",
+            "geo_projection": "natural earth",
+            "color_continuous_scale": "theme_diverging",
+            "value_format": ".0%",
+        }
+        stored = _dashboard_with(base).to_full()["stored_metadata"][0]
+        assert stored["geo_scope"] == "europe"
+        assert stored["geo_projection"] == "natural earth"
+        assert stored["value_format"] == ".0%"
+        lite = DashboardDataLite.from_full(
+            {
+                "dashboard_id": "d1",
+                "title": "T",
+                "project_id": "p1",
+                "version": "1.0.0",
+                "stored_metadata": [stored],
+            }
+        )
+        comp = DashboardDataLite(**yaml.safe_load(lite.to_yaml())).components[0]
+        comp = comp if isinstance(comp, dict) else comp.model_dump()
+        assert comp["geo_scope"] == "europe"
+        assert comp["geo_projection"] == "natural earth"
+        assert comp["color_continuous_scale"] == "theme_diverging"
+        assert comp["value_format"] == ".0%"
+
+    def test_a_stored_map_without_scope_is_a_world_map(self):
+        """Maps saved before ``geo_scope`` existed read back as world maps."""
+        lite = DashboardDataLite.from_full(
+            {
+                "dashboard_id": "d1",
+                "title": "T",
+                "project_id": "p1",
+                "version": "1.0.0",
+                "stored_metadata": [
+                    {
+                        "index": "a0f9dcf3-11cc-59ca-9293-8d9780344e54",
+                        "component_type": "map",
+                        "map_type": "choropleth_country",
+                        "locations_column": "country",
+                        "wf_tag": "wf/x",
+                        "dc_tag": "dc",
+                    }
+                ],
+            }
+        )
+        comp = DashboardDataLite(**yaml.safe_load(lite.to_yaml())).components[0]
+        comp = comp if isinstance(comp, dict) else comp.model_dump()
+        assert comp.get("geo_scope", "world") == "world"
+        # Nor does it write the default projection back out.
+        assert "geo_projection" not in comp or comp["geo_projection"] == "auto"

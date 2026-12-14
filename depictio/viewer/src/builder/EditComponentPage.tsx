@@ -17,7 +17,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { Pencil } from 'lucide-react';
-import { BrandScope, fetchDashboard } from 'depictio-react-core';
+import { BrandScope, fetchDashboard, appUrl } from 'depictio-react-core';
 import type { BrandTheme, StoredMetadata } from 'depictio-react-core';
 import { useBuilderStore } from './store/useBuilderStore';
 import StepDesign from './steps/StepDesign';
@@ -85,7 +85,7 @@ const EditComponentPage: React.FC<EditComponentPageProps> = ({
   };
 
   const cancel = () => {
-    window.location.assign(`/dashboard-edit/${dashboardId}`);
+    window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
   };
 
   const body = (

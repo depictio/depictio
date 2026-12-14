@@ -35,6 +35,7 @@ import {
   isWorkflowSelected,
 } from './lib/workflowIcons';
 import { useListingAccents } from '../lib/useListingAccents';
+import { appUrl } from 'depictio-react-core';
 
 const COLOR_OPTIONS: { value: string; label: string }[] = [
   { value: 'gray', label: 'Gray' },
@@ -334,7 +335,7 @@ const CreateDashboardModal: React.FC<CreateDashboardModalProps> = ({
                       </Text>
                       {previewIsImage ? (
                         <img
-                          src={effectiveIcon}
+                          src={appUrl(effectiveIcon)}
                           alt=""
                           style={{
                             width: 48,

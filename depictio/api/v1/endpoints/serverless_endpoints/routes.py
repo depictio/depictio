@@ -710,6 +710,7 @@ def dispatch_export_static(
             "email": getattr(current_user, "email", "") or "",
             "is_admin": bool(getattr(current_user, "is_admin", False)),
             "is_anonymous": bool(getattr(current_user, "is_anonymous", False)),
+            "is_temporary": bool(getattr(current_user, "is_temporary", False)),
         },
         "python_runtime": python_runtime,
     }

@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlparse
 
 import typer
+
+from depictio.base_path import resolve_proxy
 
 BUILD_PATH = "/projects/build"
 INSTALL_BUILDER = "uv tool install 'depictio[builder]'  (or: pip install 'depictio[builder]')"
@@ -68,30 +68,6 @@ def _viewer_dist() -> Path:
         )
         raise typer.Exit(code=1)
     return root / "viewer" / "dist"
-
-
-def resolve_proxy(
-    base_url_opt: str | None, port: int, environ: Mapping[str, str]
-) -> tuple[str, str | None]:
-    """``(base path, full public URL or None)`` the builder is served under.
-
-    Priority: ``--base-url`` (``""`` means no proxy) > ``$VSCODE_PROXY_URI`` (code-server's
-    ``https://host/user/u/codeserver/proxy/{{port}}/`` or a subdomain form, ignored without
-    ``{{port}}``) > GitHub Codespaces (``https://<name>-<port>.<domain>/``, empty base) >
-    ``$JUPYTERHUB_SERVICE_PREFIX/proxy/<port>`` (path only) > none (laptop, local devcontainer).
-    """
-    if base_url_opt is not None:
-        return base_url_opt.rstrip("/"), None
-    template = environ.get("VSCODE_PROXY_URI", "")
-    if "{{port}}" in template:
-        url = template.replace("{{port}}", str(port)).rstrip("/")
-        return urlparse(url).path.rstrip("/"), url + BUILD_PATH
-    codespace = environ.get("CODESPACE_NAME")
-    domain = environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN")
-    if codespace and domain:
-        return "", f"https://{codespace}-{port}.{domain}{BUILD_PATH}"
-    prefix = environ.get("JUPYTERHUB_SERVICE_PREFIX")
-    return (f"{prefix.rstrip('/')}/proxy/{port}" if prefix else ""), None
 
 
 def register_project_builder_command(app: typer.Typer) -> None:
@@ -142,6 +118,8 @@ def register_project_builder_command(app: typer.Typer) -> None:
         from depictio.project_builder.standalone import serve
 
         base_url, public_url = resolve_proxy(base_url, port, os.environ)
+        if public_url:
+            public_url += BUILD_PATH
         behind_proxy = bool(base_url or public_url)
         shown_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         typer.echo(f"  Depictio Project Builder on {root}")

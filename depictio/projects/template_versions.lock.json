@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "3.1.0",
-      "content_hash": "05d0f39d37dd4284c4c35dbf41cd54734b67f518136b4da6e820fab0195e8b89",
+      "version": "3.1.1",
+      "content_hash": "a3653a87f8a715ac39fe9bb63b9e2d8ab0259ffd85e0f71d8bf30455fe26b7c8",
       "catalog": {
         "adapterremoval": "1.1.0",
         "agat": "1.1.1",
@@ -52,7 +52,7 @@
         "famsa": "1.1.1",
         "fcsadaptor": "1.1.1",
         "fcsgx": "1.1.1",
-        "funcscan": "1.2.1",
+        "funcscan": "1.2.2",
         "fusioncatcher": "1.1.0",
         "fusioninspector": "1.1.0",
         "fusionreport": "1.1.0",
@@ -188,8 +188,8 @@
       }
     },
     "nf-core/ampliseq/2.18.0": {
-      "version": "1.9.0",
-      "content_hash": "61152867d670b497e42012dfee3d37ca14f53a508726fea5cf64c7ad0fb0e65e",
+      "version": "1.10.2",
+      "content_hash": "b13c2d7e8cb027c9e0ca574181452ff2215405dcda7bacc9df33c149c550b43f",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
@@ -198,8 +198,8 @@
       }
     },
     "nf-core/ampliseq/3.1.0": {
-      "version": "3.4.0",
-      "content_hash": "a851e7b67bbaf15221fb84b9f2dc0334d978e27dfb4bc9f94187c77970064a49",
+      "version": "3.5.2",
+      "content_hash": "fc5c1478ecb02d67cf0501dc4dcdc359592ee72539e30556cbf6bb31726d103c",
       "catalog": {
         "multiqc": "1.1.0",
         "qiime2": "2.2.0",
@@ -353,13 +353,13 @@
       }
     },
     "nf-core/funcscan/4.0.0": {
-      "version": "2.2.1",
-      "content_hash": "0131d7d3c7f9c87a7eb27a9bb2bd22e253cbb19359e0ddc1643e5e62af627162",
+      "version": "2.2.2",
+      "content_hash": "181888282de66fb7b2ba0c909b679d41b0995a2f9ca5b5c53f7737d9a0a1bcef",
       "catalog": {
         "ampcombi": "1.2.1",
         "combgc": "1.1.1",
         "dbcan": "1.1.1",
-        "funcscan": "1.2.1",
+        "funcscan": "1.2.2",
         "hamronization": "1.1.1"
       }
     },
@@ -819,8 +819,8 @@
       }
     },
     "nf-core/viralrecon/3.0.0": {
-      "version": "2.4.1",
-      "content_hash": "e0997e69af73982c01052cb993154a37f853e2c999c9289c27bdcb810c4ac7f1",
+      "version": "2.6.0",
+      "content_hash": "561ba3963daef87377f31dbd208aa16079fa974cf22a6e4d2f097aeea3cc1449",
       "catalog": {
         "ivar": "1.1.0",
         "mosdepth": "1.2.0",

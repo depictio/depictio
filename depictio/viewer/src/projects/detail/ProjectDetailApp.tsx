@@ -73,6 +73,8 @@ import {
   renameDataCollection,
   useBrandAccents,
   useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   TableEditStatus,
@@ -358,7 +360,7 @@ function engineDescription(wf: WorkflowShape): string | null {
 
 /** Read project ID from /projects/{id}[/permissions] pathname. */
 function readProjectIdFromPath(): string | null {
-  const m = window.location.pathname.match(/^\/projects\/([^/?#]+)/);
+  const m = appPathname().match(/^\/projects\/([^/?#]+)/);
   return m?.[1] || null;
 }
 
@@ -1221,7 +1223,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
   const createDashboardButton = (
     <Button
       component="a"
-      href={`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`}
+      href={appUrl(`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`)}
       leftSection={<Icon icon="mdi:view-dashboard-outline" width={16} />}
       data-disabled={!project ? true : undefined}
       data-testid="project-create-dashboard"
@@ -1291,7 +1293,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
               </Button>
               <Button
                 component="a"
-                href={`/projects/${projectId}/permissions`}
+                href={appUrl(`/projects/${projectId}/permissions`)}
                 variant="default"
                 leftSection={<ShieldCheck size={17} strokeWidth={1.8} aria-hidden />}
               >
@@ -1368,7 +1370,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
             </Button>
             <Button
               component="a"
-              href={`/projects/${projectId}/permissions`}
+              href={appUrl(`/projects/${projectId}/permissions`)}
               variant="subtle"
               color="blue"
               leftSection={<Icon icon="mdi:shield-account-outline" width={16} />}
@@ -1377,7 +1379,7 @@ const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) =
             </Button>
             <Button
               component="a"
-              href="/projects"
+              href={appUrl('/projects')}
               variant="subtle"
               color="gray"
               leftSection={<Icon icon="mdi:arrow-left" width={16} />}
@@ -1681,6 +1683,27 @@ const WORKFLOW_BRAND_IMAGE: Record<string, string> = {
   iwc: 'iwc.png',
 };
 
+/** An engine's mark where the workflow has no catalog (nf-core...) and the project no template. */
+const ENGINE_BRAND_IMAGE: Record<string, string> = {
+  nextflow: 'nextflow.png',
+  snakemake: 'snakemake.png',
+  galaxy: 'galaxy.png',
+  python: 'python.svg',
+  r: 'r.svg',
+};
+
+/** A workflow's brand image: the project's template source, else the
+ *  workflow's catalog, else its engine. */
+function brandImageFor(wf: WorkflowShape, templateSource: string | null, offline: boolean): string | undefined {
+  if (offline) return undefined;
+  const engine = typeof wf.engine === 'string' ? wf.engine : wf.engine?.name;
+  return (
+    (templateSource ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined) ||
+    (wf.catalog?.name ? WORKFLOW_BRAND_IMAGE[wf.catalog.name.toLowerCase()] : undefined) ||
+    (engine ? ENGINE_BRAND_IMAGE[engine.toLowerCase()] : undefined)
+  );
+}
+
 const WorkflowsPanel: React.FC<{
   workflows: WorkflowShape[];
   /** Lower-cased project template source (e.g. ``'nf-core'``) — when set we
@@ -1697,8 +1720,6 @@ const WorkflowsPanel: React.FC<{
   // nothing next to the file: the generic mark and the engine stand in (as
   // the template chip's initials do).
   const offline = useIsStaticBundle();
-  const brandImage =
-    templateSource && !offline ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined;
   if (glass) {
     // A lone workflow is the scope whether or not it was clicked, so it
     // always shows as selected and cannot be toggled off.
@@ -1734,6 +1755,7 @@ const WorkflowsPanel: React.FC<{
             const isSelected = only || id === selectedWorkflowId;
             const dcCount = wf.data_collections?.length ?? 0;
             const engine = engineDescription(wf);
+            const brandImage = brandImageFor(wf, templateSource, offline);
             const toggle = () => {
               if (!only) onSelect(isSelected ? null : id);
             };
@@ -1757,7 +1779,7 @@ const WorkflowsPanel: React.FC<{
                 <span className="pd-wf-chip">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt=""
                       width={22}
                       height={22}
@@ -1833,6 +1855,7 @@ const WorkflowsPanel: React.FC<{
           const isSelected = id === selectedWorkflowId;
           const dcCount = wf.data_collections?.length ?? 0;
           const engine = engineDescription(wf);
+          const brandImage = brandImageFor(wf, templateSource, offline);
           return (
             <Card
               key={id}
@@ -1857,7 +1880,7 @@ const WorkflowsPanel: React.FC<{
                 <Group gap="xs" wrap="nowrap">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt={templateSource ?? 'workflow'}
                       width={20}
                       height={20}

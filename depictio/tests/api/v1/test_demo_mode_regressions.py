@@ -65,6 +65,11 @@ async def test_reference_dashboard_seeding_defers_visibility_to_save(
 
     with (
         patch("depictio.api.v1.db.dashboards_collection", mock_collection),
+        # The seed is pruned against its project's collections; no project here.
+        patch(
+            "depictio.api.v1.endpoints.dashboards_endpoints.routes.projects_collection",
+            MagicMock(find_one=MagicMock(return_value=None)),
+        ),
         patch.object(db_init, "save_dashboard", side_effect=fake_save_dashboard),
         patch.object(db_init, "settings", mock_settings),
     ):

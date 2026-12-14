@@ -54,6 +54,11 @@ pre-commit run --all-files         # mandatory after all code changes
 ### Frontend
 - **Mantine 7** for all new components; the Dash/DMC frontend is fully removed
 - Never hardcode colors — prefer Mantine native theming, CSS variables as last resort
+- The app can be served under a path prefix (JupyterHub `/user/<u>/proxy/<port>/`): root paths
+  go through `appUrl` where they leave the app (navigation, `href`, `src`, `fetch`, WebSocket) and
+  `window.location.pathname` is read with `appPathname` (`depictio-react-core/src/basePath.ts`;
+  `basePathSinks.test.ts` guards the literal forms, not a variable `href`/`src`). Server side:
+  `depictio/base_path.py`, `DEPICTIO_FASTAPI_BASE_PATH`, set by `depictio local up` (`--base-url`)
 
 ### Environment & Config
 - Config source of truth: `depictio/api/v1/configs/settings_models.py`
@@ -341,7 +346,9 @@ CLI ingests data → Delta/S3/MongoDB → API serves → React viewer renders
   `sample_column`), `pipeline` (pipeline statistic, per run). `--per-run` forces `run`.
   A new recipe that mixes samples must be registered, or it is silently wrong once stacked
 - Lineage: `Aggregation.run_scope / computed_from_runs / inputs` and commit metadata
-  `depictio.run_scope / computed_from / inputs` (`tag@version`). Read by
+  `depictio.run_scope / computed_from / inputs` (`tag@version`). `Aggregation.source_files` holds
+  the files each glob source read (capped at 200 per source, kept on the newest commit only;
+  `record_source_files`): the lineage card lists them, never a listing made at display time. Read by
   `ProjectRun.dc_outputs`, `_delta_change.recomputed_run_tags` and the viewer history
 
 ### Data Collection Storage Families
