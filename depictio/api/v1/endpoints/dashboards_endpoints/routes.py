@@ -28,7 +28,10 @@ from depictio.api.v1.endpoints.dashboards_endpoints import version_store, versio
 from depictio.api.v1.endpoints.dashboards_endpoints.annotation_cascade import (
     delete_annotations_for_dashboards,
 )
-from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import refuse_new_figure_code
+from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import (
+    refuse_figure_code_without_rights,
+    refuse_new_figure_code,
+)
 from depictio.api.v1.endpoints.dashboards_endpoints.core_functions import (
     effective_category_colors,
     family_brand_theme,
@@ -1233,6 +1236,12 @@ async def save_dashboard(
 
         assert_dashboard_unlocked(existing_dashboard)
 
+        # The dashboard's own owner may save it without being an editor of the
+        # project (a copy a viewer made), but not bring in code to run.
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
+
         # Visibility, permissions and project binding all have dedicated,
         # owner-gated paths (project visibility toggle, creation-time
         # stamping, no-move rule shared with /edit). The client round-trips
@@ -1268,6 +1277,9 @@ async def save_dashboard(
                 status_code=403,
                 detail="You don't have permission to create a dashboard in this project.",
             )
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
         # In a published project only a visitor's own copy may be created.
         assert_dashboard_creation_allowed(
             project_id, current_user, save_payload.get("parent_dashboard_id")
