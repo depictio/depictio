@@ -47,6 +47,26 @@ export type MultiQCGroupPlan =
   /** Groups are on and this tile cannot honour them. */
   | { kind: 'declined'; reason: MultiQCGroupDecline; panelCount?: number };
 
+/**
+ * The panels of the groups, as a MultiQC tile reads them.
+ *
+ * A column's panels name no collection, which is right for a tile that holds the
+ * column itself. A MultiQC report holds none: the render route narrows it by
+ * following a link from the collection that does, and drops a constraint that
+ * names no collection (the split then drew every panel alike and the tile read
+ * "not grouped"). Saved groups carry their collection; a column carries it as
+ * `colorByColumn.dcId`.
+ */
+function multiqcPanels(groupRender: GroupRenderState, filters: readonly InteractiveFilter[]): PanelSpec[] {
+  const panels = panelsForGrouping(groupRender, filters);
+  const dcId = groupRender.colorByGroup ? undefined : groupRender.colorByColumn?.dcId;
+  if (!dcId) return panels;
+  return panels.map((panel) => ({
+    ...panel,
+    constraints: panel.constraints.map((c) => ({ ...c, metadata: { ...c.metadata, dc_id: dcId } })),
+  }));
+}
+
 /** An "Other" panel: the samples in none of the groups. */
 export function isOtherPanel(panel: PanelSpec): boolean {
   return panel.constraints.some(
@@ -80,7 +100,7 @@ export function planMultiQCGroups(
   if (!groupsAreOn(groupRender)) return { kind: 'none' };
 
   if (groupRender.display === 'facet') {
-    const panels = panelsForGrouping(groupRender, filters);
+    const panels = multiqcPanels(groupRender, filters);
     if (panels.length === 0) return { kind: 'none' };
     if (panels.length === 1) return { kind: 'filter', panel: panels[0] };
     if (panels.length > MAX_PANELS) {
@@ -92,7 +112,7 @@ export function planMultiQCGroups(
   // Overlay.
   // The bands are the groups' own panels; "Other" is whatever no band claims,
   // so an "Other" panel from the split is not asked for here.
-  const panels = panelsForGrouping({ ...groupRender, display: 'facet', showOverall: false }, filters).filter(
+  const panels = multiqcPanels({ ...groupRender, display: 'facet', showOverall: false }, filters).filter(
     (p) => !isOtherPanel(p),
   );
   if (panels.length === 0) return { kind: 'none' };
