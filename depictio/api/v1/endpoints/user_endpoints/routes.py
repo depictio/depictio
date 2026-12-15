@@ -268,6 +268,10 @@ async def get_user_or_anonymous(
     raise HTTPException(status_code=401, detail="Invalid token")
 
 
+#: Rate-limit bucket of wrong passwords on `/login`.
+_LOGIN_FAILURES = "login/failures"
+
+
 @auth_endpoint_router.post("/login", response_model=TokenBeanie)
 async def login(
     request: Request,
@@ -294,9 +298,21 @@ async def login(
     # temporary accounts). Single-user mode has no password to guess.
     public_door = settings.auth.is_public_mode and not settings.auth.is_single_user_mode
 
-    # Redis-backed per-IP rate limit to slow credential-stuffing / brute force.
-    # Fail-open if Redis is down, except on a public instance (fail-closed).
-    enforce_rate_limit(request, "login", fail_closed=public_door)
+    # Redis-backed per-IP limit on WRONG passwords, to slow credential stuffing
+    # / brute force. Successful sign-ins are not counted (a room signing in at
+    # once must not lock itself out), and there is no instance-wide cap (one
+    # visitor failing on purpose must not lock everybody out; the per-account
+    # lockout below covers a guesser spread over many addresses). Fail-open if
+    # Redis is down, except on a public instance (fail-closed).
+    enforce_failure_limit(
+        request,
+        _LOGIN_FAILURES,
+        max_per_ip=settings.auth.login_failures_per_ip_max,
+        max_overall=None,
+        window_s=settings.auth.login_window_s,
+        fail_closed=public_door,
+        log_as="Login limit reached",
+    )
 
     if settings.auth.is_single_user_mode:
         admin = await _default_admin()
@@ -327,6 +343,9 @@ async def login(
 
     password_valid = await _check_password(login_request.username, login_request.password)
     if not password_valid:
+        record_failure(
+            request, _LOGIN_FAILURES, overall=False, window_s=settings.auth.login_window_s
+        )
         if public_door:
             record_account_failure(login_request.username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")

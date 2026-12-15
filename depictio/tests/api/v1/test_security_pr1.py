@@ -407,7 +407,7 @@ async def test_login_blocked_when_password_login_disabled():
     check_password = AsyncMock(return_value=True)
     with (
         patch.object(user_routes, "settings", mock_settings),
-        patch.object(user_routes, "enforce_rate_limit"),
+        patch.object(user_routes, "enforce_failure_limit"),
         patch.object(user_routes, "_check_password", check_password),
     ):
         with pytest.raises(HTTPException) as exc_info:

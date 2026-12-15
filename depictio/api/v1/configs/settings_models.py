@@ -865,6 +865,19 @@ class AuthConfig(BaseSettings):
             cleaned.append(host)
         return cleaned
 
+    login_failures_per_ip_max: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Wrong passwords one address may submit to `/auth/login` per `login_window_s` "
+            "before further attempts are refused with a 429. Successful sign-ins are not "
+            "counted. The address is the visitor's, read from the proxy headers."
+        ),
+    )
+    login_window_s: int = Field(
+        default=60, ge=1, description="Window of the per-address login failure limit, in seconds."
+    )
+
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AUTH_", case_sensitive=False)
 
     def __init__(self, **data: Any) -> None:
