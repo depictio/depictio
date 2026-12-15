@@ -468,3 +468,177 @@ def test_groups_walk_a_link_backwards(monkeypatch):
         access_token="tok",
     )
     assert hop == ("merged_library", ["LIB1"])
+
+
+# --------------------------------------------------------------------------
+# A split's group constraints (``source: group_filter``) reach their siblings
+# --------------------------------------------------------------------------
+#
+# Analysis mode builds a group on whichever leaf the reader lassoed (a PCoA, a
+# QC table). Colouring translates it through ``resolve_values_via_links``, which
+# walks a ``direct`` link backwards, so it reaches every sibling of the leaf. A
+# Split and its "Other" panel do not colour: they narrow, as a filter carrying
+# ``source: group_filter``. That filter has to reach the same collections, or a
+# group drawn on a leaf splits the leaf's siblings into identical panels while
+# a group of the hub (a metadata label) splits them fine.
+
+
+def _group_filter(column, values, *, exclude=False, source="group_filter"):
+    return {
+        "index": "__depictio_group__:panel:G1",
+        "value": list(values),
+        "source": source,
+        "metadata": {
+            "dc_id": "peaks",
+            "column_name": column,
+            "interactive_component_type": "MultiSelect",
+            **({"exclude": True} if exclude else {}),
+        },
+    }
+
+
+def _fake_resolver(monkeypatch):
+    def fake_resolve(*, filter_values, target_dc_id, reverse, **kwargs):
+        return {"resolved_values": [f"{v}@{target_dc_id}" for v in filter_values]}
+
+    monkeypatch.setattr(filter_links, "resolve_link_values", fake_resolve)
+
+
+def test_a_group_of_the_hub_reaches_a_leaf_by_the_declared_link(monkeypatch):
+    """Control: the direction the links are declared in has always worked."""
+    _fake_resolver(monkeypatch)
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={
+            "hub": [
+                {
+                    **_group_filter("sample", ["s1"]),
+                    "metadata": {"dc_id": "hub", "column_name": "sample"},
+                }
+            ]
+        },
+        project_metadata=_project(_star_links()),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    assert [(f["metadata"]["dc_id"], f["metadata"]["column_name"], f["value"]) for f in out] == [
+        ("qc", "sample", ["s1@qc"])
+    ]
+
+
+def test_a_group_drawn_on_a_leaf_reaches_a_sibling_leaf(monkeypatch):
+    """peaks <- hub -> qc: the group's rows are the hub's, and the hub's reach qc."""
+    _fake_resolver(monkeypatch)
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={"peaks": [_group_filter("peak_id", ["peak_1"])]},
+        project_metadata=_project(_star_links()),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    assert [(f["metadata"]["dc_id"], f["metadata"]["column_name"], f["value"]) for f in out] == [
+        ("qc", "sample", ["peak_1@hub@qc"])
+    ]
+
+
+def test_the_other_panel_of_a_leaf_group_stays_an_exclusion(monkeypatch):
+    _fake_resolver(monkeypatch)
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={"peaks": [_group_filter("peak_id", ["peak_1"], exclude=True)]},
+        project_metadata=_project(_star_links()),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    assert len(out) == 1
+    assert out[0]["metadata"].get("exclude") is True
+
+
+def test_a_group_takes_the_shortest_route_only(monkeypatch):
+    """Like a group's colouring: one answer, not one filter per route."""
+    _fake_resolver(monkeypatch)
+    links = [*_star_links(), _link("l3", "peaks", "hub", source_column="peak_id")]
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={"peaks": [_group_filter("peak_id", ["peak_1"])]},
+        project_metadata=_project(links),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    # peaks -> hub (declared, l3) -> qc (l2) is a declared route: no reversed one is added.
+    assert len(out) == 1
+    assert out[0]["value"] == ["peak_1@hub@qc"]
+
+
+def test_a_dashboard_filter_next_to_a_group_still_keeps_the_declared_direction(monkeypatch):
+    _fake_resolver(monkeypatch)
+    plain = {
+        "index": "f1",
+        "value": ["peak_1"],
+        "metadata": {"dc_id": "peaks", "column_name": "peak_id"},
+    }
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={"peaks": [plain, _group_filter("peak_id", ["peak_2"])]},
+        project_metadata=_project(_star_links()),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    assert [f["value"] for f in out] == [["peak_2@hub@qc"]]
+
+
+def test_a_selection_filter_is_not_a_group(monkeypatch):
+    """A live lasso (``scatter_selection``) is a dashboard filter, not a saved group."""
+    _fake_resolver(monkeypatch)
+    out = filter_links.extend_filters_via_links(
+        target_dc_id="qc",
+        filters_by_dc={"peaks": [_group_filter("peak_id", ["peak_1"], source="scatter_selection")]},
+        project_metadata=_project(_star_links()),
+        access_token="tok",
+        component_type="advanced_viz/data",
+    )
+    assert out == []
+
+
+def test_the_panel_of_a_split_reaches_the_tile_through_the_api_resolver(monkeypatch):
+    """The panel as the viewer sends it, through what every advanced viz fetch runs.
+
+    Phylogeny summary on an abundance table (``qc``), group drawn on another leaf
+    of the star (``peaks``): the panel and its "Other" are two requests, each
+    narrowed on the abundance table's own column.
+    """
+    from depictio.api.v1.endpoints.dashboards_endpoints import routes
+
+    class _Projects:
+        def find_one(self, *args, **kwargs):
+            return {"_id": routes.ObjectId(), "links": _star_links()}
+
+    monkeypatch.setattr(routes, "projects_collection", _Projects())
+    _fake_resolver(monkeypatch)
+
+    def panel(name, exclude=False):
+        return {
+            "index": f"__depictio_group__:panel:{name}",
+            "value": ["peak_1", "peak_2"],
+            "column_name": "peak_id",
+            "interactive_component_type": "MultiSelect",
+            "source": "group_filter",
+            "metadata": {
+                "dc_id": "peaks",
+                "column_name": "peak_id",
+                "interactive_component_type": "MultiSelect",
+                **({"exclude": True} if exclude else {}),
+            },
+        }
+
+    def sent_to(filters):
+        out = routes._resolve_link_filters(filters, "qc", str(routes.ObjectId()), "tok", "x")
+        return [f for f in out if f["metadata"]["dc_id"] == "qc"]
+
+    (group,) = sent_to([panel("G1")])
+    assert group["column_name"] == "sample"
+    assert group["value"] == ["peak_1@hub@qc", "peak_2@hub@qc"]
+    assert not group["metadata"].get("exclude")
+
+    (other,) = sent_to([panel("Other:peak_id", exclude=True)])
+    assert other["metadata"]["exclude"] is True
