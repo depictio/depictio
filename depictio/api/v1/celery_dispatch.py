@@ -113,6 +113,12 @@ async def offload_or_run(
         if async_result.failed():
             tb = async_result.traceback or str(async_result.result)
             logger.error(f"celery_dispatch: task {task.name} ({label}) failed: {tb}")
+            from depictio.api.v1.deltatables_utils import DeltaTableUnavailable
+
+            if isinstance(async_result.result, DeltaTableUnavailable):
+                # Same exception the inline path raises, so the route answers
+                # both alike rather than turning this one into a 500.
+                raise async_result.result
             raise HTTPException(
                 status_code=500,
                 detail=f"Celery task '{task.name}' failed: {async_result.result}",
