@@ -127,7 +127,7 @@ def _viewer_copy(world, figures) -> ObjectId:
             "project_id": world.project_id,
             "title": "Copy",
             "stored_metadata": figures,
-            "permissions": {"owners": [{"_id": world.viewer.id}]},
+            "permissions": {"owners": [{"_id": world.viewer.id, "email": world.viewer.email}]},
         }
     )
     return copy_id
@@ -194,3 +194,74 @@ def test_the_lock_still_refuses_new_code_to_an_editor(world):
     dashboard_id = _project_dashboard(world, [_figure(STORED)])
     with patch.object(settings.viewer, "code_figures_locked", True):
         assert _status(world, world.editor, dashboard_id, [_figure(NEW)]) == 403
+
+
+# --- instance flag: the owner of a dashboard may run code in it -------------
+
+
+@pytest.fixture
+def owners_allowed(world):
+    with patch.object(settings.viewer, "code_figures_for_dashboard_owners", True):
+        yield world
+
+
+def test_with_the_flag_the_owner_of_a_copy_can_save_new_code(owners_allowed):
+    world = owners_allowed
+    copy_id = _viewer_copy(world, [_figure(STORED)])
+    _save(world, world.viewer, copy_id, [_figure(NEW)])
+    stored = world.db["dashboards"].find_one({"dashboard_id": copy_id})
+    assert stored["stored_metadata"][0]["code_content"] == NEW
+
+
+def test_with_the_flag_a_viewer_can_create_a_dashboard_with_new_code(owners_allowed):
+    world = owners_allowed
+    new_id = ObjectId()
+    _save(world, world.viewer, new_id, [_figure(NEW)])
+    assert world.db["dashboards"].find_one({"dashboard_id": new_id}) is not None
+
+
+def test_with_the_flag_a_dashboard_of_someone_else_is_still_closed(owners_allowed):
+    world = owners_allowed
+    source = _project_dashboard(world, [_figure(STORED)])
+    # The viewer has no say on it: not an owner, not an editor of the project.
+    assert _status(world, world.viewer, source, [_figure(NEW)]) == 403
+
+
+def test_with_the_flag_the_lock_still_refuses_the_owner(owners_allowed):
+    world = owners_allowed
+    copy_id = _viewer_copy(world, [_figure(STORED)])
+    with patch.object(settings.viewer, "code_figures_locked", True):
+        assert _status(world, world.viewer, copy_id, [_figure(NEW)]) == 403
+
+
+def test_the_flag_does_not_reach_a_dashboard_of_another_project(owners_allowed):
+    world = owners_allowed
+    copy_id = ObjectId()
+    world.db["dashboards"].insert_one(
+        {
+            "dashboard_id": copy_id,
+            "project_id": ObjectId(),
+            "permissions": {"owners": [{"_id": world.viewer.id}]},
+        }
+    )
+    assert not code_figures.can_run_figure_code(
+        world.viewer,
+        world.project_id,
+        world.db["dashboards"].find_one({"dashboard_id": copy_id}),
+    )
+
+
+def test_the_dashboard_fetch_says_whether_the_caller_may_run_code(world):
+    copy_id = _viewer_copy(world, [_figure(STORED)])
+
+    def fetched(user):
+        with patch.object(dash_routes, "_overlay_version", create=True):
+            out = asyncio.run(dash_routes.get_dashboard(dashboard_id=copy_id, current_user=user))
+        return out["can_run_code"]
+
+    assert fetched(world.viewer) is False
+    assert fetched(world.editor) is True
+    with patch.object(settings.viewer, "code_figures_for_dashboard_owners", True):
+        assert fetched(world.viewer) is True
+        with patch.object(settings.viewer, "code_figures_locked", True):
+            assert fetched(world.viewer) is False

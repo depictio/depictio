@@ -97,6 +97,7 @@ SNAPSHOT_DERIVED_FIELDS: frozenset[str] = frozenset(
         "project_realtime",
         "parent_dashboard_id",
         "published_lock",
+        "can_run_code",
     }
 )
 

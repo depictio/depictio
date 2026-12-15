@@ -37,6 +37,7 @@ import { previewFigure } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { useDashboardAccess } from '../../hooks/useDashboardAccess';
+import { CODE_LOCKED_REASON, NO_CODE_RIGHTS_REASON } from '../../hooks/codeAccess';
 import { buildMetadata } from '../buildMetadata';
 import { useCodeModeEnvironment } from './codeModeEnvironment';
 
@@ -130,17 +131,18 @@ const FigureCodeMode: React.FC = () => {
   const setLastCodeFigure = state.setLastCodeFigure;
   const { colorScheme } = useColorScheme();
   const environment = useCodeModeEnvironment();
-  // Gate code editing: read-only in public/demo deployments and for users
-  // who aren't owners of the dashboard. Server still authorizes Execute,
-  // but disabling the affordances avoids surprise 403s and signals intent.
-  const { canEditCode, isPublicMode, isDemoMode, isOwner, loading: accessLoading } =
+  // Gate code editing: read-only in public/demo deployments, under the
+  // instance lock, and for users the server does not let run code here.
+  // Server still authorizes Execute, but disabling the affordances avoids
+  // surprise 403s and signals intent.
+  const { canEditCode, codeWriteLocked, isPublicMode, isDemoMode, loading: accessLoading } =
     useDashboardAccess(state.dashboardId);
   const readOnly = !accessLoading && !canEditCode;
   const readOnlyReason = isPublicMode || isDemoMode
     ? 'Code Mode is read-only in public / demo deployments.'
-    : !isOwner
-      ? 'Only dashboard owners can edit Code Mode.'
-      : '';
+    : codeWriteLocked
+      ? CODE_LOCKED_REASON
+      : NO_CODE_RIGHTS_REASON;
 
   const [executing, setExecuting] = useState(false);
   const initialised = useRef(false);

@@ -14,7 +14,8 @@ not come through here.
 Whatever the lock says, figure code runs on a server worker only for the people
 who may edit the project (and administrators): ``can_run_figure_code``. Saving a
 dashboard is not enough, because a viewer of a project can own a copy of one of
-its dashboards and save it.
+its dashboards and save it. An instance may extend that to the owner of the
+dashboard (``DEPICTIO_VIEWER_CODE_FIGURES_FOR_DASHBOARD_OWNERS``), unless it is locked.
 """
 
 from collections.abc import Iterator
@@ -76,18 +77,32 @@ def refuse_new_figure_code(document: Any, current_user: Any) -> None:
         raise HTTPException(status_code=403, detail=CODE_FIGURES_LOCKED)
 
 
-def can_run_figure_code(user: Any, project_id: Any) -> bool:
+def can_run_figure_code(user: Any, project_id: Any, dashboard: dict | None = None) -> bool:
     """Whether ``user`` may write figure code that runs on this project's data.
 
-    The one rule behind the preview and the save: an administrator or an editor
-    of the project. The instance lock is separate (``refuse_new_figure_code``).
+    The one rule behind the preview, the save and the viewer's Code Mode toggle:
+    an administrator, an editor of the project, or, when the instance allows it,
+    the owner of ``dashboard`` (a document of this project). The lock is separate
+    (``refuse_new_figure_code``), but it wins over the owner exception.
     """
     if getattr(user, "is_admin", False):
         return True
     # Imported here: the dashboards routes import this module.
-    from depictio.api.v1.endpoints.dashboards_endpoints.routes import check_project_permission
+    from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
+        check_project_permission,
+        is_dashboard_owner,
+    )
 
-    return bool(project_id) and check_project_permission(project_id, user, "editor")
+    if project_id and check_project_permission(project_id, user, "editor"):
+        return True
+    return bool(
+        dashboard
+        and settings.viewer.code_figures_for_dashboard_owners
+        and not settings.viewer.code_figures_locked
+        and project_id
+        and str(dashboard.get("project_id")) == str(project_id)
+        and is_dashboard_owner(dashboard, user)
+    )
 
 
 def _is_in_project(code: str, project_id: Any) -> bool:
@@ -102,7 +117,9 @@ def _is_in_project(code: str, project_id: Any) -> bool:
     return dashboards_collection.find_one(stored, {"_id": 1}) is not None
 
 
-def refuse_figure_code_without_rights(document: Any, current_user: Any, project_id: Any) -> None:
+def refuse_figure_code_without_rights(
+    document: Any, current_user: Any, project_id: Any, dashboard: dict | None = None
+) -> None:
     """Answer 403 when ``document`` carries code its author may not add to this project.
 
     Saving a dashboard needs less than running code does (a viewer owns the copy
@@ -110,7 +127,7 @@ def refuse_figure_code_without_rights(document: Any, current_user: Any, project_
     holds: the catalogue's, or a dashboard of the project's. A copy keeps saving
     with the code it came with; code nobody who could run it wrote is refused.
     """
-    if can_run_figure_code(current_user, project_id):
+    if can_run_figure_code(current_user, project_id, dashboard):
         return
     for code in set(_figure_code_in(document)):
         if code in _catalog_code() or _is_in_project(code, project_id):

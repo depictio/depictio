@@ -11,6 +11,11 @@ import { Box, Center, Loader, SegmentedControl, Stack, Tooltip } from '@mantine/
 import { Icon } from '@iconify/react';
 import { useBuilderStore } from '../store/useBuilderStore';
 import { useDashboardAccess } from '../../hooks/useDashboardAccess';
+import {
+  CODE_LOCKED_REASON,
+  CODE_PUBLIC_REASON,
+  NO_CODE_RIGHTS_REASON,
+} from '../../hooks/codeAccess';
 import CrossFilterSection from '../shared/CrossFilterSection';
 import { BuilderSections } from '../shared/BuilderSections';
 import FigureUIMode from './FigureUIMode';
@@ -43,9 +48,15 @@ const FigureBuilder: React.FC = () => {
   // section so authors don't think they're configuring it. Renderer
   // mirrors the same gate.
   const supportsCrossFilter = visuType === 'scatter' || visuType === 'scatter_3d';
-  const { canUseCodeMode, codeWriteLocked } = useDashboardAccess(dashboardId);
+  const {
+    canUseCodeMode,
+    codeWriteLocked,
+    canEditCode,
+    loading: accessLoading,
+  } = useDashboardAccess(dashboardId);
   // A figure already in code mode stays there, read-only: only the way in closes.
-  const canEnterCodeMode = canUseCodeMode && !codeWriteLocked;
+  // Open while the access is still loading, so the toggle does not flash shut.
+  const canEnterCodeMode = canUseCodeMode && !codeWriteLocked && (accessLoading || canEditCode);
 
   // Public/demo deployments shouldn't expose the server-side Python executor.
   // If a non-owner / public visitor lands on a component that was saved in
@@ -61,9 +72,11 @@ const FigureBuilder: React.FC = () => {
       <Center>
         <Tooltip
           label={
-            codeWriteLocked
-              ? 'Writing figure code is turned off on this server.'
-              : 'Code Mode is unavailable in public / demo deployments.'
+            !canUseCodeMode
+              ? CODE_PUBLIC_REASON
+              : codeWriteLocked
+                ? CODE_LOCKED_REASON
+                : NO_CODE_RIGHTS_REASON
           }
           disabled={canEnterCodeMode}
           withArrow
