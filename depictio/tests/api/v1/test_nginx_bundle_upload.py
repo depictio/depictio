@@ -44,3 +44,18 @@ def test_other_api_routes_keep_the_server_wide_cap():
     text = TEMPLATE.read_text()
     assert re.search(r"^\s*client_max_body_size\s+200m\s*;", text, re.M)
     assert "client_max_body_size" not in _location_block(text, "location /depictio/api/ ")
+
+
+def test_viewer_resolves_the_real_client_address_for_the_api_rate_limits():
+    """Behind an ingress every visitor shares the proxy pod's address, so the
+    realip module must turn ``$remote_addr`` (sent as ``X-Real-IP``) into the
+    visitor's, from private hops only."""
+    text = TEMPLATE.read_text()
+    server = _location_block(text, "server {")
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1"):
+        assert re.search(rf"^\s*set_real_ip_from\s+{re.escape(cidr)}\s*;", server, re.M), cidr
+    assert re.search(r"^\s*real_ip_header\s+X-Forwarded-For\s*;", server, re.M)
+    assert re.search(r"^\s*real_ip_recursive\s+on\s*;", server, re.M)
+    # Only private ranges are trusted: never a catch-all.
+    assert not re.search(r"set_real_ip_from\s+(0\.0\.0\.0/0|all)\s*;", text)
+    assert "proxy_set_header X-Real-IP $remote_addr;" in text
