@@ -237,17 +237,18 @@ async def get_admin_auth_token() -> dict[str, str]:
             )
         raise ValueError("Valid token not found for admin user")
 
-    # Prepare token data for localStorage
-    token_data = token.model_dump(exclude_none=True)
+    # Prepare token data for localStorage. ``mode="json"`` turns every datetime
+    # into a string (a rotated token carries ``previous_refresh_rotated_at``,
+    # which has no field serializer); the rotation bookkeeping is server-side
+    # only, so it is not handed to the browser at all.
+    token_data = token.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"previous_refresh_token_hash", "previous_refresh_rotated_at"},
+    )
     token_data["_id"] = str(token_data.pop("id", None))
     token_data["user_id"] = str(token_data["user_id"])
     token_data["logged_in"] = True
-
-    # Serialize datetime fields
-    if isinstance(token_data.get("expire_datetime"), datetime):
-        token_data["expire_datetime"] = token_data["expire_datetime"].strftime("%Y-%m-%d %H:%M:%S")
-    if isinstance(token_data.get("created_at"), datetime):
-        token_data["created_at"] = token_data["created_at"].strftime("%Y-%m-%d %H:%M:%S")
 
     return token_data
 
