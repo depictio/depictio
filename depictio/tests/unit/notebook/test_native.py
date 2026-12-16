@@ -23,6 +23,8 @@ from depictio.notebook.native import pedigree, phylo, protein
 
 REPO = Path(__file__).resolve().parents[4]
 SHOWCASE = REPO / "depictio" / "projects" / "init" / "advanced_viz_showcase"
+# The Strand-seq example: its `strandseq` tile draws from the bins table here.
+TRACKS = REPO / "depictio" / "projects" / "init" / "genome_tracks_examples"
 AMPLISEQ = REPO / "depictio" / "projects" / "nf-core" / "ampliseq" / "2.18.0"
 # ampliseq's static ids (db_init_reference_datasets.STATIC_IDS) for the phylogeny tiles.
 AMPLISEQ_FILES = {
@@ -45,13 +47,18 @@ def _strip(o):
 
 def _files() -> dict[str, tuple[Path, str]]:
     out: dict[str, tuple[Path, str]] = {}
-    cfg = yaml.safe_load((SHOWCASE / "project.yaml").read_text())
-    for wf in cfg["workflows"]:
-        for dc in wf["data_collections"]:
-            c = dc.get("config") or {}
-            fn = ((c.get("scan") or {}).get("scan_parameters") or {}).get("filename")
-            if fn:
-                out[str(dc["id"])] = (SHOWCASE / "data" / Path(fn).name, str(c["type"]).lower())
+    for project in (SHOWCASE, TRACKS):
+        cfg = yaml.safe_load((project / "project.yaml").read_text())
+        for wf in cfg["workflows"]:
+            for dc in wf["data_collections"]:
+                c = dc.get("config") or {}
+                fn = ((c.get("scan") or {}).get("scan_parameters") or {}).get("filename")
+                if not fn:
+                    continue
+                # A project keeps its files under data/, in folders or flat.
+                found = next((project / "data").rglob(Path(fn).name), None)
+                if found is not None:
+                    out[str(dc["id"])] = (found, str(c["type"]).lower())
     for dc_id, path in AMPLISEQ_FILES.items():
         out[dc_id] = (path, "table")
     return out
@@ -127,8 +134,10 @@ def _fresh():
 
 def _seed_tiles() -> list[tuple[str, dict]]:
     tiles = []
-    for path in sorted(SHOWCASE.glob(".db_seeds/*.json")) + sorted(
-        AMPLISEQ.glob(".db_seeds/*.json")
+    for path in (
+        sorted(SHOWCASE.glob(".db_seeds/*.json"))
+        + sorted(TRACKS.glob(".db_seeds/*.json"))
+        + sorted(AMPLISEQ.glob(".db_seeds/*.json"))
     ):
         doc = _strip(json.loads(path.read_text()))
         for meta in doc.get("stored_metadata") or []:
