@@ -116,8 +116,10 @@ test('an interactive control previews as depictio renders it', async ({ page }) 
   // default title the dashboard shows, and marks built by `buildNumericScale`
   // off the column's real bounds.
   await expect(page.getByText('Range on coverage')).toBeVisible();
-  await expect(page.getByText('12.5', { exact: true })).toBeVisible();
-  await expect(page.getByText('250', { exact: true })).toBeVisible();
+  // Marks only: the same bounds also show as the slider's clickable values.
+  const marks = page.locator('.mantine-Slider-markLabel');
+  await expect(marks.getByText('12.5', { exact: true })).toBeVisible();
+  await expect(marks.getByText('250', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Add to output' }).click();
   // The render carries the widget + column now — it used to export `{component:
