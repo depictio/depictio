@@ -576,7 +576,7 @@ def test_a_rebound_palette_stays_writable():
 # --- memory cap --------------------------------------------------------------
 #
 # User code runs with RLIMIT_AS lowered to current usage + the configured
-# budget (default 1 GiB, env DEPICTIO_CODE_MODE_MAX_MEMORY_MB), restored after.
+# budget (default from the cgroup limit, else 8 GiB, env DEPICTIO_CODE_MODE_MAX_MEMORY_MB), restored after.
 # Only in a Celery prefork child (enable_memory_cap); the tests act as one.
 
 
@@ -585,6 +585,8 @@ def prefork_child(monkeypatch):
     from depictio.api.v1.services.figure import code_executor as ce
 
     monkeypatch.setattr(ce, "_memory_cap_enabled", True)
+    # The default budget is far above what these tests allocate (#1483).
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "1024")
 
 
 def test_no_cap_outside_a_prefork_child(monkeypatch):
@@ -660,17 +662,43 @@ def test_rlimit_is_restored_after_a_failure():
     assert resource.getrlimit(resource.RLIMIT_AS) == before
 
 
-def test_invalid_cap_setting_falls_back_to_the_default(monkeypatch):
+def _cgroup_file(tmp_path, monkeypatch, content):
     from depictio.api.v1.services.figure import code_executor as ce
 
-    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "not-a-number")
+    path = tmp_path / "memory.max"
+    if content is not None:
+        path.write_text(content)
+    monkeypatch.setattr(ce, "_CGROUP_MEMORY_FILES", (str(path),))
+    monkeypatch.delenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", raising=False)
+    return ce
+
+
+def test_default_cap_without_a_cgroup_limit(tmp_path, monkeypatch):
+    for content in (None, "max\n", str(1 << 62)):
+        ce = _cgroup_file(tmp_path, monkeypatch, content)
+        assert ce._code_mode_max_memory_mb() == 8192
+
+
+def test_default_cap_follows_the_cgroup_limit(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, str(16 * 1024**3))
+    assert ce._code_mode_max_memory_mb() == 16384
+    # a tiny container still gets room for the allocators' reservations
+    ce = _cgroup_file(tmp_path, monkeypatch, str(256 * 1024**2))
     assert ce._code_mode_max_memory_mb() == 1024
-    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "0")
-    assert ce._code_mode_max_memory_mb() == 1024
-    monkeypatch.delenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB")
-    assert ce._code_mode_max_memory_mb() == 1024
+
+
+def test_env_override_wins_over_the_cgroup_limit(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, str(16 * 1024**3))
     monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "2048")
     assert ce._code_mode_max_memory_mb() == 2048
+
+
+def test_invalid_cap_setting_falls_back_to_the_default(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, None)
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "not-a-number")
+    assert ce._code_mode_max_memory_mb() == 8192
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "0")
+    assert ce._code_mode_max_memory_mb() == 8192
 
 
 # --- malloc arenas under the cap ---------------------------------------------

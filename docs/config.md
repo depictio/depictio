@@ -207,3 +207,20 @@ If you are defining a `JBrowse2` type data collection, you need to provide the f
 - **Type**: String
 - **Description**: Location of the JBrowse template for the data collection.
 - **Required**: No
+
+## Server settings
+
+### `DEPICTIO_CODE_MODE_MAX_MEMORY_MB`
+
+Memory budget, in MB, of one code-mode figure. It is applied as `RLIMIT_AS` (growth of the
+virtual address space during the figure), so a runaway allocation fails as a figure error instead
+of draining the worker.
+
+Virtual address space is larger than the memory a figure touches: Polars and pyarrow reserve
+thread stacks and allocator arenas, and a budget that is too tight makes them fail with `malloc
+... failed` or abort the worker process. When the variable is not set, the budget is:
+
+- the container's cgroup memory limit (cgroup v2 `memory.max`, or v1), but at least 1024;
+- 8192 when the process has no cgroup limit.
+
+Set the variable to override it. A value that is not a positive integer is ignored.
