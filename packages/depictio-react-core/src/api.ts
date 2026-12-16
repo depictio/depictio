@@ -5683,6 +5683,9 @@ export interface DashboardListEntry extends DashboardSummary {
    *  one built in the viewer or imported from a plain file. A listing's project
    *  `template_origin` is a different thing (see `DashboardData`). */
   template_origin?: DashboardTemplateOrigin | null;
+  /** The dashboard this one was duplicated from (#1584); absent on anything
+   *  that is not a copy. Set by the server on creation, never by a later save. */
+  copied_from?: { dashboard_id: string; title?: string } | null;
   /** Shape can drift slightly per backend version — keep it permissive. */
   [key: string]: unknown;
 }
@@ -9420,6 +9423,8 @@ export async function duplicateDashboard(sourceDashboardId: string): Promise<str
     parent_dashboard_id: null,
     tab_order: 0,
     last_saved_ts: '',
+    // The server checks the source (same project) and writes its title (#1584).
+    copied_from: { dashboard_id: sourceDashboardId },
   };
 
   const res = await authFetch(`${API_BASE}/dashboards/save/${newId}`, {
@@ -9455,6 +9460,7 @@ export async function duplicateDashboard(sourceDashboardId: string): Promise<str
           parent_dashboard_id: newId,
           tab_order: child.tab_order ?? (childSource.tab_order as number) ?? 0,
           last_saved_ts: '',
+          copied_from: null,
         };
         const childRes = await authFetch(`${API_BASE}/dashboards/save/${newChildId}`, {
           method: 'POST',

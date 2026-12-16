@@ -2,12 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Anchor, Group, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { ArrowUpRight, LayoutDashboard, Layers } from 'lucide-react';
-import { listDashboards, appUrl } from 'depictio-react-core';
+import { listDashboards, listProjects, appUrl } from 'depictio-react-core';
 import type { DashboardListEntry } from 'depictio-react-core';
 
 import { STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
 import { coerceString, isImagePath, resolveAssetUrl } from '../../dashboards/lib/format';
 import { ProjectPart } from './ProjectPart';
+import { useCurrentUser } from '../../hooks/useCurrentUser';
+import CopyOf from '../../dashboards/CopyOf';
+import CopyScopeControl from '../../dashboards/CopyScopeControl';
+import {
+  copyLabel,
+  curatorsByProject,
+  isOthersCopy,
+  readCopyScope,
+  writeCopyScope,
+} from '../../dashboards/lib/copies';
+import type { CopyScope } from '../../dashboards/lib/copies';
 
 interface DashboardRow {
   id: string;
@@ -15,6 +26,8 @@ interface DashboardRow {
   subtitle?: string;
   tabs: number;
   lastSaved?: string;
+  /** The list entry, for the "Copy of" mark. */
+  entry: DashboardListEntry;
   /** The dashboard's own icon (an Iconify id or an image path) and colour. */
   icon: string;
   iconColor?: string;
@@ -46,12 +59,22 @@ const DashboardGlyph: React.FC<{ row: DashboardRow; size: number }> = ({ row, si
 export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projectId }) => {
   const glass = useGlassPages();
   const [all, setAll] = useState<DashboardListEntry[] | null>(null);
+  const [projects, setProjects] = useState<Awaited<ReturnType<typeof listProjects>>>([]);
+  const { user } = useCurrentUser();
+  // Others' copies (#1584): shared with the dashboards page for the session.
+  const [copyScope, setCopyScopeState] = useState<CopyScope>(readCopyScope);
+  const setCopyScope = (scope: CopyScope) => {
+    writeCopyScope(scope);
+    setCopyScopeState(scope);
+  };
 
   useEffect(() => {
     let live = true;
-    listDashboards(true)
-      .then((d) => {
-        if (live) setAll(d);
+    Promise.all([listDashboards(true), listProjects()])
+      .then(([d, p]) => {
+        if (!live) return;
+        setProjects(p);
+        setAll(d);
       })
       .catch(() => {
         if (live) setAll([]);
@@ -60,6 +83,21 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
       live = false;
     };
   }, [projectId]);
+
+  const copyCtx = useMemo(
+    () => ({ currentUserEmail: user?.email ?? null, curators: curatorsByProject(projects) }),
+    [user, projects],
+  );
+  const othersCount = useMemo(
+    () =>
+      (all ?? []).filter(
+        (d) =>
+          String(d.project_id ?? '') === projectId &&
+          !d.parent_dashboard_id &&
+          isOthersCopy(d, copyCtx),
+      ).length,
+    [all, projectId, copyCtx],
+  );
 
   const rows = useMemo<DashboardRow[]>(() => {
     const mine = (all ?? []).filter((d) => String(d.project_id ?? '') === projectId);
@@ -72,7 +110,9 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
     });
     return mine
       .filter((d) => !d.parent_dashboard_id)
+      .filter((d) => copyScope === 'all' || !isOthersCopy(d, copyCtx))
       .map((d) => ({
+        entry: d,
         id: d.dashboard_id,
         title: d.title || 'Untitled dashboard',
         subtitle: d.subtitle || undefined,
@@ -82,7 +122,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
         iconColor: coerceString(d.icon_color, '') || undefined,
       }))
       .sort((a, b) => a.title.localeCompare(b.title));
-  }, [all, projectId]);
+  }, [all, projectId, copyScope, copyCtx]);
 
   // Nothing until the list arrives, so the page does not flash "none".
   if (all === null) return null;
@@ -97,6 +137,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
   return (
     <ProjectPart id="dashboards" icon={LayoutDashboard} title="Dashboards" summary={summary}>
       <div data-testid="project-dashboards">
+        <CopyScopeControl scope={copyScope} othersCount={othersCount} onChange={setCopyScope} />
         {!rows.length ? (
           empty
         ) : glass ? (
@@ -114,6 +155,12 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
                 <span className="pd-wf-body">
                   <span className="pd-wf-name">{r.title}</span>
                   {r.subtitle && <span className="pd-wf-meta">{r.subtitle}</span>}
+                  {copyLabel(r.entry) && (
+                    // The whole card is a link, so the source is named, not linked.
+                    <span className="pd-wf-meta" data-testid="copy-of">
+                      Copy of {copyLabel(r.entry)?.title}
+                    </span>
+                  )}
                   <span className="pd-wf-meta">
                     <Layers size={13} strokeWidth={STROKE} aria-hidden />
                     {r.tabs} tab{r.tabs === 1 ? '' : 's'}
@@ -138,6 +185,7 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
                   {r.tabs} tab{r.tabs === 1 ? '' : 's'}
                   {r.subtitle ? ` · ${r.subtitle}` : ''}
                 </Text>
+                <CopyOf dashboard={r.entry} />
               </Group>
             ))}
           </Stack>

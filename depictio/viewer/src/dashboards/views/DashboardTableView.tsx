@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import CopyOf from '../CopyOf';
 import {
   ActionIcon,
   Badge,
@@ -466,6 +467,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
                 {r.titleText}
               </Text>
             </UnstyledButton>
+            <CopyOf dashboard={r.dashboard} />
           </Group>
         );
       }

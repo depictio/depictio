@@ -280,6 +280,8 @@ def load_dashboards_from_db(owner, admin_mode=False, user=None, include_child_ta
         "notes_content": 1,
         "project_id": 1,
         "is_public": 1,
+        # Source of a duplicate (#1584), so lists can mark and filter copies.
+        "copied_from": 1,
         # Tab-specific fields (needed for sidebar tab navigation)
         "is_main_tab": 1,
         "parent_dashboard_id": 1,
