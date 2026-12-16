@@ -1054,6 +1054,33 @@ workflows:
         format: TSV
         polars_kwargs:
           separator: "\t"
+  - id: e4d617441d662a6d288f1faf
+    data_collection_tag: cider_cdr3
+    description: 'CDR3 sequences: recipe output (cider/cdr3_sequences.py), seeded from the catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/cdr3_sequences.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 3eaf22e68c98b9c7dd04824f
+    data_collection_tag: cider_locus_stats
+    description: 'IG and TCR reads per locus: recipe output (cider/locus_stats.py), seeded from the catalog
+      fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/locus_stats.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
   - id: 320cbf5a5ee8764efc3c4fea
     data_collection_tag: cmaple_tree_layout
     description: 'Family tree segments: recipe output (cmaple/tree_layout.py), seeded from the catalog

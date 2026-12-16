@@ -15,11 +15,11 @@ version: 1
 # It draws no 3D structure: that tile needs the server's structure resolver
 # (off by default) and said so above the figures that matter.
 #
-# Routes: CUPPA, SIGS, CHORD, LILAC, TEAL, Neo and QSEE can be excluded with
+# Routes: CUPPA, SIGS, CHORD, LILAC, CIDER, TEAL, Neo and QSEE can be excluded with
 # --processes_exclude, and a targeted (panel) run skips several of them. Their
 # collections are optional, so a run without them drops the tiles that bind
 # them: the Findings row, the Pipeline step and the Immune context tab when
-# LILAC, Neo and TEAL are all missing, and the tissue of origin and signature
+# LILAC, Neo, TEAL and CIDER are all missing, and the tissue of origin and signature
 # tiles of the Tumor profile tab.
 main_dashboard:
   title: nf-core/oncoanalyser
@@ -2917,6 +2917,10 @@ tabs:
     icon: mdi:chart-bar
     color: pink
     description: Tumor copy number per HLA allele and telomere length per sample
+  - name: Immune repertoire
+    icon: mdi:dna
+    color: pink
+    description: T-cell and B-cell reads, unique CDR3 sequences and clonal expansion (CIDER)
   - name: Neoepitopes
     icon: mdi:chart-scatter-plot
     color: pink
@@ -2930,7 +2934,7 @@ tabs:
     icon: mdi:table
     color: gray
     collapsed: true
-    description: LILAC's alleles and TEAL's telomere lengths behind the tiles
+    description: LILAC's alleles, TEAL's telomere lengths and CIDER's loci and CDR3 sequences behind the tiles
   components:
   - component_type: interactive
     workflow_tag: oncoanalyser
@@ -2968,9 +2972,11 @@ tabs:
     order: 1
     body: >
       [LILAC](https://github.com/hartwigmedical/hmftools/tree/master/lilac) types the HLA
-      alleles and their copy number in the tumor, and
+      alleles and their copy number in the tumor,
       [Neo](https://github.com/hartwigmedical/hmftools/tree/master/neo) scores the neoepitopes
-      those alleles could present.
+      those alleles could present, and
+      [CIDER](https://github.com/hartwigmedical/hmftools/tree/master/cider) reads the T-cell and
+      B-cell receptor sequences (CDR3) that show the immune infiltrate.
       [TEAL](https://github.com/hartwigmedical/hmftools/tree/master/teal) measures telomere
       length in the tumor and its normal. An allele with a tumor copy number near zero is lost,
       and its neoepitopes are hidden from T cells.
@@ -3117,6 +3123,113 @@ tabs:
       Note: TEAL assumes the non-tumor cells of the tumor sample have the telomere length of the reference
       sample.
     layout: {x: 4, y: 0, w: 4, h: 5}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_locus_stats
+    use: cider/locus_stats
+    aggregation: sum
+    column_name: reads_total
+    column_type: int64
+    secondary_layout: composition
+    breakdown_col: cell_type
+    display:
+      icon_name: mdi:virus-outline
+      icon_color: pink.4
+      caption: IG and TCR reads, by cell type
+    section: Immune repertoire
+    tag: oa-im-card-cider-reads
+    index: im-card-cider-reads
+    title: T-cell and B-cell reads
+    description: Reads CIDER finds mapped to the T-cell receptor (TR) and immunoglobulin (IG) loci, summed over the samples in view. The bar splits them by cell type.
+    layout: {x: 0, y: 0, w: 3, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    aggregation: count
+    column_name: clone_id
+    column_type: object
+    secondary_layout: composition
+    breakdown_col: cell_type
+    display:
+      icon_name: mdi:format-list-numbered
+      icon_color: pink.6
+      caption: sequences, by cell type
+    section: Immune repertoire
+    tag: oa-im-card-cdr3
+    index: im-card-cdr3
+    title: Unique CDR3 sequences
+    description: CDR3 sequences that pass CIDER's filters, over the samples in view. The bar splits them by cell type.
+    layout: {x: 3, y: 0, w: 3, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    aggregation: max
+    column_name: clone_share
+    column_type: float64
+    display:
+      icon_name: mdi:chart-pie
+      icon_color: pink.8
+      caption: largest share of one clone
+      decimals: 2
+    section: Immune repertoire
+    tag: oa-im-card-top-clone
+    index: im-card-top-clone
+    title: Top clonotype share
+    description: The largest share of a sample's reads, for one cell type, that CIDER assigns to a single CDR3 sequence, over the samples in view. Near 1 is a clonal expansion.
+    layout: {x: 6, y: 0, w: 2, h: 2}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_locus_stats
+    use: cider/locus_stats
+    visu_type: bar
+    dict_kwargs: {x: sample, y: reads_total, color: locus, labels: '{"sample": "Sample", "reads_total": "Reads mapped to the locus", "locus": "IG or TCR locus"}'}
+    section: Immune repertoire
+    tag: oa-im-fig-cider-loci
+    index: im-cider-locus-bar
+    title: IG and TCR reads per sample
+    description: >-
+      How much T-cell and B-cell signal does each sample hold? One bar per sample, split by IG or TCR locus
+      (TRA, TRB, TRD and TRG are T cells, IGH, IGK and IGL B cells), its height the reads CIDER finds mapped to
+      the locus.
+
+      How to read: a taller bar is more immune receptor reads, read against the sequencing depth. A DNA and an
+      RNA sample of one tumor are separate bars, and RNA reads are not comparable with DNA reads.
+
+      Lines and annotations: none, CIDER publishes no infiltration score or cut-off.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 2, w: 4, h: 5}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: bar
+    mode: code
+    code_content: |-
+      # Share of the reads of one cell type held by its largest CDR3 clone, per sample.
+      d = df.group_by(['sample', 'cell_type']).agg(pl.col('clone_share').max().alias('top_share'), pl.len().alias('sequences')).sort('sample')
+      fig = px.bar(d.to_pandas(), x='sample', y='top_share', color='cell_type', barmode='group', hover_data=['sequences'], labels={'sample': 'Sample', 'top_share': 'Top clonotype share', 'cell_type': 'Cell type', 'sequences': 'Unique CDR3 sequences'})
+      fig.update_yaxes(range=[0, 1])
+    section: Immune repertoire
+    tag: oa-im-fig-clonal
+    index: im-clonal-expansion
+    title: Clonal expansion per sample
+    description: >-
+      Is one clone taking over the repertoire? One bar per sample and cell type, its height the share of that
+      cell type's reads that CIDER assigns to its largest CDR3 sequence.
+
+      How to read: a bar near 1 is a repertoire dominated by one clone, the sign of a clonal expansion. A low
+      bar over many unique sequences, which the hover shows, is a diverse repertoire. A cell type with few
+      sequences swings with a single clone, so read the hover count first.
+
+      Lines and annotations: none, CIDER sets no cut-off for an expansion.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+
+      Note: the reads assigned to a sequence are CIDER's abundance estimate, not a count of cells.
+    layout: {x: 4, y: 2, w: 4, h: 5}
   - component_type: advanced_viz
     workflow_tag: oncoanalyser
     data_collection_tag: neo_neoepitopes
@@ -3253,3 +3366,42 @@ tabs:
 
       Source: TEAL documentation, https://github.com/hartwigmedical/hmftools/tree/master/teal
     layout: {x: 0, y: 6, w: 8, h: 6}
+  - component_type: table
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    row_selection_enabled: true
+    row_selection_column: clone_id
+    columns: [sample, locus, cell_type, cdr3_aa, assigned_reads, clone_share, productive, v_gene, j_gene]
+    section: Immune reference tables
+    tag: oa-im-table-cdr3
+    index: im-table-cdr3
+    title: CDR3 sequences
+    description: >-
+      Which CDR3 sequences did CIDER find? One row per sample and sequence that passes CIDER's filters: its
+      locus, the reads assigned to it, its share of the cell type's reads, whether it is productive and its V
+      and J genes.
+
+      How to read: sort on the share to see the top clonotype. A sequence with a stop codon or out of frame is
+      not productive and cannot encode a receptor.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 12, w: 8, h: 6}
+  - component_type: table
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_locus_stats
+    use: cider/locus_stats
+    columns: [sample, locus, cell_type, reads_total, reads_used, down_sampled, sequences, pass_sequences]
+    section: Immune reference tables
+    tag: oa-im-table-cider-loci
+    index: im-table-cider-loci
+    title: IG and TCR loci
+    description: >-
+      How many reads and sequences does each locus hold? One row per sample and IG or TCR locus: the reads
+      mapped to it, the reads used to build sequences, the sequences found and the ones that pass.
+
+      How to read: the reads used are fewer than the reads mapped after quality filtering and downsampling, and
+      a downsampled locus is biased against the other loci.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 18, w: 8, h: 6}

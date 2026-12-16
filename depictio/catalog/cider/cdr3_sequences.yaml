@@ -1,0 +1,67 @@
+id: cider_cdr3
+name: CDR3 sequences
+mode: cider
+description: >-
+  CIDER's CDR3 sequences that pass its filters, one row per sample and sequence:
+  the locus and the cell type, the amino acid and nucleotide sequence, the reads
+  assigned to it, its share of the sample's reads for that cell type, whether it
+  is productive and its V and J genes.
+find:
+  path_glob: "**/*.cider.vdj.tsv.gz"
+recipe: cider/cdr3_sequences.py
+fixture: cdr3_sequences.tsv
+renders_as:
+  - id: unique_cdr3
+    component: card
+    column: cdr3_aa
+    aggregation: count
+    aggregations: [nunique]
+    secondary_layout: composition
+    breakdown_col: cell_type
+    headline: true
+    title: Unique CDR3 sequences
+    caption: sequences, by cell type
+    description: >-
+      The hero number is the CDR3 sequences that pass CIDER's filters, with the number of distinct amino acid sequences beside it, and the bar splits
+      them into T-cell (TR loci) and B-cell (IG loci) sequences. It answers how diverse
+      the immune receptor repertoire is.
+
+      How to read: more distinct sequences mean a broader repertoire. A diverse repertoire
+      with a clone far above the rest is the sign of a clonal expansion, which the share
+      chart shows.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: clone_share_bar
+    component: figure
+    visu_type: bar
+    dict_kwargs:
+      x: sample
+      y: clone_share
+      color: cell_type
+      labels: {sample: Sample, clone_share: Share of the cell type's reads, cell_type: Cell type}
+    title: Clonotype shares
+    description: >-
+      Each segment is one CDR3 sequence, its height the share of the sample's reads for
+      that cell type that CIDER assigns to it. It answers whether the repertoire is dominated
+      by a few clones.
+
+      How to read: a tall segment is an expanded clone. Many thin segments are a diverse
+      repertoire. The shares of one cell type add up to one per sample.
+
+      Note: reads assigned to a sequence are CIDER's abundance estimate, not a cell count.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: cdr3_table
+    component: table
+    row_selection_enabled: true
+    row_selection_column: clone_id
+    title: CDR3 sequences
+    description: >-
+      Each row is a CDR3 sequence with its locus, the reads assigned to it, its share of
+      the cell type's reads, its V and J genes and a productive flag. It answers which
+      clones are largest and whether they can encode a receptor.
+
+      How to read: sort on the share to see the top clonotype. A sequence with a stop codon
+      or out of frame is not productive.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md

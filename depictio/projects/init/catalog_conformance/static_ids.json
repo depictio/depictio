@@ -77,6 +77,8 @@
     "cellranger_pca_variance": "ce290dc3fb9a181370fa6902",
     "checkm2_quality_report": "9c48145284d6ef487c92f635",
     "checkv_quality_summary": "43bda46a16881a0d0f2f0687",
+    "cider_cdr3": "e4d617441d662a6d288f1faf",
+    "cider_locus_stats": "3eaf22e68c98b9c7dd04824f",
     "cmaple_tree_layout": "320cbf5a5ee8764efc3c4fea",
     "cnvkit_cnv_profile": "af3563ea717c8054a3aaca9c",
     "combgc_region_track": "219986a769755a6fafbfa0f1",

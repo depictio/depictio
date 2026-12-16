@@ -8,7 +8,7 @@
     },
     "init/catalog_conformance": {
       "version": "3.1.1",
-      "content_hash": "a3653a87f8a715ac39fe9bb63b9e2d8ab0259ffd85e0f71d8bf30455fe26b7c8",
+      "content_hash": "595d94875a407467400ce3c88cafaf3bc2ae6e53608c5be7214ef800ec70f38e",
       "catalog": {
         "adapterremoval": "1.1.0",
         "agat": "1.1.1",
@@ -30,6 +30,7 @@
         "cellranger": "1.2.2",
         "checkm2": "1.2.1",
         "checkv": "1.1.1",
+        "cider": "1.0.0",
         "cmaple": "1.1.1",
         "cnvkit": "1.1.0",
         "combgc": "1.1.1",
@@ -498,10 +499,11 @@
       }
     },
     "nf-core/oncoanalyser/3.0.0": {
-      "version": "2.4.1",
-      "content_hash": "9ec3326c4f7a10de1ae1b1f6d625720ab41cee2859ffc656bbc7f8a22b40f2f5",
+      "version": "2.5.0",
+      "content_hash": "dc3cfdd2fd5361b7826eb07a0dec5649412ba9de3d41de2aa72eef43f2da81b6",
       "catalog": {
         "chord": "1.1.1",
+        "cider": "1.0.0",
         "cuppa": "1.1.1",
         "hmf_bamtools": "1.1.1",
         "lilac": "1.1.0",

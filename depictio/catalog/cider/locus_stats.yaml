@@ -1,0 +1,64 @@
+id: cider_locus_stats
+name: IG and TCR reads per locus
+mode: cider
+description: >-
+  CIDER's locus summary, one row per sample and IG or TCR locus: the reads
+  mapped to it, the reads used to build sequences, and the sequences found and
+  passing. The TR loci are T cells and the IG loci B cells, so the reads
+  summed by cell type measure T-cell and B-cell infiltration.
+find:
+  path_glob: "**/*.cider.locus_stats.tsv"
+recipe: cider/locus_stats.py
+fixture: locus_stats.tsv
+renders_as:
+  - id: infiltration_reads
+    component: card
+    column: reads_total
+    aggregation: sum
+    aggregations: [average, max]
+    secondary_layout: composition
+    breakdown_col: cell_type
+    headline: true
+    title: IG and TCR reads
+    caption: reads, by cell type
+    description: >-
+      The hero number is the reads mapped to the IG and TCR loci, and the bar splits
+      them into T-cell (TR loci) and B-cell (IG loci) reads. It answers how much
+      immune receptor signal the sample holds.
+
+      How to read: more reads mean more T or B cells in the sample, read against the
+      sequencing depth. Compare the samples of one cohort and one sequence type,
+      since a DNA and an RNA sample count reads differently.
+
+      Note: CIDER publishes no infiltration score and no cut-off, so these are raw read counts.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: reads_per_locus
+    component: figure
+    visu_type: bar
+    dict_kwargs:
+      x: locus
+      y: reads_total
+      color: cell_type
+      labels: {locus: IG or TCR locus, reads_total: Reads mapped to the locus, cell_type: Cell type}
+    title: Reads per locus
+    description: >-
+      Each bar is the reads mapped to one IG or TCR locus, coloured by the cell type
+      the locus belongs to. It answers which receptor chains carry the immune signal.
+
+      How to read: T-cell tumors lean on TRA and TRB, and B-cell and plasma-cell
+      infiltrates on IGH, IGK and IGL. A locus with no reads has no sequences to call.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: locus_table
+    component: table
+    title: Locus statistics
+    description: >-
+      Each row is a sample and locus with the reads mapped, the reads used to build the
+      sequences, the sequences found and the ones that pass. It answers how much of the
+      signal turned into viable CDR3 sequences.
+
+      How to read: reads used is lower than reads total after quality filtering and
+      downsampling, and a downsampled locus carries a bias between loci.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
