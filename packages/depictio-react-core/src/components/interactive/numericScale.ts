@@ -213,3 +213,53 @@ export function sliderBounds(
   }
   return { bounds: { min: Math.log10(range.min), max: Math.log10(range.max) }, error: null };
 }
+
+/** How a typed number is brought onto a slider's domain. */
+export interface TypedBoundOptions {
+  /** Slider domain: the transformed one on a log10 slider. */
+  min: number;
+  max: number;
+  /** The typed number is a column value and the domain is its log10. */
+  log?: boolean;
+  /** The column takes whole numbers only: a typed 5.4 lands on 5. A continuous
+   *  column keeps exactly what was typed, since an exact bound is the point. */
+  integer?: boolean;
+}
+
+/**
+ * A number typed into a bound box, as a slider-domain value inside
+ * [min, max]; null when it is not a number (an emptied box) or cannot exist on
+ * the scale (zero or less on a log10 slider), so the caller can put the old
+ * value back instead of filtering on garbage.
+ */
+export function typedToDomain(
+  typed: number | string,
+  { min, max, log = false, integer = false }: TypedBoundOptions,
+): number | null {
+  if (typed === '' || typed === null) return null;
+  let v = typeof typed === 'number' ? typed : Number(typed);
+  if (!Number.isFinite(v)) return null;
+  if (log) {
+    if (v <= 0) return null;
+    v = Math.log10(v);
+  } else if (integer) {
+    v = Math.round(v);
+  }
+  return Math.min(max, Math.max(min, v));
+}
+
+/**
+ * The range after one end is typed. The other end stays put and an end cannot
+ * cross it (min <= max): a low bound typed above the high one stops at the high
+ * one, and the other way round.
+ */
+export function typedRangeBound(
+  end: 'low' | 'high',
+  typed: number | string,
+  current: [number, number],
+  options: TypedBoundOptions,
+): [number, number] {
+  const v = typedToDomain(typed, options);
+  if (v === null) return current;
+  return end === 'low' ? [Math.min(v, current[1]), current[1]] : [current[0], Math.max(v, current[0])];
+}
