@@ -18,6 +18,7 @@ import {
   fetchCompareFigure,
   fetchSpecs,
   numericMeasures,
+  Z_LAYERS,
 } from 'depictio-react-core';
 import type {
   AnnotationColumn,
@@ -69,12 +70,13 @@ const CompareFigureModal: React.FC<Props> = ({ dashboardId, column, collections,
   );
   const groups = useMemo(() => (column ? compareGroups(column, palette) : []), [column, palette]);
 
-  // A new column starts from its own table, the likeliest place for a measure.
+  // A label table is a samplesheet: its measures sit in the collections it links
+  // to, so a new column starts from the first other collection.
   useEffect(() => {
     if (!column) return;
     setResult(null);
     setError(null);
-    setDcId(collections.some((c) => c.dc_id === column.dcId) ? column.dcId : (collections[0]?.dc_id ?? null));
+    setDcId((collections.find((c) => c.dc_id !== column.dcId) ?? collections[0])?.dc_id ?? null);
   }, [column?.id]);
 
   useEffect(() => {
@@ -137,6 +139,7 @@ const CompareFigureModal: React.FC<Props> = ({ dashboardId, column, collections,
     <Modal
       opened={column !== null}
       onClose={onClose}
+      zIndex={Z_LAYERS.nestedOverlay}
       size="lg"
       title={column ? `Compare by "${column.name}"` : 'Compare'}
       data-testid="compare-figure-modal"
@@ -161,7 +164,7 @@ const CompareFigureModal: React.FC<Props> = ({ dashboardId, column, collections,
             value={dcId}
             onChange={setDcId}
             allowDeselect={false}
-            comboboxProps={{ withinPortal: true }}
+            comboboxProps={{ withinPortal: true, zIndex: Z_LAYERS.nestedOverlay + 1 }}
           />
           {needsMeasure ? (
             <Select
@@ -175,6 +178,7 @@ const CompareFigureModal: React.FC<Props> = ({ dashboardId, column, collections,
               searchable
               nothingFoundMessage="No numeric column"
               data-testid="compare-measure"
+              comboboxProps={{ withinPortal: true, zIndex: Z_LAYERS.nestedOverlay + 1 }}
             />
           ) : null}
         </Group>

@@ -5,7 +5,13 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Code, Divider, Group, Stack, Text } from '@mantine/core';
-import { bulkComputeCards, listTextVariables, TextRenderer } from 'depictio-react-core';
+import {
+  bulkComputeCards,
+  CategoryColorsContext,
+  fetchDashboard,
+  listTextVariables,
+  TextRenderer,
+} from 'depictio-react-core';
 import type { DashboardSummary, StoredMetadata, TextValueSpec } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import PreviewPanel from '../shared/PreviewPanel';
@@ -33,6 +39,21 @@ const TextPreview: React.FC<{ tabs: DashboardSummary[] }> = ({ tabs }) => {
   const saved = mode === 'edit' && !!dashboardId && !!componentId;
   const [live, setLive] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
+  // The dashboard's pinned colours, for a `{{legend:column}}` key: the viewer
+  // provides them from the dashboard document, so the builder does the same.
+  const [colorSource, setColorSource] = useState<Awaited<ReturnType<typeof fetchDashboard>> | null>(null);
+  useEffect(() => {
+    if (!saved || !dashboardId) return;
+    let cancelled = false;
+    fetchDashboard(dashboardId)
+      .then((d) => {
+        if (!cancelled) setColorSource(d);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [saved, dashboardId]);
   useEffect(() => {
     if (!saved || !dashboardId || !componentId) return;
     const ctl = new AbortController();
@@ -73,6 +94,7 @@ const TextPreview: React.FC<{ tabs: DashboardSummary[] }> = ({ tabs }) => {
   const variables = saved ? listTextVariables(config, live) : [];
 
   return (
+    <CategoryColorsContext.Provider value={colorSource}>
     <PreviewPanel minHeight={200}>
       {/* With the tab family, `tab:` accents, tab links and tab tiles render
           as they will on the dashboard instead of as plain text. */}
@@ -106,6 +128,7 @@ const TextPreview: React.FC<{ tabs: DashboardSummary[] }> = ({ tabs }) => {
         </Stack>
       ) : null}
     </PreviewPanel>
+    </CategoryColorsContext.Provider>
   );
 };
 
