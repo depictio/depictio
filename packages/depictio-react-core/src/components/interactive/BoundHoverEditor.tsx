@@ -81,9 +81,11 @@ const BoundHoverEditor: React.FC<{
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const typing = useRef(false);
   const hovering = useRef(false);
+  const blocked = useRef(false);
   const schedule = (next: boolean, delay: number) => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
+      if (next && blocked.current) return;
       if (!next && (typing.current || hovering.current)) return;
       setOpened(next);
     }, delay);
@@ -102,12 +104,23 @@ const BoundHoverEditor: React.FC<{
     >
       <Popover.Target>
         <div
+          // While the card is open the thumbs' own value bubbles would say the
+          // same thing twice (see sliderMarks.css).
+          className={opened ? 'bound-card-open' : undefined}
+          // Grabbing a handle is dragging, not typing: the card gets out of the
+          // way and the handles' bubbles come back until the pointer leaves.
+          onPointerDown={() => {
+            clearTimeout(timer.current);
+            blocked.current = true;
+            setOpened(false);
+          }}
           onMouseEnter={() => {
             hovering.current = true;
-            schedule(true, 450);
+            if (!blocked.current) schedule(true, 450);
           }}
           onMouseLeave={() => {
             hovering.current = false;
+            blocked.current = false;
             schedule(false, 200);
           }}
         >
