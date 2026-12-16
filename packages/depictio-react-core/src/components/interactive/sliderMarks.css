@@ -34,33 +34,3 @@
   :is(.mantine-Slider-markLabel, .mantine-RangeSlider-markLabel) {
   transform: translate(calc(-100% + var(--slider-size) / 2), calc(var(--mantine-spacing-xs) / 2));
 }
-
-/* Slider values that turn into a number box on click (BoundInput): quiet text
-   with a dotted underline at rest (the usual "editable text" cue), a bordered
-   field on hover or focus. Same box model in both states, so nothing shifts. */
-.bound-value {
-  font-family: inherit;
-  font-size: var(--mantine-font-size-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 20px;
-  height: 22px;
-  min-width: 2.75rem;
-  padding: 0 8px;
-  text-align: center;
-  cursor: text;
-  color: var(--mantine-color-dimmed);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--mantine-radius-sm);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-.bound-value:hover,
-.bound-value:focus-visible {
-  color: var(--mantine-color-text);
-  border-color: var(--mantine-primary-color-filled);
-  background: var(--mantine-color-default-hover);
-  text-decoration: none;
-  outline: none;
-}

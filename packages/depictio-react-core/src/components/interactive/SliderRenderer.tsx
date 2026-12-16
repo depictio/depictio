@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
-import { Group, Text, Slider } from '@mantine/core';
+import { Text, Slider } from '@mantine/core';
 import { CompactControlSlot } from 'depictio-components';
 
 import { InteractiveFilter, StoredMetadata } from '../../api';
@@ -11,7 +11,7 @@ import {
   SLIDER_MARKS_CLASS,
   interactiveAccent,
 } from './frame';
-import BoundInput from './BoundInput';
+import BoundHoverEditor from './BoundHoverEditor';
 import { buildNumericScale, formatSliderValue, sliderBounds, typedToDomain } from './numericScale';
 import { useColumnRange } from './useInteractiveData';
 
@@ -161,15 +161,16 @@ const SliderRenderer: React.FC<{
   return (
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
-      {/* Not in the title row: the component's hover toolbar sits there. */}
-      <Group justify="flex-end" mb={2}>
-        <BoundInput
-          label={`${metadata.column_name ?? 'Slider'} value`}
-          value={useLogScale ? 10 ** value : value}
-          format={formatSliderValue}
-          onCommit={typeValue}
-        />
-      </Group>
+      <BoundHoverEditor
+        format={formatSliderValue}
+        fields={[
+          {
+            label: `${metadata.column_name ?? 'Slider'} value`,
+            value: useLogScale ? 10 ** value : value,
+            onCommit: typeValue,
+          },
+        ]}
+      >
       <CompactControlSlot compact={compact}>
         <Slider
           className={SLIDER_MARKS_CLASS}
@@ -198,6 +199,7 @@ const SliderRenderer: React.FC<{
           mb={compact ? (labelsVisible ? 'sm' : 0) : 'xs'}
         />
       </CompactControlSlot>
+      </BoundHoverEditor>
     </InteractiveFrame>
   );
 };

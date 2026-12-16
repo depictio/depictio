@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CompactControlSlot, DepictioRangeSlider } from 'depictio-components';
-import { Group, Tooltip } from '@mantine/core';
+import { Tooltip } from '@mantine/core';
 import ComponentSkeleton from '../ComponentSkeleton';
 
 import { fetchAdvancedVizData, InteractiveFilter, StoredMetadata } from '../../api';
 import { InteractiveFrame, InteractiveTitle, interactiveAccent, interactiveAccentRaw } from './frame';
-import BoundInput from './BoundInput';
+import BoundHoverEditor from './BoundHoverEditor';
 import {
   buildNumericScale,
   formatSliderValue,
@@ -259,21 +259,23 @@ const RangeSliderRenderer: React.FC<{
           color={interactiveAccent(metadata) ?? 'var(--mantine-primary-color-filled)'}
         />
       ) : null}
-      {/* Not in the title row: the component's hover toolbar sits there. */}
-      <Group justify="space-between" gap="xs" wrap="nowrap" mb={2}>
-        <BoundInput
-          label={`${metadata.column_name ?? 'Range'} minimum`}
-          value={currentRange[0]}
-          format={formatSliderValue}
-          onCommit={typeBound('low')}
-        />
-        <BoundInput
-          label={`${metadata.column_name ?? 'Range'} maximum`}
-          value={currentRange[1]}
-          format={formatSliderValue}
-          onCommit={typeBound('high')}
-        />
-      </Group>
+      <BoundHoverEditor
+        format={formatSliderValue}
+        fields={[
+          {
+            label: `${metadata.column_name ?? 'Range'} minimum`,
+            caption: 'Min',
+            value: currentRange[0],
+            onCommit: typeBound('low'),
+          },
+          {
+            label: `${metadata.column_name ?? 'Range'} maximum`,
+            caption: 'Max',
+            value: currentRange[1],
+            onCommit: typeBound('high'),
+          },
+        ]}
+      >
       <CompactControlSlot compact={compact}>
       <DepictioRangeSlider
         bare
@@ -304,6 +306,7 @@ const RangeSliderRenderer: React.FC<{
         onChange={emit}
       />
       </CompactControlSlot>
+      </BoundHoverEditor>
     </InteractiveFrame>
   );
 };
