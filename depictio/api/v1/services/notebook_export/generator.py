@@ -1911,9 +1911,61 @@ def card_row(cards):
                     )
         return merged
 
+    @staticmethod
+    def _strings(node: Any, into: set[str]) -> None:
+        """Every string under ``node``: dict keys and values, list items."""
+        if isinstance(node, str):
+            into.add(node)
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if isinstance(k, str):
+                    into.add(k)
+                NotebookBuilder._strings(v, into)
+        elif isinstance(node, (list, tuple, set)):
+            for v in node:
+                NotebookBuilder._strings(v, into)
+
+    def _needed_columns(self, dc: DCPlan) -> list[str] | None:
+        """The columns of ``dc`` the report reads, in table order; ``None`` for all.
+
+        A superset by construction: every string a tile of this collection
+        carries, every filter stage and the exported state, kept when it names
+        a column (a ``filter_expr`` by word). The whole table when a tile's
+        columns cannot be known (a code-mode figure runs free code), the schema
+        is unknown, or a column name would not survive the endpoint's
+        comma-separated list.
+        """
+        if dc.dtypes is None:
+            return None
+        columns = list(dc.dtypes)
+        if any("," in c for c in columns):
+            return None
+        pool: set[str] = set()
+        exprs: list[str] = []
+        for tab in self.plan.tabs:
+            for meta in tab.get("stored_metadata") or []:
+                if not isinstance(meta, dict) or str(meta.get("dc_id") or "") != dc.dc_id:
+                    continue
+                if str(meta.get("mode") or "") == "code":
+                    return None
+                self._strings(meta, pool)
+                if isinstance(meta.get("filter_expr"), str):
+                    exprs.append(meta["filter_expr"])
+        for stage in self.plan.stages:
+            self._strings(stage.column, pool)
+            self._strings(stage.per_dc.get(dc.dc_id), pool)
+        self._strings(self.plan.state.model_dump(mode="json"), pool)
+        needed = []
+        for c in columns:
+            if c in pool or any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", e) for e in exprs):
+                needed.append(c)
+        return needed or None
+
     def _data_cells(self) -> list[Cell]:
         cells = []
         for dc in self.plan.dcs:
+            needed = self._needed_columns(dc)
+            cols = f", columns={needed!r}" if needed is not None else ""
             shape = ""
             if dc.initial_rows is not None:
                 shape = f": {dc.initial_rows:,} rows"
@@ -1922,11 +1974,13 @@ def card_row(cards):
                 shape += " at export time"
             if dc.version is not None:
                 shape += f", read at Delta commit {dc.version} as the exported version pins it"
+            if needed is not None and dc.n_cols is not None:
+                shape += f"; loads {len(needed)} of its columns, the ones this report reads"
             pin = f", version={dc.version}" if dc.version is not None else ""
             cells.append(
                 Cell(
                     _comment(f'Data collection "{dc.tag}"{shape}')
-                    + f"\n{self.df_names[dc.dc_id]} = client.data({dc.dc_id!r}{pin})"
+                    + f"\n{self.df_names[dc.dc_id]} = client.data({dc.dc_id!r}{cols}{pin})"
                 )
             )
         return cells
