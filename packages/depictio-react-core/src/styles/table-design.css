@@ -109,6 +109,12 @@
   background-color: var(--ag-row-hover-color);
 }
 
+/* With a pinned column the selected row is two elements (pinned + scrolling);
+   only the pinned one carries the accent bar, or a second bar shows at the seam. */
+:root:root .depictio-grid:has(.ag-pinned-left-cols-container .ag-row) .ag-center-cols-container .ag-row.ag-row-selected {
+  box-shadow: none;
+}
+
 :root:root .depictio-grid .ag-row.ag-row-selected {
   background-color: var(--ag-selected-row-background-color);
   box-shadow: inset 3px 0 0 0 var(--depictio-table-accent-resolved);
