@@ -587,6 +587,11 @@ def _aggregate_frame(df, aggregate: Any):
     return df.group_by(group_by, maintain_order=True).agg(pl.col(sum_col).sum())
 
 
+# Kinds that draw one entity's residues as an ordered whole. When no filter
+# reached them, the scan is narrowed to its first entity rather than served whole.
+_ONE_ENTITY_KINDS = {"molecule_3d"}
+
+
 def _load_reduced(
     wf_oid,
     dc_oid,
@@ -649,6 +654,12 @@ def _load_reduced(
         )
         if scan is None:
             return None, None, None
+
+        entity_col = (roles or {}).get("entity")
+        if viz_kind in _ONE_ENTITY_KINDS and entity_col and entity_col in projection:
+            if scan.select(pl.col(entity_col).n_unique()).collect().item() > 1:
+                first = scan.select(pl.col(entity_col).first()).collect().item()
+                scan = scan.filter(pl.col(entity_col) == first)
 
         total = int(scan.select(pl.len()).collect().item())
 
