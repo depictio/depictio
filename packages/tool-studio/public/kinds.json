@@ -6119,6 +6119,190 @@
       "viz_kind": "stacked_taxonomy"
     },
     {
+      "category": "tool",
+      "description": "Single-cell Strand-seq on a genome axis: Watson reads above, Crick reads below the baseline per bin, a WW / WC / CC strand-state ribbon and structural-variant calls under each cell, many cells stacked with a cell picker. Click a cell to filter the dashboard to it.",
+      "expected_shape": null,
+      "heavy": false,
+      "icon": "tabler:dna-2",
+      "label": "Strand-seq cells",
+      "legacy": false,
+      "list_roles": [],
+      "required_roles": [
+        "cell",
+        "chr",
+        "start",
+        "end",
+        "watson",
+        "crick"
+      ],
+      "role_names": {
+        "cell": [
+          "barcode",
+          "cell",
+          "cell_id",
+          "library",
+          "sample_cell"
+        ],
+        "chr": [
+          "#chrom",
+          "chr",
+          "chrom",
+          "chromosome",
+          "contig"
+        ],
+        "crick": [
+          "c",
+          "c_count",
+          "crick",
+          "crick_count",
+          "plus",
+          "reads_c"
+        ],
+        "end": [
+          "bin_end",
+          "chromend",
+          "end",
+          "stop"
+        ],
+        "start": [
+          "begin",
+          "bin_start",
+          "chromstart",
+          "start"
+        ],
+        "state": [
+          "class",
+          "state",
+          "strand_state",
+          "strandstate"
+        ],
+        "sv": [
+          "call",
+          "sv",
+          "sv_call",
+          "sv_class"
+        ],
+        "sv_color": [
+          "color",
+          "colour",
+          "sv_color",
+          "sv_colour"
+        ],
+        "watson": [
+          "minus",
+          "reads_w",
+          "w",
+          "w_count",
+          "watson",
+          "watson_count"
+        ]
+      },
+      "roles": {
+        "cell": {
+          "description": "Single-cell library id: one lane per cell",
+          "dtypes": [
+            "String",
+            "Utf8"
+          ],
+          "required": true
+        },
+        "chr": {
+          "description": "Chromosome of the bin",
+          "dtypes": [
+            "String",
+            "Utf8"
+          ],
+          "required": true
+        },
+        "crick": {
+          "description": "Crick (plus-strand) reads in the bin, drawn below the baseline",
+          "dtypes": [
+            "Float32",
+            "Float64",
+            "Int16",
+            "Int32",
+            "Int64",
+            "Int8",
+            "UInt16",
+            "UInt32",
+            "UInt64",
+            "UInt8"
+          ],
+          "required": true
+        },
+        "end": {
+          "description": "Bin end (bp)",
+          "dtypes": [
+            "Int16",
+            "Int32",
+            "Int64",
+            "Int8",
+            "UInt16",
+            "UInt32",
+            "UInt64",
+            "UInt8"
+          ],
+          "required": true
+        },
+        "start": {
+          "description": "Bin start (bp)",
+          "dtypes": [
+            "Int16",
+            "Int32",
+            "Int64",
+            "Int8",
+            "UInt16",
+            "UInt32",
+            "UInt64",
+            "UInt8"
+          ],
+          "required": true
+        },
+        "state": {
+          "description": "Strand state of the bin (WW, WC, CC); derived from the counts when unbound",
+          "dtypes": [
+            "String",
+            "Utf8"
+          ],
+          "required": false
+        },
+        "sv": {
+          "description": "SV call covering the bin (inv_h1, del_hom, ...); empty when none",
+          "dtypes": [
+            "String",
+            "Utf8"
+          ],
+          "required": false
+        },
+        "sv_color": {
+          "description": "Colour of the SV call (a CSS colour)",
+          "dtypes": [
+            "String",
+            "Utf8"
+          ],
+          "required": false
+        },
+        "watson": {
+          "description": "Watson (minus-strand) reads in the bin, drawn above the baseline",
+          "dtypes": [
+            "Float32",
+            "Float64",
+            "Int16",
+            "Int32",
+            "Int64",
+            "Int8",
+            "UInt16",
+            "UInt32",
+            "UInt64",
+            "UInt8"
+          ],
+          "required": true
+        }
+      },
+      "setting_roles": [],
+      "viz_kind": "strandseq"
+    },
+    {
       "category": "plot",
       "description": "Hierarchical taxonomy / pathway viewer \u2014 concentric rings from root to leaf.",
       "expected_shape": null,
