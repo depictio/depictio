@@ -23,7 +23,7 @@
 # dashboard groups by (sample_class, tumor or normal and DNA or RNA, unless
 # told otherwise).
 #
-# OPTIONAL TOOLS. CUPPA, SIGS, CHORD, LILAC, TEAL, Neo and QSEE can be excluded
+# OPTIONAL TOOLS. CUPPA, SIGS, CHORD, LILAC, CIDER, TEAL, Neo and QSEE can be excluded
 # with --processes_exclude, and a targeted (panel) run skips several of them, so
 # their collections are optional: a run without them drops those tiles.
 #
@@ -34,8 +34,8 @@
 # with their index.
 template:
   template_id: "nf-core/oncoanalyser/3.0.0"
-  description: "nf-core/oncoanalyser cancer genomics template (WiGiTS): tumor purity, ploidy and QC, allele-specific copy number, the driver catalog, somatic small variants and their protein changes, structural variants and fusions, tissue of origin, mutational signatures, homologous recombination deficiency, HLA typing and neoepitopes."
-  version: "2.4.1"
+  description: "nf-core/oncoanalyser cancer genomics template (WiGiTS): tumor purity, ploidy and QC, allele-specific copy number, the driver catalog, somatic small variants and their protein changes, structural variants and fusions, tissue of origin, mutational signatures, homologous recombination deficiency, HLA typing, immune receptor (CDR3) repertoire and neoepitopes."
+  version: "2.5.0"
   variables:
     - name: "DATA_ROOT"
       description: "oncoanalyser output directory (one <group_id>/ sub-directory per tumor, plus pipeline_info/)."
@@ -729,6 +729,52 @@ workflows:
               "copy_number": "Copy number at the locus"
               "subclonal_likelihood": "Likelihood the variant is subclonal"
 
+      - data_collection_tag: "cider_locus_stats"
+        optional: true
+        description: "CIDER's IG and TCR reads per locus, one row per sample and locus"
+        config:
+          type: "Table"
+          metatype: "Aggregate"
+          source: "transformed"
+          transform:
+            recipe: "cider/locus_stats.py"
+          dc_specific_properties:
+            format: "TSV"
+            columns_description:
+              "locus_id": "Sample and locus joined, the record key"
+              "sample": "Tumor DNA or RNA sample id"
+              "locus": "IG or TCR locus (IGH, IGK, IGL, TRA, TRB, TRD, TRG)"
+              "cell_type": "T cell for a TR locus, B cell for an IG locus"
+              "reads_total": "Reads mapped to the locus"
+              "reads_used": "Reads used to build the VDJ sequences, after quality filtering and downsampling"
+              "down_sampled": "True when the locus was downsampled"
+              "sequences": "Sequences found"
+              "pass_sequences": "Sequences that pass the filters"
+
+      - data_collection_tag: "cider_cdr3"
+        optional: true
+        description: "CIDER's CDR3 sequences that pass its filters, one row per sample and sequence"
+        config:
+          type: "Table"
+          metatype: "Aggregate"
+          source: "transformed"
+          transform:
+            recipe: "cider/cdr3_sequences.py"
+          dc_specific_properties:
+            format: "TSV"
+            columns_description:
+              "clone_id": "Sample, locus and nucleotide sequence joined, the record key"
+              "sample": "Tumor DNA or RNA sample id"
+              "locus": "IG or TCR locus"
+              "cell_type": "T cell for a TR locus, B cell for an IG locus"
+              "cdr3_aa": "CDR3 amino acid sequence"
+              "cdr3_seq": "CDR3 nucleotide sequence"
+              "assigned_reads": "Reads assigned to the sequence, CIDER's abundance estimate"
+              "clone_share": "Share of the sample's PASS reads for the cell type, 0 to 1"
+              "productive": "True for an in-frame CDR3 without a stop codon"
+              "v_gene": "V gene the sequence aligns to"
+              "j_gene": "J gene the sequence aligns to"
+
       # ----------------------------------------------------------------
       # Sequencing QC
       # ----------------------------------------------------------------
@@ -947,6 +993,20 @@ links:
     target_type: "table"
     link_config: {resolver: "direct", target_field: "sample"}
     description: "Filter the neoepitopes by samplesheet samples"
+    enabled: true
+  - source_dc_tag: "samples"
+    source_column: "sample_id"
+    target_dc_tag: "cider_locus_stats"
+    target_type: "table"
+    link_config: {resolver: "direct", target_field: "sample"}
+    description: "Filter the IG and TCR locus reads by samplesheet samples"
+    enabled: true
+  - source_dc_tag: "samples"
+    source_column: "sample_id"
+    target_dc_tag: "cider_cdr3"
+    target_type: "table"
+    link_config: {resolver: "direct", target_field: "sample"}
+    description: "Filter the CDR3 sequences by samplesheet samples"
     enabled: true
   - source_dc_tag: "samples"
     source_column: "sample_id"

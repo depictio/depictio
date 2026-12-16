@@ -1,0 +1,22 @@
+locus_id	sample	locus	cell_type	reads_total	reads_used	down_sampled	sequences	pass_sequences
+PT1.tumor_dna|IGH	PT1.tumor_dna	IGH	B cell	40	36	false	4	2
+PT1.tumor_dna|IGK	PT1.tumor_dna	IGK	B cell	25	22	false	3	1
+PT1.tumor_dna|IGL	PT1.tumor_dna	IGL	B cell	18	16	false	3	1
+PT1.tumor_dna|TRA	PT1.tumor_dna	TRA	T cell	160	144	false	4	2
+PT1.tumor_dna|TRB	PT1.tumor_dna	TRB	T cell	210	189	false	5	3
+PT1.tumor_dna|TRD	PT1.tumor_dna	TRD	T cell	6	5	false	0	0
+PT1.tumor_dna|TRG	PT1.tumor_dna	TRG	T cell	30	27	false	3	1
+PT1.tumor_rna|IGH	PT1.tumor_rna	IGH	B cell	900	810	false	14	12
+PT1.tumor_rna|IGK	PT1.tumor_rna	IGK	B cell	1400	1260	false	14	12
+PT1.tumor_rna|IGL	PT1.tumor_rna	IGL	B cell	600	540	false	12	10
+PT1.tumor_rna|TRA	PT1.tumor_rna	TRA	T cell	820	738	false	14	12
+PT1.tumor_rna|TRB	PT1.tumor_rna	TRB	T cell	1100	990	false	14	12
+PT1.tumor_rna|TRD	PT1.tumor_rna	TRD	T cell	10	9	false	3	1
+PT1.tumor_rna|TRG	PT1.tumor_rna	TRG	T cell	90	81	false	7	5
+PT2.tumor_dna|IGH	PT2.tumor_dna	IGH	B cell	15	13	false	3	1
+PT2.tumor_dna|IGK	PT2.tumor_dna	IGK	B cell	9	8	false	3	1
+PT2.tumor_dna|IGL	PT2.tumor_dna	IGL	B cell	4	3	false	0	0
+PT2.tumor_dna|TRA	PT2.tumor_dna	TRA	T cell	30	27	false	3	1
+PT2.tumor_dna|TRB	PT2.tumor_dna	TRB	T cell	44	39	false	4	2
+PT2.tumor_dna|TRD	PT2.tumor_dna	TRD	T cell	1	0	false	0	0
+PT2.tumor_dna|TRG	PT2.tumor_dna	TRG	T cell	5	4	false	0	0
