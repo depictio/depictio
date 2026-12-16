@@ -28,6 +28,7 @@ SELECTION_EMITTING_KINDS: dict[str, tuple[str, ...]] = {
     "embedding": ("selection_column", "sample_id_col"),
     "manhattan": ("selection_column",),
     "genome_view": ("selection_column",),
+    "strandseq": ("selection_column", "cell_col"),
     "profile": ("selection_column", "series_col"),
     "scatter_xy": ("selection_column", "label_col"),
     "genome_chord": ("selection_column", "label_col"),

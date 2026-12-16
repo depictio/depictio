@@ -115,6 +115,17 @@ CANONICAL_SCHEMAS: dict[AdvancedVizKind, dict[str, frozenset[str]]] = {
         "pos": _INT,
         "score": _FLOAT,
     },
+    # Strand-seq bins (MosaiCatcher counts): one row per cell and bin, the two
+    # strands' read counts in two columns. `state` / `sv` / `sv_color` are the
+    # optional annotations (see `_OPTIONAL_ROLES`).
+    "strandseq": {
+        "cell": _STRING,
+        "chr": _STRING,
+        "start": _INT,
+        "end": _INT,
+        "watson": _NUMERIC,
+        "crick": _NUMERIC,
+    },
     # Same three roles as `manhattan`, drawn by GenomeSpy on a locus scale. Kept
     # identical on purpose so any DC a Manhattan binds renders here unchanged;
     # the optional roles (end, sample, category) are what turn the same rows
@@ -509,6 +520,17 @@ ROLE_NAMES: dict[AdvancedVizKind, dict[str, frozenset[str]]] = {
                 "af",
             }
         ),
+    },
+    "strandseq": {
+        "cell": frozenset({"cell", "cell_id", "library", "sample_cell", "barcode"}),
+        "chr": frozenset({"chr", "chrom", "chromosome", "#chrom", "contig"}),
+        "start": frozenset({"start", "chromstart", "bin_start", "begin"}),
+        "end": frozenset({"end", "chromend", "bin_end", "stop"}),
+        "watson": frozenset({"watson", "w", "w_count", "watson_count", "minus", "reads_w"}),
+        "crick": frozenset({"crick", "c", "c_count", "crick_count", "plus", "reads_c"}),
+        "state": frozenset({"state", "strand_state", "class", "strandstate"}),
+        "sv": frozenset({"sv", "sv_call", "sv_class", "call"}),
+        "sv_color": frozenset({"sv_color", "color", "colour", "sv_colour"}),
     },
     "genome_view": {
         "chr": frozenset({"chr", "chrom", "chromosome", "#chrom", "contig"}),
@@ -1096,6 +1118,11 @@ _OPTIONAL_ROLES: dict[AdvancedVizKind, dict[str, frozenset[str]]] = {
     "manhattan": {
         "feature": _STRING,
         "effect": _FLOAT,
+    },
+    "strandseq": {
+        "state": _STRING,
+        "sv": _STRING,
+        "sv_color": _STRING,
     },
     # `end` makes a row an interval (peak, coverage bin), `sample` stacks one
     # lane per sample on a shared genome axis, `category` colours the marks by
@@ -2462,6 +2489,17 @@ _ROLE_DESCRIPTIONS: dict[str, str] = {
 # level for stacked_taxonomy and as a position in a ranked gene list for GSEA;
 # a single description cannot be right for both. Consulted before the flat map.
 _KIND_ROLE_DESCRIPTIONS: dict[AdvancedVizKind, dict[str, str]] = {
+    "strandseq": {
+        "cell": "Single-cell library id: one lane per cell",
+        "chr": "Chromosome of the bin",
+        "start": "Bin start (bp)",
+        "end": "Bin end (bp)",
+        "watson": "Watson (minus-strand) reads in the bin, drawn above the baseline",
+        "crick": "Crick (plus-strand) reads in the bin, drawn below the baseline",
+        "state": "Strand state of the bin (WW, WC, CC); derived from the counts when unbound",
+        "sv": "SV call covering the bin (inv_h1, del_hom, ...); empty when none",
+        "sv_color": "Colour of the SV call (a CSS colour)",
+    },
     "volcano": {
         "p_value": "Optional raw p-value (0-1): adds a QQ view to the volcano.",
         "avg_log_intensity": "Optional mean (log) abundance: adds an MA view to the volcano.",
@@ -2777,6 +2815,17 @@ KIND_METADATA: dict[AdvancedVizKind, dict[str, Any]] = {
         "label": "Manhattan plot",
         "description": "chr / pos / score scatter — works for true GWAS, peak qvalues, and variant AF.",
         "icon": "tabler:chart-histogram",
+        "category": "tool",
+    },
+    "strandseq": {
+        "label": "Strand-seq cells",
+        "description": (
+            "Single-cell Strand-seq on a genome axis: Watson reads above, Crick "
+            "reads below the baseline per bin, a WW / WC / CC strand-state ribbon "
+            "and structural-variant calls under each cell, many cells stacked "
+            "with a cell picker. Click a cell to filter the dashboard to it."
+        ),
+        "icon": "tabler:dna-2",
         "category": "tool",
     },
     "genome_view": {

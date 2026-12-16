@@ -2432,6 +2432,7 @@ export type AdvancedVizKind =
   | 'knee_plot'
   | 'damage_profile'
   | 'genome_view'
+  | 'strandseq'
   | 'group_compare'
   | 'transcript_structure'
   | 'cnv_profile'

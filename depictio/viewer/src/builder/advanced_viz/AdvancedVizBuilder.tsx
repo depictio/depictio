@@ -292,6 +292,18 @@ const ROLE_DISPLAY_NAMES: Record<string, Record<string, string>> = {
     deceased: 'Deceased flag',
     proband: 'Proband flag',
   },
+  // Bins of single cells: the two strands' counts are two columns.
+  strandseq: {
+    cell: 'Cell (one lane each)',
+    chr: 'Chromosome',
+    start: 'Bin start',
+    end: 'Bin end',
+    watson: 'Watson reads (above)',
+    crick: 'Crick reads (below)',
+    state: 'Strand state (WW / WC / CC)',
+    sv: 'SV call covering the bin',
+    sv_color: 'SV call colour',
+  },
   // One row per candidate; the other columns are set under `columns` in YAML.
   ranked_table: {
     title: 'Name (bold)',

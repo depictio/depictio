@@ -121,6 +121,7 @@ ADVANCED_VIZ_RENDERING: dict[str, AdvancedVizRendering] = {
     "spatial_cells": "plotly",
     # Not Plotly at all.
     "genome_view": "snapshot",  # GenomeSpy (WebGL)
+    "strandseq": "snapshot",  # GenomeSpy (WebGL)
     "genome_chord": "snapshot",  # hand-drawn SVG ring
     "ideogram": "snapshot",  # canvas karyotype
     "record_card": "snapshot",  # HTML fields of one row

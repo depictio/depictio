@@ -361,6 +361,7 @@ STATIC_IDS = {
             "samples": "946b0f3c1e4a2d7f8e5bca13",
             "variants": "946b0f3c1e4a2d7f8e5bca14",
             "tracks": "946b0f3c1e4a2d7f8e5bca15",
+            "strandseq_bins": "946b0f3c1e4a2d7f8e5bca16",
         },
         "dashboards": {
             # Main tab id equals project_id (same convention as ampliseq).
