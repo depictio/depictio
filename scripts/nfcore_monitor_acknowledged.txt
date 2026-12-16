@@ -1,0 +1,2 @@
+# Releases a person has reviewed: the wave does not report them again.
+# One `pipeline@version` per line. A closed wave PR counts too (its table is read).

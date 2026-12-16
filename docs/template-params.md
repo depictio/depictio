@@ -157,6 +157,12 @@ The weekly `nfcore-release-monitor` workflow opens one wave PR (`nf-core wave:
 --fetch-schema` holds each changed template to its own release's schema (every
 template, weekly and when the checker changes).
 
+A release whose megatest run is empty, truncated or missing is reported ⚪
+unverified, never ✅: nothing is judged from another release's data. A release
+listed in a closed wave PR, or as `pipeline@version` in
+`scripts/nfcore_monitor_acknowledged.txt`, is not reported again; the next
+release of that pipeline is.
+
 On that pull request, the `template-drift` workflow runs `python
 scripts/nfcore_monitor.py bump --target <p>/<v>`: the version it was copied from,
 on its pinned run, against the new copy on the release's own run. A path the

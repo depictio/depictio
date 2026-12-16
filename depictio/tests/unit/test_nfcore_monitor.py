@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -594,3 +595,81 @@ def test_a_bump_with_nothing_to_compare_says_so_and_fails_nothing(
 
     with pytest.raises(nfm.ReportError):
         nfm.bump_report("demo", "3.0.0", index={})
+
+
+# ---------------------------------------------------------------------------
+# #1200: a verdict is never vacuous, and a reviewed release is not reported again
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "nf-core/hic 2.1.0: megatest run s3://b/hic/results-abc/ is empty, failed or truncated",
+        "nf-core/hic 2.1.0: no megatest run for this release",
+        "nf-core/hic 2.1.0: megatest listing is truncated",
+    ],
+)
+def test_an_empty_truncated_or_missing_megatest_is_never_valid(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    def no_run(*args: object, **kwargs: object) -> str:
+        raise nfm.MegatestError(reason)
+
+    monkeypatch.setattr(nfm, "resolve_results_prefix", no_run)
+    monkeypatch.setattr(nfm, "run_catalog_validate", lambda: ("PASS", "OK"))
+    monkeypatch.setattr(nfm, "params_drift", lambda *a: ([], 0))
+    report = nfm.report_pipeline("hic", "2.1.0", index={})
+    assert report.verdict.key == "unverified"
+    assert report.verdict.key not in {"verified", "probable"}
+    assert not re.search(r"\bvalid\b", report.markdown.lower())
+    assert "✅" not in report.markdown
+    assert reason in report.markdown
+
+
+def test_a_valid_megatest_is_judged_on_its_own_data(nfm: ModuleType) -> None:
+    ran = [nfm.RecipeCheck("t", "r", "PASS", "ok")] * 3
+    verdict = nfm.compute_verdict(
+        "1.0.0", "1.0.1", new_data=True, n_problems=0, recipe_results=ran, structure=None
+    )
+    assert verdict.key == "verified"
+    assert "3 of 3" in verdict.reason
+
+
+def test_skipped_recipes_are_counted_not_hidden(nfm: ModuleType) -> None:
+    skipped = [nfm.RecipeCheck("t", "r", "SKIPPED", "glob source not executed")] * 4
+    structure = nfm.StructureDiff([], [], [], [], n_checked=5)
+    verdict = nfm.compute_verdict(
+        "1.0.0", "1.0.1", new_data=True, n_problems=0, recipe_results=skipped, structure=structure
+    )
+    assert verdict.key == "probable"
+    assert "0 of 4 recipes ran" in verdict.reason
+
+
+_CLOSED_WAVE_BODY = """# nf-core wave: 2 release(s) — ❌1 ⚪1
+
+| Pipeline | Template → release | Verdict | Why | Report |
+|---|---|---|---|---|
+| `hic` | 2.1.0 → 3.0.0 | ❌ review needed | major version bump | `.nfcore-monitor/hic-3.0.0.md` |
+| `nanoseq` | 3.0.0 → 3.1.0 | ⚪ unverified | no usable megatest run | `.nfcore-monitor/nanoseq-3.1.0.md` |
+"""
+
+
+def test_reviewed_releases_are_read_from_closed_wave_bodies(nfm: ModuleType) -> None:
+    assert nfm.reviewed_releases([_CLOSED_WAVE_BODY, "", "no table"]) == {
+        ("hic", "3.0.0"),
+        ("nanoseq", "3.1.0"),
+    }
+
+
+def test_the_acknowledged_list_counts_as_reviewed(nfm: ModuleType) -> None:
+    assert nfm.reviewed_releases([], ["rnafusion@4.2.1", " ", "bad"]) == {("rnafusion", "4.2.1")}
+
+
+def test_a_reviewed_release_is_not_reported_again_but_a_newer_one_is(nfm: ModuleType) -> None:
+    reviewed = nfm.reviewed_releases([_CLOSED_WAVE_BODY])
+    targets = [("hic", "3.0.0"), ("hic", "3.0.1"), ("rnaseq", "3.20.0")]
+    assert nfm.drop_reviewed(targets, reviewed) == [("hic", "3.0.1"), ("rnaseq", "3.20.0")]
+
+
+def test_a_forced_pipeline_is_reported_even_if_reviewed(nfm: ModuleType) -> None:
+    reviewed = {("hic", "3.0.0")}
+    assert nfm.drop_reviewed([("hic", "3.0.0")], reviewed, force="hic") == [("hic", "3.0.0")]
