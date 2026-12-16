@@ -282,6 +282,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     (_DASH, "data_version_status_endpoint"): _READ,
     (_DASH, "text_filter_matches_endpoint"): _READ,
     (_DASH, "resolve_groups_endpoint"): _READ,
+    (_DASH, "compare_figure_endpoint"): _READ,
     # Notebook export: the dashboard as a document, and one tile in a frame.
     ("dashboards_endpoints.notebook_export", "notebook_export_preflight"): _READ,
     ("dashboards_endpoints.notebook_export", "notebook_export"): _READ,

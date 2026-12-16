@@ -1981,6 +1981,36 @@ export async function fetchResolvedGroups(
   return res.json();
 }
 
+/** The types "Compare by this label" draws (`services/figure/compare.py`). */
+export type CompareType = 'box' | 'violin' | 'bar' | 'count';
+
+export interface CompareFigureResponse {
+  figure: { data?: unknown[]; layout?: Record<string, unknown> };
+  metadata: { type: CompareType; rows: number; group_status: unknown[] };
+}
+
+export async function fetchCompareFigure(
+  dashboardId: string,
+  request: {
+    type: CompareType;
+    dc_id: string;
+    y_column: string | null;
+    groups: Array<{ name: string; column_name: string; values: string[]; color: string; dc_id?: string }>;
+    theme: 'light' | 'dark';
+  },
+  /** Data time travel pins (`as_of_version` / `data_versions`), when the view is pinned. */
+  dataVersions?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<CompareFigureResponse> {
+  const res = await authFetch(`${API_BASE}/dashboards/compare_figure/${dashboardId}`, {
+    method: 'POST',
+    body: JSON.stringify({ ...request, ...(dataVersions ?? {}) }),
+    signal,
+  });
+  if (!res.ok) await throwRenderError(res, 'Failed to draw the comparison', dataVersions);
+  return res.json();
+}
+
 /** `fetchUniqueValues` at a data version (see `fetchFilterOptions`). */
 export async function fetchUniqueValuesAt(
   dashboardId: string,

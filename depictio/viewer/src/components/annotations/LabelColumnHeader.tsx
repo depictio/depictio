@@ -28,6 +28,8 @@ export interface LabelColumnActions {
   /** Why this column cannot be written to the table, or null. */
   saveBlocked: string | null;
   onCompare: () => void;
+  /** Open the temporary comparison figure (box, violin, bar, count). */
+  onCompareFigure: () => void;
   onRename: () => void;
   onKeepOnAccount: () => void;
   onShare: () => void;
@@ -125,6 +127,15 @@ const LabelColumnHeader: React.FC<{ actions: LabelColumnActions }> = ({ actions:
             ) : (
               !a.active && <Reason>A temporary view: only you see it, and the dashboard is not changed.</Reason>
             )}
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<Icon icon="mdi:chart-box-outline" width={14} />}
+            disabled={Boolean(a.compareBlocked)}
+            onClick={a.onCompareFigure}
+            data-testid="label-compare-figure"
+          >
+            Compare by this label
+            <Reason>A temporary figure of a measure by label: only you see it, nothing is saved.</Reason>
           </Menu.Item>
           {writable && (
             <Menu.Item leftSection={<Icon icon="mdi:pencil-outline" width={14} />} onClick={a.onRename}>

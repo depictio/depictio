@@ -1598,6 +1598,19 @@ const App: React.FC = () => {
   }, [annotationsState.loaded, annotationView, syncAnnotationGroups]);
   // "Compare in the charts" on a label column arms Analysis, coloured by its groups.
   useArmAnalysisOnCompare(annotationView?.activeColumnId, annotationsState.loaded, groupsApi);
+  // The tables a comparison's measure may come from: the label tables, then
+  // the collections the dashboard's own components read.
+  const measureCollections = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const t of annotationTables) if (t.eligible) out.set(t.dc_id, t.tag);
+    for (const m of dashboard?.stored_metadata ?? []) {
+      const id = m.dc_id;
+      if (!id || out.has(id)) continue;
+      const tag = (m as { dc_config?: { data_collection_tag?: string } }).dc_config?.data_collection_tag;
+      out.set(id, tag || (typeof m.title === 'string' && m.title ? m.title : id.slice(0, 8)));
+    }
+    return [...out].map(([dc_id, label]) => ({ dc_id, label }));
+  }, [annotationTables, dashboard?.stored_metadata]);
   const annotationPins = useMemo(
     () => (previewRequest ? dataPinBody(previewRequest) : null),
     [previewRequest],
@@ -1871,6 +1884,7 @@ const App: React.FC = () => {
             state={annotationsState}
             groups={groupsApi.groups}
             onDataWritten={triggerRefresh}
+            measureCollections={measureCollections}
           />
         </MetadataHeaderControl>
       ),
