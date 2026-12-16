@@ -32,9 +32,12 @@ async function tableItem(page: Page): Promise<Locator> {
   return item;
 }
 
+// A table with six or more columns keeps its first one pinned (a separate
+// `.ag-pinned-left-cols-container`), so the cell is looked up in whichever
+// container holds it rather than the scrolling one only.
 function cell(table: Locator, rowIndex: number, colId: string): Locator {
   return table.locator(
-    `.ag-center-cols-container .ag-row[row-index="${rowIndex}"] .ag-cell[col-id="${colId}"]`,
+    `.ag-row[row-index="${rowIndex}"] .ag-cell[col-id="${colId}"]`,
   );
 }
 
