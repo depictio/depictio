@@ -9,6 +9,7 @@
 // Side-effect import: the open-row container is a `[data-active]` rule, which
 // the `styles` prop cannot express. Imported here so every pane picks it up
 // from the token module it already depends on.
+import { componentTypeVisual } from 'depictio-react-core';
 import './monitoring.css';
 
 export const REFRESH_MS = 8000;
@@ -28,10 +29,10 @@ export const STATUS_COLORS: Record<string, string> = {
 };
 
 export const KIND_COLORS: Record<string, string> = {
-  figure: 'blue',
+  figure: componentTypeVisual('figure').color,
   screenshot: 'grape',
-  multiqc: 'teal',
-  advanced_viz: 'indigo',
+  multiqc: componentTypeVisual('multiqc').color,
+  advanced_viz: componentTypeVisual('advanced_viz').color,
   deltatable: 'cyan',
   other: 'gray',
 };
