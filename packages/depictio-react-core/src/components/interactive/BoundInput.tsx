@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NumberInput, Text } from '@mantine/core';
+import { NumberInput } from '@mantine/core';
 
 /**
  * A slider value that is plain text until it is wanted: hover underlines it,
@@ -36,29 +36,18 @@ const BoundInput: React.FC<{
 
   if (!editing) {
     return (
-        <Text
-          component="button"
-          type="button"
-          size="xs"
-          c="dimmed"
-          aria-label={label}
-          title="Click to type an exact value"
-          onClick={() => {
+      <button
+        type="button"
+        aria-label={label}
+        title="Click to type an exact value"
+        onClick={() => {
             setDraft(shown);
             setEditing(true);
           }}
-          style={{
-            font: 'inherit',
-            background: 'none',
-            border: 0,
-            padding: '0 2px',
-            cursor: 'text',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-          className="bound-value"
+        className="bound-value"
         >
           {shown}
-        </Text>
+      </button>
     );
   }
 
@@ -80,7 +69,15 @@ const BoundInput: React.FC<{
           finish();
         }
       }}
-      styles={{ input: { fontVariantNumeric: 'tabular-nums', textAlign: 'center' } }}
+      styles={{
+        input: {
+          fontVariantNumeric: 'tabular-nums',
+          textAlign: 'center',
+          height: 22,
+          minHeight: 22,
+          padding: '0 8px',
+        },
+      }}
     />
   );
 };
