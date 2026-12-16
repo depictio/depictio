@@ -55,7 +55,29 @@ export interface BuiltStrandseqSpec {
 }
 
 export const RIBBON_HEIGHT = 9;
-const CELL_GAP = 18;
+/** Fields the plot reads start with `_`: GenomeSpy's default tooltip hides them,
+ *  so the hover shows the reader's numbers (positive Watson and Crick reads,
+ *  state, SV call), not the signed values the bars are drawn from. */
+export const WATSON_FIELD = '_w';
+export const CRICK_FIELD = '_c';
+
+/** One bin as the embed's dataset holds it. */
+export function toDatum(b: StrandBin): Record<string, unknown> {
+  return {
+    cell: b.cell,
+    chrom: b.chrom,
+    start: b.start,
+    end: b.end,
+    watson: b.w,
+    crick: -b.c,
+    state: b.state,
+    sv: b.sv,
+    [WATSON_FIELD]: b.w,
+    [CRICK_FIELD]: b.c,
+  };
+}
+const CELL_GAP = 10;
+const CELL_TITLE = 28;
 const AXIS_HEIGHT = 36;
 
 const LOCUS_X = {
@@ -96,15 +118,15 @@ function countsLane(
   x: Record<string, unknown>,
 ): Record<string, unknown> {
   const scale = { domain, nice: false, zero: true };
-  const bar = (name: string, field: 'w' | 'c', color: string, withAxis: boolean) => ({
+  const bar = (name: string, field: string, color: string, withAxis: boolean) => ({
     name,
     transform: cellFilter(cell),
-    mark: { type: 'rect', minWidth: 1, minOpacity: 0.9, tooltip: null },
+    mark: { type: 'rect', minWidth: 1, minOpacity: 0.9 },
     encoding: {
       x,
       x2: LOCUS_X2,
       y: withAxis
-        ? { field, type: 'quantitative', scale, title: cell, axis: { grid: false, tickCount: 3, titleFontSize: 8, titlePadding: 2 } }
+        ? { field, type: 'quantitative', scale, title: null, axis: { grid: false, tickCount: 3 } }
         : { field, type: 'quantitative', scale, title: null },
       y2: { datum: 0 },
       color: { value: color },
@@ -114,8 +136,8 @@ function countsLane(
     name: `counts_${cell}`,
     height: laneHeight,
     layer: [
-      bar(`watson_${cell}`, 'w', colors.watson, true),
-      bar(`crick_${cell}`, 'c', colors.crick, false),
+      bar(`watson_${cell}`, WATSON_FIELD, colors.watson, true),
+      bar(`crick_${cell}`, CRICK_FIELD, colors.crick, false),
       {
         name: `baseline_${cell}`,
         data: { values: [{}] },
@@ -137,7 +159,7 @@ function ribbon(
     name,
     height: RIBBON_HEIGHT,
     transform: cellFilter(cell, filterExtra),
-    mark: { type: 'rect', minWidth: 1, tooltip: null },
+    mark: { type: 'rect', minWidth: 1 },
     encoding: { x, x2: LOCUS_X2, y: { value: 0 }, y2: { value: 1 }, color },
   };
 }
@@ -190,7 +212,22 @@ export function buildStrandseqSpec(input: StrandseqSpecInput): BuiltStrandseqSpe
         ),
       );
     }
-    return { name: `cell_${cell}`, spacing: 2, vconcat: tracks };
+    return {
+      name: `cell_${cell}`,
+      // The cell id reads horizontally above its lane, not rotated on the axis.
+      title: {
+        text: cell,
+        anchor: 'start',
+        orient: 'top',
+        frame: 'bounds',
+        fontSize: 11,
+        fontWeight: 600,
+        color: colors.textColor,
+        offset: 12,
+      },
+      spacing: 2,
+      vconcat: tracks,
+    };
   });
 
   const spec: Record<string, unknown> = {
@@ -209,7 +246,7 @@ export function buildStrandseqSpec(input: StrandseqSpecInput): BuiltStrandseqSpe
     },
     assembly: DATA_ASSEMBLY,
     genomes: { [DATA_ASSEMBLY]: { contigs } },
-    datasets: { [DATASET_NAME]: picked as unknown as unknown[] },
+    datasets: { [DATASET_NAME]: picked.map(toDatum) },
     data: { name: DATASET_NAME },
     resolve: { axis: { x: 'shared' }, scale: { x: 'shared', y: 'independent' } },
     spacing: CELL_GAP,
@@ -219,7 +256,7 @@ export function buildStrandseqSpec(input: StrandseqSpecInput): BuiltStrandseqSpe
     spec.params = [{ name: BRUSH_PARAM, select: { type: 'interval', encodings: ['x'] } }];
   }
 
-  const perCell = input.laneHeight + RIBBON_HEIGHT * (hasSv ? 2 : 1) + 4;
+  const perCell = CELL_TITLE + input.laneHeight + RIBBON_HEIGHT * (hasSv ? 2 : 1) + 4;
   return {
     spec,
     contigs,

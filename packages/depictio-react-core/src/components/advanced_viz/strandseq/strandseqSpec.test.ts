@@ -42,11 +42,18 @@ describe('buildStrandseqSpec', () => {
   });
   it('mirrors Watson above and Crick below on one symmetric scale', () => {
     const layers = (blocks[0].vconcat[0] as { layer: { encoding: any }[] }).layer;
-    expect(layers[0].encoding.y.field).toBe('w');
-    expect(layers[1].encoding.y.field).toBe('c');
+    expect(layers[0].encoding.y.field).toBe('_w');
+    expect(layers[1].encoding.y.field).toBe('_c');
     expect(layers[0].encoding.y.scale.domain).toEqual([-100, 100]);
     expect(layers[0].encoding.color.value).toBe('W');
     expect(layers[1].encoding.color.value).toBe('C');
+  });
+  it('titles each cell above its lane and keeps bars pickable for the tooltip', () => {
+    expect((blocks[0] as any).title).toMatchObject({ text: 'a', orient: 'top' });
+    const layers = (blocks[0].vconcat[0] as { layer: { mark: any }[] }).layer;
+    expect(layers[0].mark.tooltip).toBeUndefined();
+    const rows = (built.spec.datasets as any).rows;
+    expect(rows[0]).toMatchObject({ cell: 'a', watson: 30, crick: 1, _w: 30, _c: -1 });
   });
   it('only draws picked cells and brushes on x', () => {
     const onlyB = buildStrandseqSpec({

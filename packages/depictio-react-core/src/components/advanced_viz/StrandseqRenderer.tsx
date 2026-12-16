@@ -7,7 +7,7 @@ import { resolveCategoricalPalette, TAB10_PALETTE } from '../../colors';
 import { advancedVizSelectionColumn, advancedVizSelectionFilter } from '../../selection';
 import { useWebglSlot } from '../../webglBudget';
 import AdvancedVizFrame from './AdvancedVizFrame';
-import { VizControlGroup, VizMultiSelect, VizSegmented } from './controls/VizControls';
+import { VizMultiSelect, VizSegmented } from './controls/VizControls';
 import { useFollowedRegion } from './genomicAxis';
 import { filtersForGenomeViewFetch } from './genomespy/genomeViewData';
 import { parseLocusText } from './genomespy/locusParse';
@@ -238,7 +238,7 @@ const StrandseqRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
 
   const primaryControls = (
     <>
-      <VizControlGroup title="Cells">
+      <>
         <VizMultiSelect
           label={`Cells (up to ${maxCells})`}
           data={allCells}
@@ -258,28 +258,34 @@ const StrandseqRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
             { value: 'per_cell', label: 'Per cell' },
           ]}
         />
-      </VizControlGroup>
+      </>
     </>
   );
 
+  const SV_LEGEND_MAX = 8;
   const legend = (
-    <Group gap="md" wrap="wrap" px="xs" py={4} aria-label="Strand-seq legend">
-      <LegendItem color={colors.watson} label="Watson" />
-      <LegendItem color={colors.crick} label="Crick" />
-      <Text size="xs" c="dimmed">
-        state
-      </Text>
-      {STRAND_STATES.map((s) => (
-        <LegendItem key={s} color={colors.state[s]} label={s} />
-      ))}
+    <Group gap="lg" wrap="wrap" px="xs" py={6} aria-label="Strand-seq legend">
+      <LegendGroup title="Reads">
+        <LegendItem color={colors.watson} label="Watson (above)" />
+        <LegendItem color={colors.crick} label="Crick (below)" />
+      </LegendGroup>
+      <LegendGroup title="Strand state">
+        {STRAND_STATES.map((s) => (
+          <LegendItem key={s} color={colors.state[s]} label={s} />
+        ))}
+      </LegendGroup>
       {svLegend.length > 0 ? (
-        <Text size="xs" c="dimmed">
-          SV
-        </Text>
+        <LegendGroup title="SV call">
+          {svLegend.slice(0, SV_LEGEND_MAX).map((l) => (
+            <LegendItem key={l.sv} color={l.color} label={l.sv} />
+          ))}
+          {svLegend.length > SV_LEGEND_MAX ? (
+            <Text size="xs" c="dimmed">
+              +{svLegend.length - SV_LEGEND_MAX} more
+            </Text>
+          ) : null}
+        </LegendGroup>
       ) : null}
-      {svLegend.map((l) => (
-        <LegendItem key={l.sv} color={l.color} label={l.sv} />
-      ))}
     </Group>
   );
 
@@ -320,6 +326,15 @@ const StrandseqRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     </AdvancedVizFrame>
   );
 };
+
+const LegendGroup: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <Group gap="xs" wrap="wrap">
+    <Text size="xs" c="dimmed" fw={600} tt="uppercase">
+      {title}
+    </Text>
+    {children}
+  </Group>
+);
 
 const LegendItem: React.FC<{ color: string; label: string }> = ({ color, label }) => (
   <Group gap={4} wrap="nowrap">
