@@ -482,7 +482,29 @@ def _ranked_table(tile: Tile) -> Any:
         f'padding:6px 10px;border-bottom:1px solid {HAIR}">{esc(labels.get(title_col) or title_col)}</th>'
         f"{head_cells}</tr></thead><tbody>{''.join(body)}</tbody></table>"
     )
-    return html_result(tile, inner, sub=note)
+    result = html_result(tile, inner, sub=note)
+    from ..components import MARKDOWN_MIME, page_orientation, static_figures
+
+    if static_figures():
+        from ..typst import table as typst_table
+
+        flat: dict[str, list[str]] = {"#": [], str(labels.get(title_col) or title_col): []}
+        heads = [str(c.get("label") or labels.get(c["column"]) or c["column"]) for c in columns]
+        flat.update({h: [] for h in heads})
+        for i, row in enumerate(df.iter_rows(named=True)):
+            flat["#"].append(fmt(row.get(rank_col)) if rank_col else str(i + 1))
+            title = fmt(row.get(title_col))
+            if subtitle_col and row.get(subtitle_col) not in (None, ""):
+                title = f"{title} ({fmt(row.get(subtitle_col))})"
+            flat[str(labels.get(title_col) or title_col)].append(title)
+            for h, c in zip(heads, columns, strict=True):
+                flat[h].append(fmt(row.get(c["column"]), c.get("decimals")))
+        result.bundle[MARKDOWN_MIME] = typst_table(
+            pl.DataFrame(flat, schema={k: pl.Utf8 for k in flat}),
+            rows=top,
+            orientation=page_orientation(),
+        )
+    return result
 
 
 register(

@@ -261,6 +261,22 @@ def test_a_record_card_with_a_pick_prints_a_typst_table_per_block_in_the_pdf(cli
     assert components.MARKDOWN_MIME not in plain and "GENE072" in plain["text/html"]
 
 
+def test_a_ranked_table_prints_a_typst_table_in_the_pdf(client, monkeypatch):
+    """Not the tile's HTML flattened to one line of text."""
+    from depictio.notebook import components
+
+    metas = [m for _, m in SEED_TILES if m["viz_kind"] == "ranked_table"]
+    if not metas:
+        pytest.skip("no ranked_table in the seed dashboards")
+    monkeypatch.setenv(components.STATIC_FIGURES_ENV, "1")
+    bundle = component_for(client, "dash", metas[0], {"filters": []})._repr_mimebundle_()
+    md = bundle[components.MARKDOWN_MIME]
+    assert "```{=typst}" in md and "#dpx-table(" in md
+    monkeypatch.delenv(components.STATIC_FIGURES_ENV)
+    plain = component_for(client, "dash", metas[0], {"filters": []})._repr_mimebundle_()
+    assert components.MARKDOWN_MIME not in plain
+
+
 def test_a_structure_without_py3dmol_is_its_backbone_in_plotly(client, monkeypatch):
     monkeypatch.setattr(protein, "_has_py3dmol", lambda: False)
     meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
