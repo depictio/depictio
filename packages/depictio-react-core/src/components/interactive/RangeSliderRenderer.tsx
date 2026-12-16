@@ -264,13 +264,11 @@ const RangeSliderRenderer: React.FC<{
         fields={[
           {
             label: `${metadata.column_name ?? 'Range'} minimum`,
-            caption: 'Min',
             value: currentRange[0],
             onCommit: typeBound('low'),
           },
           {
             label: `${metadata.column_name ?? 'Range'} maximum`,
-            caption: 'Max',
             value: currentRange[1],
             onCommit: typeBound('high'),
           },

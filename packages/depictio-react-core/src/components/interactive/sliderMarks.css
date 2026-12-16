@@ -35,7 +35,7 @@
   transform: translate(calc(-100% + var(--slider-size) / 2), calc(var(--mantine-spacing-xs) / 2));
 }
 
-/* BoundHoverEditor's card already shows the values: no second bubble. */
-.bound-card-open :is(.mantine-Slider-label, .mantine-RangeSlider-label) {
+/* While a handle's value is being typed, its own bubble would sit under the box. */
+.bound-editing :is(.mantine-Slider-label, .mantine-RangeSlider-label) {
   display: none;
 }

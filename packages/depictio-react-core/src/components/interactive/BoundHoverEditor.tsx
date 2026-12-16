@@ -1,157 +1,130 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Group, NumberInput, Popover, Text } from '@mantine/core';
-
-/** One number box of the hover card. Typed text stays local and is reported
- *  once, on blur or Enter (one filter update, not one per digit); Escape drops
- *  it. `value` is what the slider holds, shown rounded by `format`; an
- *  untouched box never reports its rounded text back as a new value. */
-const BoundField: React.FC<{
-  value: number;
-  onCommit: (typed: number | string) => void;
-  label: string;
-  caption?: string;
-  format?: (v: number) => string;
-}> = ({ value, onCommit, label, caption, format }) => {
-  const shown = format ? Number(format(value)) : value;
-  const [draft, setDraft] = useState<number | string>(shown);
-  const [focused, setFocused] = useState(false);
-  const cancelled = useRef(false);
-  useEffect(() => {
-    if (!focused) setDraft(shown);
-  }, [shown, focused]);
-
-  const finish = () => {
-    setFocused(false);
-    if (!cancelled.current && draft !== shown) onCommit(draft);
-    cancelled.current = false;
-    setDraft(shown);
-  };
-
-  return (
-    <Group gap={6} wrap="nowrap">
-      {caption ? (
-        <Text size="xs" c="dimmed">
-          {caption}
-        </Text>
-      ) : null}
-      <NumberInput
-        aria-label={label}
-        size="xs"
-        w={72}
-        hideControls
-        value={draft}
-        onChange={setDraft}
-        onFocus={(e) => {
-          setFocused(true);
-          e.currentTarget.select();
-        }}
-        onBlur={finish}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') {
-            cancelled.current = true;
-            e.currentTarget.blur();
-          }
-        }}
-        styles={{ input: { fontVariantNumeric: 'tabular-nums', textAlign: 'center' } }}
-      />
-    </Group>
-  );
-};
+import { NumberInput } from '@mantine/core';
 
 export interface BoundFieldSpec {
   label: string;
-  caption?: string;
   value: number;
   onCommit: (typed: number | string) => void;
 }
 
 /**
- * Exact-value entry for a slider that takes no room at rest: a small card with
- * the number boxes opens under the control while the pointer rests on it, and
- * stays open while one of its boxes has the focus (so typing is never cut off
- * by the pointer drifting away). Keyboard focus on a box opens it too.
+ * Exact-value entry with no extra chrome: double-click a slider (or press Enter
+ * on a focused handle) and the value bubble of the nearest handle turns into a
+ * small number box, right where the bubble is. Nothing is added at rest and no
+ * height is reserved.
+ *
+ * `fields[i]` belongs to the i-th handle. What is typed stays local and is
+ * reported once, on blur or Enter (one filter update, not one per digit);
+ * Escape drops it. An untouched box never reports its rounded text back as a
+ * new value.
  */
 const BoundHoverEditor: React.FC<{
   fields: BoundFieldSpec[];
   format?: (v: number) => string;
   children: React.ReactNode;
 }> = ({ fields, format, children }) => {
-  const [opened, setOpened] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
-  const typing = useRef(false);
-  const hovering = useRef(false);
-  const blocked = useRef(false);
-  const schedule = (next: boolean, delay: number) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      if (next && blocked.current) return;
-      if (!next && (typing.current || hovering.current)) return;
-      setOpened(next);
-    }, delay);
+  const wrap = useRef<HTMLDivElement>(null);
+  // Which handle is being typed into, and where its centre is in the wrapper.
+  const [edit, setEdit] = useState<{ index: number; left: number } | null>(null);
+  const [draft, setDraft] = useState<number | string>('');
+  const cancelled = useRef(false);
+
+  const shownOf = (i: number) => {
+    const v = fields[i].value;
+    return format ? Number(format(v)) : v;
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const open = (clientX: number) => {
+    const root = wrap.current;
+    if (!root) return;
+    const thumbs = Array.from(root.querySelectorAll<HTMLElement>('[role="slider"]'));
+    if (thumbs.length === 0) return;
+    const box = root.getBoundingClientRect();
+    let best = 0;
+    let bestDist = Infinity;
+    thumbs.forEach((t, i) => {
+      const r = t.getBoundingClientRect();
+      const d = Math.abs(clientX - (r.left + r.width / 2));
+      if (d < bestDist) {
+        best = i;
+        bestDist = d;
+      }
+    });
+    const idx = Math.min(best, fields.length - 1);
+    const r = thumbs[idx].getBoundingClientRect();
+    setDraft(shownOf(idx));
+    cancelled.current = false;
+    // Kept inside the control, so a handle at an end does not push the box out.
+    const half = 34;
+    const left = Math.min(box.width - half, Math.max(half, r.left + r.width / 2 - box.left));
+    setEdit({ index: idx, left });
+  };
+
+  const finish = () => {
+    if (!edit) return;
+    const { index } = edit;
+    setEdit(null);
+    if (!cancelled.current && draft !== shownOf(index)) fields[index].onCommit(draft);
+    cancelled.current = false;
+  };
+
+  useEffect(() => {
+    // The slider moved under an open box (a reset, a clamp elsewhere): drop it.
+    if (edit && !fields[edit.index]) setEdit(null);
+  }, [edit, fields]);
 
   return (
-    <Popover
-      opened={opened}
-      position="bottom"
-      withArrow
-      shadow="md"
-      withinPortal
-      trapFocus={false}
-      closeOnClickOutside={false}
+    <div
+      ref={wrap}
+      className={edit ? 'bound-editing' : undefined}
+      style={{ position: 'relative' }}
+      onDoubleClick={(e) => open(e.clientX)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.target as HTMLElement).getAttribute('role') === 'slider') {
+          const r = (e.target as HTMLElement).getBoundingClientRect();
+          open(r.left + r.width / 2);
+        }
+      }}
     >
-      <Popover.Target>
-        <div
-          // While the card is open the thumbs' own value bubbles would say the
-          // same thing twice (see sliderMarks.css).
-          className={opened ? 'bound-card-open' : undefined}
-          // Grabbing a handle is dragging, not typing: the card gets out of the
-          // way and the handles' bubbles come back until the pointer leaves.
-          onPointerDown={() => {
-            clearTimeout(timer.current);
-            blocked.current = true;
-            setOpened(false);
+      {children}
+      {edit ? (
+        <NumberInput
+          aria-label={fields[edit.index].label}
+          size="xs"
+          hideControls
+          autoFocus
+          w={68}
+          value={draft}
+          onChange={setDraft}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={finish}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              cancelled.current = true;
+              e.currentTarget.blur();
+            }
           }}
-          onMouseEnter={() => {
-            hovering.current = true;
-            if (!blocked.current) schedule(true, 450);
+          styles={{
+            root: {
+              position: 'absolute',
+              top: -30,
+              left: edit.left,
+              transform: 'translateX(-50%)',
+              zIndex: 5,
+            },
+            input: {
+              fontVariantNumeric: 'tabular-nums',
+              textAlign: 'center',
+              height: 24,
+              minHeight: 24,
+              padding: '0 6px',
+            },
           }}
-          onMouseLeave={() => {
-            hovering.current = false;
-            blocked.current = false;
-            schedule(false, 200);
-          }}
-        >
-          {children}
-        </div>
-      </Popover.Target>
-      <Popover.Dropdown
-        p="xs"
-        onMouseEnter={() => {
-          hovering.current = true;
-          schedule(true, 0);
-        }}
-        onMouseLeave={() => {
-          hovering.current = false;
-          schedule(false, 200);
-        }}
-        onFocus={() => {
-          typing.current = true;
-        }}
-        onBlur={() => {
-          typing.current = false;
-          schedule(false, 200);
-        }}
-      >
-        <Group gap="sm" wrap="nowrap">
-          {fields.map((f) => (
-            <BoundField key={f.label} {...f} format={format} />
-          ))}
-        </Group>
-      </Popover.Dropdown>
-    </Popover>
+        />
+      ) : null}
+    </div>
   );
 };
 
