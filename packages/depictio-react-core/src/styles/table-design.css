@@ -21,7 +21,7 @@
     var(--mantine-color-body)
   );
   --ag-header-foreground-color: var(--mantine-color-text);
-  --ag-odd-row-background-color: color-mix(in srgb, var(--mantine-color-text) 5.5%, transparent);
+  --ag-odd-row-background-color: color-mix(in srgb, var(--mantine-color-text) 8%, transparent);
   --ag-row-hover-color: color-mix(in srgb, var(--mantine-primary-color-filled) 14%, transparent);
   --ag-selected-row-background-color: var(--mantine-primary-color-light);
   --ag-range-selection-border-color: var(--mantine-primary-color-filled);
