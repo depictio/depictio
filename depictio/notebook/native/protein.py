@@ -1144,6 +1144,39 @@ def parse_ca(text: str, fmt: str) -> list[dict[str, Any]]:
     return out
 
 
+def _filter_column(f: dict[str, Any]) -> str | None:
+    return f.get("column_name") or (f.get("metadata") or {}).get("column_name")
+
+
+def residue_range(
+    filters: list[dict[str, Any]], entity_col: str | None, position_col: str | None
+) -> dict[str, Any] | None:
+    """The residue range the filters select, read BY COLUMN NAME from any source
+    (``selection.ts`` ``residueRangeFromFilters``): another tile's pick or a
+    sidebar slider drive a structure the same way. ``None`` when none is set, the
+    ranges do not intersect, or several entities are named."""
+    rng: tuple[float, float] | None = None
+    n_entities, entity = 0, None
+    for f in filters:
+        col, value = _filter_column(f), f.get("value")
+        if entity_col and col == entity_col:
+            vals = value if isinstance(value, list) else ([] if value in (None, "") else [value])
+            if not vals:
+                continue
+            n_entities = len(vals)
+            entity = str(vals[0]) if len(vals) == 1 else None
+        elif position_col and col == position_col and isinstance(value, list) and len(value) == 2:
+            try:
+                lo, hi = float(value[0]), float(value[1])
+            except (TypeError, ValueError):
+                continue
+            span = (min(lo, hi), max(lo, hi))
+            rng = span if rng is None else (max(rng[0], span[0]), min(rng[1], span[1]))
+    if rng is None or rng[0] > rng[1] or n_entities > 1:
+        return None
+    return {"entity": entity, "start": int(rng[0]), "end": int(rng[1])}
+
+
 def _molecule_3d(tile: Tile) -> Any:
     cfg = tile.config
     ent, pos = cfg.get("entity_col"), cfg.get("position_col")
@@ -1182,6 +1215,25 @@ def _molecule_3d(tile: Tile) -> Any:
     sub += ", coloured by pLDDT" if plddt else ""
     if variants:
         sub += f", {len(variants)} variant sites"
+    # The residues the state selects (another tile's pick, a range slider): ringed
+    # and framed, as the live tile does. A range covering the whole model, or one
+    # on another entity, selects nothing in particular.
+    span = residue_range(tile.filters, ent, pos)
+    if span and (span["entity"] not in (None, entity) and entity is not None):
+        span = None
+    if (
+        span
+        and span["start"] <= min(a["resi"] for a in ca)
+        and span["end"] >= max(a["resi"] for a in ca)
+    ):
+        span = None
+    if span:
+        sub += (
+            f", residues {span['start']}–{span['end']}"
+            if span["end"] != span["start"]
+            else f", residue {span['start']}"
+        )
+    ring = span is not None and cfg.get("highlight_site") is not False
     if _has_py3dmol():
         import py3Dmol
 
@@ -1203,7 +1255,16 @@ def _molecule_3d(tile: Tile) -> Any:
                 {"resi": variants, "atom": "CA"}, {"sphere": {"color": "#e64980", "radius": 0.9}}
             )
         view.setBackgroundColor("white", 0)
-        view.zoomTo()
+        if span:
+            sel = {"resi": f"{span['start']}-{span['end']}"}
+            if ring:
+                view.addStyle(sel, {"stick": {"colorscheme": "redCarbon", "radius": 0.25}})
+            if cfg.get("follow_selection") is not False:
+                view.zoomTo(sel)
+            else:
+                view.zoomTo()
+        else:
+            view.zoomTo()
         inner = three_dmol_library() + view._make_html()
         legend = (
             "".join(

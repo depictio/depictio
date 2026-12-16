@@ -277,6 +277,64 @@ def test_a_ranked_table_prints_a_typst_table_in_the_pdf(client, monkeypatch):
     assert components.MARKDOWN_MIME not in plain
 
 
+def _residue_halves(entity=None, lo=40, hi=60):
+    """The pair a protein tile emits (``residueRangeFilters``), as the state holds it."""
+    out = []
+    if entity is not None:
+        out.append(
+            {
+                "index": "t1",
+                "value": [entity],
+                "source": "residue_selection",
+                "column_name": "gene",
+                "interactive_component_type": "MultiSelect",
+            }
+        )
+    out.append(
+        {
+            "index": "t1::res",
+            "value": [lo, hi],
+            "source": "residue_selection",
+            "column_name": "position",
+            "interactive_component_type": "RangeSlider",
+        }
+    )
+    return out
+
+
+def test_the_residue_range_is_read_from_the_filters_by_column_name():
+    rng = protein.residue_range(_residue_halves("TP53"), "gene", "position")
+    assert rng == {"entity": "TP53", "start": 40, "end": 60}
+    # a range from any source (a sidebar slider) counts; the narrowest wins
+    slider = {"index": "s", "value": [50, 80], "column_name": "position"}
+    assert protein.residue_range([*_residue_halves(), slider], None, "position") == {
+        "entity": None,
+        "start": 50,
+        "end": 60,
+    }
+    # nothing set, an empty intersection, several entities: nowhere to look
+    assert protein.residue_range([], "gene", "position") is None
+    assert protein.residue_range([*_residue_halves(lo=1, hi=5), slider], None, "position") is None
+    several = {"index": "g", "value": ["A", "B"], "column_name": "gene"}
+    assert protein.residue_range([several, *_residue_halves()], "gene", "position") is None
+
+
+def test_the_structure_rings_and_frames_the_residues_the_state_selects(client):
+    pytest.importorskip("py3Dmol")
+    meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
+    cfg = meta["config"]
+    pos = cfg["position_col"]
+    halves = _residue_halves()
+    halves[-1]["column_name"] = pos
+    comp = component_for(client, "dash", meta, {"filters": halves})
+    html = comp._repr_mimebundle_()["text/html"]
+    assert "residues 40–60" in html
+    # ringed (red sticks) and framed on the range, not on the whole model
+    assert html.count("40-60") >= 2
+    plain = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()["text/html"]
+    assert "residues 40–60" not in plain
+
+
 def test_a_structure_without_py3dmol_is_its_backbone_in_plotly(client, monkeypatch):
     monkeypatch.setattr(protein, "_has_py3dmol", lambda: False)
     meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
