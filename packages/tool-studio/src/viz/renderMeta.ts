@@ -4,7 +4,7 @@
  * so tool-studio's visualization list looks like the depictio Catalog result
  * (same colors/icons, variant sublabel, and role→column "binds").
  */
-import { componentTypeVisual } from 'depictio-react-core';
+import { componentTypeVisual } from 'depictio-react-core/componentTypeMeta';
 import { FIGURE_COLUMN_KWARGS, type KindsMap, type RenderSpec } from '../types';
 
 export interface ComponentMeta {
