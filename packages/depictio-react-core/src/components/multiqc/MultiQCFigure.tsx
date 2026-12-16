@@ -38,6 +38,9 @@ import {
   withSampleCustomdata,
 } from '../../annotations/multiqc';
 import MultiQCGeneralStats from './MultiQCGeneralStats';
+import MultiQCSwitchToggle from './MultiQCSwitchToggle';
+import { applySwitches, readSwitches, switchDefaults } from './multiqcSwitches';
+import type { MultiQCSwitches, MultiQCView } from './multiqcSwitches';
 import { multiqcLogoSrc } from '../Glyph';
 import { rowsForHeight, useContentDemand } from '../autofit';
 import { appUrl } from '../../basePath';
@@ -60,6 +63,13 @@ interface MultiQCFigureProps {
   overlay?: { panels: PanelSpec[]; showOther: boolean } | null;
   /** How the overlay went: `null` while unknown or when there is none. */
   onOverlayReach?: (outcome: 'ok' | 'unreachable' | 'unsupported' | null) => void;
+  /** Counts/Percentages and Log10 (#1501): the switches the plot declares, as
+   *  the figure reports them, and the reader's view. Owned by the wrapper so a
+   *  Split's panels share one. */
+  switches?: MultiQCSwitches | null;
+  switchView?: MultiQCView | null;
+  onSwitches?: (switches: MultiQCSwitches | null) => void;
+  onSwitchView?: (view: MultiQCView) => void;
 }
 
 const NOOP = (): void => {};
@@ -93,6 +103,11 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   // side's sample filter appended, which the render route resolves like the
   // dashboard's own "Sample ID" filter.
   const meta = props.metadata as Record<string, unknown>;
+  // Counts/Percentages and Log10 (#1501): a reader's view, never saved.
+  const [switches, setSwitches] = useState<MultiQCSwitches | null>(null);
+  const [pickedView, setPickedView] = useState<MultiQCView | null>(null);
+  const switchView = pickedView ?? (switches ? switchDefaults(switches) : null);
+  const switchProps = { switches, switchView, onSwitches: setSwitches, onSwitchView: setPickedView };
   const dcId = String(meta.dc_id ?? meta.data_collection_id ?? '');
   const splitGroups = useNewsSplitGroups(props.bare ? null : dcId);
   // Two sides mean the Split: the whole report first, as for the runs.
@@ -159,7 +174,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
 
   if (panels.length > 1) {
     return (
-      <MultiQCSplit {...props} panels={panels} isGeneralStats={isGeneralStats} />
+      <MultiQCSplit {...props} {...switchProps} panels={panels} isGeneralStats={isGeneralStats} />
     );
   }
   if (plan.kind === 'split' && !splitIneffective) {
@@ -167,6 +182,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
       <MultiQCSplit
         key={panelsKey}
         {...props}
+        {...switchProps}
         panels={plan.panels}
         isGeneralStats={isGeneralStats}
         onIneffective={() => setIneffectiveKey(splitKey)}
@@ -191,6 +207,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   return (
     <MultiQCFigureBody
       {...props}
+      {...switchProps}
       filters={filters}
       badge={badge}
       overlay={plan.kind === 'overlay' ? { panels: plan.panels, showOther: plan.showOther } : null}
@@ -207,7 +224,16 @@ const MultiQCSplit: React.FC<
     onIneffective?: () => void;
   }
 > = ({ panels, isGeneralStats, onIneffective, ...props }) => {
-  const { bare: _bare, groupRender: _groupRender, badge: _badge, onSignature: _sig, ...rest } = props;
+  const {
+    bare: _bare,
+    groupRender: _groupRender,
+    badge: _badge,
+    onSignature: _sig,
+    switches,
+    switchView,
+    onSwitchView,
+    ...rest
+  } = props;
   const titleText = multiqcTitle(props.metadata);
   // What each panel drew, to tell a split that narrowed from one that did not.
   const signatures = useRef<Record<string, string | null>>({});
@@ -235,10 +261,17 @@ const MultiQCSplit: React.FC<
       radius="md"
       style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}
     >
-      {titleText && (
-        <Text fw={600} size="sm" mb="xs">
-          {titleText}
-        </Text>
+      {(titleText || switches) && (
+        <Group gap="xs" mb="xs" wrap="nowrap">
+          {titleText && (
+            <Text fw={600} size="sm">
+              {titleText}
+            </Text>
+          )}
+          {switches && switchView && onSwitchView && (
+            <MultiQCSwitchToggle switches={switches} view={switchView} onChange={onSwitchView} />
+          )}
+        </Group>
       )}
       <div style={{ flex: 1, minHeight: 0 }}>
         <SplitPanels
@@ -249,6 +282,8 @@ const MultiQCSplit: React.FC<
             <MultiQCFigureBody
               key={key}
               {...rest}
+              switches={switches}
+              switchView={switchView}
               filters={filters}
               bare
               onSignature={(sig) => reportSignature(key, sig)}
@@ -350,6 +385,10 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   onSignature,
   overlay,
   onOverlayReach,
+  switches,
+  switchView,
+  onSwitches,
+  onSwitchView,
 }) => {
   const [figure, setFigure] = useState<
     { data?: unknown[]; layout?: Record<string, unknown> } | null
@@ -448,9 +487,24 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   // client-side cost on big MultiQC figures.
   // Each point carries its sample in customdata, so marked points are stored
   // as sample ids (see annotations/multiqc.ts).
-  const sampleData = useMemo(
-    () => withSampleCustomdata((figure?.data as unknown[]) || []),
+  // The view the reader picked (#1501): the figure as the server sent it,
+  // redrawn in Counts/Percentages and/or Log10. Everything below reads this.
+  const reportSwitches = useRef(onSwitches);
+  reportSwitches.current = onSwitches;
+  const figureSwitches = useMemo(
+    () => readSwitches(figure?.layout as Record<string, unknown> | undefined),
     [figure],
+  );
+  useEffect(() => {
+    if (figure) reportSwitches.current?.(figureSwitches);
+  }, [figure, figureSwitches]);
+  const viewed = useMemo(
+    () => (figure && switchView ? applySwitches(figure, switchView as MultiQCView) : figure),
+    [figure, switchView],
+  );
+  const sampleData = useMemo(
+    () => withSampleCustomdata((viewed?.data as unknown[]) || []),
+    [viewed],
   );
 
   // Overlay of Analysis mode: each group's samples, as this plot names them,
@@ -495,12 +549,12 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       overlay && members && figure
         ? overlayGroupsOnFigure(
             sampleData,
-            (figure.layout as Record<string, unknown>) ?? {},
+            (viewed?.layout as Record<string, unknown>) ?? {},
             overlay.panels.map((panel, i) => ({ name: panel.name, color: panel.color, members: members[i] })),
             overlay.showOther,
           )
         : null,
-    [overlay, members, figure, sampleData],
+    [overlay, members, figure, viewed, sampleData],
   );
   const reportOverlay = useRef(onOverlayReach);
   reportOverlay.current = onOverlayReach;
@@ -526,7 +580,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   const shownData = useMemo(() => diffView.apply(plotData), [diffView.apply, plotData]);
   const plotLayout = useMemo(
     () => ({
-      ...((drawn?.layout ?? (figure?.layout as Record<string, unknown>)) || {}),
+      ...((drawn?.layout ?? (viewed?.layout as Record<string, unknown>)) || {}),
       autosize: true,
       margin: {
         l: 50,
@@ -541,7 +595,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       // uirevision means Plotly skips repaint even on data changes.
       uirevision: `tick-${refreshTick ?? 0}`,
     }),
-    [figure, drawn, refreshTick],
+    [figure, viewed, drawn, refreshTick],
   );
 
   // ── Annotation layer ──────────────────────────────────────────────────────
@@ -579,7 +633,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
         position: 'relative',
       }}
     >
-      {(titleText || badge || annotations.badges.length > 0) && (
+      {(titleText || badge || annotations.badges.length > 0 || (!bare && figureSwitches)) && (
         <Group gap="xs" mb="xs" wrap="nowrap">
           {titleText && (
             <Text fw={600} size="sm">
@@ -588,6 +642,9 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
           )}
           {badge}
           {annotations.badges}
+          {!bare && figureSwitches && switchView && onSwitchView && (
+            <MultiQCSwitchToggle switches={figureSwitches} view={switchView} onChange={onSwitchView} />
+          )}
         </Group>
       )}
       {comparing && (
