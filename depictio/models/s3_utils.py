@@ -80,6 +80,16 @@ class S3ProviderBase(ABC):
         except (NoCredentialsError, PartialCredentialsError):
             logger.error("Invalid credentials for S3.")
             return False
+        except ClientError as e:
+            # Gateways that scope keys to one bucket refuse ListBuckets while reads
+            # and writes work: the outcome is "unknown", the bucket check decides.
+            if e.response.get("Error", {}).get("Code") in ("AccessDenied", "403", "Forbidden"):
+                logger.warning(
+                    "ListBuckets denied; endpoint reachability unknown, checking bucket."
+                )
+                return True
+            logger.error(f"Error accessing S3: {e}")
+            return False
         except Exception as e:
             logger.error(f"Error accessing S3: {e}")
             return False
