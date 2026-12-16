@@ -5,11 +5,12 @@
  * click behavior, with a live placeholder gallery preview on the right.
  */
 import React from 'react';
-import { SegmentedControl, Stack, Textarea, TextInput } from '@mantine/core';
+import { SegmentedControl, Stack, TextInput } from '@mantine/core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import ColumnSelect from '../shared/ColumnSelect';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import ImagePreview from './ImagePreview';
 
@@ -69,15 +70,6 @@ const ImageBuilder: React.FC = () => {
             onChange={(e) => patchConfig({ title: e.currentTarget.value })}
           />
 
-          <Textarea
-            label="Description"
-            description="Caption shown below the gallery"
-            autosize
-            minRows={2}
-            value={config.description ?? ''}
-            onChange={(e) => patchConfig({ description: e.currentTarget.value })}
-          />
-
           <Field label="Click behavior" description="What happens when a viewer clicks an image.">
             <SegmentedControl
               value={config.click_behavior ?? 'modal'}
@@ -89,6 +81,7 @@ const ImageBuilder: React.FC = () => {
         </Stack>
       </BuilderSection>
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

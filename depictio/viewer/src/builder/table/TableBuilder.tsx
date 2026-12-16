@@ -14,6 +14,7 @@ import { useBuilderStore } from '../store/useBuilderStore';
 import CrossFilterSection from '../shared/CrossFilterSection';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, SwitchField } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import TablePreview from './TablePreview';
 
@@ -153,6 +154,7 @@ const TableBuilder: React.FC = () => {
         columnDescription="Column to extract from selected rows"
       />
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

@@ -20,6 +20,7 @@ import type { MultiQCBuilderOptions } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import MultiQCPreview from './MultiQCPreview';
 
@@ -168,6 +169,7 @@ const MultiQCBuilder: React.FC = () => {
         </Stack>
       </BuilderSection>
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

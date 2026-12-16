@@ -22,6 +22,7 @@ import type { DashboardSummary, TextValueSpec } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import { useTabFamily } from '../shared/useTabFamily';
 import { SECTION_COLOR_OPTIONS } from '../../components/sections/sectionIcons';
@@ -252,6 +253,7 @@ const TextBuilder: React.FC = () => {
         </Stack>
       </BuilderSection>
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

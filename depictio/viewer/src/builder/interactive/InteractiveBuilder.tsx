@@ -47,6 +47,7 @@ import { useBuilderPreviewFilters } from '../useBuilderPreviewFilters';
 import ColumnSelect from '../shared/ColumnSelect';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field, SwitchField } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import PreviewPanel from '../shared/PreviewPanel';
 import { inputMethodsForType } from '../aggFunctions';
@@ -524,6 +525,7 @@ const InteractiveBuilder: React.FC = () => {
         </Stack>
       </BuilderSection>
 
+      <DescriptionSection />
       <PlacementSection />
 
       <BuilderSection

@@ -14,7 +14,6 @@ import {
   Select,
   Stack,
   Text,
-  Textarea,
   TextInput,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
@@ -29,6 +28,7 @@ import { useBuilderStore } from '../store/useBuilderStore';
 import ColumnSelect from '../shared/ColumnSelect';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import { tabLinkOptions, useTabFamily } from '../shared/useTabFamily';
 import { useSectionCardVariant } from '../shared/useSectionCardVariant';
@@ -784,15 +784,6 @@ const CardBuilder: React.FC = () => {
             searchable
             leftSection={<Icon icon="mdi:link-variant" width={14} />}
           />
-
-          <Textarea
-            label="Description"
-            description="What the figure is, shown in the tooltip on the card's header."
-            autosize
-            minRows={2}
-            value={config.description ?? ''}
-            onChange={(e) => patchConfig({ description: e.currentTarget.value })}
-          />
         </Stack>
       </BuilderSection>
 
@@ -844,6 +835,7 @@ const CardBuilder: React.FC = () => {
         </Stack>
       </BuilderSection>
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );
