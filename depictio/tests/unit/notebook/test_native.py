@@ -246,6 +246,21 @@ def test_a_record_card_follows_the_pick_in_the_state(client):
     assert "GENE072" in default and "the default record" in default
 
 
+def test_a_record_card_with_a_pick_prints_a_typst_table_per_block_in_the_pdf(client, monkeypatch):
+    """A picked (or default) record is markdown in the PDF, not HTML flattened to one line."""
+    from depictio.notebook import components
+
+    monkeypatch.setenv(components.STATIC_FIGURES_ENV, "1")
+    meta = next(m for _, m in SEED_TILES if m["config"].get("default_record") == "GENE072")
+    bundle = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()
+    md = bundle[components.MARKDOWN_MIME]
+    assert "```{=typst}" in md and "#table(" in md
+    assert "GENE072" in md and "the default record" in md
+    monkeypatch.delenv(components.STATIC_FIGURES_ENV)
+    plain = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()
+    assert components.MARKDOWN_MIME not in plain and "GENE072" in plain["text/html"]
+
+
 def test_a_structure_without_py3dmol_is_its_backbone_in_plotly(client, monkeypatch):
     monkeypatch.setattr(protein, "_has_py3dmol", lambda: False)
     meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")

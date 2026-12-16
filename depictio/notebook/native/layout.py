@@ -186,10 +186,12 @@ def _record_card(tile: Tile) -> Any:
     heading = heading if heading not in (None, "") else record.get(id_col)
     shown = 0
     blocks = []
+    pdf_blocks: list[tuple[str, list[tuple[str, str]]]] = []
     heading_cols = {id_col, title_col}
     available = [c for c in df.columns if c not in heading_cols or cfg.get("sections")]
     for name, cols in _record_sections(tile, available, descriptions):
         rows = []
+        pairs: list[tuple[str, str]] = []
         for col in cols:
             if col not in record or shown >= max_fields:
                 continue
@@ -201,6 +203,7 @@ def _record_card(tile: Tile) -> Any:
                 cell = f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(fmt(value))}</a>'
             else:
                 cell = esc(fmt(value))
+            pairs.append((str(label), fmt(value)))
             tip = descriptions.get(col)
             rows.append(
                 f'<div style="display:contents"><div title="{esc(tip)}" style="color:{FAINT};'
@@ -209,6 +212,7 @@ def _record_card(tile: Tile) -> Any:
                 f'font-variant-numeric:tabular-nums;word-break:break-word">{cell}</div></div>'
             )
         if rows:
+            pdf_blocks.append((str(name), pairs))
             blocks.append(
                 f'<div style="margin:0 0 12px"><div style="font-size:11px;font-weight:600;'
                 f"letter-spacing:.04em;text-transform:uppercase;color:{FAINT};margin:0 0 4px;"
@@ -228,7 +232,15 @@ def _record_card(tile: Tile) -> Any:
         f'<div style="font-size:12px;color:{FAINT};margin:0 0 12px">{echo}{more}</div>'
         + "".join(blocks)
     )
-    return html_result(tile, inner, sub="One record, as the card shows it")
+    result = html_result(tile, inner, sub="One record, as the card shows it")
+    from ..components import MARKDOWN_MIME, static_figures
+
+    if static_figures():
+        from ..typst import record_blocks
+
+        subtitle = f"{'the default record' if origin == 'default' else 'picked'}{more}"
+        result.bundle[MARKDOWN_MIME] = record_blocks(fmt(heading), subtitle, pdf_blocks)
+    return result
 
 
 #: Records a no-pick card lists, in the HTML report and the PDF alike.
