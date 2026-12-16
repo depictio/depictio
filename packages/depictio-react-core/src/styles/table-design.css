@@ -15,18 +15,36 @@
   --ag-border-color: var(--mantine-color-default-border);
   --ag-secondary-border-color: transparent;
   --ag-row-border-color: transparent;
-  --ag-header-background-color: color-mix(
-    in srgb,
-    var(--mantine-color-text) 9%,
-    var(--mantine-color-body)
+  /* Brand hooks. Each defaults to a tint of the theme's own colours (the
+     primary colour follows the instance branding), so a brand theme gets a
+     matching table for free; set any of them on a parent to override:
+       --depictio-table-header-bg, --depictio-table-stripe,
+       --depictio-table-hover, --depictio-table-selected,
+       --depictio-table-accent */
+  --depictio-table-accent-resolved: var(
+    --depictio-table-accent,
+    var(--mantine-primary-color-filled)
+  );
+  --ag-header-background-color: var(
+    --depictio-table-header-bg,
+    color-mix(in srgb, var(--mantine-color-text) 4%, var(--mantine-color-body))
   );
   --ag-header-foreground-color: var(--mantine-color-text);
-  --ag-odd-row-background-color: color-mix(in srgb, var(--mantine-color-text) 8%, transparent);
-  --ag-row-hover-color: color-mix(in srgb, var(--mantine-primary-color-filled) 14%, transparent);
-  --ag-selected-row-background-color: var(--mantine-primary-color-light);
-  --ag-range-selection-border-color: var(--mantine-primary-color-filled);
+  --ag-odd-row-background-color: var(
+    --depictio-table-stripe,
+    color-mix(in srgb, var(--depictio-table-accent-resolved) 4%, transparent)
+  );
+  --ag-row-hover-color: var(
+    --depictio-table-hover,
+    color-mix(in srgb, var(--depictio-table-accent-resolved) 8%, transparent)
+  );
+  --ag-selected-row-background-color: var(
+    --depictio-table-selected,
+    color-mix(in srgb, var(--depictio-table-accent-resolved) 16%, transparent)
+  );
+  --ag-range-selection-border-color: var(--depictio-table-accent-resolved);
   --ag-cell-horizontal-padding: 12px;
-  --ag-input-focus-border-color: var(--mantine-primary-color-filled);
+  --ag-input-focus-border-color: var(--depictio-table-accent-resolved);
 
   border-radius: var(--mantine-radius-md);
   overflow: hidden;
@@ -69,12 +87,12 @@
 :root:root .depictio-grid .ag-header-cell-sorted-desc .ag-sort-indicator-icon,
 :root:root .depictio-grid .ag-header-cell-filtered .ag-header-icon,
 :root:root .depictio-grid .ag-header-cell-filtered .ag-header-cell-menu-button {
-  color: var(--mantine-primary-color-filled);
+  color: var(--depictio-table-accent-resolved);
 }
 
 :root:root .depictio-grid .ag-header-cell-sorted-asc,
 :root:root .depictio-grid .ag-header-cell-sorted-desc {
-  box-shadow: inset 0 -2px 0 0 var(--mantine-primary-color-filled);
+  box-shadow: inset 0 -2px 0 0 var(--depictio-table-accent-resolved);
 }
 
 :root:root .depictio-grid .ag-header-cell:hover {
@@ -93,7 +111,7 @@
 
 :root:root .depictio-grid .ag-row.ag-row-selected {
   background-color: var(--ag-selected-row-background-color);
-  box-shadow: inset 3px 0 0 0 var(--mantine-primary-color-filled);
+  box-shadow: inset 3px 0 0 0 var(--depictio-table-accent-resolved);
 }
 
 /* Cells: one padding, text left, numbers right in tabular figures. */
@@ -130,6 +148,6 @@
 
 /* Softer focus ring than the Alpine default's hard box. */
 :root:root .depictio-grid .ag-cell-focus:not(.ag-cell-range-selected):focus-within {
-  border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 55%, transparent);
+  border-color: color-mix(in srgb, var(--depictio-table-accent-resolved) 55%, transparent);
   border-radius: var(--mantine-radius-xs);
 }
