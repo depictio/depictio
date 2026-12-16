@@ -23,11 +23,10 @@ export function pinnedColourColumns(
   return out;
 }
 
-/** How a coloured value is drawn: a dot before it (the dashboard), or a chip
- *  tinted with its colour (a report, where a table is read rather than
- *  worked in). */
+/** How a coloured value is drawn: a chip tinted with its colour (the default,
+ *  a soft badge), or a plain dot before the value. */
 export type CategoryCellStyle = 'dot' | 'chip';
-export const CategoryCellStyleContext = createContext<CategoryCellStyle>('dot');
+export const CategoryCellStyleContext = createContext<CategoryCellStyle>('chip');
 
 /** Cell renderer reading the latest colour source through a ref, so a colour
  *  change repaints the cell without replacing the column definitions (which
@@ -49,11 +48,12 @@ export function categoryDotCellRenderer(
             alignItems: 'center',
             gap: 6,
             maxWidth: '100%',
-            padding: '0 8px',
+            padding: '1px 9px',
             borderRadius: 999,
-            lineHeight: 1.7,
+            lineHeight: 1.5,
             fontWeight: 500,
-            background: `color-mix(in srgb, ${colour} 14%, transparent)`,
+            background: `color-mix(in srgb, ${colour} 16%, transparent)`,
+            border: `1px solid color-mix(in srgb, ${colour} 28%, transparent)`,
             color: `color-mix(in srgb, ${colour} 72%, var(--mantine-color-text))`,
           }}
         >

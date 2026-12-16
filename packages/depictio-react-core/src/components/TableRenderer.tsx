@@ -73,6 +73,7 @@ import type { RenderableAnnotation } from '../annotations/types';
 import AnnotateToolbar from './annotations/AnnotateToolbar';
 import InlineAnnotationEditor from './annotations/InlineAnnotationEditor';
 import '../styles/table-annotations.css';
+import '../styles/table-design.css';
 
 const NO_ANNOTATIONS: RenderableAnnotation[] = [];
 /** Pinned-left column carrying the ①② badges of annotated rows. Hidden while
@@ -1253,7 +1254,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
           )}
           <div
             onMouseLeave={clearHover}
-            className={`${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}${
+            className={`depictio-grid ${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}${
               badgesClickable ? ' depictio-annot-badges-clickable' : ''
             }`}
             style={

@@ -1,0 +1,135 @@
+/**
+ * Shared look of the dashboard's AG Grid tables (table tile, "underlying data"
+ * grids). View-only: it restyles the Alpine themes through their own variables,
+ * with Mantine tokens only, so light and dark follow the colour scheme.
+ *
+ * Opt in with the `depictio-grid` class on the element that carries the
+ * `ag-theme-alpine[-dark]` class. Numbers right-align through
+ * `ag-right-aligned-cell`, which only the numeric columns carry.
+ */
+
+:root:root .depictio-grid.ag-theme-alpine,
+:root:root .depictio-grid.ag-theme-alpine-dark {
+  --ag-background-color: transparent;
+  --ag-foreground-color: var(--mantine-color-text);
+  --ag-border-color: var(--mantine-color-default-border);
+  --ag-secondary-border-color: transparent;
+  --ag-row-border-color: transparent;
+  --ag-header-background-color: color-mix(
+    in srgb,
+    var(--mantine-color-text) 9%,
+    var(--mantine-color-body)
+  );
+  --ag-header-foreground-color: var(--mantine-color-text);
+  --ag-odd-row-background-color: color-mix(in srgb, var(--mantine-color-text) 5.5%, transparent);
+  --ag-row-hover-color: color-mix(in srgb, var(--mantine-primary-color-filled) 14%, transparent);
+  --ag-selected-row-background-color: var(--mantine-primary-color-light);
+  --ag-range-selection-border-color: var(--mantine-primary-color-filled);
+  --ag-cell-horizontal-padding: 12px;
+  --ag-input-focus-border-color: var(--mantine-primary-color-filled);
+
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+}
+
+/* The grid's own outer frame: one hairline, rounded like the tile around it. */
+:root:root .depictio-grid .ag-root-wrapper {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  background: transparent;
+}
+
+/* Header: emphasised, with a subtle rule under it. */
+:root:root .depictio-grid .ag-header {
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  box-shadow: 0 1px 0 0 color-mix(in srgb, var(--mantine-color-text) 4%, transparent);
+}
+
+:root:root .depictio-grid .ag-header-cell,
+:root:root .depictio-grid .ag-header-group-cell {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+:root:root .depictio-grid .ag-header-cell-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sort and filter indicators: quiet until used, in the accent colour once on. */
+:root:root .depictio-grid .ag-header-icon,
+:root:root .depictio-grid .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-menu-button {
+  color: color-mix(in srgb, var(--mantine-color-text) 45%, transparent);
+}
+
+:root:root .depictio-grid .ag-header-cell-sorted-asc .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-desc .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-asc .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-desc .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-filtered .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-filtered .ag-header-cell-menu-button {
+  color: var(--mantine-primary-color-filled);
+}
+
+:root:root .depictio-grid .ag-header-cell-sorted-asc,
+:root:root .depictio-grid .ag-header-cell-sorted-desc {
+  box-shadow: inset 0 -2px 0 0 var(--mantine-primary-color-filled);
+}
+
+:root:root .depictio-grid .ag-header-cell:hover {
+  background: color-mix(in srgb, var(--mantine-color-text) 4%, var(--ag-header-background-color));
+}
+
+/* Rows: banded, with a hover tint and a clear selected state. */
+:root:root .depictio-grid .ag-row {
+  border-bottom: 0;
+  transition: background-color 80ms ease-out;
+}
+
+:root:root .depictio-grid .ag-row-hover:not(.ag-row-selected) {
+  background-color: var(--ag-row-hover-color);
+}
+
+:root:root .depictio-grid .ag-row.ag-row-selected {
+  background-color: var(--ag-selected-row-background-color);
+  box-shadow: inset 3px 0 0 0 var(--mantine-primary-color-filled);
+}
+
+/* Cells: one padding, text left, numbers right in tabular figures. */
+:root:root .depictio-grid .ag-cell {
+  display: flex;
+  align-items: center;
+  line-height: 1.3;
+}
+
+:root:root .depictio-grid .ag-cell.ag-right-aligned-cell {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Pagination footer follows the header's tone. */
+:root:root .depictio-grid .ag-paging-panel {
+  border-top: 1px solid var(--mantine-color-default-border);
+  color: var(--mantine-color-dimmed);
+  background: color-mix(in srgb, var(--mantine-color-text) 2%, transparent);
+}
+
+/* Empty state ("No Rows To Show") reads as a hint, not an error. */
+:root:root .depictio-grid .ag-overlay-no-rows-center {
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:root .depictio-grid .ag-row {
+    transition: none;
+  }
+}
+
+/* Softer focus ring than the Alpine default's hard box. */
+:root:root .depictio-grid .ag-cell-focus:not(.ag-cell-range-selected):focus-within {
+  border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 55%, transparent);
+  border-radius: var(--mantine-radius-xs);
+}
