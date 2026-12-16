@@ -452,6 +452,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
                 <Icon icon={icon} width={14} />
               </ThemeIcon>
             )}
+            <div style={{ minWidth: 0 }}>
             <UnstyledButton
               component="a"
               href={appUrl(dashboardHref(String(r.dashboard.dashboard_id)))}
@@ -468,6 +469,7 @@ const DashboardTableView: React.FC<DashboardTableViewProps> = ({
               </Text>
             </UnstyledButton>
             <CopyOf dashboard={r.dashboard} />
+            </div>
           </Group>
         );
       }
