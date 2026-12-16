@@ -10,6 +10,8 @@
  * category axis; a heatmap, a line or a scatter does not and is left alone.
  */
 
+import { decodeBdata, isPlotlyTypedArray } from './plotlyData';
+
 export type PlotSortKey = 'report' | 'name' | 'value' | 'group' | 'group_value';
 export type PlotSortDir = 'asc' | 'desc';
 
@@ -40,6 +42,7 @@ const SORTABLE = new Set(['bar', 'box', 'violin']);
 
 function arrayOf(v: unknown): unknown[] | null {
   if (Array.isArray(v)) return v;
+  if (isPlotlyTypedArray(v)) return decodeBdata(v);
   if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return Array.from(v as unknown as ArrayLike<unknown>);
   return null;
 }

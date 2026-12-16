@@ -41,6 +41,12 @@ describe('categoryAxes', () => {
     expect(axis.values).toEqual([2, 8]);
   });
 
+  it('reads values Plotly ships as base64 typed arrays', () => {
+    const y = { dtype: 'f8', bdata: 'AAAAAAAA+D8zMzMzMzMRQAAAAAAAABZAAAAAAAAAIkA=' };
+    const [axis] = categoryAxes([{ type: 'box', x: ['a', 'b', 'c', 'd'], y }]);
+    expect(axis.values).toEqual([1.5, 4.3, 5.5, 9]);
+  });
+
   it('finds nothing to sort on a scatter or an empty figure', () => {
     expect(categoryAxes([{ type: 'scatter', x: [1], y: [2] }])).toEqual([]);
     expect(categoryAxes([])).toEqual([]);
