@@ -160,15 +160,16 @@ const SliderRenderer: React.FC<{
 
   return (
     <InteractiveFrame compact={compact}>
-      <InteractiveTitle
-        metadata={metadata}
-        compact={compact}
-        right={
-          <Text size="xs" c="dimmed" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {readout(value)}
-          </Text>
-        }
-      />
+      <InteractiveTitle metadata={metadata} compact={compact} />
+      {/* Not in the title row: the component's hover toolbar sits there. */}
+      <Group justify="flex-end" mb={2}>
+        <BoundInput
+          label={`${metadata.column_name ?? 'Slider'} value`}
+          value={useLogScale ? 10 ** value : value}
+          format={formatSliderValue}
+          onCommit={typeValue}
+        />
+      </Group>
       <CompactControlSlot compact={compact}>
         <Slider
           className={SLIDER_MARKS_CLASS}
@@ -197,14 +198,6 @@ const SliderRenderer: React.FC<{
           mb={compact ? (labelsVisible ? 'sm' : 0) : 'xs'}
         />
       </CompactControlSlot>
-      <Group justify="flex-end" mt={compact ? 4 : 'xs'}>
-        <BoundInput
-          label={`${metadata.column_name ?? 'Slider'} value`}
-          value={useLogScale ? 10 ** value : value}
-          format={formatSliderValue}
-          onCommit={typeValue}
-        />
-      </Group>
     </InteractiveFrame>
   );
 };

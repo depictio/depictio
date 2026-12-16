@@ -34,3 +34,10 @@
   :is(.mantine-Slider-markLabel, .mantine-RangeSlider-markLabel) {
   transform: translate(calc(-100% + var(--slider-size) / 2), calc(var(--mantine-spacing-xs) / 2));
 }
+
+/* Slider values that turn into a number box on click (BoundInput). */
+.bound-value:hover,
+.bound-value:focus-visible {
+  text-decoration: underline dotted;
+  color: var(--mantine-color-text);
+}

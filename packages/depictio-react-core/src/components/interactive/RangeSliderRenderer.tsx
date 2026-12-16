@@ -259,6 +259,21 @@ const RangeSliderRenderer: React.FC<{
           color={interactiveAccent(metadata) ?? 'var(--mantine-primary-color-filled)'}
         />
       ) : null}
+      {/* Not in the title row: the component's hover toolbar sits there. */}
+      <Group justify="space-between" gap="xs" wrap="nowrap" mb={2}>
+        <BoundInput
+          label={`${metadata.column_name ?? 'Range'} minimum`}
+          value={currentRange[0]}
+          format={formatSliderValue}
+          onCommit={typeBound('low')}
+        />
+        <BoundInput
+          label={`${metadata.column_name ?? 'Range'} maximum`}
+          value={currentRange[1]}
+          format={formatSliderValue}
+          onCommit={typeBound('high')}
+        />
+      </Group>
       <CompactControlSlot compact={compact}>
       <DepictioRangeSlider
         bare
@@ -289,20 +304,6 @@ const RangeSliderRenderer: React.FC<{
         onChange={emit}
       />
       </CompactControlSlot>
-      <Group justify="space-between" gap="xs" wrap="nowrap" mt={compact ? 4 : 'xs'}>
-        <BoundInput
-          label={`${metadata.column_name ?? 'Range'} minimum`}
-          value={currentRange[0]}
-          format={formatSliderValue}
-          onCommit={typeBound('low')}
-        />
-        <BoundInput
-          label={`${metadata.column_name ?? 'Range'} maximum`}
-          value={currentRange[1]}
-          format={formatSliderValue}
-          onCommit={typeBound('high')}
-        />
-      </Group>
     </InteractiveFrame>
   );
 };
