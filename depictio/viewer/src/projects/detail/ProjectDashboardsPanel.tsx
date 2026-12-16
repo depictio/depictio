@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Anchor, Group, Stack, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { ArrowUpRight, LayoutDashboard, Layers } from 'lucide-react';
-import { listDashboards, listProjects, appUrl } from 'depictio-react-core';
-import type { DashboardListEntry } from 'depictio-react-core';
+import { listDashboards, fetchProject, appUrl } from 'depictio-react-core';
+import type { DashboardListEntry, ProjectListEntry } from 'depictio-react-core';
 
 import { STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
 import { coerceString, isImagePath, resolveAssetUrl } from '../../dashboards/lib/format';
@@ -59,7 +59,7 @@ const DashboardGlyph: React.FC<{ row: DashboardRow; size: number }> = ({ row, si
 export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projectId }) => {
   const glass = useGlassPages();
   const [all, setAll] = useState<DashboardListEntry[] | null>(null);
-  const [projects, setProjects] = useState<Awaited<ReturnType<typeof listProjects>>>([]);
+  const [projects, setProjects] = useState<ProjectListEntry[]>([]);
   const { user } = useCurrentUser();
   // Others' copies (#1584): shared with the dashboards page for the session.
   const [copyScope, setCopyScopeState] = useState<CopyScope>(readCopyScope);
@@ -70,10 +70,14 @@ export const ProjectDashboardsPanel: React.FC<{ projectId: string }> = ({ projec
 
   useEffect(() => {
     let live = true;
-    Promise.all([listDashboards(true), listProjects()])
+    Promise.all([
+      listDashboards(true),
+      // Its owners and editors decide whose copies count as the project's own.
+      fetchProject(projectId, { skipEnrichment: true }).then((r) => r.project).catch(() => null),
+    ])
       .then(([d, p]) => {
         if (!live) return;
-        setProjects(p);
+        setProjects(p ? [p] : []);
         setAll(d);
       })
       .catch(() => {
