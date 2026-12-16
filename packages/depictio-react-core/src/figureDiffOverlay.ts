@@ -984,12 +984,15 @@ export function diffSummaryParts(diff: ComponentDiff | null | undefined): DiffSu
 }
 
 /** "Compared with your last visit: +3 · −1 · 2 moved". */
-export function diffSummaryText(diff: ComponentDiff | null | undefined): string | null {
+export function diffSummaryText(
+  diff: ComponentDiff | null | undefined,
+  against: string = 'your last visit',
+): string | null {
   const parts = diffSummaryParts(diff);
   if (!parts) return null;
   const bits: string[] = [];
   if (parts.added) bits.push(`+${parts.added}`);
   if (parts.removed) bits.push(`−${parts.removed}`);
   if (parts.moved) bits.push(`${parts.moved} ${parts.movedLabel}`);
-  return `Compared with your last visit: ${bits.length ? bits.join(' · ') : 'no differences'}`;
+  return `Compared with ${against}: ${bits.length ? bits.join(' · ') : 'no differences'}`;
 }

@@ -41,6 +41,7 @@ import AuthModeBadge from './AuthModeBadge';
 import StaticProvenance from './StaticProvenance';
 import { useBundleProjectPage } from './bundlePage';
 import NotificationsBell from './NotificationsBell';
+import { parseReadOnlyQuery } from '../changes/describe';
 import { dashboardHref, dashboardLinkClickHandler } from '../dashboards/lib/dashboardLinks';
 import './chrome.css';
 
@@ -246,6 +247,8 @@ export function useTabNav({
   const linkMode: 'view' | 'edit' = appPathname().startsWith('/dashboard-edit/')
     ? 'edit'
     : 'view';
+  // The compare view (`?before_run=` / `?since=`) survives a tab switch.
+  const carried = parseReadOnlyQuery(window.location.search);
   const sections = groupTabs(tabs).map((section) => ({
     group: section.group,
     items: section.tabs.map((d): TabNavItem => {
@@ -257,7 +260,7 @@ export function useTabNav({
         label: isParent
           ? d.main_tab_name || d.title || d.dashboard_id
           : d.title || d.dashboard_id,
-        href: dashboardHref(d.dashboard_id, linkMode, versionId),
+        href: dashboardHref(d.dashboard_id, linkMode, versionId, carried),
         icon: image ? (
           <img src={appUrl(image)} alt="" width={18} height={18} style={{ objectFit: 'contain' }} />
         ) : (
@@ -467,6 +470,8 @@ const Sidebar: React.FC<SidebarProps> = ({
     ? 'edit'
     : 'view';
 
+  const carried = parseReadOnlyQuery(window.location.search);
+
   const handleTabChange = (value: string | null) => {
     // Regular tab clicks are handled by the `<a href>` root element — only the
     // synthetic "+ Add tab" pill needs an in-process handler. (Clicking the
@@ -561,7 +566,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         renderRoot={(props) => (
           <a
             {...props}
-            href={appUrl(dashboardHref(d.dashboard_id, linkMode, versionId))}
+            href={appUrl(dashboardHref(d.dashboard_id, linkMode, versionId, carried))}
             // With the Guide open, the tab it was opened from is one click
             // away: a plain click closes the Guide rather than reloading the
             // tab underneath it.

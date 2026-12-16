@@ -25,7 +25,8 @@ import {
   pillLabel,
   sampleSummary,
 } from '../src/changes/describe.ts';
-import { beforePane, diffTables } from '../src/changes/compare.ts';
+import { beforeLabel, beforePane, diffTables } from '../src/changes/compare.ts';
+import { dashboardHref } from '../src/dashboards/lib/dashboardLinks.ts';
 import { focusedRuns, newSideOnly, newsSplitGroups } from '../src/changes/newsSplit.ts';
 import { commitLineage, entriesForRun, historyRuns, scopeLabel } from '../src/projects/detail/deltaHistory.ts';
 import { commitsForRun } from '../src/projects/detail/projectChanges.ts';
@@ -107,6 +108,14 @@ const date = () => '2026-10-01';
 check('relative', pillLabel('x', { since: null, beforeRun: null }, rel, date), 'Changed since 3 days ago');
 check('?since= shows a date', pillLabel('x', { since: 'y', beforeRun: null }, rel, date), 'Changed since 2026-10-01');
 check('?before_run= names the ingestion', pillLabel('x', { since: null, beforeRun: 'r' }, rel, date), 'Changes from this ingestion');
+
+console.log('== switching tab keeps the read-only view ==');
+const none = { since: null, beforeRun: null };
+check('plain link', dashboardHref('t2', 'view', null, none), '/dashboard/t2');
+check('before_run is carried', dashboardHref('t2', 'view', null, { since: null, beforeRun: 'run 1' }), '/dashboard/t2?before_run=run%201');
+check('since is carried', dashboardHref('t2', 'view', null, { since: '2026-10-01T10:00:00', beforeRun: null }), '/dashboard/t2?since=2026-10-01T10%3A00%3A00');
+check('version and before_run together', dashboardHref('t2', 'view', 'v1', { since: null, beforeRun: 'r' }), '/dashboard/t2?version=v1&before_run=r');
+check('the editor never carries it', dashboardHref('t2', 'edit', null, { since: null, beforeRun: 'r' }), '/dashboard-edit/t2');
 
 console.log('== a dot says why ==');
 const details = markDetails(changed);
@@ -274,6 +283,10 @@ check('multiqc pins the report set the reader saw', beforePane('multiqc', 'dc1',
   definitionVersionId: 'ver-4',
 });
 check('advanced viz is not redrawn', beforePane('advanced_viz', 'dc1', pointsDiff, 'ver-4').kind, 'unavailable');
+check('left label: last visit', beforeLabel(none), 'Before (your last visit)');
+check('left label: ingestion', beforeLabel({ since: null, beforeRun: 'r' }), 'Before (just before this ingestion)');
+check('left label: date', beforeLabel({ since: 'x', beforeRun: null }), 'Before (at the chosen date)');
+check('ingestion note', beforePane('card', 'dc1', null, 'v1', { since: null, beforeRun: 'r' }).note, 'The data shown follows the dashboard version of the moment just before this ingestion.');
 check('nothing stored, nothing to pin', beforePane('card', 'dc1', null, null).kind, 'unavailable');
 check('a pin works without a stored version', beforePane('table', 'dc1', pointsDiff, null), {
   kind: 'render',

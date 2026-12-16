@@ -8,6 +8,7 @@ import {
 } from 'depictio-react-core';
 import type { DashboardSummary, TabLinkResolver, TabLinkTarget } from 'depictio-react-core';
 
+import { parseReadOnlyQuery } from '../changes/describe';
 import { dashboardHref } from '../dashboards/lib/dashboardLinks';
 import { resolveTabColor, resolveTabIcon } from './Sidebar';
 
@@ -27,6 +28,7 @@ const TabLinkProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ tabs, mode = 'view', children }) => {
   const brand = useBranding();
+  const carried = useMemo(() => parseReadOnlyQuery(window.location.search), []);
   const resolve = useMemo<TabLinkResolver>(() => {
     const byKey = new Map<string, TabLinkTarget>();
     // The group as the sidebar heads it, so a tab spelling it differently
@@ -40,7 +42,7 @@ const TabLinkProvider: React.FC<{
       const label = (isParent ? d.main_tab_name || d.title : d.title) || '';
       const image = d.tab_icon && isImagePath(d.tab_icon) ? d.tab_icon : null;
       const target: TabLinkTarget = {
-        href: dashboardHref(d.dashboard_id, mode),
+        href: dashboardHref(d.dashboard_id, mode, null, carried),
         dashboardId: d.dashboard_id,
         label,
         icon: image ?? resolveTabIcon(d, isParent),
@@ -54,7 +56,7 @@ const TabLinkProvider: React.FC<{
       }
     }
     return (name: string) => byKey.get(tabLinkKey(name)) ?? null;
-  }, [tabs, brand, mode]);
+  }, [tabs, brand, mode, carried]);
   return <TabLinkContext.Provider value={resolve}>{children}</TabLinkContext.Provider>;
 };
 
