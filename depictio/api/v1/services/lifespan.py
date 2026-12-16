@@ -234,19 +234,26 @@ async def stop_event_services() -> None:
         await event_service.stop()
 
 
-def start_core_indexes(should_initialize: bool) -> None:
+def start_core_indexes() -> None:
     """Create indexes on the always-in-use collections. Never fails boot.
+
+    Runs on every boot of every worker, not only the first-ever one (#1482): an
+    upgraded instance never initializes again, so a release's new indexes would
+    otherwise never reach it. ``create_index`` is idempotent, so concurrent
+    workers are harmless; an index whose options differ from the declared ones
+    is logged and skipped (``db.safe_create_index``).
 
     Kept out of ``start_monitoring_storage`` on purpose: that one returns early
     when monitoring is disabled, and these indexes are not tied to any feature
     flag — their absence just means collection scans.
     """
-    if not should_initialize:
-        return
     try:
         from depictio.api.v1.core_indexes import ensure_core_indexes
+        from depictio.api.v1.db import ensure_migration_indexes, ensure_project_storage_indexes
 
         ensure_core_indexes()
+        ensure_project_storage_indexes()
+        ensure_migration_indexes()
         from depictio.api.v1.services.usage_stats import ensure_usage_indexes
 
         ensure_usage_indexes()
@@ -260,15 +267,18 @@ def start_core_indexes(should_initialize: bool) -> None:
         logger.warning(f"Worker {WORKER_ID}: Core index setup failed: {exc}")
 
 
-def start_migration_recovery(should_initialize: bool) -> None:
+def start_migration_recovery() -> None:
     """Fail pushes and imports a restart cut short (#1303). Never fails boot.
 
     Their background job lived in the process that died, so their status would
     otherwise say "in progress" forever (and an in-flight push would block the
     next push of its project).
+
+    Runs on every boot (#1482). Concurrent workers need no lock: both recoveries
+    only touch records whose last update is older than
+    ``migration.interrupted_after_minutes``, so a push another worker just
+    started is left alone.
     """
-    if not should_initialize:
-        return
     try:
         from depictio.api.v1.services.migration_import import recover_interrupted_requests
         from depictio.api.v1.services.migration_push import recover_interrupted_pushes
@@ -279,9 +289,9 @@ def start_migration_recovery(should_initialize: bool) -> None:
         logger.warning(f"Worker {WORKER_ID}: migration recovery failed: {exc}")
 
 
-def start_dashboard_version_storage(should_initialize: bool) -> None:
+def start_dashboard_version_storage() -> None:
     """Create the dashboard version-ledger indexes. Never fails boot."""
-    if not (settings.dashboard_versions.enabled and should_initialize):
+    if not (settings.dashboard_versions.enabled):
         return
     try:
         from depictio.api.v1.endpoints.dashboards_endpoints.version_store import (
@@ -294,9 +304,9 @@ def start_dashboard_version_storage(should_initialize: bool) -> None:
         logger.warning(f"Worker {WORKER_ID}: Dashboard version storage setup failed: {exc}")
 
 
-def start_reader_marks_storage(should_initialize: bool) -> None:
+def start_reader_marks_storage() -> None:
     """Create the reader-marks indexes (#1397). Never fails boot."""
-    if not (settings.dashboard_versions.changes_since_enabled and should_initialize):
+    if not (settings.dashboard_versions.changes_since_enabled):
         return
     try:
         from depictio.api.v1.services.changes.store import ensure_reader_marks_storage
@@ -340,10 +350,8 @@ def start_monitoring_storage(should_initialize: bool) -> None:
             logger.warning(f"Worker {WORKER_ID}: Jobs storage setup failed: {exc}")
 
 
-def start_comment_indexes(should_initialize: bool) -> None:
+def start_comment_indexes() -> None:
     """Create the comment-thread indexes on the initializing worker. Never fails boot."""
-    if not should_initialize:
-        return
     try:
         from depictio.api.v1.endpoints.comments_endpoints.indexes import ensure_comment_indexes
 
@@ -500,12 +508,12 @@ async def lifespan(_app: FastAPI):
     background_task = start_background_services(should_initialize)
     start_yaml_services(should_initialize)
     await start_event_services(should_initialize)
-    start_core_indexes(should_initialize)
-    start_migration_recovery(should_initialize)
-    start_dashboard_version_storage(should_initialize)
-    start_reader_marks_storage(should_initialize)
+    start_core_indexes()
+    start_migration_recovery()
+    start_dashboard_version_storage()
+    start_reader_marks_storage()
     start_monitoring_storage(should_initialize)
-    start_comment_indexes(should_initialize)
+    start_comment_indexes()
     start_multiqc_prewarm(should_initialize)
     start_public_bundles()
     start_installation_telemetry()

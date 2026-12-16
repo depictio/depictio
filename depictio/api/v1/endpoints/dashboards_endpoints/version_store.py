@@ -24,6 +24,7 @@ from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.db import (
     dashboard_version_counters_collection,
     dashboard_versions_collection,
+    safe_create_index,
 )
 from depictio.models.timestamps import utc_now_naive
 
@@ -31,23 +32,34 @@ from depictio.models.timestamps import utc_now_naive
 def ensure_dashboard_version_storage() -> None:
     """Create the version-ledger indexes. Idempotent, never raises."""
     try:
-        dashboard_versions_collection.create_index("version_id", unique=True, name="version_id")
+        safe_create_index(
+            dashboard_versions_collection, "version_id", unique=True, name="version_id"
+        )
         # The uniqueness backstop for sequence allocation: even if two captures
         # somehow derived the same seq, only one can land.
-        dashboard_versions_collection.create_index(
-            [("family_id", ASCENDING), ("seq", DESCENDING)], unique=True, name="family_seq"
+        safe_create_index(
+            dashboard_versions_collection,
+            [("family_id", ASCENDING), ("seq", DESCENDING)],
+            unique=True,
+            name="family_seq",
         )
         # Timeline pagination.
-        dashboard_versions_collection.create_index(
-            [("family_id", ASCENDING), ("created_at", DESCENDING)], name="family_created"
+        safe_create_index(
+            dashboard_versions_collection,
+            [("family_id", ASCENDING), ("created_at", DESCENDING)],
+            name="family_created",
         )
         # Prune and "pinned only" filtering.
-        dashboard_versions_collection.create_index(
-            [("family_id", ASCENDING), ("pinned", ASCENDING)], name="family_pinned"
+        safe_create_index(
+            dashboard_versions_collection,
+            [("family_id", ASCENDING), ("pinned", ASCENDING)],
+            name="family_pinned",
         )
         # A project delete drops every ledger of the project by this field.
-        dashboard_versions_collection.create_index("project_id", name="project_id")
-        dashboard_version_counters_collection.create_index("family_id", unique=True, name="family")
+        safe_create_index(dashboard_versions_collection, "project_id", name="project_id")
+        safe_create_index(
+            dashboard_version_counters_collection, "family_id", unique=True, name="family"
+        )
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"dashboard_versions: failed to ensure indexes: {exc}")
 

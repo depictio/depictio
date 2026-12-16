@@ -474,6 +474,13 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   `POST /export-static` has its own per-user limit and a queue cap (owner jobs + public rebuilds)
 - Design: `docs/design/rfc-serverless-deployment.md` §14, `rfc-notebook-export.md` §3.9
 
+### Startup (`services/lifespan.py`)
+- Seeding (users, groups, example projects) is first boot only (`should_initialize`). Indexes, storage
+  setup and migration recovery run on **every** boot of every worker (#1482), or a release's new indexes
+  never reach an upgraded instance. A new `ensure_*` index function goes in one of those steps, and
+  creates through `db.safe_create_index` (an index with other options is logged and skipped, never a crash).
+  Recovery needs no lock: it only touches records older than `migration.interrupted_after_minutes`
+
 ### Auth & Storage
 - JWT tokens, role-based access (users, groups, projects); single-user mode via
   `DEPICTIO_AUTH_SINGLE_USER_MODE`
