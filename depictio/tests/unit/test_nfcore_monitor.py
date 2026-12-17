@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
+import json
 import re
+import urllib.error
 from pathlib import Path
 from types import ModuleType
 
@@ -644,20 +647,29 @@ def test_skipped_recipes_are_counted_not_hidden(nfm: ModuleType) -> None:
     assert "0 of 4 recipes ran" in verdict.reason
 
 
-_CLOSED_WAVE_BODY = """# nf-core wave: 2 release(s) — ❌1 ⚪1
+_CLOSED_WAVE_BODY = """# nf-core wave: 4 release(s) — ❌1 ✅1 🟡1 ⚪1
 
 | Pipeline | Template → release | Verdict | Why | Report |
 |---|---|---|---|---|
 | `hic` | 2.1.0 → 3.0.0 | ❌ review needed | major version bump | `.nfcore-monitor/hic-3.0.0.md` |
+| `rnaseq` | 3.19.0 → 3.20.0 | ✅ verified | 3 of 3 recipes ran | `.nfcore-monitor/rnaseq-3.20.0.md` |
+| `sarek` | 3.4.0 → 3.5.0 | 🟡 probable | run folder unchanged | `.nfcore-monitor/sarek-3.5.0.md` |
 | `nanoseq` | 3.0.0 → 3.1.0 | ⚪ unverified | no usable megatest run | `.nfcore-monitor/nanoseq-3.1.0.md` |
 """
 
 
-def test_reviewed_releases_are_read_from_closed_wave_bodies(nfm: ModuleType) -> None:
+def test_only_verified_or_probable_rows_of_a_closed_wave_are_reviewed(nfm: ModuleType) -> None:
+    # ⚪ waits for a real run and ❌ may have been closed without a bump: both come back.
     assert nfm.reviewed_releases([_CLOSED_WAVE_BODY, "", "no table"]) == {
-        ("hic", "3.0.0"),
-        ("nanoseq", "3.1.0"),
+        ("rnaseq", "3.20.0"),
+        ("sarek", "3.5.0"),
     }
+
+
+def test_an_unverified_row_of_a_closed_wave_is_reported_again(nfm: ModuleType) -> None:
+    reviewed = nfm.reviewed_releases([_CLOSED_WAVE_BODY])
+    targets = [("nanoseq", "3.1.0"), ("hic", "3.0.0"), ("rnaseq", "3.20.0")]
+    assert nfm.drop_reviewed(targets, reviewed) == [("nanoseq", "3.1.0"), ("hic", "3.0.0")]
 
 
 def test_the_acknowledged_list_counts_as_reviewed(nfm: ModuleType) -> None:
@@ -666,10 +678,105 @@ def test_the_acknowledged_list_counts_as_reviewed(nfm: ModuleType) -> None:
 
 def test_a_reviewed_release_is_not_reported_again_but_a_newer_one_is(nfm: ModuleType) -> None:
     reviewed = nfm.reviewed_releases([_CLOSED_WAVE_BODY])
-    targets = [("hic", "3.0.0"), ("hic", "3.0.1"), ("rnaseq", "3.20.0")]
-    assert nfm.drop_reviewed(targets, reviewed) == [("hic", "3.0.1"), ("rnaseq", "3.20.0")]
+    targets = [("rnaseq", "3.20.0"), ("rnaseq", "3.20.1")]
+    assert nfm.drop_reviewed(targets, reviewed) == [("rnaseq", "3.20.1")]
 
 
 def test_a_forced_pipeline_is_reported_even_if_reviewed(nfm: ModuleType) -> None:
     reviewed = {("hic", "3.0.0")}
     assert nfm.drop_reviewed([("hic", "3.0.0")], reviewed, force="hic") == [("hic", "3.0.0")]
+
+
+def _wave_args(tmp_path: Path, force: str = "") -> argparse.Namespace:
+    return argparse.Namespace(
+        no_exec=True, max_file_mb=1.0, out_dir=str(tmp_path / "out"), force_pipeline=force
+    )
+
+
+def _wire_wave(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch, bodies: list[str]
+) -> list[tuple[str, str | None]]:
+    """Stub the network and the reports of ``cmd_wave``; return what it reported."""
+    reported: list[tuple[str, str | None]] = []
+
+    def fake_report(pipeline: str, version: str | None, **kwargs: object) -> object:
+        reported.append((pipeline, version))
+        verdict = nfm.Verdict("verified", "ok")
+        return nfm.PipelineReport(pipeline, "1.0.0", version or "?", verdict, "# r\n", 0)
+
+    updates = [
+        {"pipeline": "rnaseq", "remote": "3.20.0", "update_available": True},
+        {"pipeline": "nanoseq", "remote": "3.1.0", "update_available": True},
+        {"pipeline": "hic", "remote": "3.0.0", "update_available": True},
+    ]
+    monkeypatch.setattr(nfm, "load_index_or_none", lambda: None)
+    monkeypatch.setattr(nfm, "check_updates", lambda **kw: updates)
+    monkeypatch.setattr(nfm, "fetch_closed_wave_bodies", lambda token, repo: bodies)
+    monkeypatch.setattr(nfm, "read_acknowledged", lambda: [])
+    monkeypatch.setattr(nfm, "report_pipeline", fake_report)
+    return reported
+
+
+def test_cmd_wave_drops_a_reviewed_release_and_keeps_the_unverified_one(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reported = _wire_wave(nfm, monkeypatch, [_CLOSED_WAVE_BODY])
+    assert nfm.cmd_wave(_wave_args(tmp_path)) == 0
+    # rnaseq 3.20.0 is ✅ in the closed PR: dropped. ⚪ nanoseq and ❌ hic are reported again.
+    assert reported == [("nanoseq", "3.1.0"), ("hic", "3.0.0")]
+
+
+def test_cmd_wave_force_pipeline_bypasses_the_reviewed_filter(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reported = _wire_wave(nfm, monkeypatch, [_CLOSED_WAVE_BODY])
+    assert nfm.cmd_wave(_wave_args(tmp_path, force="rnaseq")) == 0
+    assert ("rnaseq", "3.20.0") in reported
+
+
+def _fake_http_get(answers: list[bytes]):  # noqa: ANN202
+    calls: list[str] = []
+
+    def fake(url: str, headers: dict[str, str] | None = None, **kw: object) -> bytes:
+        calls.append(url)
+        return answers[len(calls) - 1]
+
+    fake.calls = calls  # type: ignore[attr-defined]
+    return fake
+
+
+@pytest.mark.parametrize("answer", [b'{"message": "Bad credentials"}', b"null", b"not json"])
+def test_a_malformed_closed_pr_answer_fails_open(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    monkeypatch.setattr(nfm, "http_get", _fake_http_get([answer]))
+    assert nfm.fetch_closed_wave_bodies("tok", "o/r") == []
+
+
+def test_an_unreachable_github_fails_open(nfm: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(*args: object, **kwargs: object) -> bytes:
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(nfm, "http_get", down)
+    assert nfm.fetch_closed_wave_bodies("tok", "o/r") == []
+
+
+def test_closed_wave_prs_are_read_page_by_page(
+    nfm: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page1 = json.dumps([{"body": f"b{i}"} for i in range(100)]).encode()
+    page2 = json.dumps([{"body": "last"}, {"body": None}]).encode()
+    fake = _fake_http_get([page1, page2])
+    monkeypatch.setattr(nfm, "http_get", fake)
+    bodies = nfm.fetch_closed_wave_bodies(None, "o/r")
+    assert len(bodies) == 102
+    assert bodies[100:] == ["last", ""]
+    assert fake.calls[0].endswith("&page=1") and fake.calls[1].endswith("&page=2")
+
+
+def test_the_closed_pr_fetch_is_bounded(nfm: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    full = json.dumps([{"body": "x"}] * 100).encode()
+    fake = _fake_http_get([full] * 50)
+    monkeypatch.setattr(nfm, "http_get", fake)
+    nfm.fetch_closed_wave_bodies(None, "o/r")
+    assert len(fake.calls) == nfm.WAVE_PR_MAX_PAGES

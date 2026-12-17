@@ -159,9 +159,11 @@ template, weekly and when the checker changes).
 
 A release whose megatest run is empty, truncated or missing is reported ⚪
 unverified, never ✅: nothing is judged from another release's data. A release
-listed in a closed wave PR, or as `pipeline@version` in
+listed ✅ or 🟡 in a closed wave PR, or as `pipeline@version` in
 `scripts/nfcore_monitor_acknowledged.txt`, is not reported again; the next
-release of that pipeline is.
+release of that pipeline is. A ⚪ or ❌ row of a closed wave PR is reported again
+(a ⚪ waits for a real run, a ❌ may have been closed without a bump): list it in
+the acknowledged file to silence it.
 
 On that pull request, the `template-drift` workflow runs `python
 scripts/nfcore_monitor.py bump --target <p>/<v>`: the version it was copied from,
