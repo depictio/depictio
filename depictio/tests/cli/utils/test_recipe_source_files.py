@@ -72,8 +72,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_roots, "attach_scope", lambda *a, **k: None)
     monkeypatch.setattr(
         deltatables,
-        "turn_S3_config_into_polars_storage_options",
-        lambda s3: PolarsStorageOptions(
+        "instance_polars_options",
+        lambda cfg: PolarsStorageOptions(
             endpoint_url="http://localhost:9000", aws_access_key_id="k", aws_secret_access_key="s"
         ),
     )

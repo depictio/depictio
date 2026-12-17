@@ -78,10 +78,10 @@ def _db() -> Any:
     return db
 
 
-def _s3() -> Any:
-    from depictio.api.v1.s3 import s3_client
+def _storage() -> Any:
+    from depictio.api.v1.s3 import instance_backend
 
-    return s3_client
+    return instance_backend
 
 
 def _export_static(dashboard_id: str, out_path: Path, **kwargs: Any) -> Any:
@@ -499,12 +499,7 @@ def build(main_id: str) -> dict[str, Any]:
             )
             html = out.read_bytes()
         object_key = s3_key(main_id, key)
-        _s3().put_object(
-            Bucket=settings.s3.bucket,
-            Key=object_key,
-            Body=html,
-            ContentType="text/html; charset=utf-8",
-        )
+        _storage().put_bytes(object_key, html, content_type="text/html; charset=utf-8")
     except Exception as exc:
         logger.error(f"public bundle: build of {main_id} failed: {exc}")
         _end(main_id, "", {"status": "failed", "error": str(exc)[:500]})
@@ -599,18 +594,11 @@ def build_report(main_id: str) -> dict[str, Any]:
     try:
         html, pdf, stem = _render_report(main_id, owner_id)
         html_key = report_s3_key(main_id, key, "html")
-        _s3().put_object(
-            Bucket=settings.s3.bucket,
-            Key=html_key,
-            Body=html,
-            ContentType="text/html; charset=utf-8",
-        )
+        _storage().put_bytes(html_key, html, content_type="text/html; charset=utf-8")
         pdf_key = None
         if pdf is not None:
             pdf_key = report_s3_key(main_id, key, "pdf")
-            _s3().put_object(
-                Bucket=settings.s3.bucket, Key=pdf_key, Body=pdf, ContentType="application/pdf"
-            )
+            _storage().put_bytes(pdf_key, pdf, content_type="application/pdf")
     except Exception as exc:
         logger.error(f"public bundle: report of {main_id} failed: {exc}")
         # The cause (a cell's traceback) is only in the render's own log. It
@@ -653,19 +641,11 @@ def _drop_report(main_id: str) -> None:
 
 
 def _keys_under(main_id: str) -> list[str]:
-    paginator = _s3().get_paginator("list_objects_v2")
-    keys: list[str] = []
-    for page in paginator.paginate(Bucket=settings.s3.bucket, Prefix=f"{PUBLIC_PREFIX}{main_id}/"):
-        keys.extend(obj["Key"] for obj in page.get("Contents") or [])
-    return keys
+    return [obj.key for obj in _storage().list_objects(f"{PUBLIC_PREFIX}{main_id}/")]
 
 
 def _delete_keys(keys: list[str]) -> None:
-    for start in range(0, len(keys), 1000):
-        _s3().delete_objects(
-            Bucket=settings.s3.bucket,
-            Delete={"Objects": [{"Key": k} for k in keys[start : start + 1000]], "Quiet": True},
-        )
+    _storage().delete_keys(keys)
 
 
 def _referenced_keys(doc: dict[str, Any] | None) -> set[str]:

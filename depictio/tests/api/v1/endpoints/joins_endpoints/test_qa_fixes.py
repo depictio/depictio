@@ -33,14 +33,9 @@ def _visible(frame: pl.DataFrame) -> list[str]:
 
 def _clear(env, dc_id: str, monkeypatch) -> dict:
     """Manage data, Clear: the Delta files go (here, the directory), then the rebuild."""
-    client = MagicMock()
-    client.get_paginator.return_value.paginate.return_value = [
-        {"Contents": [{"Key": f"{dc_id}/part-0.parquet"}]}
-    ]
-    monkeypatch.setattr(table_manage, "s3_client", client)
-    monkeypatch.setattr(
-        table_manage, "delete_keys", lambda _c, _b, _k: shutil.rmtree(env.where(dc_id))
-    )
+    backend = MagicMock()
+    backend.delete_prefix.side_effect = lambda _prefix: shutil.rmtree(env.where(dc_id))
+    monkeypatch.setattr(table_manage, "instance_storage", lambda _settings: backend)
     return table_manage.clear_table_data(data_collection_id=dc_id, current_user=env.owner)
 
 

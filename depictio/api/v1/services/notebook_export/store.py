@@ -12,7 +12,7 @@ from __future__ import annotations
 import mimetypes
 
 from depictio.api.v1.configs.config import settings
-from depictio.api.v1.s3 import s3_client
+from depictio.api.v1.s3 import instance_backend
 
 HTML_MEDIA_TYPE = "text/html; charset=utf-8"
 QMD_MEDIA_TYPE = "text/markdown; charset=utf-8"
@@ -58,23 +58,24 @@ def preview_content_type(relpath: str) -> str:
 
 
 def put(key: str, body: bytes, content_type: str) -> None:
-    s3_client.put_object(Bucket=settings.s3.bucket, Key=key, Body=body, ContentType=content_type)
+    instance_backend.put_bytes(key, body, content_type=content_type)
 
 
 def get(key: str) -> bytes:
-    return s3_client.get_object(Bucket=settings.s3.bucket, Key=key)["Body"].read()
+    return instance_backend.read_bytes(key)
 
 
 def size(key: str) -> int | None:
     """The object's size, or ``None`` when it is not there (yet)."""
     try:
-        return int(s3_client.head_object(Bucket=settings.s3.bucket, Key=key)["ContentLength"])
+        info = instance_backend.head(key)
     except Exception:
         return None
+    return int(info.size) if info is not None else None
 
 
 def delete(key: str) -> None:
     try:
-        s3_client.delete_object(Bucket=settings.s3.bucket, Key=key)
+        instance_backend.delete_keys([key])
     except Exception:  # noqa: BLE001 — a leftover staged notebook is not a failure
         pass

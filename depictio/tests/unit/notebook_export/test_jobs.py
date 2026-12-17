@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from depictio.api.v1.services.notebook_export import jobs
+from depictio.tests.storage_fakes import s3_backend_on
 
 
 @pytest.fixture
@@ -92,8 +93,9 @@ def test_old_reports_are_pruned_at_most_hourly(db):
 
         def delete_objects(self, Bucket, Delete):  # noqa: N803 - boto3's own names
             deleted.extend(o["Key"] for o in Delete["Objects"])
+            return {}
 
-    with patch("depictio.api.v1.s3.s3_client", _S3()):
+    with patch("depictio.api.v1.s3.instance_backend", s3_backend_on(_S3())):
         assert jobs.prune_reports() == 1
         assert deleted == ["notebook_reports/u/j1/r.html"]
         assert jobs.prune_reports() == 0  # within the hour

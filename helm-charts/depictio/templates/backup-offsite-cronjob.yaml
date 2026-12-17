@@ -110,8 +110,9 @@ spec:
                   value: {{ $off.prefix | default .Release.Name | quote }}
                 - name: MONGO_RETENTION_DAYS
                   value: {{ (($off.mongo | default dict).retentionDays | default 365) | toString | quote }}
+                # The data sync copies the instance's S3 bucket; a gcs instance has none to copy.
                 - name: DATA_ENABLED
-                  value: {{ (hasKey $data "enabled" | ternary $data.enabled true) | toString | quote }}
+                  value: {{ and (hasKey $data "enabled" | ternary $data.enabled true) (eq (($.Values.storage | default dict).backend | default "s3") "s3") | toString | quote }}
                 - name: DATA_ARCHIVE_DAYS
                   value: {{ $data.archiveDays | default 90 | toString | quote }}
                 # Destination: the backup bucket.
