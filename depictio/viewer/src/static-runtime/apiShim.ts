@@ -453,6 +453,11 @@ export const deleteProjectJoin = refuse(`Editing the project is ${READ_ONLY}.`);
 /** A MultiQC collection's reports and samples are read from object storage;
  *  the viewer shows the collection's facts instead in a bundle. */
 export const fetchMultiQCByDataCollection = refuse(`MultiQC reports are ${READ_ONLY}.`);
+/** A bundle ships each MultiQC figure at its stored dataset only, so there
+ *  is no other dataset to switch to: the view menu offers none. */
+export const fetchMultiQCBuilderOptionsShared = refuse(
+  `Other MultiQC datasets are ${READ_ONLY}.`,
+);
 
 // The project page's write paths. Their controls are not offered in a bundle
 // (`useIsStaticBundle`); these refuse all the same, without a request.
