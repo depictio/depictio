@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-import { fetchAuthStatus } from 'depictio-react-core';
-import type { SsoProvider } from 'depictio-react-core';
+import { AUTH_SESSION_EVENT, fetchAuthStatus } from 'depictio-react-core';
+import type { AuthStatusResponse, SsoProvider } from 'depictio-react-core';
 
 import { syncMyAvatar } from '../chrome/account/avatar';
 
@@ -28,6 +28,8 @@ export interface CurrentUser {
   is_admin: boolean;
   /** A public-mode guest (a temporary account), as opposed to a signed-in user. */
   is_temporary?: boolean;
+  /** Someone chose this account's credentials (see `AuthStatusResponse`). */
+  credentials_claimed?: boolean;
 }
 
 export type AuthMode = 'standard' | 'single_user' | 'unauthenticated';
@@ -45,6 +47,9 @@ export interface UseCurrentUserResult {
   isDemoMode: boolean;
   /** Enabled OpenID Connect providers a visitor can sign in with. */
   ssoProviders: SsoProvider[];
+  /** Public mode offers guests an "Admin sign-in" link to the password form
+   *  (`DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN`). */
+  publicAdminSignIn: boolean;
   /** True when the server is in development mode (DEPICTIO_DEV_MODE=true).
    *  Used to suppress the walkthrough during local dev — devs hot-reload
    *  constantly and don't need the tour relaunching on every version bump. */
@@ -88,12 +93,55 @@ export interface UseCurrentUserResult {
   loading: boolean;
 }
 
+/**
+ * One identity probe for every mounted user of this hook. About thirty
+ * components call it, and each used to send its own `/auth/me/optional`: a
+ * dashboard page sent a dozen at boot, which the server answered one after
+ * another, holding up the dashboard's own requests behind them. Mounts share
+ * the request in flight and reuse its answer for `SHARED_PROBE_TTL_MS`; a
+ * component mounted later than that asks again, as before, so a page left
+ * open still notices an expired session. Signing in or out drops the shared
+ * answer (`AUTH_SESSION_EVENT`).
+ */
+const SHARED_PROBE_TTL_MS = 30_000;
+let sharedProbe: { startedAt: number; promise: Promise<AuthStatusResponse> } | null = null;
+
+// A sign-in or sign-out without a navigation must not reuse the old answer.
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_EVENT, () => {
+    sharedProbe = null;
+  });
+}
+
+function probeAuthStatus(): { startedAt: number; promise: Promise<AuthStatusResponse> } {
+  const now = Date.now();
+  if (sharedProbe && now - sharedProbe.startedAt < SHARED_PROBE_TTL_MS) return sharedProbe;
+  const probe = { startedAt: now, promise: fetchAuthStatus() };
+  // A failed probe is not reused: the next mount asks again.
+  probe.promise.catch(() => {
+    if (sharedProbe === probe) sharedProbe = null;
+  });
+  sharedProbe = probe;
+  return probe;
+}
+
+/**
+ * Hand the boot's own identity check to the shared probe. `bootstrapSession`
+ * asks `/auth/me/optional` before anything renders; when that answer is the
+ * session the page goes on with (no token minted or dropped after it), the
+ * first mount reuses it instead of asking the same question again.
+ */
+export function primeAuthStatus(status: AuthStatusResponse, startedAt: number): void {
+  sharedProbe = { startedAt, promise: Promise.resolve(status) };
+}
+
 export function useCurrentUser(): UseCurrentUserResult {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>('standard');
   const [isPublicMode, setIsPublicMode] = useState<boolean>(false);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([]);
+  const [publicAdminSignIn, setPublicAdminSignIn] = useState<boolean>(false);
   const [isDevMode, setIsDevMode] = useState<boolean>(false);
   const [walkthroughDisabled, setWalkthroughDisabled] = useState<boolean>(false);
   const [isSingleUserMode, setIsSingleUserMode] = useState<boolean>(false);
@@ -112,13 +160,16 @@ export function useCurrentUser(): UseCurrentUserResult {
     let cancelled = false;
     (async () => {
       try {
-        const startedAt = Date.now();
-        const data = await fetchAuthStatus();
+        // `startedAt` is the shared request's, so the avatar store can still
+        // tell an answer sent before a picture change from one sent after.
+        const { startedAt, promise } = probeAuthStatus();
+        const data = await promise;
         if (cancelled) return;
         setAuthMode((data.auth_mode as AuthMode) ?? 'standard');
         setIsPublicMode(Boolean(data.is_public_mode));
         setIsDemoMode(Boolean(data.is_demo_mode));
         setSsoProviders(data.sso_providers ?? []);
+        setPublicAdminSignIn(Boolean(data.public_admin_sign_in));
         setIsDevMode(Boolean(data.is_dev_mode));
         setWalkthroughDisabled(Boolean(data.walkthrough_disabled));
         setIsSingleUserMode(Boolean(data.is_single_user_mode));
@@ -147,6 +198,7 @@ export function useCurrentUser(): UseCurrentUserResult {
                 email: u.email,
                 is_admin: Boolean(u.is_admin),
                 is_temporary: Boolean(u.is_temporary),
+                credentials_claimed: Boolean(u.credentials_claimed),
               }
             : null,
         );
@@ -170,6 +222,7 @@ export function useCurrentUser(): UseCurrentUserResult {
     isPublicMode,
     isDemoMode,
     ssoProviders,
+    publicAdminSignIn,
     isDevMode,
     walkthroughDisabled,
     isSingleUserMode,

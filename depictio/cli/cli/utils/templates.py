@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ import httpx
 import yaml
 
 from depictio.cli.cli.utils.data_root import DataRoot, as_data_root
+from depictio.cli.cli.utils.record_sheets import RECORD_SHEET_SUFFIXES
 from depictio.cli.cli_logging import logger
 from depictio.models.models.nextflow import PARAMS_GLOBS
 from depictio.models.models.templates import (
@@ -53,6 +55,21 @@ OPTIONAL_SOURCE_MISSING_REASON = "optional source file not found"
 
 # A template version directory: purely numeric dotted segments (e.g. "2.16.0").
 _VERSION_DIR_RE = re.compile(r"^\d+(\.\d+)*$")
+
+# Resolution notices already given in this process, by key. A backend or worker
+# resolves templates once per data collection of a project, so the same notice
+# came back 20+ times for one ingestion.
+_LOGGED_ONCE: set[tuple] = set()
+
+
+def _log_once(level: int, key: tuple, message: str) -> None:
+    """Log ``message`` at ``level`` the first time ``key`` is seen in this process;
+    later calls log it at DEBUG."""
+    if key in _LOGGED_ONCE:
+        logger.debug(message)
+        return
+    _LOGGED_ONCE.add(key)
+    logger.log(level, message)
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -371,10 +388,14 @@ def select_template_for_run(info: Any) -> str | None:
         chosen = ordered[-1]
         run_version = run_version or "unknown"
 
-    logger.warning(
+    # A warning: the chosen version may not describe this run's outputs, and the
+    # user can pin the template they want. Once per pipeline, run version and pick.
+    _log_once(
+        logging.WARNING,
+        ("template-fallback", info.pipeline_name, run_version, chosen),
         f"No bundled template for {info.pipeline_name} {run_version}; "
         f"falling back to the closest shipped version {chosen} "
-        f"(available: {', '.join(ordered)})"
+        f"(available: {', '.join(ordered)})",
     )
     return f"{info.pipeline_name}/{chosen}"
 
@@ -1313,6 +1334,17 @@ def _pick_input_file(root: DataRoot, keyword: str, suffixes: tuple[str, ...]) ->
     return root.url(candidates[0]) if candidates else None
 
 
+def _pick_input_samplesheet(root: DataRoot) -> str | None:
+    """The run's ``input/*samplesheet*`` sheet: CSV/TSV first, else a YAML/JSON one.
+
+    A record sheet is only the fallback, so a run that ships both keeps the
+    CSV/TSV sheet it has always been detected with.
+    """
+    return _pick_input_file(
+        root, "samplesheet", (".csv", ".tsv", ".tab", ".txt")
+    ) or _pick_input_file(root, "samplesheet", RECORD_SHEET_SUFFIXES)
+
+
 def _read_run_params(root: DataRoot | str, *, full_dump_only: bool = False) -> dict:
     """The run's nf-core ``pipeline_info/params*.json``, parsed; ``{}`` when there
     is none (or none parses). Best effort: a run without one simply gets no
@@ -1337,11 +1369,16 @@ def _read_run_params(root: DataRoot | str, *, full_dump_only: bool = False) -> d
         for run in sorted({m.split("/", 1)[0] for m in root.glob("*/pipeline_info/*.json")}):
             candidates = _params_newest_first(root, f"{run}/pipeline_info")
             if candidates:
-                logger.warning(
+                # Info: aggregating run folders under one DATA_ROOT is the normal
+                # sequencing-runs layout and nothing needs doing unless it mixes
+                # platforms. Once per root and run folder.
+                _log_once(
+                    logging.INFO,
+                    ("params-in-run-subdir", str(getattr(root, "location", root)), run),
                     f"params.json not found at DATA_ROOT; using a run subdir's params "
                     f"({run}) for route flags. If this DATA_ROOT "
                     f"mixes platforms (e.g. nanopore + illumina runs), pass the route flag "
-                    f"explicitly via --var."
+                    f"explicitly via --var.",
                 )
                 break
     # full_dump_only, for from_params rules: only the dump nf-core writes
@@ -1443,8 +1480,13 @@ def _introspect_pipeline_params(
             logger.info(f"METADATA_FILE auto-detected from params + input/: {metadata_file}")
 
 
-def _read_header_line(location: str, root: DataRoot | None) -> str | None:
-    """First line of ``location``, read through the data root when it lives there.
+# Rows read to judge whether a metadata column can group samples. A metadata
+# sheet is one row per sample; past this many the first rows are a fair sample.
+_METADATA_SNIFF_ROWS = 5000
+
+
+def _read_head_lines(location: str, root: DataRoot | None, max_lines: int) -> list[str] | None:
+    """The first ``max_lines`` lines of ``location``, read through the data root when it lives there.
 
     A METADATA_FILE may legitimately sit outside the root (an absolute path
     passed with ``--var``), and a manifest-driven template has no root at all,
@@ -1459,8 +1501,11 @@ def _read_header_line(location: str, root: DataRoot | None) -> str | None:
             except (OSError, ValueError) as exc:
                 logger.warning(f"Could not read metadata file for column detection: {exc}")
                 return None
-            return raw.split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
+            text = raw.decode("utf-8", errors="replace")
+            return [line.rstrip("\r") for line in text.split("\n", max_lines)[:max_lines]]
 
+    if location.lower().startswith("https://"):
+        return _read_https_head_lines(location, max_lines)
     if "://" in location:
         # A URL outside the root: we cannot read it from here. Falling through
         # to the filesystem would only mis-report it as absent.
@@ -1472,34 +1517,79 @@ def _read_header_line(location: str, root: DataRoot | None) -> str | None:
     if not path.is_file():
         return None
     try:
+        lines: list[str] = []
         with open(path) as fh:
-            return fh.readline().strip()
+            for line in fh:
+                lines.append(line.rstrip("\r\n"))
+                if len(lines) >= max_lines:
+                    break
+        return lines
     except OSError as exc:
         logger.warning(f"Could not read metadata file for column detection: {exc}")
         return None
 
 
+def _read_https_head_lines(url: str, max_lines: int) -> list[str] | None:
+    """The first ``max_lines`` lines of a public https file, or None when it cannot be read.
+
+    Through the remote-fetch gateway in server context (scheme, private
+    addresses, size cap), directly in the CLI, the same split the url-mode
+    scan makes.
+    """
+    from depictio.api.v1.remote_fetch import (
+        direct_fetch_text,
+        fetch_validated_text,
+        is_server_context,
+    )
+
+    try:
+        text = fetch_validated_text(url) if is_server_context() else direct_fetch_text(url)
+    except Exception as exc:
+        logger.warning(f"Could not read metadata file for column detection: {exc}")
+        return None
+    return [line.rstrip("\r") for line in text.split("\n", max_lines)[:max_lines]]
+
+
+def _pick_group_column(cols: list[str], rows: list[list[str]], default: str | None) -> str | None:
+    """The metadata column ``GROUP_COL`` should name (see ``pick_group_column``).
+
+    The recipes that name a group column fall back to the same rule, so they
+    carry the column the dashboard asks for.
+    """
+    from depictio.recipes.lib.group_column import pick_group_column
+
+    return pick_group_column(cols, rows, default)
+
+
 def _auto_detect_metadata_columns(
-    metadata_location: str, variables: dict[str, str], root: DataRoot | None = None
+    metadata_location: str,
+    variables: dict[str, str],
+    root: DataRoot | None = None,
+    defaults: dict[str, str] | None = None,
 ) -> None:
-    """Read metadata file headers and auto-populate GROUP_COL and ANNOTATION_COLS.
+    """Read the metadata file and auto-populate GROUP_COL and ANNOTATION_COLS.
 
     The first column is assumed to be the sample ID.  All subsequent columns are
-    treated as annotation columns.  If GROUP_COL was not explicitly provided by
-    the user, it defaults to the first annotation column.
+    treated as annotation columns.  When GROUP_COL was not provided (``--var``,
+    params rules), it becomes the template's declared default if the metadata
+    has that column, else the first annotation column that groups samples
+    (``_pick_group_column``).
 
     Args:
         metadata_location: Path or URL of the metadata file (TSV or CSV).
         variables: Variables dict to update in place.
         root: Data root the location is read through when it lives under it.
+        defaults: The template's declared variable defaults.
     """
-    header_line = _read_header_line(metadata_location, root)
+    lines = _read_head_lines(metadata_location, root, _METADATA_SNIFF_ROWS + 1)
+    header_line = lines[0].strip() if lines else ""
     if not header_line:
         return
     sep = "\t" if "\t" in header_line else ","
     cols = [c.strip() for c in header_line.split(sep)]
     if len(cols) < 2:
         return
+    rows = [line.split(sep) for line in (lines or [])[1:] if line.strip()]
     # First column is always the sample ID; the rest are annotations.
     # The ID column name is pipeline/user dependent (nf-core test data uses
     # "ID", the megatest metadata uses "sample"), so expose it as a variable
@@ -1507,7 +1597,10 @@ def _auto_detect_metadata_columns(
     variables.setdefault("METADATA_ID_COL", cols[0])
     annotation_cols = [c for c in cols[1:] if c]
     if annotation_cols:
-        variables.setdefault("GROUP_COL", annotation_cols[0])
+        if "GROUP_COL" not in variables:
+            group_col = _pick_group_column(cols, rows, (defaults or {}).get("GROUP_COL"))
+            if group_col:
+                variables["GROUP_COL"] = group_col
         variables.setdefault("GROUP_COL_DISPLAY", variables["GROUP_COL"].replace("_", " ").title())
         variables["ANNOTATION_COLS"] = ",".join(annotation_cols)
         logger.info(
@@ -1629,7 +1722,9 @@ def resolve_template_config(
     data_root_abs: str | None = root.location if root is not None else None
     variables: dict[str, str] = {}
     if data_root_abs is not None:
-        variables["DATA_ROOT"] = data_root_abs
+        # Without its trailing slash: `{DATA_ROOT}/input` on `s3://b/run/` would
+        # read `s3://b/run//input`, an empty segment object stores refuse.
+        variables["DATA_ROOT"] = data_root_abs.rstrip("/") or data_root_abs
     if extra_vars:
         variables.update(extra_vars)
 
@@ -1653,14 +1748,19 @@ def resolve_template_config(
     # 3b. Auto-detect metadata annotation columns when METADATA_FILE is provided.
     # A relative METADATA_FILE resolves against the root first, then the CWD;
     # an absolute one outside the root is read where it is (CLI only, see
-    # ``_read_header_line``).
+    # ``_read_head_lines``).
     if "METADATA_FILE" in variables:
-        _auto_detect_metadata_columns(variables["METADATA_FILE"], variables, root)
+        _auto_detect_metadata_columns(
+            variables["METADATA_FILE"],
+            variables,
+            root,
+            defaults=template_metadata.get_variable_defaults(),
+        )
 
     # 3c. Auto-resolve SAMPLESHEET_FILE from the run's input/ directory when not
     # supplied, so the caller does not have to pass an explicit path.
     if "SAMPLESHEET_FILE" not in variables and root is not None:
-        samplesheet = _pick_input_file(root, "samplesheet", (".csv", ".tsv", ".tab", ".txt"))
+        samplesheet = _pick_input_samplesheet(root)
         if samplesheet:
             variables["SAMPLESHEET_FILE"] = samplesheet
             logger.info(f"Samplesheet auto-detected: {samplesheet}")

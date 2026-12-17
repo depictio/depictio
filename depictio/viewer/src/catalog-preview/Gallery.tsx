@@ -21,15 +21,16 @@ import {
   Box,
   Button,
   Card,
-  Chip,
   Collapse,
   Divider,
   Group,
+  Input,
   MultiSelect,
   Paper,
   Pill,
   ScrollArea,
   SegmentedControl,
+  SimpleGrid,
   Stack,
   Switch,
   Table,
@@ -40,11 +41,26 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { CATALOG_ACCENT, IdentityLink, TypeBadge, lastSeg, logoFor, metaFor } from './shared';
+import { Columns2, LayoutGrid, PanelLeftClose, PanelLeftOpen, Table2 } from 'lucide-react';
+import {
+  CATALOG_ACCENT,
+  IdentityLink,
+  TypeBadge,
+  CATEGORIES,
+  CategoryTag,
+  categoryOf,
+  lastSeg,
+  logoFor,
+  metaFor,
+  useCatalogPaper,
+} from './shared';
 import type { OutputEntry, ToolEntry } from './shared';
 import OutputView from './OutputView';
+import CatalogHeader from './CatalogHeader';
+import ReleaseBar from './ReleaseBar';
+import { isPipeline, isWordmark, logoFor as toolLogo, ToolMark } from './toolMarks';
 
-type ViewMode = 'split' | 'cards' | 'table';
+type ViewMode = 'tools' | 'split' | 'table';
 type SortCol = 'tool' | 'output' | 'fixture';
 type SortDir = 'asc' | 'desc';
 const ACCENT = CATALOG_ACCENT;
@@ -59,7 +75,7 @@ const UNIT_HINT = 'Type and kind counts are renders; tool counts are outputs.';
  *  (so searching a column like "CHROM" or a kind like "volcano" finds it). */
 const searchBlob = (tool: ToolEntry, e: OutputEntry): string => {
   const o = e.output;
-  const parts: string[] = [tool.id, tool.name, o.id, o.description || '', o.mode || '', o.recipe || ''];
+  const parts: string[] = [tool.id, tool.name, categoryOf(tool).label, o.id, o.description || '', o.mode || '', o.recipe || ''];
   if (o.find) parts.push(JSON.stringify(o.find));
   if (o.columns) parts.push(...o.columns);
   for (const r of e.renders) {
@@ -207,7 +223,14 @@ const OutputCard: React.FC<{ tool: ToolEntry; entry: OutputEntry; onOpen: (id: s
   const { types, kinds } = renderTags(entry);
   const meta = metaFor(types[0] || '');
   return (
-    <Card withBorder radius="md" shadow="sm" padding="md" style={{ opacity: entry.ok ? 1 : 0.6 }}>
+    <Card
+      withBorder
+      radius="md"
+      shadow="sm"
+      padding="md"
+      className="cp-card"
+      style={{ opacity: entry.ok ? 1 : 0.6 }}
+    >
       <Group justify="space-between" wrap="nowrap" align="flex-start" mb={6}>
         <Group gap="sm" wrap="nowrap" align="flex-start" style={{ minWidth: 0, flex: 1 }}>
           <ThemeIcon size={40} radius="md" variant="light" color={meta.color} style={{ flexShrink: 0 }}>
@@ -249,6 +272,86 @@ const OutputCard: React.FC<{ tool: ToolEntry; entry: OutputEntry; onOpen: (id: s
   );
 };
 
+/** The module revision beside a tool's name, in the rail and the cards view: the
+ *  gallery's one display of it (an output's own versions are its VersionChip). */
+const ToolVersion: React.FC<{ version?: string | null }> = ({ version }) =>
+  version ? (
+    <Text span className="cp-tool-ver" title={`Revision ${version} of this depictio catalog module (not the tool's own version)`}>
+      module v{version}
+    </Text>
+  ) : null;
+
+/** One card per tool: its mark, name, version, counts and the kinds of
+ *  component it ships. A click narrows the browser to that tool. Pipeline
+ *  entries come after the tools, in their own group. */
+const ToolGrid: React.FC<{ groups: { tool: ToolEntry; entries: OutputEntry[] }[]; onPick: (id: string) => void }> = ({
+  groups,
+  onPick,
+}) => {
+  const card = ({ tool, entries }: { tool: ToolEntry; entries: OutputEntry[] }) => {
+    const types = [...new Set(entries.flatMap((e) => e.renders.map((r) => String(r.component_type))))];
+    const renders = entries.reduce((n, e) => n + e.renders.length, 0);
+    const logo = toolLogo(tool);
+    return (
+      <Card
+        key={tool.id}
+        withBorder
+        radius="md"
+        shadow="sm"
+        padding="md"
+        className="cp-card cp-tool-card"
+        style={{ textAlign: 'left' }}
+        component="button"
+        type="button"
+        onClick={() => onPick(tool.id)}
+      >
+        <Group justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
+          <Group gap="sm" wrap="nowrap" align="center" style={{ minWidth: 0 }}>
+            <ToolMark tool={tool} size={logo && isPipeline(tool) ? 30 : 36} />
+            {!(logo && isWordmark(tool)) && (
+              <Text fw={700} size="sm" truncate>
+                {tool.name}
+              </Text>
+            )}
+          </Group>
+          <ToolVersion version={tool.version} />
+        </Group>
+        <Box mt={8}>
+          <CategoryTag stage={tool.stage} />
+        </Box>
+        <Text size="xs" c="dimmed" mt={6} ta="left">
+          {entries.length} output{entries.length === 1 ? '' : 's'} · {renders} renders
+        </Text>
+        {tool.description ? (
+          <Text size="xs" lineClamp={2} mt={4} ta="left">
+            {tool.description}
+          </Text>
+        ) : null}
+        <Group gap={4} mt={8} wrap="wrap">
+          <TypeBadges types={types} />
+        </Group>
+      </Card>
+    );
+  };
+  const tools = groups.filter((g) => !isPipeline(g.tool));
+  const pipelines = groups.filter((g) => isPipeline(g.tool));
+  return (
+    <Stack gap="lg">
+      {tools.length > 0 && <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">{tools.map(card)}</SimpleGrid>}
+      {pipelines.length > 0 && (
+        <div>
+          <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb="xs" style={{ letterSpacing: '0.06em' }}>
+            nf-core pipeline entries
+          </Text>
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+            {pipelines.map(card)}
+          </SimpleGrid>
+        </div>
+      )}
+    </Stack>
+  );
+};
+
 const ToolSection: React.FC<{
   tool: ToolEntry;
   entries: OutputEntry[];
@@ -256,7 +359,7 @@ const ToolSection: React.FC<{
   onToggle: (id: string) => void;
   onOpen: (id: string) => void;
 }> = ({ tool, entries, opened, onToggle, onOpen }) => (
-  <Card withBorder radius="md" padding={0}>
+  <Card withBorder radius="md" padding={0} className="cp-section">
     <Group
       justify="space-between"
       wrap="nowrap"
@@ -277,6 +380,8 @@ const ToolSection: React.FC<{
         <Title order={4} style={{ lineHeight: 1.1 }}>
           {tool.name}
         </Title>
+        <CategoryTag stage={tool.stage} />
+        <ToolVersion version={tool.version} />
         <Badge size="sm" variant="light" color="gray" radius="sm">
           {entries.length}
         </Badge>
@@ -323,6 +428,7 @@ const FlatTable: React.FC<{
   groups: { tool: ToolEntry; entries: OutputEntry[] }[];
   onOpen: (id: string) => void;
 }> = ({ groups, onOpen }) => {
+  const { accentVar } = useCatalogPaper();
   const [sort, setSort] = useState<{ col: SortCol; dir: SortDir } | null>(null);
 
   const rows: FlatRow[] = groups.flatMap((g) => g.entries.map((entry) => ({ tool: g.tool, entry })));
@@ -368,7 +474,7 @@ const FlatTable: React.FC<{
                 : 'mdi:unfold-more-horizontal'
             }
             width={13}
-            color={active ? `var(--mantine-color-${ACCENT}-6)` : 'var(--mantine-color-dimmed)'}
+            color={active ? accentVar : 'var(--mantine-color-dimmed)'}
           />
         </Group>
       </Table.Th>
@@ -376,19 +482,20 @@ const FlatTable: React.FC<{
   };
 
   return (
-    <Card withBorder radius="md" padding={0}>
+    <Card withBorder radius="md" padding={0} className="cp-table">
       <Table.ScrollContainer minWidth={820}>
         <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md" stickyHeader>
           <Table.Thead>
             <Table.Tr>
-              <SortTh col="tool" width="14%">
+              <SortTh col="tool" width="13%">
                 Tool
               </SortTh>
-              <SortTh col="output" width="26%">
+              <Table.Th style={{ width: '15%' }}>Category</Table.Th>
+              <SortTh col="output" width="20%">
                 Output
               </SortTh>
-              <Table.Th style={{ width: '26%' }}>Components</Table.Th>
-              <Table.Th style={{ width: '18%' }}>Kind</Table.Th>
+              <Table.Th style={{ width: '22%' }}>Components</Table.Th>
+              <Table.Th style={{ width: '14%' }}>Kind</Table.Th>
               <SortTh col="fixture" width="10%">
                 Fixture
               </SortTh>
@@ -402,6 +509,9 @@ const FlatTable: React.FC<{
                 <Table.Tr key={entry.output.id} style={{ opacity: entry.ok ? 1 : 0.6 }}>
                   <Table.Td>
                     <ToolNameLink tool={tool} />
+                  </Table.Td>
+                  <Table.Td>
+                    <CategoryTag stage={tool.stage} />
                   </Table.Td>
                   <Table.Td>
                     <Group gap={6} wrap="wrap" align="baseline">
@@ -449,6 +559,7 @@ const RailRow: React.FC<{
   onClick: () => void;
 }> = ({ toolId, entry, selected, onClick }) => {
   const { types, kinds } = renderTags(entry);
+  const { paper } = useCatalogPaper();
   return (
     <Box
       component="button"
@@ -456,17 +567,32 @@ const RailRow: React.FC<{
       onClick={onClick}
       px="sm"
       py={6}
+      className="cp-row"
+      data-selected={selected || undefined}
+      aria-current={selected ? 'true' : undefined}
       style={{
         display: 'block',
         width: '100%',
         textAlign: 'left',
         border: 'none',
         cursor: 'pointer',
-        background: selected ? 'var(--mantine-color-default-hover)' : 'transparent',
-        borderLeft: `2px solid ${selected ? `var(--mantine-color-${ACCENT}-6)` : 'transparent'}`,
+        // Paper draws the row from catalog-paper.css: a rounded row, the open
+        // one an accent wash.
+        ...(paper
+          ? {}
+          : {
+              background: selected ? 'var(--mantine-color-default-hover)' : 'transparent',
+              borderLeft: `2px solid ${selected ? `var(--mantine-color-${ACCENT}-6)` : 'transparent'}`,
+            }),
       }}
     >
-      <Text size="sm" fw={selected ? 600 : 400} lineClamp={1} c={selected ? ACCENT : undefined}>
+      <Text
+        size="sm"
+        fw={selected ? 600 : 400}
+        lineClamp={1}
+        c={selected && !paper ? ACCENT : undefined}
+        className="cp-row-title"
+      >
         {entry.output.name || shortId(toolId, entry.output.id)}
       </Text>
       <Group gap={4} mt={2} wrap="wrap">
@@ -483,6 +609,16 @@ const RailRow: React.FC<{
             {k}
           </Text>
         ))}
+        {entry.output.output_version &&
+        entry.output.output_version === entry.output.module_version ? (
+          <Text
+            span
+            className="cp-row-changed"
+            title={`Changed in this module revision, ${entry.output.output_version}`}
+          >
+            changed in {entry.output.output_version}
+          </Text>
+        ) : null}
       </Group>
     </Box>
   );
@@ -497,12 +633,14 @@ const Rail: React.FC<{
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   filters: React.ReactNode;
-}> = ({ groups, selectedId, onSelect, collapsed, onToggle, filters }) => (
+  width: number;
+  onHide: () => void;
+}> = ({ groups, selectedId, onSelect, collapsed, onToggle, filters, width, onHide }) => (
   <Box
-    w="28%"
-    miw={260}
-    maw={400}
+    className="cp-rail"
+    id="cp-rail"
     style={{
+      width,
       flexShrink: 0,
       display: 'flex',
       flexDirection: 'column',
@@ -513,14 +651,32 @@ const Rail: React.FC<{
     <Box
       px="sm"
       py="sm"
+      className="cp-rail-head"
       style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
     >
-      {filters}
+      <Group gap={6} wrap="nowrap" align="flex-start">
+        <Box style={{ flex: 1, minWidth: 0 }}>{filters}</Box>
+        <Tooltip label="Hide the list" withArrow openDelay={300}>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size={36}
+            radius="md"
+            className="cp-rail-hide"
+            onClick={onHide}
+            aria-label="Hide the list"
+            aria-controls="cp-rail"
+            aria-expanded
+          >
+            <PanelLeftClose size={18} strokeWidth={1.8} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
     </Box>
     {/* Native overflow, not Mantine's ScrollArea: this document is embedded in a
         fixed-height iframe on the docs site, where a custom-scrollbar container
         has previously failed to take the wheel. */}
-    <Box style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+    <Box className="cp-rail-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
       {groups.length === 0 ? (
         <Text size="sm" c="dimmed" ta="center" py="xl">
           No outputs match your filters.
@@ -531,6 +687,7 @@ const Rail: React.FC<{
           return (
             <Box
               key={g.tool.id}
+              className="cp-tool"
               style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
             >
               <Box
@@ -539,6 +696,7 @@ const Rail: React.FC<{
                 onClick={() => onToggle(g.tool.id)}
                 px="sm"
                 py={8}
+                className="cp-tool-head"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -557,7 +715,9 @@ const Rail: React.FC<{
                 <Text size="sm" fw={700} lineClamp={1} style={{ flex: 1, textAlign: 'left' }}>
                   {g.tool.name}
                 </Text>
-                <Badge size="xs" variant="light" color="gray" circle>
+                <CategoryTag stage={g.tool.stage} compact />
+                <ToolVersion version={g.tool.version} />
+                <Badge size="xs" variant="light" color="gray" circle className="gp-tag-plain cp-count">
                   {g.entries.length}
                 </Badge>
               </Box>
@@ -582,6 +742,119 @@ const Rail: React.FC<{
   </Box>
 );
 
+/** The rail's width and whether it shows, kept in this browser across visits. */
+const RAIL_KEY = 'depictio-catalog-rail';
+const RAIL_MIN = 220;
+const RAIL_MAX = 560;
+const RAIL_DEFAULT = 320;
+const clampRail = (w: number) => Math.min(RAIL_MAX, Math.max(RAIL_MIN, Math.round(w)));
+
+function readRail(): { width: number; hidden: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(RAIL_KEY) || '{}');
+    return {
+      width: typeof v.width === 'number' ? clampRail(v.width) : RAIL_DEFAULT,
+      hidden: v.hidden === true,
+    };
+  } catch {
+    return { width: RAIL_DEFAULT, hidden: false };
+  }
+}
+
+function useRail() {
+  const [state, setState] = useState(readRail);
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_KEY, JSON.stringify(state));
+    } catch {
+      /* storage blocked: the rail still works for this visit */
+    }
+  }, [state]);
+  return {
+    ...state,
+    setWidth: (width: number) => setState((s) => ({ ...s, width: clampRail(width) })),
+    setHidden: (hidden: boolean) => setState((s) => ({ ...s, hidden })),
+  };
+}
+
+/** The handle between the rail and the pane: drag it, or focus it and use the
+ *  arrow keys (Home/End for the bounds); a double click restores the default. */
+const RailResizer: React.FC<{ width: number; onWidth: (w: number) => void }> = ({
+  width,
+  onWidth,
+}) => {
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.dataset.dragging = '';
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const move = (ev: PointerEvent) => onWidth(startW + ev.clientX - startX);
+    const up = () => {
+      delete el.dataset.dragging;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === 'ArrowLeft') onWidth(width - step);
+    else if (e.key === 'ArrowRight') onWidth(width + step);
+    else if (e.key === 'Home') onWidth(RAIL_MIN);
+    else if (e.key === 'End') onWidth(RAIL_MAX);
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <div
+      className="cp-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the list"
+      aria-controls="cp-rail"
+      aria-valuemin={RAIL_MIN}
+      aria-valuemax={RAIL_MAX}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => onWidth(RAIL_DEFAULT)}
+    />
+  );
+};
+
+/** The rail folded away: a slim strip that brings it back. */
+const RailStrip: React.FC<{ onShow: () => void; count: number }> = ({ onShow, count }) => (
+  <Box className="cp-rail-strip">
+    <Tooltip label="Show the list" withArrow position="right" openDelay={300}>
+      <ActionIcon
+        variant="subtle"
+        color="gray"
+        size={36}
+        radius="md"
+        onClick={onShow}
+        aria-label="Show the list"
+        aria-controls="cp-rail"
+        aria-expanded={false}
+      >
+        <PanelLeftOpen size={18} strokeWidth={1.8} />
+      </ActionIcon>
+    </Tooltip>
+    <Text className="cp-rail-strip-label" size="xs" c="dimmed" fw={600}>
+      {count} outputs
+    </Text>
+  </Box>
+);
+
 const Gallery: React.FC<{
   tools: ToolEntry[];
   /** Currently open output, or null. Owned by the app shell so the History API
@@ -589,16 +862,30 @@ const Gallery: React.FC<{
   selected?: string | null;
   onOpen: (id: string | null) => void;
   theme?: string;
-}> = ({ tools, selected = null, onOpen, theme }) => {
+  /** Tool ids to pre-filter on (from a `#tool=` deep link). */
+  initialToolFilter?: string[];
+  /** Back to the site's front page (the rose and "Tools catalog" in the bar). */
+  onHome?: () => void;
+  /** The shell's part of showing the tool list: drop the open output and the
+   *  tool/type/category routes from its state and the URL. */
+  onShowTools?: () => void;
+  /** Component types to pre-filter on (from a `#type=` link, the front page's cards). */
+  initialTypeFilter?: string[];
+  initialCategoryFilter?: string[];
+}> = ({ tools, selected = null, onOpen, theme, initialToolFilter, onHome, onShowTools, initialTypeFilter, initialCategoryFilter }) => {
+  const { paper, tone } = useCatalogPaper();
   const [query, setQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<string[]>([]);
+  const [typeFilter, setTypeFilter] = useState<string[]>(initialTypeFilter ?? []);
   const [kindFilter, setKindFilter] = useState<string[]>([]);
-  const [toolFilter, setToolFilter] = useState<string[]>([]);
+  const [toolFilter, setToolFilter] = useState<string[]>(initialToolFilter ?? []);
+  const [categoryFilter, setCategoryFilter] = useState<string[]>(initialCategoryFilter ?? []);
   const [fixtureOnly, setFixtureOnly] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>('split');
+  // Nothing open: the tool grid. An output named by the URL: the browser.
+  const [viewMode, setViewMode] = useState<ViewMode>(selected || initialToolFilter?.length ? 'split' : 'tools');
   // Track collapsed sections (default: all open — a fresh tool shows expanded).
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const rail = useRail();
 
   // A histogram of the catalog, so the facets convey its shape. Type and kind
   // count RENDERS — they are properties of a render, and one output ships four
@@ -651,6 +938,7 @@ const Gallery: React.FC<{
     const q = query.trim().toLowerCase();
     return tools
       .filter((t) => toolFilter.length === 0 || toolFilter.includes(t.id))
+      .filter((t) => categoryFilter.length === 0 || categoryFilter.includes(categoryOf(t).id))
       .map((t) => {
         const entries = t.outputs.filter((o) => {
           if (fixtureOnly && !o.output.fixture) return false;
@@ -663,20 +951,39 @@ const Gallery: React.FC<{
         return { tool: t, entries };
       })
       .filter((g) => g.entries.length > 0);
-  }, [tools, query, typeFilter, kindFilter, toolFilter, fixtureOnly]);
+  }, [tools, query, typeFilter, kindFilter, toolFilter, categoryFilter, fixtureOnly]);
 
   const hasFilters =
     query.trim() !== '' ||
     typeFilter.length > 0 ||
     kindFilter.length > 0 ||
     toolFilter.length > 0 ||
+    categoryFilter.length > 0 ||
     fixtureOnly;
   const clearAll = () => {
     setQuery('');
     setTypeFilter([]);
     setKindFilter([]);
     setToolFilter([]);
+    setCategoryFilter([]);
     setFixtureOnly(false);
+  };
+
+  /** The "Tools" key of the bar: the tool list, whatever is open. An opened
+   *  output, a tool picked from the front page and every filter are dropped,
+   *  from the page and from the URL, and the page starts at its top. */
+  const showToolList = () => {
+    clearAll();
+    setViewMode('tools');
+    onShowTools?.();
+    requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      document
+        .querySelectorAll<HTMLElement>('.cp-main, .gp-main, .cp-pane')
+        .forEach((el) => {
+          el.scrollTop = 0;
+        });
+    });
   };
 
   const shown = groups.reduce((n, g) => n + g.entries.length, 0);
@@ -725,7 +1032,7 @@ const Gallery: React.FC<{
   const paneToolId = groups.find((g) => g.entries.some((e) => e.output.id === paneId))?.tool.id;
 
   const activeFilterCount =
-    typeFilter.length + kindFilter.length + toolFilter.length + (fixtureOnly ? 1 : 0);
+    typeFilter.length + kindFilter.length + toolFilter.length + categoryFilter.length + (fixtureOnly ? 1 : 0);
 
   /** How much of the catalogue is on screen, in one wording used everywhere it
    *  is stated: the rail, the page header, and the top bar's totals. Outputs and
@@ -755,10 +1062,31 @@ const Gallery: React.FC<{
    * those count renders and add up to the catalogue's render total; a tool owns
    * outputs, which is what the section badges show. Leaving that unsaid was the
    * confusing part: six numbers that summed to neither total. */
+  const categoryOptions = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const t of tools) n.set(categoryOf(t).id, (n.get(categoryOf(t).id) ?? 0) + 1);
+    return CATEGORIES.filter((c) => n.has(c.id)).map((c) => ({ value: c.id, label: c.label, count: n.get(c.id) ?? 0 }));
+  }, [tools]);
+
   const facetPanel = (layout: 'stack' | 'row', search?: React.ReactNode) => {
     const wide = layout === 'row';
     const selects = (
       <>
+        <MultiSelect
+          label="Category"
+          placeholder={`any of ${categoryOptions.length}`}
+          data={categoryOptions}
+          value={categoryFilter}
+          onChange={setCategoryFilter}
+          comboboxProps={{ width: 320, position: 'bottom-start' }}
+          renderOption={({ option }) => (
+            <CategoryTag stage={option.value} count={categoryOptions.find((c) => c.value === option.value)?.count} />
+          )}
+          size="xs"
+          w={wide ? 210 : undefined}
+          searchable
+          clearable
+        />
         <MultiSelect
           label="Visualisation kind"
           placeholder={`any of ${kindOptions.length}`}
@@ -784,20 +1112,23 @@ const Gallery: React.FC<{
       </>
     );
     const types = (
-      <Box>
-        <Text size="xs" fw={500} mb={4}>
-          Component type
-        </Text>
-        <Chip.Group multiple value={typeFilter} onChange={setTypeFilter}>
-          <Group gap={6}>
-            {typeOptions.map((o) => (
-              <Chip key={o.value} value={o.value} size="xs" variant="outline" color={ACCENT}>
-                {o.label} {o.count}
-              </Chip>
-            ))}
-          </Group>
-        </Chip.Group>
-      </Box>
+      <Input.Wrapper label="Component type" size="xs">
+        <Group gap={6} h={36} align="center" wrap="nowrap">
+          {typeOptions.map((o) => (
+            <TypeBadge
+              key={o.value}
+              type={o.value}
+              count={o.count}
+              active={typeFilter.includes(o.value)}
+              onClick={() =>
+                setTypeFilter(
+                  typeFilter.includes(o.value) ? typeFilter.filter((x) => x !== o.value) : [...typeFilter, o.value],
+                )
+              }
+            />
+          ))}
+        </Group>
+      </Input.Wrapper>
     );
     // Only offered when it can remove something. Every bundled output has a
     // fixture today, so an always-inert switch is one more control to read
@@ -856,7 +1187,7 @@ const Gallery: React.FC<{
         <Button
           size="compact-xs"
           variant={activeFilterCount ? 'light' : 'subtle'}
-          color={activeFilterCount ? ACCENT : 'gray'}
+          color={activeFilterCount ? tone : 'gray'}
           leftSection={<Icon icon="mdi:filter-variant" width={14} />}
           rightSection={
             <Icon icon={filtersOpen ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={14} />
@@ -882,27 +1213,33 @@ const Gallery: React.FC<{
     </Stack>
   );
 
+  const viewIcon = (mdi: string, Lucide: typeof Columns2) =>
+    paper ? <Lucide size={15} strokeWidth={1.8} /> : <Icon icon={mdi} width={15} />;
+
   const viewControl = (
     <SegmentedControl
       size="xs"
+      className="cp-views"
       value={viewMode}
-      onChange={(v) => setViewMode(v as ViewMode)}
+      onChange={(v) => (v === 'tools' ? showToolList() : setViewMode(v as ViewMode))}
       data={[
         {
-          value: 'split',
+          value: 'tools',
           label: (
-            <Group gap={6} wrap="nowrap">
-              <Icon icon="mdi:view-split-vertical" width={15} />
-              <span>Browse</span>
+            // Also on a click of the key already pressed: "Tools" while the
+            // tool list shows a filter is still a way back to the whole list.
+            <Group gap={6} wrap="nowrap" onClick={viewMode === 'tools' ? showToolList : undefined}>
+              {viewIcon('mdi:view-grid-outline', LayoutGrid)}
+              <span>Tools</span>
             </Group>
           ),
         },
         {
-          value: 'cards',
+          value: 'split',
           label: (
             <Group gap={6} wrap="nowrap">
-              <Icon icon="mdi:view-grid-outline" width={15} />
-              <span>Cards</span>
+              {viewIcon('mdi:view-split-vertical', Columns2)}
+              <span>Browse</span>
             </Group>
           ),
         },
@@ -910,7 +1247,7 @@ const Gallery: React.FC<{
           value: 'table',
           label: (
             <Group gap={6} wrap="nowrap">
-              <Icon icon="mdi:table" width={15} />
+              {viewIcon('mdi:table', Table2)}
               <span>Table</span>
             </Group>
           ),
@@ -927,7 +1264,24 @@ const Gallery: React.FC<{
    * a count badge and a full-width button across a viewport it did not fit: at
    * iframe width both the badge and the button clipped mid-word. Here the two
    * right-hand groups never shrink and the title is what gives way. */
-  const topBar = (
+
+  /* Paper: depictio's Paper bar, as Tool Studio draws it (CatalogHeader): the
+   * rose, "Tools catalog" with the totals after it, the view switch, the
+   * credit and the icon keys (Tool Studio, docs, source). */
+  const paperTopBar = (
+    <CatalogHeader
+      onHome={onHome ?? showToolList}
+      context={`${tools.length} tools · ${totalOutputs} outputs · ${totalRenders} renders`}
+      extras={
+        <>
+          <ReleaseBar />
+          {viewControl}
+        </>
+      }
+    />
+  );
+
+  const classicTopBar = (
     <Group
       h={48}
       px="md"
@@ -953,6 +1307,7 @@ const Gallery: React.FC<{
         </Text>
       </Group>
       <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+        <ReleaseBar />
         {viewControl}
         {/* Tool Studio — the no-backend web app to author a new tool entry.
             Hosted on GitHub Pages from the depictio-tool-studio showcase repo. */}
@@ -986,10 +1341,14 @@ const Gallery: React.FC<{
     </Group>
   );
 
+  const topBar = paper ? paperTopBar : classicTopBar;
+
   // ── Split browser ────────────────────────────────────────────────────────
   if (viewMode === 'split') {
     return (
       <Box
+        className={paper ? 'gp-shell cp-shell' : undefined}
+        data-view="split"
         style={{
           height: '100vh',
           display: 'flex',
@@ -998,16 +1357,34 @@ const Gallery: React.FC<{
         }}
       >
         {topBar}
-        <Group gap={0} wrap="nowrap" align="stretch" style={{ flex: 1, minHeight: 0 }}>
-          <Rail
-            groups={groups}
-            selectedId={paneId}
-            onSelect={onOpen}
-            collapsed={collapsed}
-            onToggle={toggle}
-            filters={railFilters}
-          />
-          <Box style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
+        <Group
+          gap={0}
+          wrap="nowrap"
+          align="stretch"
+          className="cp-split"
+          style={{ flex: 1, minHeight: 0 }}
+        >
+          {rail.hidden ? (
+            <RailStrip
+              onShow={() => rail.setHidden(false)}
+              count={groups.reduce((n, g) => n + g.entries.length, 0)}
+            />
+          ) : (
+            <>
+              <Rail
+                groups={groups}
+                selectedId={paneId}
+                onSelect={onOpen}
+                collapsed={collapsed}
+                onToggle={toggle}
+                filters={railFilters}
+                width={rail.width}
+                onHide={() => rail.setHidden(true)}
+              />
+              <RailResizer width={rail.width} onWidth={rail.setWidth} />
+            </>
+          )}
+          <Box className="cp-pane" style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
             {paneEntry ? (
               <OutputView
                 key={paneEntry.output.id}
@@ -1015,6 +1392,7 @@ const Gallery: React.FC<{
                 theme={theme}
                 variant="pane"
                 toolId={paneToolId}
+                toolStage={tools.find((t) => t.id === paneToolId)?.stage ?? null}
               />
             ) : (
               <Stack align="center" justify="center" h="100%" gap="sm" p="xl">
@@ -1023,7 +1401,7 @@ const Gallery: React.FC<{
                 </ThemeIcon>
                 <Text c="dimmed">No outputs match your filters.</Text>
                 {hasFilters ? (
-                  <Button variant="light" color={ACCENT} size="xs" onClick={clearAll}>
+                  <Button variant="light" color={tone} size="xs" onClick={clearAll}>
                     Clear all filters
                   </Button>
                 ) : null}
@@ -1043,20 +1421,33 @@ const Gallery: React.FC<{
       const owner = tools.find((t) => t.outputs.some((o) => o.output.id === selected));
       return (
         <OutputView
+          key={selected}
           entry={entry}
           theme={theme}
           toolId={owner?.id}
           onBack={() => onOpen(null)}
+          toolStage={owner?.stage ?? null}
         />
       );
     }
   }
 
   return (
-    <Box>
+    <Box className={paper ? 'gp-shell cp-shell' : undefined} data-view={viewMode}>
       {topBar}
-      <Box p="lg" style={{ maxWidth: 1280, margin: '0 auto' }}>
-        <Paper withBorder radius="md" p="sm" bg="var(--mantine-color-default-hover)">
+      <Box
+        p="lg"
+        className={paper ? 'gp-main cp-main' : undefined}
+        style={paper ? undefined : { maxWidth: 1280, margin: '0 auto' }}
+      >
+       <Box className={paper ? 'gp-page' : undefined}>
+        <Paper
+          withBorder
+          radius="md"
+          p="sm"
+          bg={paper ? undefined : 'var(--mantine-color-default-hover)'}
+          className="cp-facets"
+        >
           {facetPanel(
             'row',
             <TextInput
@@ -1075,23 +1466,6 @@ const Gallery: React.FC<{
           <Text size="xs" c="dimmed">
             {countLine}
           </Text>
-          {viewMode === 'cards' ? (
-            <Button
-              size="compact-xs"
-              variant="subtle"
-              color="gray"
-              leftSection={
-                <Icon
-                  icon={allCollapsed ? 'mdi:unfold-more-horizontal' : 'mdi:unfold-less-horizontal'}
-                  width={14}
-                />
-              }
-              onClick={allCollapsed ? expandAll : collapseAll}
-              disabled={shownToolIds.length === 0}
-            >
-              {allCollapsed ? 'Expand all' : 'Collapse all'}
-            </Button>
-          ) : null}
         </Group>
 
         {hasFilters ? (
@@ -1112,6 +1486,11 @@ const Gallery: React.FC<{
             {kindFilter.map((v) => (
               <Pill key={v} withRemoveButton onRemove={() => setKindFilter(kindFilter.filter((x) => x !== v))}>
                 {v}
+              </Pill>
+            ))}
+            {categoryFilter.map((v) => (
+              <Pill key={v} withRemoveButton onRemove={() => setCategoryFilter(categoryFilter.filter((x) => x !== v))}>
+                {categoryOf({ stage: v }).label}
               </Pill>
             ))}
             {toolFilter.map((v) => (
@@ -1141,7 +1520,7 @@ const Gallery: React.FC<{
             {hasFilters ? (
               <Button
                 variant="light"
-                color={ACCENT}
+                color={tone}
                 size="xs"
                 leftSection={<Icon icon="mdi:filter-off-outline" width={14} />}
                 onClick={clearAll}
@@ -1153,19 +1532,17 @@ const Gallery: React.FC<{
         ) : viewMode === 'table' ? (
           <FlatTable groups={groups} onOpen={onOpen} />
         ) : (
-          <Stack gap="md">
-            {groups.map((g) => (
-              <ToolSection
-                key={g.tool.id}
-                tool={g.tool}
-                entries={g.entries}
-                opened={!collapsed.has(g.tool.id)}
-                onToggle={toggle}
-                onOpen={onOpen}
-              />
-            ))}
-          </Stack>
+          <ToolGrid
+            groups={groups}
+            onPick={(id) => {
+              setToolFilter([id]);
+              setViewMode('split');
+              const first = groups.find((g) => g.tool.id === id)?.entries[0];
+              if (first) onOpen(first.output.id);
+            }}
+          />
         )}
+       </Box>
       </Box>
     </Box>
   );

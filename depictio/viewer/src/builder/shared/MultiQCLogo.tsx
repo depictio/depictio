@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box } from '@mantine/core';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * The MultiQC mark, in the variant that reads on the current page.
@@ -25,7 +26,7 @@ const MultiQCLogo: React.FC<{
       <Box
         component="img"
         lightHidden
-        src="/dashboard/logos/multiqc_icon_white.svg"
+        src={appUrl('/dashboard/logos/multiqc_icon_white.svg')}
         alt={alt}
         className={className}
         style={style}
@@ -33,7 +34,7 @@ const MultiQCLogo: React.FC<{
       <Box
         component="img"
         darkHidden
-        src="/dashboard/logos/multiqc_icon_dark.svg"
+        src={appUrl('/dashboard/logos/multiqc_icon_dark.svg')}
         alt={alt}
         className={className}
         style={style}

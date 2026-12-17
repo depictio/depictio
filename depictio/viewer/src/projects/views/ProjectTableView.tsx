@@ -16,7 +16,7 @@ import type { ProjectListEntry } from 'depictio-react-core';
 
 import SortHeader from '../../components/SortHeader';
 import ProjectActionsMenu from '../ProjectActionsMenu';
-import { parseTemplate, TemplateChip } from '../template';
+import { CustomWorkflowsChip, parseTemplate, projectWorkflows, TemplateChip } from '../template';
 import { projectLayout, projectSentence } from '../layout';
 import { determineRole } from '../lib/projectRole';
 import type { Density } from '../hooks/useProjectViewPrefs';
@@ -34,6 +34,7 @@ import {
   formatRelative,
   timestampSortKey,
 } from '../../lib/datetime';
+import { appUrl } from 'depictio-react-core';
 
 export interface ProjectTableViewProps {
   projects: ProjectListEntry[];
@@ -181,17 +182,6 @@ function compareNullable(a: number | null, b: number | null, dir: SortDir): numb
   if (a === null) return 1;
   if (b === null) return -1;
   return mul * (a - b);
-}
-
-/** A project's workflows as named in the Project Builder: every one of
- *  them, a Python workflow included. */
-function builderWorkflows(project: ProjectListEntry): { name: string; engine: string | null }[] {
-  const list = Array.isArray(project.workflows) ? project.workflows : [];
-  return list.map((w) => {
-    const raw = w as { name?: unknown; engine?: unknown };
-    const engine = raw.engine && typeof raw.engine === 'object' ? (raw.engine as { name?: unknown }).name : raw.engine;
-    return { name: typeof raw.name === 'string' ? raw.name : '', engine: typeof engine === 'string' ? engine : null };
-  });
 }
 
 function compareRows(a: Row, b: Row, key: ProjectColumnKey, dir: SortDir): number {
@@ -409,8 +399,10 @@ const ProjectTableView: React.FC<ProjectTableViewProps> = ({
             parsed={r.templateParsed}
             verbose
             plain={glass}
-            workflows={builderWorkflows(r.project)}
+            workflows={projectWorkflows(r.project)}
           />
+        ) : projectWorkflows(r.project).some((w) => w.name.trim()) ? (
+          <CustomWorkflowsChip workflows={projectWorkflows(r.project)} plain={glass} />
         ) : (
           <Dash />
         );
@@ -551,7 +543,7 @@ const ProjectTableView: React.FC<ProjectTableViewProps> = ({
                           className={glass ? 'dc-row-action' : undefined}
                           size="sm"
                           component="a"
-                          href={`/projects/${r.id}`}
+                          href={appUrl(`/projects/${r.id}`)}
                           aria-label="Open data manager"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -565,7 +557,7 @@ const ProjectTableView: React.FC<ProjectTableViewProps> = ({
                           className={glass ? 'dc-row-action' : undefined}
                           size="sm"
                           component="a"
-                          href={`/projects/${r.id}/permissions`}
+                          href={appUrl(`/projects/${r.id}/permissions`)}
                           aria-label="Open permissions"
                           onClick={(e) => e.stopPropagation()}
                         >

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Badge,
   Box,
   Button,
   Group,
   NumberInput,
   Paper,
+  Popover,
   Select,
   Slider,
   Text,
@@ -29,7 +31,18 @@ import RefetchOverlay from './RefetchOverlay';
 import { usePlotAnnotationLayer } from './annotations/usePlotAnnotationLayer';
 import ComponentSkeleton from './ComponentSkeleton';
 import { useReportLoadStatus } from './DashboardLoadingProvider';
+import GroupStatusBadge from './GroupStatusBadge';
+import type { GroupRenderState } from '../selectionGroups';
+import { TileSubtitle, TileTitleRow } from './chrome/ComponentInfo';
+import { titleCarriesDescription } from './chrome/descriptionText';
 import { collapseMapAttribution } from './map/collapseMapAttribution';
+import { ensureGeoTopojson, hasGeoSubplot } from './map/geoAssets';
+import { leftOffTotal, parseLeftOff } from './map/leftOff';
+import type { LeftOff, LocationList } from './map/leftOff';
+import MapSplit from './map/MapSplit';
+import type { MapPanelShared } from './map/MapSplit';
+import { figureSignature, mapGroupBadgeReasons, mapGroupPlan } from './map/split';
+import type { MapGroupBadgeReason } from './map/split';
 import {
   AppliedFit,
   MapFitSpec,
@@ -68,6 +81,10 @@ interface MapRendererProps {
   /** Overrides for hosts that supply their own chrome. The floating panel draws
    *  its own bordered card and header, so it asks for `bare` to avoid a card
    *  inside a card. */
+  /** The dashboard's Analysis mode. In Split the map becomes one small map per
+   *  group, all framed the same way; in Overlay it is drawn as it was and
+   *  badged "not grouped". Absent means no grouping. */
+  groupRender?: GroupRenderState;
   presentation?: {
     /** Render into a plain box instead of a bordered Paper, and skip the title.
      *  Also what moves the legend / colour bar onto the map: it marks the hosts
@@ -78,6 +95,16 @@ interface MapRendererProps {
      *  list covers the tiles it is meant to explain. */
     showLegend?: boolean;
   };
+}
+
+/** What `MapPanelRenderer` takes beyond what the host passes. */
+interface MapPanelProps extends Omit<MapRendererProps, 'groupRender'> {
+  /** Set when this map is one panel of a split: read-only, framed by the split
+   *  rather than by itself, and reporting to it. */
+  shared?: MapPanelShared;
+  /** The "not grouped" badge, when the tile is drawn whole against a grouping
+   *  the map did not honour. */
+  groupBadge?: React.ReactNode;
 }
 
 /** Below this tile width a map floats its legend over the basemap. */
@@ -95,7 +122,7 @@ const NARROW_MAP_PX = 560;
  * don't cover, mirroring Dash's behavior.
  */
 
-const MapRenderer: React.FC<MapRendererProps> = ({
+const MapPanelRenderer: React.FC<MapPanelProps> = ({
   dashboardId,
   metadata,
   filters,
@@ -104,10 +131,21 @@ const MapRenderer: React.FC<MapRendererProps> = ({
   onLegendPresence,
   onSettingsNode,
   presentation,
+  shared,
+  groupBadge,
 }) => {
+  // A panel of a split is a small multiple: selecting in one would filter the
+  // others out from under it, so it takes no selection and draws no tools.
+  const isPanel = shared != null;
+  const sharedView = shared?.view ?? null;
+  const sharedKey = shared?.key;
+  const reportToSplit = shared?.report;
+  const holding = Boolean(shared?.hold) && sharedView == null;
   const plotRef = useRef<HTMLDivElement | null>(null);
   const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
   const [fitSpec, setFitSpec] = useState<MapFitSpec | null>(null);
+  // Country map only: the location values it could not draw.
+  const [unmatched, setUnmatched] = useState<LeftOff | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { colorScheme } = useMantineColorScheme();
@@ -126,7 +164,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
   const definitionKey = renderDefinitionKey(metadata, definitionVersionId);
   const theme: 'light' | 'dark' = colorScheme === 'dark' ? 'dark' : 'light';
 
-  const selectionEnabled = isMapSelectionEnabled(metadata, !!onFilterChange);
+  const selectionEnabled = !isPanel && isMapSelectionEnabled(metadata, !!onFilterChange);
   const selectionColumn =
     typeof metadata.selection_column === 'string'
       ? (metadata.selection_column as string)
@@ -159,13 +197,17 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     setLoading(true);
     setError(null);
     renderMap(dashboardId, metadata.index, filtersForFetch, theme, versionBody)
-      .then((res) => {
+      .then(async (res) => {
+        // A country map draws on a geo subplot whose outline must be in place
+        // before Plotly asks for it (see `geoAssets.ts`).
+        await ensureGeoTopojson(res.figure);
         if (cancelled) return;
         // Keep the previous map mounted while the next response is in
         // flight; Plotly diffs props so swapping data/layout in place
         // avoids the full tile-layer teardown the old loader pattern caused.
         setFigure(res.figure);
         setFitSpec(parseMapFit(res.metadata));
+        setUnmatched(parseLeftOff(res.metadata));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -200,10 +242,20 @@ const MapRenderer: React.FC<MapRendererProps> = ({
 
   // Report load status to the dashboard registry (maps fetch on mount, no
   // viewport gate — so no deferred state).
+  // A panel leaves the registry to its split, which reports once for the tile:
+  // N panels writing one index would mark it ready as soon as the first landed.
   useReportLoadStatus(
-    metadata.index,
-    figure != null ? 'ready' : error ? 'error' : 'loading',
+    isPanel ? `${metadata.index}::panel::${sharedKey}` : metadata.index,
+    isPanel ? null : figure != null ? 'ready' : error ? 'error' : 'loading',
   );
+  useEffect(() => {
+    if (!reportToSplit || sharedKey == null) return;
+    reportToSplit(sharedKey, {
+      status: figure != null ? 'ready' : error ? 'error' : 'loading',
+      busy: loading,
+      signature: figureSignature(figure),
+    });
+  }, [reportToSplit, sharedKey, figure, error, loading]);
 
   const emitSelection = (values: string[]) => {
     if (!onFilterChange) return;
@@ -270,7 +322,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
   }, [isInitialLoad]);
 
   useEffect(() => {
-    if (userMovedRef.current || !fitSpec || !boxSize) return;
+    if (!boxSize) return;
     // Plotly's margins come off the container before the map subplot gets what
     // is left, so the fit has to be against the drawing area rather than the
     // div. The top margin is always given back (see the layout below).
@@ -278,7 +330,15 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     const width = boxSize.width - numberOr(margin.l, 0) - numberOr(margin.r, 0);
     const height = boxSize.height - numberOr(margin.b, 0);
     if (width < 1 || height < 1) return;
-    const next = computeMapFit(fitSpec, width, height);
+    // A panel says how big it is even after the viewer has moved it: the split
+    // frames every panel against the smallest.
+    if (reportToSplit && sharedKey != null) reportToSplit(sharedKey, { box: { width, height } });
+    if (userMovedRef.current) return;
+    // In a split the framing is the split's, not this panel's own fit: the same
+    // extent and zoom in every panel is the point. Without one (the unsplit
+    // data had no extent) the panel frames itself like any map.
+    if (!sharedView && !fitSpec) return;
+    const next = sharedView ?? computeMapFit(fitSpec as MapFitSpec, width, height);
     // The last fit is mirrored in a ref rather than read out of state, so the
     // comparison happens once here instead of inside a state updater React is
     // free to call more than once.
@@ -287,7 +347,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     const applied: AppliedFit = { ...next, revision: `fit-${fitRevRef.current}` };
     appliedFitRef.current = applied;
     setAppliedFit(applied);
-  }, [fitSpec, boxSize, figure]);
+  }, [fitSpec, boxSize, figure, sharedView, reportToSplit, sharedKey]);
 
   /** Plotly reports every user pan / zoom / rotate through relayout, keyed
    *  under the map subplot. Our own re-fits go through props and reach the map
@@ -348,7 +408,10 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     // covered too; both carry the same marker / radius properties.
     const point = traces.find((t) => typeOf(t).startsWith('scattermap'));
     const density = traces.find((t) => typeOf(t).startsWith('densitymap'));
-    const region = traces.find((t) => typeOf(t).startsWith('choroplethmap'));
+    // `choropleth` (no `map`) is the geo-subplot trace of a country map.
+    const region = traces.find(
+      (t) => typeOf(t).startsWith('choroplethmap') || typeOf(t) === 'choropleth',
+    );
     const rawSize = point?.marker?.size;
     const mapLayout =
       ((figure?.layout?.map || figure?.layout?.mapbox) as Record<string, unknown>) || {};
@@ -370,7 +433,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
         point?.marker?.opacity ?? region?.marker?.opacity ?? density?.opacity,
         1,
       ),
-      style: typeof mapLayout.style === 'string' ? (mapLayout.style as string) : null,
+      style: styleName(mapLayout.style),
     };
   }, [figure, metadata.size_max]);
 
@@ -391,7 +454,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
         };
       }
       const isPoint = type.startsWith('scattermap');
-      if (!isPoint && !type.startsWith('choroplethmap')) return trace;
+      if (!isPoint && !type.startsWith('choroplethmap') && type !== 'choropleth') return trace;
       const marker: Record<string, unknown> = {};
       if (opacityOverride != null) marker.opacity = opacityOverride;
       if (isPoint && sizeOverride != null) {
@@ -411,6 +474,8 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     [sizeOverride, opacityOverride, shown],
   );
 
+  const isGeo = useMemo(() => hasGeoSubplot(figure), [figure]);
+
   const settingsControls = useMemo<React.ReactNode>(() => {
     // Nothing to restyle before the first figure lands, and a choropleth has
     // neither points nor a density layer to size.
@@ -419,14 +484,17 @@ const MapRenderer: React.FC<MapRendererProps> = ({
     const touched = sizeOverride != null || opacityOverride != null || styleOverride != null;
     return (
       <Stack gap="xs">
-        <Select
-          size="xs"
-          label="Basemap"
-          value={styleOverride ?? shown.style}
-          onChange={(v) => v && setStyleOverride(v)}
-          data={MAP_STYLE_OPTIONS}
-          allowDeselect={false}
-        />
+        {/* A country map has no basemap: its outlines are the map. */}
+        {!isGeo && (
+          <Select
+            size="xs"
+            label="Basemap"
+            value={styleOverride ?? shown.style}
+            onChange={(v) => v && setStyleOverride(v)}
+            data={MAP_STYLE_OPTIONS}
+            allowDeselect={false}
+          />
+        )}
         {canSize && (
           <NumberInput
             size="xs"
@@ -471,7 +539,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
         </Text>
       </Stack>
     );
-  }, [figure, shown, sizeOverride, opacityOverride, styleOverride]);
+  }, [figure, isGeo, shown, sizeOverride, opacityOverride, styleOverride]);
 
   // Keyed because the host flattens `extraActions` through
   // `React.Children.toArray`, which keys an unkeyed child by position: the
@@ -489,16 +557,24 @@ const MapRenderer: React.FC<MapRendererProps> = ({
   // Two effects rather than one with a cleanup: a cleanup keyed on the node
   // would publish null between every control change, and the host re-rendering
   // without the popover would close it mid-adjustment.
+  // A panel publishes none: the controls restyle one figure, and a popover that
+  // changed one panel of several would be a trap.
   useEffect(() => {
-    onSettingsNode?.(settingsNode);
-  }, [onSettingsNode, settingsNode]);
+    if (!isPanel) onSettingsNode?.(settingsNode);
+  }, [onSettingsNode, settingsNode, isPanel]);
   useEffect(() => () => onSettingsNode?.(null), [onSettingsNode]);
 
   // A legend beside the map takes a column of its own, which a narrow tile (a
   // phone, a half-width tile on a small screen) cannot spare: the fit, which
   // only knows the container, then crops the outermost points. Narrow tiles
   // float it over the map the way a bare host always does.
-  const floatLegend = bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX);
+  //
+  // Not a country map: there is no fit to crop (the server frames the region)
+  // and no basemap to read the legend off, and its legend (under the map) and
+  // colour bar (short, beside it) are laid out by the server for that frame.
+  // Floated, the bar was stretched down the whole tile, over the countries.
+  const floatLegend =
+    !isGeo && (bare || (boxSize !== null && boxSize.width < NARROW_MAP_PX));
 
   const layout = useMemo<Record<string, unknown>>(() => {
     const base: Record<string, unknown> = {
@@ -713,7 +789,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
       : undefined;
   const annotations = usePlotAnnotationLayer({
     componentIndex: String(metadata.index),
-    enabled: mapAnnotatable,
+    enabled: mapAnnotatable && !isPanel,
     data,
     layout,
     surface: 'map',
@@ -733,6 +809,11 @@ const MapRenderer: React.FC<MapRendererProps> = ({
   const Shell = bare ? Box : Paper;
   // `Box` takes no Paper props; keep the bordered card for the grid path only.
   const shellProps = bare ? {} : { p: 'sm' as const, withBorder: true, radius: 'md' as const };
+  // A titled map carries its description in its header, as a figure does: the
+  // chrome leaves its toolbar icon out then (`titleCarriesDescription`).
+  const infoDescription = titleCarriesDescription('map', metadata)
+    ? String(metadata.description).trim()
+    : '';
 
   return (
     <Shell
@@ -745,15 +826,35 @@ const MapRenderer: React.FC<MapRendererProps> = ({
         flexDirection: 'column',
       }}
     >
-      {metadata.title && !bare && (
-        // The title leads the row: `dc-tile-head` (see FigureRenderer).
-        <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
-          <Text fw={600} size="sm">
-            {metadata.title}
-          </Text>
-          {annotations.badges}
-        </Group>
+      {metadata.title && !bare && infoDescription ? (
+        // Title, info icon and a one-line subtitle, as a figure draws them.
+        <Stack gap={2} mb="xs" className="dc-tile-head">
+          <TileTitleRow
+            title={metadata.title as string}
+            description={infoDescription}
+            badges={
+              <>
+                {annotations.badges}
+                {groupBadge}
+              </>
+            }
+          />
+          <TileSubtitle description={infoDescription} />
+        </Stack>
+      ) : (
+        metadata.title &&
+        !bare && (
+          // The title leads the row: `dc-tile-head` (see FigureRenderer).
+          <Group gap="xs" mb="xs" wrap="nowrap" className="dc-tile-head">
+            <Text fw={600} size="sm">
+              {metadata.title}
+            </Text>
+            {annotations.badges}
+            {groupBadge}
+          </Group>
+        )
       )}
+      {unmatched && <UnmatchedLocations {...unmatched} bare={bare} />}
       {showInitialLoader && <ComponentSkeleton variant="block" />}
       {error && isInitialLoad && (
         <Stack style={{ flex: 1 }} justify="center" align="center">
@@ -761,7 +862,18 @@ const MapRenderer: React.FC<MapRendererProps> = ({
         </Stack>
       )}
       {figure && (
-        <div ref={plotRef} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <div
+          ref={plotRef}
+          style={{ flex: 1, minHeight: 0, position: 'relative' }}
+          // A country map lays its legend out under the map, not over it: the
+          // chrome styles leave it as drawn (see glass.css).
+          data-geo-map={isGeo || undefined}
+        >
+          {holding && (
+            <div style={{ position: 'absolute', inset: 0, zIndex: 2 }}>
+              <ComponentSkeleton variant="block" />
+            </div>
+          )}
           <Plot
             data={annotations.data as any[]}
             layout={annotations.layout}
@@ -775,7 +887,7 @@ const MapRenderer: React.FC<MapRendererProps> = ({
               // corner of the map to buttons nobody is reaching for.
               displayModeBar: 'hover',
             }}
-            style={{ width: '100%', height: '100%' }}
+            style={{ width: '100%', height: '100%', visibility: holding ? 'hidden' : 'visible' }}
             useResizeHandler
             {...annotations.plotProps({
               onRelayout: handleRelayout,
@@ -785,9 +897,10 @@ const MapRenderer: React.FC<MapRendererProps> = ({
             })}
           />
           {annotations.toolbar}
-          {(bare || !metadata.title) && annotations.badges.length > 0 && (
+          {(bare || !metadata.title) && (annotations.badges.length > 0 || groupBadge) && (
             <Group gap={4} style={{ position: 'absolute', bottom: 4, left: 4, zIndex: 1 }}>
               {annotations.badges}
+              {groupBadge}
             </Group>
           )}
           <RefetchOverlay visible={showRefetchOverlay} />
@@ -795,6 +908,130 @@ const MapRenderer: React.FC<MapRendererProps> = ({
       )}
     </Shell>
   );
+};
+
+const LocationListText: React.FC<{ list: LocationList; testId: string }> = ({ list, testId }) => (
+  <Text size="xs" data-testid={testId} style={{ wordBreak: 'break-word' }}>
+    {list.values.join(', ')}
+    {list.total > list.values.length ? ` and ${list.total - list.values.length} more` : ''}
+  </Text>
+);
+
+/** What a country map left out: the distinct location values no country
+ *  matched, so a typo or the wrong location mode shows up instead of a map
+ *  that quietly has fewer countries than the data; and the countries too small
+ *  to have a shape at world scale, which Plotly drops without a word. */
+const UnmatchedLocations: React.FC<LeftOff & { bare: boolean }> = ({
+  unmatched,
+  undrawn,
+  bare,
+}) => {
+  const total = leftOffTotal({ unmatched, undrawn });
+  return (
+    <Group gap={4} mb={bare ? 4 : 'xs'} className="map-unmatched-locations">
+      <Popover width={280} position="bottom-start" withArrow shadow="md">
+        <Popover.Target>
+          <Badge
+            size="sm"
+            variant="light"
+            color="yellow"
+            style={{ cursor: 'pointer' }}
+            data-testid="map-unmatched-badge"
+          >
+            {total} {total === 1 ? 'location' : 'locations'} not shown
+          </Badge>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <Stack gap="xs">
+            {unmatched && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Not matched to a country
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Check the spelling, or the location mode (ISO codes or country names) in the
+                  map&apos;s settings.
+                </Text>
+                <LocationListText list={unmatched} testId="map-unmatched-list" />
+              </Stack>
+            )}
+            {undrawn && (
+              <Stack gap={4}>
+                <Text size="xs" fw={600}>
+                  Too small to draw at world scale
+                </Text>
+                <Text size="xs" c="dimmed">
+                  These countries are matched, but the world outline has no shape for them.
+                </Text>
+                <LocationListText list={undrawn} testId="map-undrawn-list" />
+              </Stack>
+            )}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+    </Group>
+  );
+};
+
+/**
+ * The map tile: whole, or one small map per group when the dashboard's Analysis
+ * mode is Split.
+ *
+ * Mirrors what the advanced_viz dispatch does for its kinds. A Split with
+ * between two and `MAX_PANELS` cells deals the map into panels (`MapSplit`);
+ * anything the map cannot honour (an Overlay, too many groups, groups that do
+ * not reach this dataset) draws it whole under a "not grouped" badge, so the
+ * tile does not pass for one that took the groups.
+ */
+const MapRenderer: React.FC<MapRendererProps> = ({ groupRender, ...rest }) => {
+  const { dashboardId, metadata, filters } = rest;
+  const plan = useMemo(() => mapGroupPlan(groupRender, filters), [groupRender, filters]);
+  // Keyed on the cells rather than the filters: the split is judged ineffective
+  // by the groups, and a lasso on the whole map must not send it round again.
+  const panelKey = plan.kind === 'split' ? JSON.stringify(plan.panels) : null;
+  const [ineffectiveKey, setIneffectiveKey] = useState<string | null>(null);
+  const onIneffective = useCallback(() => setIneffectiveKey(panelKey), [panelKey]);
+
+  const badgeReason: MapGroupBadgeReason | null =
+    plan.kind === 'split'
+      ? panelKey !== null && ineffectiveKey === panelKey
+        ? 'ineffective'
+        : null
+      : plan.badge;
+  const groupBadge = badgeReason ? (
+    <GroupStatusBadge
+      key="map-group-badge"
+      label="not grouped"
+      colored={false}
+      reasons={mapGroupBadgeReasons(badgeReason)}
+    />
+  ) : null;
+
+  if (plan.kind === 'split' && badgeReason == null) {
+    return (
+      <MapSplit
+        dashboardId={dashboardId}
+        metadata={metadata}
+        filters={filters}
+        panels={plan.panels}
+        refreshTick={rest.refreshTick}
+        bare={Boolean(rest.presentation?.bare)}
+        onIneffective={onIneffective}
+        renderPanel={(panelFilters, shared) => (
+          <MapPanelRenderer
+            key={shared.key}
+            dashboardId={dashboardId}
+            metadata={metadata}
+            filters={panelFilters}
+            refreshTick={rest.refreshTick}
+            presentation={{ ...rest.presentation, bare: true }}
+            shared={shared}
+          />
+        )}
+      />
+    );
+  }
+  return <MapPanelRenderer {...rest} groupBadge={groupBadge} />;
 };
 
 /** Opacity applied to points outside the selection. Matches Plotly's own
@@ -857,3 +1094,15 @@ function customdataMatches(
 }
 
 export default MapRenderer;
+
+/** A basemap's name: the style string, or the name an inlined style document
+ *  was resolved from (a static bundle inlines Carto's style.json and records
+ *  the name under `metadata['depictio:style']`). */
+function styleName(style: unknown): string | null {
+  if (typeof style === 'string') return style;
+  if (style !== null && typeof style === 'object') {
+    const name = ((style as { metadata?: Record<string, unknown> }).metadata ?? {})['depictio:style'];
+    return typeof name === 'string' ? name : null;
+  }
+  return null;
+}

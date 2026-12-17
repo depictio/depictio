@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useContext, useMemo, useRef } from 'react';
-import { ActionIcon, Tooltip, useMantineTheme } from '@mantine/core';
+import { ActionIcon, Tooltip, useMantineColorScheme, useMantineTheme } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { DepictioCard } from 'depictio-components';
 import type { GridApi } from 'ag-grid-community';
@@ -52,6 +52,7 @@ import {
 } from '../selection';
 import { ActiveHighlight } from '../highlight';
 import type { GroupRenderState } from '../selectionGroups';
+import { appUrl } from '../basePath';
 
 // Heavy renderers are lazy-loaded so plotly / ag-grid / jbrowse resolve into
 // their own async chunks (see `manualChunks` in depictio/viewer/vite.config.ts)
@@ -396,6 +397,7 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
         refreshTick={refreshTick}
         extraActions={chromeExtras}
         showDragHandle={showDragHandle}
+        groupRender={groupRender}
       />
     );
   }
@@ -446,6 +448,7 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
           metadata={metadata}
           filters={filters}
           refreshTick={refreshTick}
+          groupRender={groupRender}
         />
       </LazyMount>,
       { extraActions, showDragHandle },
@@ -484,10 +487,19 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
     );
   }
 
-  return (
+  // Wrapped like every other branch, even though there is nothing to act on:
+  // the chrome is what carries the static-bundle tier badge, and this fallback
+  // also catches the typed branches above when `dashboardId` is missing. Left
+  // bare, exactly the tiles a bundle degraded hardest would be the only ones
+  // with no badge explaining why.
+  return wrapWithChrome(
+    metadata.component_type || 'unknown',
+    metadata,
+    undefined,
     <div className="dashboard-error" style={{ fontSize: '0.75rem' }}>
       Component type "{metadata.component_type}" not yet ported.
-    </div>
+    </div>,
+    { extraActions, showDragHandle },
   );
 };
 
@@ -573,6 +585,7 @@ const MapBlock: React.FC<{
   refreshTick?: number;
   extraActions?: React.ReactNode;
   showDragHandle?: boolean;
+  groupRender?: GroupRenderState;
 }> = ({
   dashboardId,
   metadata,
@@ -581,6 +594,7 @@ const MapBlock: React.FC<{
   refreshTick,
   extraActions,
   showDragHandle,
+  groupRender,
 }) => {
   // MapRenderer builds the display-settings popover, because it is the one
   // that restyles the figure and reads the current values back off it, and
@@ -631,6 +645,7 @@ const MapBlock: React.FC<{
         onFilterChange={onFilterChange}
         refreshTick={refreshTick}
         onSettingsNode={setSettingsNode}
+        groupRender={groupRender}
       />
     </Suspense>,
     {
@@ -820,7 +835,7 @@ const SourceTabAction: React.FC<{ link: TabLinkTarget }> = ({ link }) => (
   <Tooltip label={`Open in ${link.label}`} withArrow openDelay={300}>
     <ActionIcon
       component="a"
-      href={link.href}
+      href={appUrl(link.href)}
       variant="subtle"
       size="sm"
       aria-label={`Open in ${link.label}`}
@@ -926,7 +941,14 @@ const CardRenderer: React.FC<{
   // header tooltip, and switching the card back to another style restores it.
   const stripFitsVariant =
     variant !== 'compact' || compactKeepsStrip(metadata.secondary_layout as string | undefined);
-  const showSecondaryMetrics = !groupCompareRich && hasSecondaryContent && stripFitsVariant;
+  // Why the card has no value, when the server knows (its data collection was
+  // deleted): said on the description line, in place of the aggregation.
+  const unavailable =
+    typeof secondaryValues?.['__unavailable__'] === 'string'
+      ? (secondaryValues['__unavailable__'] as string)
+      : null;
+  const showSecondaryMetrics =
+    !unavailable && !groupCompareRich && hasSecondaryContent && stripFitsVariant;
   // The compact one-line header (value beside the title) buys height for a
   // group-comparison strip, which stacks a row per group and would otherwise
   // not fit. A plain secondary view — a box plot, a donut, a top-N list — is a
@@ -1028,9 +1050,13 @@ const CardRenderer: React.FC<{
   // `lime` drew the CSS keyword, not the theme's shade.
   const sectionColor = useContext(SectionColorContext);
   const theme = useMantineTheme();
+  const isDarkScheme = useMantineColorScheme().colorScheme === 'dark';
   const ownColor = metadata.icon_color as string | undefined;
-  // `paletteHex` takes `orange` and the shaded `orange.4` alike.
-  const iconColor = paletteHex(theme, ownColor) || paletteHex(theme, sectionColor);
+  // `paletteHex` takes `orange` and the shaded `orange.4` alike; the scheme picks
+  // the dark tuple of a hue the dashboard scope re-draws in the plot palette.
+  const iconColor =
+    paletteHex(theme, ownColor, undefined, isDarkScheme) ||
+    paletteHex(theme, sectionColor, undefined, isDarkScheme);
   const wrapperStyle: React.CSSProperties = {
     opacity: dimming ? 0.6 : 1,
     transition: 'opacity 120ms ease-out',
@@ -1057,7 +1083,7 @@ const CardRenderer: React.FC<{
         // strip below.
         // An author's caption takes the description line; the aggregation it
         // displaces is still one hover away on the header.
-        aggregation_description={compactHeader ? undefined : caption || aggDesc}
+        aggregation_description={unavailable ?? (compactHeader ? undefined : caption || aggDesc)}
         inline_header={compactHeader}
         header_tooltip={headerTooltip}
         filter_applied={filterApplied}
@@ -1097,7 +1123,7 @@ const CardRenderer: React.FC<{
   );
   return href ? (
     <a
-      href={href}
+      href={appUrl(href)}
       target={external ? '_blank' : undefined}
       rel={external ? 'noopener noreferrer' : undefined}
       className="depictio-card-link"

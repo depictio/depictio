@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActionIcon, Anchor, Badge, Button, Group, Paper, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
+import { appUrl } from 'depictio-react-core';
 
 export interface SharedViewScope {
   key: string;
@@ -98,7 +99,7 @@ const SharedViewBanner: React.FC<SharedViewBannerProps> = ({
 
         <Group gap="sm" wrap="nowrap">
           {crossLink && (
-            <Anchor href={crossLink.href} size="sm" fw={500}>
+            <Anchor href={appUrl(crossLink.href)} size="sm" fw={500}>
               {crossLink.label} →
             </Anchor>
           )}

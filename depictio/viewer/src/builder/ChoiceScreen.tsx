@@ -14,6 +14,7 @@ import { ArrowRight, Info } from 'lucide-react';
 
 import { useGlassPages } from '../chrome/variants/glass/pages';
 import { COMPONENT_SOURCE, type ComponentSourceVisual } from './componentSource';
+import { appUrl } from 'depictio-react-core';
 
 interface ChoiceCardProps {
   source: ComponentSourceVisual;
@@ -71,7 +72,7 @@ const ChoiceCard: React.FC<ChoiceCardProps> = ({
     >
       {image ? (
         <img
-          src={image}
+          src={appUrl(image)}
           alt={label}
           style={{ width: 60, height: 60, objectFit: 'contain' }}
         />
@@ -114,7 +115,7 @@ const GlassChoiceCard: React.FC<ChoiceCardProps> = ({
   >
     <span className="bgl-source-icon">
       {image ? (
-        <img src={image} alt={label} />
+        <img src={appUrl(image)} alt={label} />
       ) : (
         <Icon icon={icon} width={40} color="currentColor" />
       )}

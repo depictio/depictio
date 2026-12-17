@@ -490,8 +490,10 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               sortable: !sortDisabled,
               filter: isNumeric ? 'agNumberColumnFilter' : true,
               resizable: true,
+              // Cells only: a right-aligned header flips its label and icons,
+              // which put a numeric column's filter icon against the previous
+              // column's edge, where it read as belonging to that column.
               cellClass: isNumeric ? 'ag-right-aligned-cell' : undefined,
-              headerClass: isNumeric ? 'ag-right-aligned-header' : undefined,
               cellRenderer: coloured.has(c.field)
                 ? categoryDotCellRenderer(categorySourceRef, c.field)
                 : undefined,
@@ -1088,11 +1090,14 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   // Capped so one free-text column cannot push the rest off screen; when the
   // fitted columns leave room, they stretch to fill the tile.
   const defaultColDef = useMemo<ColDef>(
-    () => ({ minWidth: 70, maxWidth: 420, resizable: true }),
+    // 96 leaves a short header room for its label, sort and filter icons.
+    () => ({ minWidth: 96, maxWidth: 420, resizable: true }),
     [],
   );
 
   const fitColumns = (api: GridApi) => {
+    // skipHeader = false: a column is at least as wide as its header, so a
+    // short-valued column does not truncate its own name.
     api.autoSizeAllColumns(false);
     // Auto-size measures the values, not the selection checkbox the first
     // column carries: without its width the sample names were cut to "HG00...".
@@ -1297,7 +1302,15 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               rowHeight={metadata.compact ? Math.round(28 * uiScale) : undefined}
               headerHeight={metadata.compact ? Math.round(32 * uiScale) : undefined}
               onGridReady={onGridReady}
-              onFirstDataRendered={(e) => fitColumns(e.api)}
+              onFirstDataRendered={(e) => {
+                fitColumns(e.api);
+                // Again once the React cells have painted: the first pass
+                // measures a coloured value before its dot or chip is drawn,
+                // and cut it ("Riverwater...").
+                requestAnimationFrame(() => {
+                  if (!e.api.isDestroyed()) fitColumns(e.api);
+                });
+              }}
               onGridSizeChanged={(e) => fitColumns(e.api)}
               getRowClass={getRowClass}
               getRowStyle={getRowStyle}

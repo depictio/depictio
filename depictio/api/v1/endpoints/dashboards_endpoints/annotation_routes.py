@@ -39,6 +39,7 @@ from depictio.models.models.dashboard_annotations import (
     DashboardAnnotationsPayload,
     SharedLabelsPayload,
 )
+from depictio.models.models.links import resolve_link_tag_refs
 from depictio.models.models.users import User
 from depictio.models.timestamps import utc_now_naive
 
@@ -94,7 +95,9 @@ def _project(project_id: ObjectId) -> dict:
     )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found.")
-    return project
+    # A project file names a link's two ends by tag, and they are stored so:
+    # without their ids no table would be the source of a link.
+    return resolve_link_tag_refs(project)
 
 
 def _check_tables(

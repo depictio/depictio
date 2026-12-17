@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@iconify/react';
 import { useMantineColorScheme } from '@mantine/core';
 import { paletteVar } from '../paletteColor';
+import { appUrl } from '../basePath';
 
 /**
  * One icon value, drawn the way a tab draws it.
@@ -32,9 +33,54 @@ export function isMultiqcIcon(path: string | null | undefined): boolean {
  */
 export function themedIconSrc(path: string, isDark: boolean, onFilled = false): string {
   if (!isMultiqcIcon(path)) return path;
-  return onFilled || isDark
-    ? '/dashboard/logos/multiqc_icon_white.svg'
-    : '/dashboard/logos/multiqc_icon_dark.svg';
+  return multiqcLogoSrc(onFilled || isDark ? 'white' : 'dark');
+}
+
+/** Where the MultiQC logo is drawn from, per variant. */
+export interface MultiqcLogoSources {
+  /** Dark ink, for a light page. */
+  dark: string;
+  /** White, for a dark page or a filled (active) background. */
+  white: string;
+  /** The brand-coloured logo (the data-collection type icon). */
+  color?: string;
+}
+
+export type MultiqcLogoVariant = keyof MultiqcLogoSources;
+
+const SERVED_MULTIQC_LOGOS: Required<MultiqcLogoSources> = {
+  dark: '/dashboard/logos/multiqc_icon_dark.svg',
+  white: '/dashboard/logos/multiqc_icon_white.svg',
+  color: '/dashboard/logos/multiqc_icon_color.svg',
+};
+
+let multiqcLogoSources: Required<MultiqcLogoSources> = { ...SERVED_MULTIQC_LOGOS };
+let multiqcLogosReplaced: Partial<MultiqcLogoSources> = {};
+
+/**
+ * Replace the URLs the MultiQC logo is drawn from — every place that draws it:
+ * `themedIconSrc` (tab icons, tab links, section headers), the MultiQC tile's
+ * corner mark, the search palette's row icon and the data-collection type icon.
+ *
+ * A serverless static bundle opens from file://, where `/dashboard/logos/...`
+ * resolves outside the bundle and draws a broken-image glyph; its entry hands
+ * in inlined (data: URI) copies once, before the first render. Server builds
+ * never call it and keep the SPA-served, separately cacheable SVGs.
+ */
+export function setMultiqcLogoSources(sources: MultiqcLogoSources): void {
+  multiqcLogosReplaced = { ...sources };
+  multiqcLogoSources = { ...SERVED_MULTIQC_LOGOS, ...sources };
+}
+
+/** The MultiQC logo's URL for one variant (the served SVG unless replaced). */
+export function multiqcLogoSrc(variant: MultiqcLogoVariant): string {
+  return multiqcLogoSources[variant];
+}
+
+/** The replaced URL for a variant, or null when the build draws the served
+ *  one — for callers that resolve the served path against their own base. */
+export function multiqcLogoOverride(variant: MultiqcLogoVariant): string | null {
+  return multiqcLogosReplaced[variant] ?? null;
 }
 
 /**
@@ -61,7 +107,7 @@ export const Glyph: React.FC<{
   if (isImagePath(icon)) {
     return (
       <img
-        src={themedIconSrc(icon, colorScheme === 'dark', onFilled)}
+        src={appUrl(themedIconSrc(icon, colorScheme === 'dark', onFilled))}
         alt=""
         width={size}
         height={size}

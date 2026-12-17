@@ -29,6 +29,10 @@ from depictio.models.components.constants import (
     FLOATING_PANEL_STATES,
     INTERACTIVE_COMPATIBILITY,
     INTERACTIVE_PLACEMENTS,
+    MAP_AGGREGATIONS,
+    MAP_GEO_PROJECTIONS,
+    MAP_GEO_SCOPES,
+    MAP_LOCATION_MODES,
     MAP_PLACEMENTS,
     MAP_STYLES,
     MAP_TYPES,
@@ -37,7 +41,7 @@ from depictio.models.components.constants import (
     TOP_PANEL_INTERACTIVE_TYPES,
     VISU_TYPES,
 )
-from depictio.models.components.types import CardVariant, FigureStyle
+from depictio.models.components.types import CardVariant, FigureStyle, ReferenceStat
 
 #: Namespace for deriving a component's `index` from its YAML `tag`.
 #: Fixed forever: changing it silently renames every tagged component, which
@@ -147,6 +151,81 @@ class BaseLiteComponent(BaseModel):
         return self
 
 
+class ReferenceLine(BaseModel):
+    """A guide line on a UI figure: a fixed value, or a statistic of the data on show.
+
+    ``value`` draws the line where the author says; ``stat`` draws it at the
+    median (mean, p75..p99) of ``column`` over the filtered rows, computed by
+    the server figure builder and labelled as such ("median of this table"),
+    which is how RULES.md §17 lets a data-defined reference onto a plot.
+    Exactly one of the two.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    axis: Literal["x", "y"] = Field(
+        description="`y` draws a horizontal line at a y value, `x` a vertical one at an x value"
+    )
+    value: float | None = Field(default=None, description="Where the line sits")
+    stat: ReferenceStat | None = Field(
+        default=None,
+        description="Place the line at this statistic of `column` over the rows on show",
+    )
+    column: str | None = Field(
+        default=None, description="The numeric column `stat` is computed over"
+    )
+    label: str | None = Field(
+        default=None,
+        description="Text naming the line on the plot. Unset names the statistic "
+        "(`median of this table`) or writes `y = value`",
+    )
+    source: str | None = Field(
+        default=None,
+        description="Where the line's value comes from: a tool's default, a paper, "
+        "the data on show. Shown in the line's label and hover, so a reader can "
+        "tell an authored threshold from a data-defined one.",
+    )
+
+    @model_validator(mode="after")
+    def _value_or_stat(self) -> "ReferenceLine":
+        if (self.value is None) == (self.stat is None):
+            raise ValueError("a reference line takes exactly one of `value` or `stat`")
+        if self.stat is not None and not self.column:
+            raise ValueError("a reference line with `stat` needs the `column` it is computed over")
+        return self
+
+
+class FigureAnnotations(BaseModel):
+    """The automatic marks a figure draws on itself, declared rather than drawn.
+
+    With no block at all, each mark is automatic by figure type (bar labels on
+    up to 12 unstacked bars, n under box and violin plots, cell values up to 400
+    cells, a note when categories are folded). Once a block is given, it lists
+    the marks to draw: a field left out is off, so `annotations: {}` draws none.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    bar_labels: Literal["value", "percent"] | None = Field(
+        default=None,
+        description="Label every bar with its value, or its share of the total (`percent`).",
+    )
+    group_n: bool | None = Field(
+        default=None,
+        description="Write the number of rows behind each group (its `n`), beside "
+        "the group's name or in its legend entry.",
+    )
+    cell_values: bool | None = Field(
+        default=None,
+        description="Print each cell's value inside it (a heatmap's or matrix's cells).",
+    )
+    hidden_note: bool | None = Field(
+        default=None,
+        description="A note saying what the figure does not show (folded categories, "
+        "sampled points).",
+    )
+
+
 class FigureLiteComponent(BaseLiteComponent):
     """Lite figure component for user definition.
 
@@ -199,8 +278,12 @@ class FigureLiteComponent(BaseLiteComponent):
     figure_style: FigureStyle | None = Field(
         default=None,
         description="How the figure is drawn. Unset takes the style of the grid section "
-        "the figure sits in (`figure_style`), else `default`. `minimal`: the landing-page "
-        "look -- the title in the card header beside an icon badge with the subtitle "
+        "the figure sits in (`figure_style`), else `default`. `default`: the overview look "
+        "-- one hue where colour only repeats the axis, bars sorted biggest first, "
+        "Other/Unclassified/NA last and in grey, more than 8 colours folded into a grey "
+        "Other (colour only, no data dropped), light grid, markers sized by point count. "
+        "`classic`: the drawing exactly as the figure builds it. `minimal`: the landing-page "
+        "look (on top of the overview look) -- the title in the card header beside an icon badge with the subtitle "
         "inline, a transparent plot with faint dashed grid lines and no axis lines, small "
         "grey ticks, the legend in one line under the plot, large markers without "
         "outlines, tight margins, and the toolbar only on hover. Grouped bars get a "
@@ -246,6 +329,21 @@ class FigureLiteComponent(BaseLiteComponent):
         "selection.",
     )
 
+    reference_lines: list[ReferenceLine] = Field(
+        default_factory=list,
+        description="Guide lines drawn over a UI-mode figure: `{axis: x|y, value}` at a "
+        "fixed place, or `{axis, stat: median|mean|p75|p90|p95|p99, column}` at a "
+        "statistic of the rows on show, computed server-side after the filters and named "
+        "as such on the plot (`median of this table`).",
+    )
+    annotations: FigureAnnotations | None = Field(
+        default=None,
+        description="The automatic marks the figure draws on itself, declared rather "
+        "than drawn: `{bar_labels: value|percent, group_n: true, cell_values: false, "
+        "hidden_note: true}`. Unset means each mark is automatic by figure type; a "
+        "given block draws only the marks it turns on (`{}` draws none).",
+    )
+
     @model_validator(mode="after")
     def validate_figure_constraints(self) -> "FigureLiteComponent":
         """Validate figure-specific cross-field constraints."""
@@ -263,6 +361,12 @@ class FigureLiteComponent(BaseLiteComponent):
 
         if self.selection_enabled and not self.selection_column:
             raise ValueError("selection_column is required when selection_enabled=True")
+
+        if self.reference_lines and self.mode != "ui":
+            raise ValueError("reference_lines are drawn on UI-mode figures only")
+
+        if self.annotations is not None and self.mode != "ui":
+            raise ValueError("annotations are drawn on UI-mode figures only")
 
         return self
 
@@ -468,7 +572,8 @@ class CardLiteComponent(BaseLiteComponent):
             "``concentration``, ``composition`` and ``donut`` use ``breakdown_col``; "
             "``coverage`` and ``gauge`` use ``coverage_max``; ``trend`` uses "
             "``trend_col``; ``histogram``, ``completeness`` and ``uniqueness`` need no "
-            "extra config."
+            "extra config. Under every other layout, the scalar ``aggregations`` are "
+            "listed in a compact line below the strip (not on a headline card)."
         ),
     )
     breakdown_col: str | None = Field(
@@ -1426,8 +1531,9 @@ class HighlightLiteComponent(BaseLiteComponent):
     )
     figure_style: FigureStyle | None = Field(
         default=None,
-        description="Style the figure is drawn in here. Unset: `minimal`, whatever the "
-        "source tab draws it in.",
+        description="Style the figure is drawn in here: `default` (overview look), "
+        "`minimal` or `classic` (drawing left as built). Unset: `minimal`, whatever "
+        "the source tab draws it in.",
     )
     subtitle: str | None = Field(
         default=None, description="Dimmed words after the title; unset takes the source's."
@@ -2145,7 +2251,9 @@ class MapLiteComponent(BaseLiteComponent):
     """Lite map component for user definition.
 
     Supports scatter_map, density_map, and choropleth_map visualizations
-    using Plotly Express tile-based map functions (no API key required).
+    using Plotly Express tile-based map functions (no API key required),
+    plus choropleth_country: a world map from a column of country codes or
+    names, drawn with Plotly's own country geometry (no GeoJSON, no tiles).
 
     Example YAML:
         - tag: sample-locations
@@ -2167,7 +2275,8 @@ class MapLiteComponent(BaseLiteComponent):
     # Map type
     map_type: str = Field(
         default="scatter_map",
-        description="Map visualization type (scatter_map, density_map, choropleth_map)",
+        description="Map visualization type (scatter_map, density_map, choropleth_map, "
+        "choropleth_country)",
     )
 
     # Column mappings (required for scatter_map and density_map, not for choropleth_map)
@@ -2202,7 +2311,26 @@ class MapLiteComponent(BaseLiteComponent):
 
     # Choropleth map specific
     locations_column: str | None = Field(
-        default=None, description="Column matching GeoJSON feature IDs"
+        default=None,
+        description="Column matching GeoJSON feature IDs (choropleth_map), or holding "
+        "country codes / names (choropleth_country)",
+    )
+    location_mode: str = Field(
+        default="iso3",
+        description="choropleth_country only: how locations_column is written "
+        "(iso3, iso2, country_names). Values that match no country are listed on the "
+        "tile rather than silently dropped.",
+    )
+    geo_scope: str = Field(
+        default="world",
+        description="choropleth_country only: the region the map frames (world, europe, "
+        "africa, asia, north america, south america). Countries outside it are not drawn.",
+    )
+    geo_projection: str = Field(
+        default="auto",
+        description="choropleth_country only: the map projection (auto, robinson, "
+        "natural earth, equal earth, mercator). auto is Robinson for the world and the "
+        "region's own projection (Lambert conic for Europe, Mercator elsewhere) otherwise.",
     )
     featureidkey: str = Field(
         default="id", description="Property path in GeoJSON features to match locations"
@@ -2224,11 +2352,20 @@ class MapLiteComponent(BaseLiteComponent):
     )
     choropleth_aggregation: str | None = Field(
         default=None,
-        description="Aggregation function for choropleth (count, sum, mean, min, max). "
-        "Groups data by locations_column and aggregates color_column.",
+        description="Aggregation function for choropleth (count, sum, mean, min, max, mode). "
+        "Groups data by locations_column and aggregates color_column; 'mode' keeps each "
+        "location's most frequent value and colours the map by category.",
     )
     color_continuous_scale: str | None = Field(
-        default=None, description="Named Plotly color scale (e.g., 'Viridis')"
+        default=None,
+        description="Named Plotly color scale (e.g., 'Viridis'), or 'theme_sequential' / "
+        "'theme_diverging' for the dashboard palette's own ramps. Unset: the palette's "
+        "sequential ramp on a country map, Plotly's default elsewhere.",
+    )
+    value_format: str | None = Field(
+        default=None,
+        description="choropleth_country only: d3 number format of the value on the colour "
+        "bar and in the tooltip (e.g. '.0%', ',.0f', '~s').",
     )
     range_color: list[float] | None = Field(
         default=None, description="[min, max] for continuous color scale"
@@ -2305,6 +2442,36 @@ class MapLiteComponent(BaseLiteComponent):
         if self.map_type == "density_map" and not self.z_column:
             raise ValueError("z_column is required when map_type='density_map'")
 
+        # choropleth_country: country codes or names; Plotly ships the geometry,
+        # so no GeoJSON and no lat/lon. color_column is optional (rows are
+        # counted per country without one).
+        if self.map_type == "choropleth_country":
+            if not self.locations_column:
+                raise ValueError("locations_column is required when map_type='choropleth_country'")
+            if self.location_mode not in MAP_LOCATION_MODES:
+                valid = ", ".join(MAP_LOCATION_MODES)
+                raise ValueError(
+                    f"Invalid location_mode '{self.location_mode}'. Valid values: {valid}"
+                )
+            if self.geo_scope not in MAP_GEO_SCOPES:
+                valid = ", ".join(MAP_GEO_SCOPES)
+                raise ValueError(f"Invalid geo_scope '{self.geo_scope}'. Valid values: {valid}")
+            if self.geo_projection not in MAP_GEO_PROJECTIONS:
+                valid = ", ".join(MAP_GEO_PROJECTIONS)
+                raise ValueError(
+                    f"Invalid geo_projection '{self.geo_projection}'. Valid values: {valid}"
+                )
+            if self.selection_enabled:
+                raise ValueError(
+                    "selection_enabled is not supported for choropleth_country "
+                    "(Plotly does not support lasso/click selection on choropleth traces)"
+                )
+            if self.choropleth_aggregation not in (None, "count") and not self.color_column:
+                raise ValueError(
+                    f"color_column is required when choropleth_aggregation="
+                    f"'{self.choropleth_aggregation}' (only 'count' needs no value column)"
+                )
+
         # choropleth_map requires locations_column, geojson source, color_column
         if self.map_type == "choropleth_map":
             if not self.locations_column:
@@ -2322,16 +2489,10 @@ class MapLiteComponent(BaseLiteComponent):
                     "(Plotly does not support lasso/click selection on choropleth traces)"
                 )
 
-        if self.choropleth_aggregation and self.choropleth_aggregation not in (
-            "count",
-            "sum",
-            "mean",
-            "min",
-            "max",
-        ):
+        if self.choropleth_aggregation and self.choropleth_aggregation not in MAP_AGGREGATIONS:
             raise ValueError(
                 f"Invalid choropleth_aggregation '{self.choropleth_aggregation}'. "
-                "Valid values: count, sum, mean, min, max"
+                f"Valid values: {', '.join(MAP_AGGREGATIONS)}"
             )
 
         if self.range_color is not None and len(self.range_color) != 2:

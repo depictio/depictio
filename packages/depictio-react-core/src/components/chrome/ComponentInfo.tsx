@@ -33,6 +33,7 @@ import {
 } from './descriptionText';
 import { useTabHue } from '../../tabColor';
 import { useFullscreenPortalTarget } from './useFullscreenPortalTarget';
+import { appUrl } from '../../basePath';
 
 /**
  * A tile's description, shown the one way everywhere.
@@ -110,7 +111,7 @@ function inlineNodes(
           // Navigates in-app, like a tab link in a text tile.
           const target = resolveTab?.(href.slice(4)) ?? null;
           return target ? (
-            <Anchor key={idx} href={target.href} inherit fw={600} c={accent} underline="always">
+            <Anchor key={idx} href={appUrl(target.href)} inherit fw={600} c={accent} underline="always">
               {token.value}
             </Anchor>
           ) : (
@@ -121,7 +122,7 @@ function inlineNodes(
           return (
             <Anchor
               key={idx}
-              href={href}
+              href={appUrl(href)}
               target="_blank"
               rel="noopener noreferrer"
               inherit
@@ -142,7 +143,7 @@ function inlineNodes(
         }
         if (href.startsWith('/')) {
           return (
-            <Anchor key={idx} href={href} inherit c={accent} underline="always">
+            <Anchor key={idx} href={appUrl(href)} inherit c={accent} underline="always">
               {token.value}
             </Anchor>
           );

@@ -10,6 +10,7 @@ import {
   Title,
   Paper,
   Box,
+  useComputedColorScheme,
 } from '@mantine/core';
 import { useDebouncedValue, useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
@@ -68,9 +69,12 @@ import {
   FILTER_PANEL_RAIL_WIDTH,
   countActiveFilters,
   useSelectionGroups,
+  useArmAnalysisOnCompare,
   useCategoricalColumns,
   useColorByColumnRender,
   resolveGroupRender,
+  panelsForGrouping,
+  buildAnalysisState,
   SelectionGroupsPanel,
   SaveGroupContext,
   BrandScope,
@@ -90,6 +94,10 @@ import {
   AdvancedVizPlacementDefaultProvider,
   HighlightProvider,
   GenomeDebugPanel,
+  bundleOpeningFilters,
+  useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   DashboardData,
@@ -135,7 +143,10 @@ import type { FilterPanelOptions } from './chrome/shell/types';
 import { useChromeVariant } from './chrome/variants';
 import TabLinkProvider from './chrome/TabLinkProvider';
 import GenomeBrowserTargetProvider from './chrome/GenomeBrowserTargetProvider';
+import { combinedInitialFilters, useCombinedFilterSync } from './hooks/useCombinedFilterSync';
 import { useSidebarOpen } from './hooks/useSidebarOpen';
+import { readCachedTabFamily, writeCachedTabFamily } from './hooks/tabFamilyCache';
+import { useReportEditable } from './hooks/useReportEditable';
 import { useContentScaleStyle } from './hooks/useUiScalePref';
 import { setContentWidthScope, useContentMaxWidth } from './hooks/useContentWidthPref';
 import { useFilterPanelOpen } from './hooks/useFilterPanelOpen';
@@ -172,6 +183,7 @@ import DashboardLoadIndicator from './components/DashboardLoadIndicator';
 import BootSplash from './components/BootSplash';
 import { usePageTitle } from './branding';
 import { DashboardGuide, useGuideRoute } from './guide';
+import { useBundleProjectPage } from './chrome/bundlePage';
 import { shouldSuppressWalkthrough } from './coach';
 import { LandingHost } from './landing';
 import { DashboardSpotlight } from './spotlight';
@@ -183,7 +195,8 @@ import ChangeMarksProvider from './changes/ChangeMarksProvider';
 import ChangesHeaderButton from './changes/ChangesHeaderButton';
 import type { NewsSplit } from './changes/newsSplit';
 import type { BulkComputeOptions } from 'depictio-react-core';
-import { panelsFromGroups } from 'depictio-react-core';
+import { ChromeButton, panelsFromGroups } from 'depictio-react-core';
+import { useFocusFromUrl } from './lib/focusComponent';
 
 /**
  * Top-level SPA. Layout:
@@ -202,7 +215,11 @@ import { panelsFromGroups } from 'depictio-react-core';
  */
 const App: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>([]);
+  // Seeded from the family this browser tab last saw, so a tab switch draws the
+  // header and tab rail on its first frame (see `tabFamilyCache`).
+  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>(() =>
+    readCachedTabFamily(extractDashboardId()),
+  );
   const [error, setError] = useState<string | null>(null);
   // What the dashboard fetch threw, kept as thrown so the error page can tell a
   // missing dashboard from a refused one from a server that is down.
@@ -210,6 +227,8 @@ const App: React.FC = () => {
   // Bumped by "Try again": the load effect depends on it.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
+  // `?focus=<component id>`: the report editor's "Show in the dashboard".
+  useFocusFromUrl(!loading && dashboard !== null);
   // Seed synchronously from three sources merged per (index, source) key, in
   // ascending priority: this dashboard's remembered filters (localStorage, when
   // "Remember my filters" is on) -> the cross-tab selection (floating map,
@@ -223,10 +242,22 @@ const App: React.FC = () => {
   // Lazily, because `useRef`'s argument is evaluated on EVERY render and the
   // hydration reads storage and decodes the URL fragment.
   const hydrationRef = useRef<InitialFilterHydration | null>(null);
+  // The dashboard view of a combined report + dashboard file opens on the
+  // filters its report is showing, a bundle on the view it was exported at
+  // (null everywhere else). That state is the
+  // exported one, authoritative: no declared default is added on top of it.
+  const sharedOpeningRef = useRef(false);
   if (hydrationRef.current === null) {
     hydrationRef.current = hydrateInitialFilters(extractDashboardId(), extractPreviewVersionId());
+    // A plain bundle exported at a filtered view opens on it the same way.
+    const shared = combinedInitialFilters() ?? bundleOpeningFilters();
+    if (shared) {
+      hydrationRef.current = { ...hydrationRef.current, filters: shared };
+      sharedOpeningRef.current = true;
+    }
   }
   const [filters, setFilters] = useState<InteractiveFilter[]>(hydrationRef.current.filters);
+  useCombinedFilterSync(filters, setFilters);
   // Indices we hydrated from the cross-tab store. Only these may be pruned by
   // the cross-tab validation pass — a selection the viewer makes on a *grid*
   // map during this page load, or a filter restored from this dashboard's own
@@ -297,6 +328,9 @@ const App: React.FC = () => {
   // before the field existed has no value and must still get the funnel.
   const [funnelEnabled, setFunnelEnabled] = useState(true);
   const [funnelViewOpen, setFunnelViewOpen] = useState(false);
+  // The funnel's stage order lives here rather than in the funnel modal so it
+  // can travel with the analysis state (notebook export). Empty = filter order.
+  const [funnelOrder, setFunnelOrder] = useState<string[]>([]);
   const funnelDefault = dashboard?.funnel_filtering !== false;
   useEffect(() => {
     setFunnelEnabled(funnelDefault);
@@ -362,6 +396,12 @@ const App: React.FC = () => {
   // dashboard. House style is visible-but-disabled, which the Header's
   // existing tooltip already handles.
   const canEditNow = isOwner && !previewVersionId && !dashboard?.published_lock;
+  // The report is also open to the project's editors, which only the server
+  // knows: it is asked when ownership alone does not settle it.
+  const reportEditable = useReportEditable(
+    dashboardId,
+    !isOwner && !previewVersionId && !dashboard?.published_lock && Boolean(currentUser),
+  );
 
   // ---- Cross-tab components: validate the hydrated filters -----------------
   // Runs once the family's floating maps and persistent sections are known.
@@ -504,7 +544,11 @@ const App: React.FC = () => {
       setLoading(false);
       return;
     }
-    Promise.all([fetchDashboard(dashboardId, previewVersionId), fetchAllDashboards()])
+    Promise.all([
+      fetchDashboard(dashboardId, previewVersionId),
+      // The tab list needs this family only, not every dashboard on the instance.
+      fetchAllDashboards({ familyOf: dashboardId }),
+    ])
       .then(([dash, all]) => {
         setDashboard(dash);
         // Declared filter defaults (`default_value` / `default_range`) land in
@@ -525,10 +569,13 @@ const App: React.FC = () => {
           // The stored copy would otherwise outlive the visit it no longer serves.
           if (dashboardId) clearLocalFilterState(dashboardId);
           setFilters(withInteractiveDefaults(hydration.urlFilters, dash.stored_metadata));
-        } else {
+        } else if (!sharedOpeningRef.current) {
           setFilters((prev) => withInteractiveDefaults(prev, dash.stored_metadata));
         }
         setAllDashboards(all);
+        // Not under a `?version=` preview: the tab list is live either way,
+        // but a preview is no visit worth seeding the next one from.
+        if (!previewVersionId) writeCachedTabFamily(all);
       })
       .catch((err) => {
         setError(`Failed to load dashboard: ${err.message || err}`);
@@ -1233,8 +1280,10 @@ const App: React.FC = () => {
 
   // Group tabs: parent dashboard + all its child tabs.
   const tabSiblings = useMemo(() => {
-    if (!dashboard || !allDashboards.length) return [] as DashboardSummary[];
-    const dashId = String(dashboard.dashboard_id || dashboard._id || dashboardId || '');
+    // Not gated on `dashboard`: the seeded family draws the tab rail and the
+    // header before the document lands.
+    if (!allDashboards.length) return [] as DashboardSummary[];
+    const dashId = String(dashboard?.dashboard_id || dashboard?._id || dashboardId || '');
     const current = allDashboards.find((d) => d.dashboard_id === dashId);
     const parentId = current?.parent_dashboard_id || dashId;
     const family = allDashboards.filter(
@@ -1357,6 +1406,47 @@ const App: React.FC = () => {
     ],
   );
 
+  // Everything the viewer knows about *how* the user is looking at the data,
+  // as the one object the server accepts (notebook export, component embeds).
+  // A callback, not a memo: it is read once when the export modal opens.
+  const computedColorScheme = useComputedColorScheme('light');
+  const getAnalysisState = useCallback(
+    () =>
+      buildAnalysisState({
+        filters: combinedFilters,
+        groups: groupsApi.groups,
+        colorBy: groupsApi.colorBy,
+        displayMode: groupsApi.displayMode,
+        showOther: groupsApi.showOther,
+        showOverall: groupsApi.showOverall,
+        compareInCards: groupsApi.compareInCards,
+        funnel: { enabled: funnelEnabled, order: funnelOrder },
+        splitPanels: groupRender ? panelsForGrouping(groupRender, combinedFilters) : [],
+        // A `?version=` preview exports what it shows: that version's data
+        // and definitions, not today's under its label.
+        dataVersions: previewRequest,
+        dashboardId: dashboardId ?? '',
+        familyId: groupingScopeId ?? null,
+        theme: computedColorScheme,
+      }),
+    [
+      combinedFilters,
+      groupsApi.groups,
+      groupsApi.colorBy,
+      groupsApi.displayMode,
+      groupsApi.showOther,
+      groupsApi.showOverall,
+      groupsApi.compareInCards,
+      funnelEnabled,
+      funnelOrder,
+      groupRender,
+      previewRequest,
+      dashboardId,
+      groupingScopeId,
+      computedColorScheme,
+    ],
+  );
+
   // Persistent grid sections owned by sibling tabs — the "always in view" slot
   // a metadata table lands in on every tab. Handed to DashboardGrid as
   // `beforeSections` so a `pin: top` section renders after this tab's own
@@ -1450,6 +1540,9 @@ const App: React.FC = () => {
   // that slide is over, so the grid sees one width change at a time.
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [metadataWidth, setMetadataWidth] = useMetadataPanelWidth();
+  // In an offline file the Analysis panel does not work yet (lasso and table
+  // selections make no group): its button is disabled until it does.
+  const isStaticBundle = useIsStaticBundle();
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (swapTimer.current) clearTimeout(swapTimer.current);
@@ -1517,6 +1610,8 @@ const App: React.FC = () => {
   useEffect(() => {
     if (annotationsState.loaded) syncAnnotationGroups(annotationView);
   }, [annotationsState.loaded, annotationView, syncAnnotationGroups]);
+  // "Compare in the charts" on a label column arms Analysis, coloured by its groups.
+  useArmAnalysisOnCompare(annotationView?.activeColumnId, annotationsState.loaded, groupsApi);
   const annotationPins = useMemo(
     () => (previewRequest ? dataPinBody(previewRequest) : null),
     [previewRequest],
@@ -1683,33 +1778,51 @@ const App: React.FC = () => {
     (typeof dashboard?.subtitle === 'string' ? dashboard.subtitle.trim() : '') ||
     (parentTab?.title || dashboard?.title || '').trim() ||
     null;
+  // A static bundle's project page (null everywhere else). It is laid over
+  // the canvas like the Guide, so the two take turns: opening one closes the
+  // other, and the canvas is hidden while either is up.
+  const projectPage = useBundleProjectPage();
+  const projectPageOpen = Boolean(projectPage?.open);
+  const pageOver = guide.open || projectPageOpen;
   // On a phone the sidebar is an overlay: leave it open over the Guide and the
   // Guide is behind it.
   const openGuideFromSidebar = useCallback(() => {
+    projectPage?.closePage();
     guide.openGuide();
     if (isNarrow && mobileOpened) toggleMobile();
-  }, [guide, isNarrow, mobileOpened, toggleMobile]);
+  }, [guide, projectPage, isNarrow, mobileOpened, toggleMobile]);
   const closeGuideFromSidebar = useCallback(() => {
     guide.closeGuide();
     if (isNarrow && mobileOpened) toggleMobile();
   }, [guide, isNarrow, mobileOpened, toggleMobile]);
   // The Analysis panel is docked beside the canvas: the Guide takes its place.
   useEffect(() => {
-    if (guide.open) {
+    if (pageOver) {
       setAnalysisOpen(false);
       setMetadataOpen(false);
     }
-  }, [guide.open]);
+  }, [pageOver]);
+  // The project page opens from the Settings drawer's project link as much as
+  // from the sidebar: whatever it opened from, it takes the screen.
+  useEffect(() => {
+    if (!projectPageOpen) return;
+    closeSettings();
+    if (guide.open) guide.closeGuide();
+    if (isNarrow && mobileOpened) toggleMobile();
+    // Only the page opening is an event here; the rest is read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectPageOpen]);
   // Before the dashboard search lands on something of this tab: the Guide and,
   // on a phone, the tab list both cover the canvas, and a filter lives in a
   // drawer there.
   const uncoverForSearch = useCallback(
     (index: string | null) => {
       if (guide.open) guide.closeGuide();
+      projectPage?.closePage();
       if (isNarrow && mobileOpened) toggleMobile();
       if (index && isNarrow && leftComponents.some((m) => m.index === index)) openFilterDrawer();
     },
-    [guide, isNarrow, mobileOpened, toggleMobile, leftComponents, openFilterDrawer],
+    [guide, projectPage, isNarrow, mobileOpened, toggleMobile, leftComponents, openFilterDrawer],
   );
 
   // The tab's scope: its `always_selected` filters, shown in a banner under
@@ -1739,6 +1852,11 @@ const App: React.FC = () => {
           armed={analysisArmed}
           onToggle={handleAnalysisToggle}
           pushesContent={!isNarrow}
+          unavailable={
+            isStaticBundle
+              ? 'Not available in an offline file yet: groups cannot be made here.'
+              : null
+          }
         >
           {groupsSection}
         </GroupingHeaderControl>
@@ -1930,7 +2048,7 @@ const App: React.FC = () => {
                 <Group gap={8} wrap="nowrap" style={{ flexShrink: 0 }}>
                   <Button
                     component="a"
-                    href={`/projects/${ingestionProjectId}#ingestion`}
+                    href={appUrl(`/projects/${ingestionProjectId}#ingestion`)}
                     size="xs"
                     radius="xl"
                     variant="white"
@@ -1974,9 +2092,9 @@ const App: React.FC = () => {
         // the Guide closes, but neither painted nor in the focus order.
         // Only the canvas: the filter panel stays on screen beside the
         // Guide, so its "Show me" rings the real panel in place.
-        aria-hidden={guide.open || undefined}
+        aria-hidden={pageOver || undefined}
         style={{
-          visibility: guide.open ? 'hidden' : undefined,
+          visibility: pageOver ? 'hidden' : undefined,
           // Page-width preference: the canvas centres in what the
           // filter panel leaves, the panel staying by the sidebar.
           padding: 4,
@@ -2049,13 +2167,13 @@ const App: React.FC = () => {
                     width: 72,
                     height: 72,
                     borderRadius: '50%',
-                    background: 'var(--mantine-color-gray-1)',
+                    background: 'light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5))',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Icon icon="mdi:view-dashboard-outline" width={36} color="var(--mantine-color-gray-5)" />
+                  <Icon icon="mdi:view-dashboard-outline" width={36} color="light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))" />
                 </Box>
                 <Stack gap={4} align="center">
                   <Title order={4} fw={700} ta="center">
@@ -2067,15 +2185,12 @@ const App: React.FC = () => {
                   </Text>
                 </Stack>
                 {canEditNow && (
-                  <Button
-                    component="a"
-                    href={`/dashboard-edit/${dashboardId}`}
-                    leftSection={<Icon icon="mdi:pencil" width={16} />}
-                    size="md"
-                    variant="filled"
-                  >
-                    Start editing
-                  </Button>
+                  <ChromeButton
+                    role="primary"
+                    icon="edit"
+                    label="Start editing"
+                    href={appUrl(`/dashboard-edit/${dashboardId}`)}
+                  />
                 )}
               </Stack>
             </Center>
@@ -2161,11 +2276,13 @@ const App: React.FC = () => {
           dashboardId={dashboardId}
           filters={tabDeferredFilters}
           groups={groupsApi.groups}
+          order={funnelOrder}
+          onOrderChange={setFunnelOrder}
         />
       )}
       {/* The page's fixed furniture sits above the Guide's layer; hidden
           with the canvas while the Guide is up. */}
-      <div style={guide.open ? { visibility: 'hidden' } : undefined}>
+      <div style={pageOver ? { visibility: 'hidden' } : undefined}>
         {/* Unmounted while previewing. It would start from the snapshot's
             notes, and `saveDashboardNotes` writes the editor's text onto the
             live dashboard it re-reads, so a save here would put a past
@@ -2241,6 +2358,16 @@ const App: React.FC = () => {
           }
         />
       )}
+      {projectPage?.open &&
+        projectPage.render({
+          tabName:
+            (activeTab && !activeTab.parent_dashboard_id
+              ? activeTab.main_tab_name || activeTab.title
+              : activeTab?.title) ||
+            dashboard?.title ||
+            'the dashboard',
+          onClose: projectPage.closePage,
+        })}
     </>
   );
   const outside = (
@@ -2250,6 +2377,11 @@ const App: React.FC = () => {
         onClose={closeSettings}
         dashboard={dashboard}
         initialSection={settingsSection}
+        dashboardId={dashboardId}
+        staticExport
+        getAnalysisState={getAnalysisState}
+        previewing={Boolean(previewVersionId)}
+        canEditReport={canEditNow || reportEditable}
         filters={
           remembering
             ? {
@@ -2367,6 +2499,7 @@ const App: React.FC = () => {
         filters={filters}
         onApplyViewState={handleApplyViewState}
         currentUser={currentUser}
+        currentUserLoading={userLoading}
       >
       <ShellHost
         mode="view"
@@ -2477,9 +2610,19 @@ export default App;
 // ---------------------------------------------------------------------------
 
 function extractDashboardId(): string | null {
-  const path = window.location.pathname;
+  const path = appPathname();
   const match = path.match(/\/dashboard\/([^/?#]+)/);
-  return match?.[1] || null;
+  if (match?.[1]) return match[1];
+  // Serverless static bundles have no /dashboard/<id> route (they load from
+  // file:// or an arbitrary static host); their entry sets this global from
+  // the bundle manifest before mounting. Undefined in the server build.
+  return window.__DEPICTIO_STATIC_DASHBOARD_ID__ ?? null;
+}
+
+declare global {
+  interface Window {
+    __DEPICTIO_STATIC_DASHBOARD_ID__?: string;
+  }
 }
 
 interface InitialFilterHydration {

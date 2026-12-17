@@ -65,6 +65,23 @@ def _assert_dc_access(data_collection_id: ObjectId, current_user) -> None:
         )
 
 
+def _assert_payload_dc_access(payload: dict, current_user) -> None:
+    """Viewer-level access gate on the caller-supplied ``payload["dc_id"]``.
+
+    Same contract as ``POST /advanced_viz/data``: the dc id is untrusted, so
+    every ``compute_*`` dispatcher checks it before any cache read or task
+    dispatch. Raises the same 400 as the dispatchers for missing ids, so it
+    can run first without changing error precedence for legitimate callers.
+    """
+    if not payload.get("wf_id") or not payload.get("dc_id"):
+        raise HTTPException(status_code=400, detail="wf_id and dc_id are required")
+    try:
+        dc_oid = ObjectId(str(payload["dc_id"]))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid dc_id: {exc}")
+    _assert_dc_access(dc_oid, current_user)
+
+
 def _resolve_link_filters_for_dc(
     filters: list[dict],
     wf_id: str,
@@ -384,6 +401,44 @@ def _resolve_tail(
     return column, direction, float(threshold)
 
 
+def _tail_with_stat_threshold(
+    frame: Any,
+    tail: dict | None,
+    reference_requests: dict[str, tuple[str, str]] | None = None,
+    reference_out: dict[str, float | None] | None = None,
+) -> dict | None:
+    """Settle a ``tail`` whose cut is a statistic (``threshold_stat``).
+
+    A Manhattan or genome view whose line sits at the p95 of its score sends
+    the statistic, not a number, because the number depends on the filters.
+    The cut is computed here on the filtered, unreduced frame (reusing the
+    value already computed for the line when it is the same column and
+    statistic), so the tail kept whole is the side of the line the plot marks.
+    A ``tail`` with an explicit ``threshold`` is returned as is; one whose
+    statistic cannot be computed loses its threshold and falls back to the
+    role table in ``_resolve_tail``.
+    """
+    if not tail or tail.get("threshold") is not None or not tail.get("threshold_stat"):
+        return tail
+    column, stat = tail.get("column"), tail.get("threshold_stat")
+    value: float | None = None
+    for field, (req_column, req_stat) in (reference_requests or {}).items():
+        if req_column == column and req_stat == stat and reference_out is not None:
+            value = reference_out.get(field)
+            break
+    if value is None and isinstance(column, str):
+        from depictio.api.v1.services.advanced_viz.reference_stats import compute_requests
+
+        try:
+            value = compute_requests(frame, {"t": (column, str(stat))}).get("t")
+        except ValueError:
+            value = None
+    resolved = {k: v for k, v in tail.items() if k != "threshold_stat"}
+    if value is not None:
+        resolved["threshold"] = value
+    return resolved
+
+
 def _tail_sample(
     scan: Any, projection: list[str], total: int, cap: int, spec: tuple[str, str, float]
 ) -> Any | None:
@@ -532,6 +587,38 @@ def _aggregate_frame(df, aggregate: Any):
     return df.group_by(group_by, maintain_order=True).agg(pl.col(sum_col).sum())
 
 
+# Kinds that draw one entity's residues as an ordered whole. Their renderer lists
+# the entities of the rows it is handed (a picker, the opening entity), so a table
+# that is small enough to ship is served whole. One no filter narrowed, a residue
+# table of thousands of entities, is not (#1491: 684 MB of JSON, past what a
+# browser can parse): past this many rows with several entities, only the lead
+# entity is served, which is what a filter naming one entity would have done.
+_ONE_ENTITY_KINDS = {"molecule_3d"}
+_ONE_ENTITY_MAX_ROWS = 100_000
+
+
+def _lead_entity(scan, entity_col: str):
+    """The entity to serve alone, or ``None`` when the scan may be served whole.
+
+    The lead is the entity with the most rows, ties broken by name, so the same
+    table always yields the same one whatever order Delta hands its rows back in
+    (the renderer opens on that same entity, ``entitiesByRowCount``). A null
+    entity is no entity: it is never the lead, and ``col == None`` would match
+    nothing.
+    """
+    import polars as pl
+
+    counts = (
+        scan.filter(pl.col(entity_col).is_not_null())
+        .group_by(entity_col)
+        .agg(pl.len().alias("_rows"))
+        .collect()
+    )
+    if counts.height < 2 or int(counts["_rows"].sum()) <= _ONE_ENTITY_MAX_ROWS:
+        return None
+    return counts.sort(["_rows", entity_col], descending=[True, False]).row(0)[0]
+
+
 def _load_reduced(
     wf_oid,
     dc_oid,
@@ -544,6 +631,8 @@ def _load_reduced(
     roles: dict[str, str] | None = None,
     tail: dict | None = None,
     delta_version: int | None = None,
+    reference_requests: dict[str, tuple[str, str]] | None = None,
+    reference_out: dict[str, float | None] | None = None,
 ) -> tuple[Any | None, int | None, dict | None]:
     """Read the filtered frame, reduced the way ``policy`` allows.
 
@@ -556,6 +645,13 @@ def _load_reduced(
     ``total_rows`` is always the count *before* reduction: it is the "of M" half
     of the renderer's badge, and measuring it after would make the badge agree
     with itself while disagreeing with the table.
+
+    ``reference_requests`` (``{field: (column, stat)}``) are computed on the
+    filtered scan *before* any reduction and written into ``reference_out``: a
+    median of a sample, or of a frame that kept one tail whole, is not the
+    median of the table. A ``tail`` naming ``threshold_stat`` instead of a
+    ``threshold`` has its cut resolved the same way, so the rows kept whole are
+    the ones the line computed from the full table marks.
     """
     import polars as pl
 
@@ -586,7 +682,19 @@ def _load_reduced(
         if scan is None:
             return None, None, None
 
+        entity_col = (roles or {}).get("entity")
+        if viz_kind in _ONE_ENTITY_KINDS and entity_col and entity_col in projection:
+            lead = _lead_entity(scan, entity_col)
+            if lead is not None:
+                scan = scan.filter(pl.col(entity_col) == lead)
+
         total = int(scan.select(pl.len()).collect().item())
+
+        if reference_requests and reference_out is not None:
+            from depictio.api.v1.services.advanced_viz.reference_stats import compute_requests
+
+            reference_out.update(compute_requests(scan, reference_requests))
+        tail = _tail_with_stat_threshold(scan, tail, reference_requests, reference_out)
 
         if policy == "none":
             ceiling = settings.performance.advanced_viz_no_sample_max_rows
@@ -674,7 +782,11 @@ def fetch_advanced_viz_data(
           "viz_kind": str | None,    # optional; selects the reduction policy
           "roles": {role: column},   # optional; role -> bound column name
           "tail": {                  # optional; the rows a tail kind must keep
-            "column": str, "direction": "low"|"high"|"both", "threshold": float
+            "column": str, "direction": "low"|"high"|"both", "threshold": float,
+            "threshold_stat": str,   # instead of threshold: median|mean|p75..p99
+          },
+          "reference_stats": {       # optional; references computed on the data
+            field: {"column": str, "stat": "median"|"mean"|"p75"|"p90"|"p95"|"p99"}
           },
         }
 
@@ -691,7 +803,8 @@ def fetch_advanced_viz_data(
             "degraded": bool,
           },
           "filter_applied": bool,
-        }
+          "reference_stats": {field: float | None},  # only when requested;
+        }                            # computed on the filtered rows before sampling
 
     How much of the frame a caller gets back depends on its ``viz_kind``: a
     marker cloud can be sampled uniformly, a renderer that sums or ranks the
@@ -713,6 +826,15 @@ def fetch_advanced_viz_data(
     roles = payload.get("roles") or {}
     tail = payload.get("tail") or None
     aggregate = payload.get("aggregate") or None
+    # References computed from the data on show (median, p95, ...), as
+    # ``{config field: {"column", "stat"}}``; answered in ``reference_stats``.
+    from depictio.api.v1.services.advanced_viz.reference_stats import (
+        compute_requests,
+        parse_requests,
+    )
+
+    reference_requests = parse_requests(payload.get("reference_stats"))
+    reference_values: dict[str, float | None] = {}
     # A past commit of the collection, for a before/after comparison (#1397).
     # Read through the same pinned path as every other render: the frame cache
     # is salted with it and the local mirror is skipped.
@@ -905,6 +1027,8 @@ def fetch_advanced_viz_data(
             roles=roles,
             tail=tail,
             delta_version=delta_version,
+            reference_requests=reference_requests,
+            reference_out=reference_values,
         )
     if df is None:
         try:
@@ -957,6 +1081,12 @@ def fetch_advanced_viz_data(
     # decides what to do with missing optional columns.
     # After the counts above, so ``total_rows`` still says how many rows the
     # table held, and before the column build, so it measures what is shipped.
+    # The row-loader path read the filtered frame unreduced (or to an explicit
+    # cap the caller asked for), so its references are taken on it here.
+    # Before ``aggregate``, which sums rows away.
+    if reference_requests and not reference_values:
+        reference_values = compute_requests(df, reference_requests)
+
     if aggregate:
         df = _aggregate_frame(df, aggregate)
 
@@ -988,6 +1118,13 @@ def fetch_advanced_viz_data(
         },
         "filter_applied": bool(filter_metadata),
     }
+    if reference_requests:
+        # Six significant digits, like the rows: a line drawn at 12.300000000001
+        # reads the same and labels worse.
+        result["reference_stats"] = {
+            field: (float(f"{value:.6g}") if value is not None else None)
+            for field, value in reference_values.items()
+        }
     # Additive telemetry for the benchmark harness (clients ignore unknown
     # headers). load = Delta read; build = column materialisation.
     response.headers["X-Load-Ms"] = str(_load_ms)
@@ -1116,6 +1253,8 @@ def dispatch_compute_embedding(
     return its result immediately. Otherwise enqueue the task and return a
     ``job_id`` the frontend can poll via ``GET /compute_embedding/{job_id}``.
     """
+    _assert_payload_dc_access(payload, current_user)
+
     import time
     from datetime import datetime, timezone
 
@@ -1265,6 +1404,30 @@ def poll_compute_embedding(
     return {"job_id": job_id, "status": "pending"}
 
 
+def _apply_link_filters_to_shared_filters(
+    payload: dict, access_token: str | None, component_type: str
+) -> None:
+    """Translate ``payload["shared_from_filters"]`` the way ``filter_metadata`` is.
+
+    A split panel sends the filters without its own constraints so the worker
+    can build the row order and colour range of the whole view. Those filters
+    cross the same links as the panel's, or the two matrices would be scoped
+    differently. Runs the shared helper on a stand-in payload and copies the
+    result back, so it reaches the cache key like every other key.
+    """
+    shared = payload.get("shared_from_filters")
+    if not isinstance(shared, list):
+        payload.pop("shared_from_filters", None)
+        return
+    stand_in = {
+        "wf_id": payload.get("wf_id"),
+        "dc_id": payload.get("dc_id"),
+        "filter_metadata": shared,
+    }
+    _apply_link_filters_to_payload(stand_in, access_token, component_type)
+    payload["shared_from_filters"] = stand_in["filter_metadata"]
+
+
 @advanced_viz_endpoint_router.post("/compute_complex_heatmap")
 def dispatch_compute_complex_heatmap(
     payload: dict = Body(...),
@@ -1274,10 +1437,13 @@ def dispatch_compute_complex_heatmap(
     """Dispatch a ComplexHeatmap Celery task. Same dispatch + poll +
     cache contract as ``compute_embedding`` — different task name and
     namespace under the same ``compute_results`` collection."""
+    _assert_payload_dc_access(payload, current_user)
+
     import time
     from datetime import datetime, timezone
 
     _apply_link_filters_to_payload(payload, access_token, "complex_heatmap")
+    _apply_link_filters_to_shared_filters(payload, access_token, "complex_heatmap")
     _resolve_annotation_join(payload)
 
     from depictio.api.v1.celery_tasks import compute_complex_heatmap as compute_task
@@ -1416,6 +1582,8 @@ def dispatch_compute_upset(
 ) -> dict[str, Any]:
     """Dispatch an UpSet-plot Celery task. Same dispatch + poll + cache
     contract as ``compute_complex_heatmap`` (cache namespace = upset_plot)."""
+    _assert_payload_dc_access(payload, current_user)
+
     import time
     from datetime import datetime, timezone
 
@@ -1674,6 +1842,8 @@ def dispatch_compute_coverage_track(
     access_token: str | None = Depends(oauth2_scheme_optional),
 ) -> dict[str, Any]:
     """Dispatch a coverage-track aggregation Celery task."""
+    _assert_payload_dc_access(payload, current_user)
+
     from depictio.api.v1.celery_tasks import compute_coverage_track as compute_task
 
     _apply_link_filters_to_payload(payload, access_token, "coverage_track")
@@ -1703,6 +1873,8 @@ def dispatch_compute_contact_map(
     whose bins-per-pixel is closest to the target for the span the client says
     it is showing.
     """
+    _assert_payload_dc_access(payload, current_user)
+
     from depictio.api.v1.celery_tasks import compute_contact_map as compute_task
 
     _apply_link_filters_to_payload(payload, access_token, "contact_map")
@@ -1725,6 +1897,8 @@ def dispatch_compute_sankey(
     access_token: str | None = Depends(oauth2_scheme_optional),
 ) -> dict[str, Any]:
     """Dispatch a Sankey / categorical-flow Celery task."""
+    _assert_payload_dc_access(payload, current_user)
+
     from depictio.api.v1.celery_tasks import compute_sankey as compute_task
 
     _apply_link_filters_to_payload(payload, access_token, "sankey")
@@ -1777,6 +1951,8 @@ def dispatch_compute_group_compare(
     tunable pick their own cache entry, and re-running the identical
     comparison is free.
     """
+    _assert_payload_dc_access(payload, current_user)
+
     from depictio.api.v1.celery_tasks import compute_group_compare as compute_task
 
     payload["group_a"] = _group_selector(payload.get("group_a"), "a")

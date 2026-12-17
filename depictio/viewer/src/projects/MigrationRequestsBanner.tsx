@@ -12,7 +12,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { listMigrationRequests } from 'depictio-react-core';
+import { listMigrationRequests, appUrl } from 'depictio-react-core';
 import type { MigrationRequestSummary } from 'depictio-react-core';
 
 import { canSeeMigrations } from '../admin/access';
@@ -185,7 +185,7 @@ export const MigrationRequestsBanner: React.FC = () => {
         <Stack gap={6}>
           {items.slice(0, MAX_ROWS).map((r) => row(r, props.dismissable))}
           {items.length > MAX_ROWS && (
-            <Anchor href="/admin/migrations" size="xs">
+            <Anchor href={appUrl('/admin/migrations')} size="xs">
               and {items.length - MAX_ROWS} more in Admin &gt; Migrations
             </Anchor>
           )}

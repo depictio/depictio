@@ -24,9 +24,11 @@ import {
   createProjectFromRun,
   deleteProject as apiDeleteProject,
   importProjectZip,
+  isInternalReadonly,
   listProjects,
   updateProject as apiUpdateProject,
   useBrandAccents,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   CreateProjectInput,
@@ -128,7 +130,13 @@ const ProjectsApp: React.FC = () => {
   // Admins bypass the public-mode gate so they can still administer a
   // public/demo deployment. Mirrored server-side in
   // `projects_endpoints.routes.create_project`.
-  const createDisabled = isPublic && !user?.is_admin;
+  // A visitor browsing read-only from an internal network (#1526) has no
+  // account to create a project with.
+  const readOnlyVisitor = !authLoading && !user && isInternalReadonly();
+  const createDisabled = (isPublic && !user?.is_admin) || readOnlyVisitor;
+  const createDisabledReason = readOnlyVisitor
+    ? 'Sign in to create a project: read-only access without an account cannot change anything'
+    : null;
 
   const exampleProject = EXAMPLE_PROJECT_IDS.map((id) =>
     projects.find((p) => String(p._id ?? p.id) === id),
@@ -181,7 +189,7 @@ const ProjectsApp: React.FC = () => {
       closeCreate();
       refresh();
       const query = tableId ? `?table=${encodeURIComponent(tableId)}` : '';
-      window.location.assign(`/projects/${projectId}${query}`);
+      window.location.assign(appUrl(`/projects/${projectId}${query}`));
     },
     [closeCreate, refresh],
   );
@@ -253,7 +261,7 @@ const ProjectsApp: React.FC = () => {
 
   const handleView = useCallback((project: ProjectListEntry) => {
     const projectId = (project._id ?? project.id) as string;
-    if (projectId) window.location.assign(`/projects/${projectId}`);
+    if (projectId) window.location.assign(appUrl(`/projects/${projectId}`));
   }, []);
 
   const handleDelete = useCallback(
@@ -362,7 +370,10 @@ const ProjectsApp: React.FC = () => {
             <>
               <TourButton />
               <Tooltip
-                label="Project creation is disabled in public or demo mode for non-admin users"
+                label={
+                  createDisabledReason ??
+                  'Project creation is disabled in public or demo mode for non-admin users'
+                }
                 disabled={!createDisabled}
                 withArrow
               >
@@ -438,7 +449,10 @@ const ProjectsApp: React.FC = () => {
                 Admins bypass the gate. Mirrors
                 `app_layout.return_create_project_button` in Dash. */}
             <Tooltip
-              label="Project creation is disabled in public/demo mode for non-admin users"
+              label={
+                createDisabledReason ??
+                'Project creation is disabled in public/demo mode for non-admin users'
+              }
               disabled={!createDisabled}
               withArrow
             >

@@ -26,11 +26,12 @@ import {
   useBrandScopeAttributes,
   useComponentDiff,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import type { DataVersionState, InteractiveFilter, StoredMetadata } from 'depictio-react-core';
 
-import { beforePane, diffTables, NOW_STATE, type DiffTableSection } from './compare';
-import { historyHref } from './describe';
+import { beforeLabel, beforePane, diffTables, NOW_STATE, type DiffTableSection } from './compare';
+import { historyHref, parseReadOnlyQuery } from './describe';
 
 const PANE_HEIGHT = 360;
 /** Mantine's modal transition is 200 ms. */
@@ -211,9 +212,11 @@ const CompareModal: React.FC<Props> = ({
   const { diff, loading, error } = diffState;
   const decided = Boolean(diff) || Boolean(error);
 
+  // `?before_run=` / `?since=` compare with that moment, not the last visit.
+  const source = useMemo(() => parseReadOnlyQuery(window.location.search), []);
   const before = useMemo(
-    () => beforePane(componentType, dcId, diff, baselineVersionId),
-    [componentType, dcId, diff, baselineVersionId],
+    () => beforePane(componentType, dcId, diff, baselineVersionId, source),
+    [componentType, dcId, diff, baselineVersionId, source],
   );
   const tables = useMemo(() => diffTables(diff), [diff]);
 
@@ -250,13 +253,13 @@ const CompareModal: React.FC<Props> = ({
         <Stack gap="sm">
           {diff?.definition_changed && (
             <Alert color="blue" variant="light" py={6} data-testid="compare-definition-changed">
-              This component was edited since your last visit. The Before pane shows the earlier definition.
+              This component was edited {source.beforeRun ? 'since just before this ingestion' : source.since ? 'since the chosen date' : 'since your last visit'}. The Before pane shows the earlier definition.
             </Alert>
           )}
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
             <Stack gap={6}>
               <PaneHeading
-                label="Before (your last visit)"
+                label={beforeLabel(source)}
                 note={before.kind === 'render' ? before.note : undefined}
               />
               <Paper withBorder radius="md" p="xs">
@@ -300,7 +303,7 @@ const CompareModal: React.FC<Props> = ({
           <Group gap="sm" justify="space-between" wrap="wrap">
             <DiffSummaryChip diff={diff} loading={loading} error={error} always />
             {href && (
-              <Anchor href={href} size="sm" data-testid="compare-open-history">
+              <Anchor href={appUrl(href)} size="sm" data-testid="compare-open-history">
                 <Group gap={4} wrap="nowrap">
                   <Icon icon="mdi:history" width={14} aria-hidden />
                   Open in History

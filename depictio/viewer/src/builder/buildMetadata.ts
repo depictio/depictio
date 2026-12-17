@@ -6,7 +6,7 @@
  * `save_*_to_dashboard()` helper in depictio/dash/modules/* writes today,
  * so no Pydantic validation regressions on POST /dashboards/save.
  */
-import type { StoredMetadata } from 'depictio-react-core';
+import type { FigureAnnotations, FigureReferenceLine, StoredMetadata } from 'depictio-react-core';
 import {
   defaultInteractiveTitle,
   normalizeCardVariant,
@@ -39,6 +39,11 @@ export function buildMetadata(state: BuilderState): StoredMetadata {
     // Persist catalog origin so the dashboard can show a "from catalog" badge.
     // Preserved through edits via the ...existing spread in per-type builders.
     ...(state.catalogSource ? { catalog_source: state.catalogSource } : {}),
+    // The tile's info popover ("About this component"). A catalog render seeds
+    // it; set on the base so every component type keeps it, not only cards.
+    ...(as<{ description?: string | null }>(state.config).description?.trim()
+      ? { description: as<{ description?: string }>(state.config).description!.trim() }
+      : {}),
   };
   // For edit mode, preserve any existing keys we don't explicitly set
   // (e.g. parent_index, panel, dc_config caches).
@@ -219,9 +224,19 @@ function buildFigure(
     selection_enabled?: boolean;
     selection_column?: string;
     max_points?: number | null;
+    reference_lines?: FigureReferenceLine[] | null;
+    annotations?: FigureAnnotations | null;
   }>(state.config);
   const maxPoints = typeof c.max_points === 'number' ? c.max_points : null;
   const display = figureDisplay(state.config);
+  // Guide lines (a fixed cut-off, or a median of this table computed by the
+  // server builder): from the catalog render that seeded the config, else the
+  // ones the edited figure already had. A UI-mode field only.
+  const referenceLines =
+    c.reference_lines ?? (existing.reference_lines as FigureReferenceLine[] | undefined);
+  // Its automatic marks block, by the same rule. UI mode only: the model
+  // refuses it on a code figure.
+  const annotations = c.annotations ?? (existing.annotations as FigureAnnotations | undefined);
   if (state.figureMode === 'code') {
     return {
       ...existing,
@@ -232,6 +247,8 @@ function buildFigure(
       visu_type: state.visuType, // hint for renderers
       // dict_kwargs intentionally cleared in code mode
       dict_kwargs: {},
+      reference_lines: undefined,
+      annotations: undefined,
       selection_enabled: Boolean(c.selection_enabled),
       selection_column: c.selection_column,
     };
@@ -243,6 +260,10 @@ function buildFigure(
     mode: 'ui',
     visu_type: state.visuType,
     dict_kwargs: state.dictKwargs,
+    ...(Array.isArray(referenceLines) && referenceLines.length
+      ? { reference_lines: referenceLines }
+      : {}),
+    ...(annotations ? { annotations } : {}),
     code_content: null,
     selection_enabled: Boolean(c.selection_enabled),
     selection_column: c.selection_column,
@@ -524,6 +545,7 @@ function buildAdvancedViz(
     config?: Record<string, unknown> | null;
     viz_overrides?: Record<string, unknown> | null;
     controls_placement?: StoredMetadata['controls_placement'];
+    title?: string;
   }>(state.config);
   // `preset_config` (catalog add) and `config` (edit-mode rehydration of a saved
   // component) both carry viz-control extras the role mapping can't express;
@@ -538,6 +560,9 @@ function buildAdvancedViz(
     ...existing,
     ...base,
     viz_kind: c.viz_kind,
+    // A catalog render names its tile; without it the renderer falls back to
+    // its own default ("Volcano plot" on an MA view, for one).
+    ...(c.title?.trim() ? { title: c.title.trim() } : {}),
     config: buildAdvancedVizConfigBlob(c.viz_kind, c.column_mapping || {}, preset),
     // Where the viz controls sit; unset (auto) is left out.
     ...('controls_placement' in c ? { controls_placement: c.controls_placement || null } : {}),
@@ -555,6 +580,13 @@ function buildMap(
     map_type?: string;
     lat_column?: string;
     lon_column?: string;
+    locations_column?: string;
+    location_mode?: string;
+    geo_scope?: string;
+    geo_projection?: string;
+    choropleth_aggregation?: string;
+    color_continuous_scale?: string;
+    value_format?: string;
     color_column?: string;
     size_column?: string;
     hover_columns?: string[];
@@ -574,6 +606,20 @@ function buildMap(
     lon_column: c.lon_column,
     color_column: c.color_column,
     size_column: c.size_column,
+    // Country map (`choropleth_country`): a column of codes or names. Written
+    // only for it, so a point map's saved metadata is unchanged (and a GeoJSON
+    // choropleth's own fields, carried by `existing`, are not overwritten).
+    ...(c.map_type === 'choropleth_country'
+      ? {
+          locations_column: c.locations_column,
+          location_mode: c.location_mode ?? 'iso3',
+          geo_scope: c.geo_scope ?? 'world',
+          geo_projection: c.geo_projection ?? 'auto',
+          choropleth_aggregation: c.choropleth_aggregation,
+          color_continuous_scale: c.color_continuous_scale,
+          value_format: c.value_format,
+        }
+      : {}),
     hover_columns: c.hover_columns ?? [],
     map_style: c.map_style ?? 'carto-positron',
     opacity: typeof c.opacity === 'number' ? c.opacity : 1.0,

@@ -20,6 +20,7 @@ import {
   listAllProjects,
   listAllDashboards,
   updateProject as apiUpdateProject,
+  appUrl,
 } from 'depictio-react-core';
 import type {
   AdminProject,
@@ -232,7 +233,7 @@ const AdminProjectsPanel: React.FC = () => {
                 aria-hidden
               />
               <Anchor
-                href={`/projects/${r.projectId}`}
+                href={appUrl(`/projects/${r.projectId}`)}
                 fw={550}
                 size="sm"
                 truncate
@@ -244,7 +245,7 @@ const AdminProjectsPanel: React.FC = () => {
             </Group>
           ) : (
             <Anchor
-              href={`/projects/${r.projectId}`}
+              href={appUrl(`/projects/${r.projectId}`)}
               fw={500}
               size="sm"
               truncate
@@ -430,7 +431,7 @@ const AdminProjectsPanel: React.FC = () => {
                         aria-hidden
                       />
                       <Anchor
-                        href={`/dashboard/${entry.main.dashboard_id}`}
+                        href={appUrl(`/dashboard/${entry.main.dashboard_id}`)}
                         size="sm"
                         truncate
                       >
@@ -442,7 +443,7 @@ const AdminProjectsPanel: React.FC = () => {
                     {entry.children.map((child) => (
                       <Anchor
                         key={child.dashboard_id}
-                        href={`/dashboard/${child.dashboard_id}`}
+                        href={appUrl(`/dashboard/${child.dashboard_id}`)}
                         size="xs"
                         c="dimmed"
                         pl={20}
@@ -458,7 +459,7 @@ const AdminProjectsPanel: React.FC = () => {
                 {projectDashboards.map((entry) => (
                   <List.Item key={entry.main.dashboard_id}>
                     <Anchor
-                      href={`/dashboard/${entry.main.dashboard_id}`}
+                      href={appUrl(`/dashboard/${entry.main.dashboard_id}`)}
                       size="sm"
                     >
                       {entry.main.title ??
@@ -470,7 +471,7 @@ const AdminProjectsPanel: React.FC = () => {
                         {entry.children.map((child) => (
                           <List.Item key={child.dashboard_id}>
                             <Anchor
-                              href={`/dashboard/${child.dashboard_id}`}
+                              href={appUrl(`/dashboard/${child.dashboard_id}`)}
                               size="xs"
                               c="dimmed"
                             >

@@ -237,6 +237,10 @@ def build_tab_snapshots(family_docs: list[dict[str, Any]]) -> list[TabSnapshot]:
                 brand_theme=_jsonify(doc.get("brand_theme")) or None,
                 # Read from the main tab for the whole family, as the viewer does.
                 shared_labels=_jsonify(doc.get("shared_labels") or []) if is_main_tab else [],
+                # The report layer, also a main-tab field: a child tab's own
+                # copy is never read, so recording it would only let an
+                # invisible field move the hash.
+                report_layer=_jsonify(doc.get("report_layer")) if is_main_tab else None,
                 source_key=doc.get("source_key"),
             )
         )
@@ -570,6 +574,25 @@ def _should_coalesce(latest: dict[str, Any], author_id: str | None, now: datetim
     return now <= until
 
 
+def _should_fold_into_creation(
+    latest: dict[str, Any], author_id: str | None, now: datetime
+) -> bool:
+    """Fold a tab created with its family into the family's creation version?
+
+    Only the creation version takes it (never a Save click, which keeps the state
+    it was clicked on), by the same author, inside its window, unpinned and
+    unnamed.
+    """
+    if latest.get("kind") != "explicit" or not latest.get("creation"):
+        return False
+    if latest.get("pinned") or latest.get("label"):
+        return False
+    if (latest.get("author_id") or None) != (author_id or None):
+        return False
+    until = latest.get("coalesce_until")
+    return isinstance(until, datetime) and now <= until
+
+
 #: Why a capture recorded nothing, other than unchanged content.
 CaptureSkipReason = Literal["disabled", "missing", "oversized"]
 
@@ -619,6 +642,8 @@ def capture_dashboard_version(
     parent_version_id: str | None = None,
     strict: bool = False,
     seal: bool = False,
+    creation: bool = False,
+    fold_creation: bool = False,
     now: datetime | None = None,
 ) -> Optional[DashboardVersion]:
     """Snapshot a dashboard family. Returns None when nothing was recorded.
@@ -633,6 +658,11 @@ def capture_dashboard_version(
     ``seal`` is for a user's explicit Save: when the content is unchanged and
     the newest version is an autosave, that autosave becomes ``explicit``
     instead, so the Save is visible and nothing folds into it afterwards.
+
+    ``creation`` marks the version recorded when the family's main tab is
+    created. ``fold_creation`` is for a child tab created after it: inside that
+    version's window, by the same author, the tab folds into it instead of
+    adding a version, so a copy saved tab by tab is one version.
 
     ``strict`` raises ``CaptureSkipped`` for every other reason, so None then
     means unchanged content and nothing else. Naming the current state needs
@@ -713,6 +743,7 @@ def capture_dashboard_version(
         tabs=tabs,
         data_collections=stamps,
         parent_version_id=parent_version_id,
+        creation=creation,
     ).recount()
 
     # mode="python" so datetimes stay real datetimes: they are stored as BSON
@@ -735,6 +766,29 @@ def capture_dashboard_version(
             size=size,
             limit=cfg.max_snapshot_bytes,
         )
+
+    if fold_creation and latest and _should_fold_into_creation(latest, author_id, now):
+        folded = version_store.fold_into_creation(
+            latest["version_id"],
+            {
+                "tabs": payload["tabs"],
+                "data_collections": payload["data_collections"],
+                "content_hash": content_hash,
+                "updated_at": now,
+                "tab_count": record.tab_count,
+                "component_count": record.component_count,
+                "record_schema_version": RECORD_SCHEMA_VERSION,
+            },
+        )
+        if folded:
+            record.version_id = latest["version_id"]
+            record.seq = int(latest.get("seq", 1))
+            record.created_at = latest.get("created_at", now)
+            record.kind = "explicit"
+            record.creation = True
+            record.save_count = int(latest.get("save_count", 1)) + 1
+            _content_changed(family_key, project_id)
+            return record
 
     if latest and kind == "auto" and _should_coalesce(latest, author_id, now):
         # `latest` was read before the snapshot was built, so a pin, a name or a
@@ -762,11 +816,25 @@ def capture_dashboard_version(
             record.seq = int(latest.get("seq", 1))
             record.created_at = latest.get("created_at", now)
             record.save_count = int(latest.get("save_count", 1)) + 1
+            _content_changed(family_key, project_id)
             return record
 
     record.seq = version_store.insert_with_next_seq(family_key, payload)
     version_store.maybe_prune_family(family_key, now=now)
+    _content_changed(family_key, project_id)
     return record
+
+
+def _content_changed(family_key: str, project_id: str) -> None:
+    """A family's content changed: what derives from it follows (#1480).
+
+    Every content-mutating route captures, so this is the one place a public
+    offline bundle learns that it is stale. It only queues a rebuild, and only
+    for a project whose visitors may download it; it never raises.
+    """
+    from depictio.serverless import public_bundle
+
+    public_bundle.notify_dashboard_changed(family_key, project_id)
 
 
 def capture_quietly(dashboard_id: ObjectId | str, **kwargs: Any) -> Optional[DashboardVersion]:

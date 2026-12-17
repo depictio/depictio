@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable
+from typing import Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -170,6 +171,7 @@ def _cascade_delete_project(project_id: PyObjectId, project_name: str) -> None:
     document itself. Permission checks must already have been done by the caller —
     this helper is purely the cascade body extracted from ``delete_project``.
     """
+    _drop_public_bundles(project_id)
     dc_agg = list(
         projects_collection.aggregate(
             [
@@ -440,15 +442,21 @@ async def get_project_runs(project_id: PyObjectId, current_user=Depends(get_user
 
 @projects_endpoint_router.get("/project-runs/{project_id}/files", response_model=RunFiles)
 async def get_project_run_files(
-    project_id: PyObjectId, run_tag: str, current_user=Depends(get_user_or_anonymous)
+    project_id: PyObjectId,
+    run_tag: str,
+    workflow_id: str | None = None,
+    current_user=Depends(get_user_or_anonymous),
 ):
     """The files of one run of the project, each with the scans that brought,
     changed or failed it (``added_in``, ``changed_in``, ``failed_in``, indexes
-    into ``scans``). Read-only; read when the run is unfolded in the runs view."""
+    into ``scans``). ``workflow_id`` (``ProjectRun.workflow_id``) picks the
+    workflow's run when two workflows hold a run with that tag; without it
+    their files are read together. Read-only; read when the run is unfolded in
+    the runs view."""
     if not current_user:
         raise HTTPException(status_code=401, detail="User not found.")
     project = _async_get_project_from_id(project_id, current_user, projects_collection)
-    return run_files(project, run_tag)
+    return run_files(project, run_tag, workflow_id)
 
 
 @projects_endpoint_router.get("/ingestion-health/{project_id}", response_model=IngestionSummary)
@@ -1766,20 +1774,283 @@ async def toggle_public_private(
         assert_project_unlocked(project_id)
     is_public_bool = is_public.lower() == "true"
 
-    projects_collection.update_one(
-        {"_id": ObjectId(project_id)},
-        {"$set": {"is_public": is_public_bool, "last_modified": utc_now_str()}},
-    )
-
-    # Visibility is project-driven: dashboards carry a derived `is_public`
-    # flag (read by listings and badges) that must follow the project.
-    cascade_counts = cascade_project_visibility(project_id, is_public_bool)
+    # This older two-position switch never opens a project to visitors without
+    # an account: making it private also closes the "Public" position, and
+    # making it public leaves it as it was (closed, since private closed it).
+    fields: dict = {"is_public": is_public_bool}
+    if not is_public_bool:
+        fields["anonymous_read"] = False
+    cascade_counts = _apply_project_visibility(project_id, fields)
 
     return {
         "success": True,
         "message": f"Project '{project['name']}' with ID '{project_id}' is now {'public' if is_public_bool else 'private'}.",
         **cascade_counts,
     }
+
+
+def _apply_project_visibility(project_id: str, fields: dict) -> dict:
+    """Write a project's visibility fields and follow them through.
+
+    Visibility is project-driven: dashboards carry a derived `is_public` flag
+    (read by listings and badges) that must follow the project. A private
+    project offers visitors no offline copy (#1480): its bundles are deleted.
+    The owner's choice is kept, so making it public again offers them again
+    only if it was (or the instance default) on.
+    """
+    is_public_bool = bool(fields["is_public"])
+    projects_collection.update_one(
+        {"_id": ObjectId(project_id)},
+        {"$set": {**fields, "last_modified": utc_now_str()}},
+    )
+    cascade_counts = cascade_project_visibility(project_id, is_public_bool)
+    if not is_public_bool:
+        _drop_public_bundles(project_id)
+    else:
+        _schedule_public_bundles(project_id)
+    return cascade_counts
+
+
+#: The three positions of a project's visibility.
+ProjectVisibility = Literal["private", "instance", "public"]
+
+
+def project_visibility(project: dict) -> ProjectVisibility:
+    """The position a stored project is in.
+
+    ``public`` on a public-mode instance is plain ``is_public`` (its anonymous
+    user already reads every public project); behind sign-in it also needs
+    ``anonymous_read``. Whether the instance currently lets visitors without an
+    account in is a separate question (``anonymous_public_projects_active``).
+    """
+    if project.get("is_public") is not True:
+        return "private"
+    if settings.auth.is_public_mode or project.get("anonymous_read") is True:
+        return "public"
+    return "instance"
+
+
+class ProjectVisibilityRequest(BaseModel):
+    """Move a project to one of the three visibility positions."""
+
+    visibility: ProjectVisibility
+    #: The owner read what "Public" means (anyone, without an account, reads
+    #: the project's dashboards and data). Required to move up to Public,
+    #: ignored otherwise.
+    acknowledged: bool = False
+
+
+@projects_endpoint_router.put("/{project_id}/visibility")
+async def set_project_visibility(
+    project_id: str,
+    request: ProjectVisibilityRequest,
+    current_user=Depends(get_current_user),
+):
+    """Set a project's visibility: Private, Instance or Public.
+
+    * ``private``: members only (``is_public`` off).
+    * ``instance``: every signed-in account (``is_public`` on, ``anonymous_read``
+      off). Not offered on a public-mode instance (409): anyone there can get a
+      guest account, so "signed in" does not narrow anything.
+    * ``public``: anyone, without an account (``is_public`` and
+      ``anonymous_read`` on). Behind sign-in this needs
+      ``DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED`` (404 while it is off,
+      also in single-user mode); on a public-mode instance it is what
+      ``is_public`` always meant. Moving up to it needs ``acknowledged`` (422).
+
+    Owner-gated like ``/toggle_public_private``: a sysadmin may change it on a
+    published (locked) project, anyone else meets the lock (409). Moving down
+    never needs the instance's switch, so an owner can always close a project
+    the instance once opened.
+    """
+    from depictio.api.v1.permissions import anonymous_public_projects_active
+
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    project = _async_get_project_from_id(PyObjectId(project_id), current_user, projects_collection)
+    if not _can_manage_project_sharing(project, current_user):
+        raise HTTPException(
+            status_code=403, detail="User does not have permission to update this project."
+        )
+    if not getattr(current_user, "is_admin", False):
+        assert_project_unlocked(project_id)
+
+    public_mode = settings.auth.is_public_mode
+    target = request.visibility
+    current = project_visibility(project)
+    if target == "instance" and public_mode:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This instance is in public mode: anyone can get a guest account, so a project "
+                "open to every signed-in account is open to everyone. Choose Public or Private."
+            ),
+        )
+    if target == "public" and current != "public":
+        if not public_mode and not anonymous_public_projects_active():
+            raise HTTPException(
+                status_code=404,
+                detail="Public projects (read without an account) are not enabled on this "
+                "instance.",
+            )
+        if not request.acknowledged:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Confirm that anyone, without an account, may read this project before "
+                    "making it public."
+                ),
+            )
+
+    fields = {"is_public": target != "private", "anonymous_read": target == "public"}
+    cascade_counts = _apply_project_visibility(project_id, fields)
+    logger.info(
+        f"Project {project_id} visibility {current} -> {target} (by user {current_user.id})"
+    )
+    return {"success": True, "visibility": target, **fields, **cascade_counts}
+
+
+def _drop_public_bundles(project_id: object) -> None:
+    """Delete a project's public offline bundles (#1480). Never raises."""
+    try:
+        from depictio.serverless import public_bundle
+
+        public_bundle.drop_project(str(project_id))
+    except Exception as exc:  # noqa: BLE001 - cleanup must not fail the caller
+        logger.warning(f"Could not drop the public bundles of project {project_id}: {exc}")
+
+
+def _schedule_public_bundles(project_id: object) -> None:
+    """Queue the offline copies of a project that just became public. Never raises."""
+    try:
+        from depictio.serverless import public_bundle
+
+        public_bundle.schedule_for_project(str(project_id), delay=0)
+    except Exception as exc:  # noqa: BLE001 - a broker outage must not fail the toggle
+        logger.warning(f"Could not queue the public bundles of project {project_id}: {exc}")
+
+
+class PublicOfflineDownloadRequest(BaseModel):
+    """Turn the visitors' offline download of a public project on or off."""
+
+    enabled: bool
+    #: The owner saw what the file holds (collections, columns, rows) before
+    #: turning it on. Required to enable, ignored to disable.
+    acknowledged: bool = False
+
+
+@projects_endpoint_router.put("/{project_id}/public_offline_download")
+async def set_public_offline_download(
+    project_id: str,
+    request: PublicOfflineDownloadRequest,
+    current_user=Depends(get_current_user),
+):
+    """Let visitors of a public project download its dashboards' offline copy (#1480).
+
+    Owner-gated like visibility (`/toggle_public_private`): a sysadmin may change
+    it on a published project, anyone else meets the lock. 404 while either
+    switch is off. Enabling needs a public project (409) and the owner's
+    acknowledgement of the preview (422), and queues a build of every dashboard
+    of the project at once; sending it again re-queues the stale ones.
+    Disabling deletes the bundles.
+    """
+    from depictio.serverless import public_bundle
+
+    if not public_bundle.enabled():
+        raise HTTPException(status_code=404, detail="Public offline download is disabled.")
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    project = _async_get_project_from_id(PyObjectId(project_id), current_user, projects_collection)
+    if not _can_manage_project_sharing(project, current_user):
+        raise HTTPException(
+            status_code=403, detail="User does not have permission to update this project."
+        )
+    if not getattr(current_user, "is_admin", False):
+        assert_project_unlocked(project_id)
+    if request.enabled and not project.get("is_public"):
+        raise HTTPException(
+            status_code=409, detail="Only a public project can offer visitors an offline copy."
+        )
+    if request.enabled and not request.acknowledged:
+        raise HTTPException(
+            status_code=422,
+            detail="Review what the offline copy contains before turning the download on.",
+        )
+
+    projects_collection.update_one(
+        {"_id": ObjectId(project_id)},
+        {"$set": {"public_offline_download": request.enabled, "last_modified": utc_now_str()}},
+    )
+    if request.enabled:
+        queued = public_bundle.schedule_for_project(project_id, delay=0)
+    else:
+        queued = 0
+        _drop_public_bundles(project_id)
+    logger.info(
+        f"Public offline download {'on' if request.enabled else 'off'} for project "
+        f"{project_id} ({queued} build(s) queued)"
+    )
+    return {"success": True, "public_offline_download": request.enabled, "queued": queued}
+
+
+class InternalAnonymousReadRequest(BaseModel):
+    """Open a project to token-less readers on the internal networks, or close it."""
+
+    enabled: bool
+    #: The owner read what it means (anyone on those networks reads the
+    #: project's dashboards and data without signing in). Required to enable,
+    #: ignored to disable.
+    acknowledged: bool = False
+
+
+@projects_endpoint_router.put("/{project_id}/internal_anonymous_read")
+async def set_internal_anonymous_read(
+    project_id: str,
+    request: InternalAnonymousReadRequest,
+    current_user=Depends(get_current_user),
+):
+    """Let token-less visitors from the internal networks read this project (#1526).
+
+    Owner-gated like visibility (`/toggle_public_private`): a sysadmin may change
+    it on a published project, anyone else meets the lock. 404 while the instance
+    does not offer internal read-only access (``DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*``),
+    so the flag cannot be set ahead of an operator's decision. Enabling needs the
+    owner's acknowledgement (422). Disabling always works, also with the feature
+    off, so an owner can close a project the instance once opened.
+    """
+    from depictio.api.v1 import internal_access
+
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    if request.enabled and not internal_access.internal_access_active():
+        raise HTTPException(
+            status_code=404, detail="Internal read-only access is not enabled on this instance."
+        )
+    project = _async_get_project_from_id(PyObjectId(project_id), current_user, projects_collection)
+    if not _can_manage_project_sharing(project, current_user):
+        raise HTTPException(
+            status_code=403, detail="User does not have permission to update this project."
+        )
+    if not getattr(current_user, "is_admin", False):
+        assert_project_unlocked(project_id)
+    if request.enabled and not request.acknowledged:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Confirm that anyone on the internal network may read this project "
+                "without signing in before turning it on."
+            ),
+        )
+
+    projects_collection.update_one(
+        {"_id": ObjectId(project_id)},
+        {"$set": {"internal_anonymous_read": request.enabled, "last_modified": utc_now_str()}},
+    )
+    logger.info(
+        f"Internal read-only access {'on' if request.enabled else 'off'} for project "
+        f"{project_id} (by user {current_user.id})"
+    )
+    return {"success": True, "internal_anonymous_read": request.enabled}
 
 
 # Routes whose handlers live in their own module (they import helpers from this

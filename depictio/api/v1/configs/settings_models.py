@@ -25,6 +25,7 @@ from pydantic_settings import (
 
 # Import kept to the dependency-free constants module on purpose — this file is
 # the earliest import in every context and must not pull in httpx.
+from depictio.base_path import normalize_base_url
 from depictio.telemetry.constants import DEFAULT_API_KEY as DEFAULT_TELEMETRY_API_KEY
 from depictio.telemetry.constants import DEFAULT_ENDPOINT as DEFAULT_TELEMETRY_ENDPOINT
 
@@ -189,6 +190,19 @@ class FastAPIConfig(ServiceConfig):
         default=True,
         description="Whether the CORS layer attaches credentials (cookies / Authorization).",
     )
+    base_path: str = Field(
+        default="",
+        description=(
+            "URL path a proxy serves the app under, e.g. /user/<name>/proxy/8058 on "
+            "JupyterHub. Empty at the root of a host. Set by `depictio local up`."
+        ),
+    )
+
+    @field_validator("base_path")
+    @classmethod
+    def _normalize_base_path(cls, value: str) -> str:
+        return normalize_base_url(value)
+
     embed_enabled: bool = Field(
         default=False,
         description=(
@@ -359,6 +373,10 @@ class MongoDBConfig(ServiceConfig):
         # Target side: invite codes an admin issued so a source can push without
         # a pre-shared pairing key. Only the sha256 of each code is stored.
         migration_invites_collection: str = Field(default="migration_invites")
+        static_exports_collection: str = Field(default="static_exports")
+        # One document per dashboard family whose project lets visitors download
+        # the offline bundle (#1480): `_id` is the main tab's id, so no index.
+        public_bundles_collection: str = Field(default="public_bundles")
         test_collection: str = Field(default="test")
 
     collections: Collections = Field(default_factory=Collections)
@@ -728,6 +746,15 @@ class AuthConfig(BaseSettings):
         "that as well). Ignored unless at least one OIDC provider is enabled "
         "and configured, so a half-done configuration cannot lock every user out.",
     )
+    public_admin_sign_in: bool = Field(
+        default=True,
+        description="Offer guests of a public instance an 'Admin sign-in' link to the "
+        "password form, so its admins can get in without single sign-on. On by "
+        "default; set DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN=false to hide it. Only the "
+        "link: on a public instance /auth/login accepts admins only, fails closed "
+        "when the rate limiter is down, and locks an account after repeated "
+        "wrong passwords, whether the link is shown or not.",
+    )
     public_access_code: Optional[SecretStr] = Field(
         default=None,
         description="Shared access code gating public mode. Public mode otherwise "
@@ -736,6 +763,65 @@ class AuthConfig(BaseSettings):
         "without being world-open. Ignored outside public/demo mode. It is a shared "
         "secret, not an account: everyone who passes it still gets their own "
         "throwaway user.",
+    )
+    # Anonymous read-only access from internal networks (#1526). An instance
+    # behind single sign-on lets a visitor who has no session, but whose
+    # address is in `internal_anonymous_allowed_networks`, read the projects
+    # whose owner opted in (`Project.internal_anonymous_read`), and nothing
+    # else. Off by default, and ignored in public and single-user mode (which
+    # already answer token-less requests). See docs/internal-readonly-access.md.
+    internal_anonymous_enabled: bool = Field(
+        default=False,
+        description="Let token-less visitors from internal_anonymous_allowed_networks read "
+        "the projects whose owner opted in (Project.internal_anonymous_read), read-only. "
+        "Off by default; needs a non-empty internal_anonymous_allowed_networks and a non-empty "
+        "internal_anonymous_allowed_hosts (either one empty: the feature stays off). Ignored "
+        "in public and single-user mode.",
+    )
+    internal_anonymous_trusted_proxies: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the reverse proxies (ingress controllers) whose "
+        "X-Forwarded-For / X-Real-IP header names the visitor, as a comma-separated list "
+        "in DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES. A request from any other peer "
+        "is judged by its own TCP address and its forwarded headers are ignored. Empty: "
+        "no forwarded header is trusted. A /0 range is refused.",
+    )
+    internal_anonymous_allowed_networks: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the internal clients that may read opted-in projects "
+        "without signing in, as a comma-separated list in "
+        "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS (e.g. "
+        "'10.0.0.0/8,192.168.0.0/16'). Empty: the feature stays off. A /0 range is refused.",
+    )
+    internal_anonymous_allowed_hosts: list[str] | str = Field(
+        default_factory=list,
+        description="Host names internal visitors reach the instance by (the Host header, "
+        "port ignored), comma-separated in DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS. "
+        "Required when internal_anonymous_enabled is on (e.g. 'depictio.intranet.example.org'): "
+        "a request addressed to any other name is not an internal reader. This is what "
+        "defeats DNS rebinding (a foreign page whose name was re-pointed at the instance, "
+        "read from a browser on the internal network). Empty: the feature stays off.",
+    )
+    internal_anonymous_exports_enabled: bool = Field(
+        default=False,
+        description="Also let those internal visitors take offline copies of what they "
+        "read: the static HTML export (the public build: no figure source) and, where "
+        "reports render, the HTML report. A file leaves the network boundary, so this is "
+        "a second opt-in. Limited per address, failing closed.",
+    )
+    # Project visibility in three positions: Private, Instance (every
+    # signed-in account) and Public (anyone, without an account). Behind
+    # sign-in, "Public" needs this switch: off, an owner cannot choose it and
+    # projects already Public are read by signed-in accounts only. Ignored in
+    # public mode (where `is_public` already means everyone) and single-user
+    # mode. See docs/project-visibility.md.
+    anonymous_public_projects_enabled: bool = Field(
+        default=False,
+        description="Let project owners choose the Public visibility on an instance behind "
+        "sign-in: anyone, without an account and from any network, reads such a project "
+        "read-only (its dashboards and data; no edits, comments, tokens or exports). Off by "
+        "default. Ignored in public mode, where a public project is already open to "
+        "everyone, and in single-user mode.",
     )
     anonymous_user_email: str = Field(
         default="anonymous@depict.io",
@@ -781,6 +867,79 @@ class AuthConfig(BaseSettings):
             raise ValueError("oidc_providers ids must be unique")
         return v
 
+    @field_validator(
+        "trusted_proxies",
+        "internal_anonymous_trusted_proxies",
+        "internal_anonymous_allowed_networks",
+        mode="after",
+    )
+    @classmethod
+    def _cidr_list(cls, v: list[str] | str) -> list[str]:
+        """Comma-separated or JSON list of CIDRs, each one checked.
+
+        A malformed entry stops the server rather than being skipped: an
+        allowlist that silently lost a line, or a trusted-proxy list that
+        silently kept one, is worse than a failed start. ``/0`` would make the
+        feature public, or trust every peer's forwarded header, so it is refused.
+        """
+        import ipaddress
+
+        entries = [e.strip() for e in v.split(",")] if isinstance(v, str) else list(v)
+        cleaned: list[str] = []
+        for entry in entries:
+            if not entry:
+                continue
+            try:
+                network = ipaddress.ip_network(str(entry).strip(), strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Not a network (CIDR): {entry!r}") from exc
+            if network.prefixlen == 0:
+                raise ValueError(
+                    f"{entry!r} covers every address; list the internal ranges explicitly"
+                )
+            cleaned.append(str(network))
+        return cleaned
+
+    @field_validator("internal_anonymous_allowed_hosts", mode="after")
+    @classmethod
+    def _host_list(cls, v: list[str] | str) -> list[str]:
+        """Comma-separated or JSON list of bare host names, lowercased."""
+        entries = [e.strip() for e in v.split(",")] if isinstance(v, str) else list(v)
+        cleaned: list[str] = []
+        for entry in entries:
+            host = str(entry).strip().lower().rstrip(".")
+            if not host:
+                continue
+            if "/" in host or "*" in host or " " in host:
+                raise ValueError(f"Not a host name: {entry!r} (no scheme, path or wildcard)")
+            cleaned.append(host)
+        return cleaned
+
+    trusted_proxies: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the reverse proxies (ingress controllers, the viewer's nginx) "
+        "whose X-Forwarded-For / X-Real-IP header names the visitor, as a comma-separated list "
+        "in DEPICTIO_AUTH_TRUSTED_PROXIES. The per-address rate limits (login, access code, "
+        "registration) and the usage statistics key on that address. A request from any other "
+        "peer is keyed by its own TCP address and its forwarded headers are ignored; empty: "
+        "no forwarded header is trusted, so everything behind a proxy shares the proxy's "
+        "address. List the proxies only, never the clients' own range (an EMBL-wide 10.0.0.0/8 "
+        "would let any internal client forge its address). The internal read-only access "
+        "setting `internal_anonymous_trusted_proxies` is added to this list. A /0 range is refused.",
+    )
+    login_failures_per_ip_max: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Wrong passwords one address may submit to `/auth/login` per `login_window_s` "
+            "before further attempts are refused with a 429. Successful sign-ins are not "
+            "counted. The address is the visitor's, read from the proxy headers."
+        ),
+    )
+    login_window_s: int = Field(
+        default=60, ge=1, description="Window of the per-address login failure limit, in seconds."
+    )
+
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AUTH_", case_sensitive=False)
 
     def __init__(self, **data: Any) -> None:
@@ -821,6 +980,13 @@ class AuthConfig(BaseSettings):
         env_password_login_disabled = os.getenv("DEPICTIO_AUTH_PASSWORD_LOGIN_DISABLED", "").lower()
         if env_password_login_disabled in ("true", "1", "yes"):
             object.__setattr__(self, "password_login_disabled", True)
+
+        # On by default, so unlike the flags above this one must also read "off".
+        env_public_admin_sign_in = os.getenv("DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN", "").lower()
+        if env_public_admin_sign_in in ("true", "1", "yes"):
+            object.__setattr__(self, "public_admin_sign_in", True)
+        elif env_public_admin_sign_in in ("false", "0", "no"):
+            object.__setattr__(self, "public_admin_sign_in", False)
 
         object.__setattr__(self, "oidc_providers", self._resolve_oidc_providers())
 
@@ -1004,6 +1170,15 @@ class AuthBootstrapConfig(BaseSettings):
             "Set via DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD."
         ),
     )
+    admin_password_generated: bool = Field(
+        default=False,
+        description=(
+            "The bootstrap password was made up by a tool, not chosen by a person "
+            "(`depictio local up` and `local export` set this). The admin then starts "
+            "unclaimed: in single-user mode its owner sets an email and a password "
+            "without being asked for one nobody saw."
+        ),
+    )
 
     # Optional CI / dev test user. Off by default; CI sets the flag to true and
     # the existing fixture credentials keep working so the Cypress + workflow
@@ -1133,6 +1308,19 @@ class CeleryConfig(BaseSettings):
         default="ingestion",
         description="Queue for offloaded ingestion tasks, consumed by the dedicated "
         "ingestion worker so a 20-minute table read cannot starve dashboard callbacks.",
+    )
+    export_queue: str = Field(
+        default="export",
+        description="Queue for the notebook export's headless browser passes "
+        "(`depictio.embed.extract_figure`). Its own queue because each pass can "
+        "dispatch a compute task (an embedding, a heatmap) on the default queue and "
+        "wait for it: on one shared pool the two wait for each other's slots.",
+    )
+    report_queue: str = Field(
+        default="report",
+        description="Queue for rendered notebook reports (`render_notebook_report`). "
+        "A report holds its slot for minutes while its tiles' browser passes run on "
+        "the export queue, so the two must not share a pool of one.",
     )
 
     # Monitoring settings
@@ -1412,17 +1600,26 @@ BUNDLED_PROJECTS_DIR: Path = Path(__file__).parents[3] / "projects"
 def server_may_read_local_file(path: str) -> bool:
     """Whether the server may open a local path a user registered, as is.
 
-    Below the bundled reference projects, or wherever the local-data policy
-    lets the server read (``depictio local``). Anywhere else the path is only
-    a string from a project's configuration or a CLI scan, and opening it would
-    hand back whatever the server process can read, its own keys included.
+    Below the bundled reference projects, inside one of the server's own
+    ``depictio_*`` upload folders of the temporary directory (uploads are
+    written and scanned there, whatever the local-data policy), or wherever
+    that policy lets the server read (``depictio local``). Not the rest of the
+    temporary directory: other processes leave files there, configurations
+    with credentials among them. Anywhere else the path is only a string from
+    a project's configuration or a CLI scan, and opening it would hand back
+    whatever the server process can read, its own keys included.
     """
     if not isinstance(path, str) or "\x00" in path or not os.path.isabs(path):
         return False
     real = os.path.realpath(path)
     bundled = os.path.realpath(BUNDLED_PROJECTS_DIR)
-    if real == bundled or real.startswith(bundled + os.sep):
+    if real.startswith(bundled + os.sep):
         return True
+    tmp = os.path.realpath(tempfile.gettempdir())
+    if real.startswith(tmp + os.sep):
+        parts = os.path.relpath(real, tmp).split(os.sep)
+        if len(parts) >= 2 and parts[0].startswith("depictio_"):
+            return True
     policy = local_data_policy()
     return policy is not None and policy.allows_read(path)
 
@@ -1833,6 +2030,16 @@ class MonitoringConfig(BaseSettings):
         "swept; keep this above the longest silent stretch of one step (a single large "
         "Delta write, for instance). 0 disables the sweep.",
     )
+    ingestion_step_stale_after_minutes: int = Field(
+        default=240,
+        description="Mark a browser-triggered ingestion step still 'running' as 'failed' once "
+        "its run has seen no write for this many minutes (the worker was lost, e.g. the local "
+        "stack was restarted), so the UI stops showing it as running. The task's watchdog "
+        "heartbeats while it waits on a step (threads pool), and the effective value is never below "
+        "`DEPICTIO_INGESTION_STEP_DEADLINE_SECONDS` + 30 min, so a slow step is the task's "
+        "to fail, not the sweep's. CLI-driven runs are not covered (see "
+        "`ingestion_stale_after_hours`). 0 disables it.",
+    )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_MONITORING_")
 
@@ -1952,6 +2159,18 @@ class IngestionConfig(BaseSettings):
             "resolve (symlinks followed) inside one of these roots, and so must every file "
             "the scan registers. Empty by default, which refuses every trigger."
         ),
+    )
+
+    step_deadline_seconds: int = Field(
+        default=7200,
+        description="Longest a browser-triggered ingestion waits for one step (a workflow scan, "
+        "one data collection, the joins). Past it the step is marked failed and the task "
+        "returns, so a hung step (a stuck MultiQC parse, a stalled S3 read) does not hold its "
+        "worker thread: the threads pool of `depictio local up` has no Celery time limit. "
+        "The stuck thread cannot be killed: it is told to stop and writes nothing more (it "
+        "stops at its next Delta commit or API write). Only used where Celery cannot "
+        "interrupt the task (the threads pool); a prefork worker keeps the task's soft time "
+        "limit instead. 0 disables it.",
     )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_INGESTION_")
@@ -2084,6 +2303,14 @@ class MigrationConfig(BaseSettings):
         ),
     )
     max_bundle_bytes: int = Field(default=10 * 1024**3, ge=1)
+    max_import_body_bytes: int = Field(
+        default=50 * 1024**2,
+        ge=1,
+        description=(
+            "Cap on the JSON body POST /migrate/import-project accepts; larger"
+            " bodies answer 413 before they are parsed"
+        ),
+    )
     staging_prefix: str = Field(default="_migration_staging")
     pending_ttl_days: int = Field(default=14, ge=1)
     spool_dir: Optional[str] = Field(default=None)
@@ -2377,6 +2604,51 @@ class PerformanceConfig(BaseSettings):
     # (TableLiteComponent.page_size) already defaults to 100, and the React grid
     # reads that value directly — a settings knob would be dead config.
 
+    # Serverless static-bundle ceilings — a `single-file` bundle is one HTML
+    # document with every data collection base64'd inside it, so its size is a
+    # producer-side cap like the render caps above (RFC §8.1).
+    static_bundle_warn_mb: int = Field(
+        default=25,
+        description=(
+            "Static-bundle size (MB) above which the export is reported as "
+            "oversized but still built and delivered. Roughly 300k rows × 20 "
+            "columns of bundled data on top of the ~7.7 MB static runtime every "
+            "bundle carries. It marks where the file stops travelling well "
+            "rather than where it stops working: a mail attachment caps near "
+            "25 MB, and load time is already noticeable because nothing renders "
+            "until the whole document is parsed. Reported by the export and, as "
+            "an estimate, by its preflight — so the size is knowable before the "
+            "build is paid for. 0 disables the report."
+        ),
+    )
+    static_bundle_max_mb: int = Field(
+        default=100,
+        description=(
+            "Static-bundle size (MB) above which the export is refused instead "
+            "of built. The browser holds the payload three to four times over "
+            "while loading it (document text, base64 string, ArrayBuffer, "
+            "materialised columns), so the practical wall arrives well before "
+            "V8's ~512M-character string limit; 100 MB is where distribution "
+            "fails outright, GitHub rejecting a file that size. Enforced against "
+            "a running base64 total while the data collections are serialised, "
+            "so an oversized bundle is refused mid-encode rather than after it "
+            "has been materialised in memory. Must be ≥ "
+            "`static_bundle_warn_mb` to be meaningful. 0 disables the check."
+        ),
+    )
+
+    static_export_retention_days: int = Field(
+        default=7,
+        ge=0,
+        description=(
+            "Days a static-bundle export is kept. The bundle under "
+            "`serverless-exports/` in S3 is pruned by the next export after it "
+            "turns this old, and its `static_exports` job document expires through "
+            "a TTL index on `created_at`. A bundle is bulk data, so it should not "
+            "outlive the download it was built for. 0 keeps both forever."
+        ),
+    )
+
     # Playwright/browser timeouts (in milliseconds)
     browser_navigation_timeout: int = Field(default=60000)  # 60s default
     browser_page_load_timeout: int = Field(default=90000)  # 90s default
@@ -2447,39 +2719,69 @@ class PerformanceConfig(BaseSettings):
             return Path(self.screenshots_dir).expanduser()
         return Path(__file__).resolve().parents[2] / "static" / "screenshots"
 
+    @model_validator(mode="after")
+    def _static_bundle_ceilings_ordered(self) -> "PerformanceConfig":
+        """The hard ceiling must not sit below the soft one.
 
-class AnalyticsConfig(BaseSettings):
-    """Configuration for analytics tracking."""
+        Inverted, the pair is unusable rather than merely odd: an export past
+        the "still builds, just travels badly" line would be refused outright,
+        so the warning could never be seen. 0 means "that check is off" for
+        either field, which is not an ordering violation.
+        """
+        if (
+            self.static_bundle_max_mb
+            and self.static_bundle_warn_mb
+            and self.static_bundle_max_mb < self.static_bundle_warn_mb
+        ):
+            raise ValueError(
+                "static_bundle_max_mb "
+                f"({self.static_bundle_max_mb} MB) must be >= static_bundle_warn_mb "
+                f"({self.static_bundle_warn_mb} MB): the hard ceiling refuses the export, "
+                "the soft one only warns about it, so a hard ceiling below the soft one "
+                "makes the warning unreachable. Use 0 to disable either check."
+            )
+        return self
 
-    enabled: bool = Field(default=False, description="Enable analytics tracking")
-    session_timeout_minutes: int = Field(
-        default=30,
-        description="Session timeout in minutes",
-        ge=5,
-        le=1440,
+
+class UsageStatsConfig(BaseSettings):
+    """Internal usage statistics (logins, visits, dashboard views).
+
+    Everything stays in this deployment's MongoDB: one upsert per visitor per
+    day, IPs only as keyed hashes, no raw user agent. Read by admins in
+    Admin > Activity > Usage and by agents via ``GET /analytics/usage``.
+    """
+
+    enabled: bool = Field(default=True, description="Record and serve usage statistics")
+    retention_days: int = Field(
+        default=395,
+        ge=30,
+        le=760,
+        description=(
+            "Days the daily, pseudonymous usage rows are kept (TTL index). 395 = 13 months; "
+            "capped at 25 months (CNIL audience-measurement rule). Closed months and years "
+            "are archived first as anonymous totals, which are kept."
+        ),
     )
-    cleanup_days: int = Field(
-        default=90,
-        description="Days to retain analytics data",
-        ge=1,
-        le=365,
+    max_daily_visitors: int = Field(
+        default=50_000,
+        ge=100,
+        description="New browsers recorded per day, instance-wide (flood guard)",
     )
-    track_anonymous_users: bool = Field(
-        default=True,
-        description="Track anonymous user sessions",
-    )
-    cleanup_enabled: bool = Field(
-        default=True,
-        description="Enable automatic cleanup of old analytics data",
+    geoip_db_path: Optional[str] = Field(
+        default=None,
+        description=(
+            "Path to a City .mmdb file (DB-IP Lite or MaxMind GeoLite2). Country and "
+            "city are resolved at reception, then the IP is discarded. Unset = no geo."
+        ),
     )
 
-    model_config = SettingsConfigDict(env_prefix="DEPICTIO_ANALYTICS_")
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_USAGE_STATS_")
 
 
 class TelemetryConfig(BaseSettings):
     """Configuration for anonymous *outbound* installation telemetry.
 
-    Distinct from :class:`AnalyticsConfig`, which records per-user sessions into
+    Distinct from :class:`UsageStatsConfig`, which records usage into
     this deployment's own MongoDB and never transmits anything. This one sends
     anonymous, aggregate, bucketed data to the Depictio maintainers so the project
     can tell how many installations exist and which features are used — GHCR
@@ -2920,6 +3222,228 @@ class ProfilingConfig(BaseSettings):
         return Path(self.profile_dir).resolve()
 
 
+class NotebookExportConfig(BaseSettings):
+    """Dashboard → notebook export and the per-component Python import.
+
+    Gates the export endpoints, the component embed/figure-extraction endpoints
+    and the Parquet data endpoint the generated notebooks read from.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Expose notebook export (a Quarto document, and the rendered report), component "
+            "embeds and the Parquet data endpoint used by `depictio.notebook`. Off by default "
+            "while the feature is finalised: the API answers 404 and the viewer hides the "
+            "export (`features.notebook_export` in `/utils/server-info`)."
+        ),
+    )
+    max_rows: int = Field(
+        default=1_000_000,
+        description=(
+            "Largest table the Parquet data endpoint will serve in one response; "
+            "bigger collections are refused with 413 so a notebook cannot pull an "
+            "arbitrarily large table through the API. The table is built in the API's "
+            "memory, so this is also that request's memory bound."
+        ),
+    )
+    extract_timeout_s: int = Field(
+        default=90,
+        description=(
+            "Seconds allowed for the headless render that extracts a Plotly figure from a "
+            "React-rendered component."
+        ),
+    )
+    render_enabled: bool = Field(
+        default=True,
+        description=(
+            "Offer the rendered HTML report (and the combined report + dashboard file, the "
+            "default export) as well as the Quarto document. Only read when `enabled` is on; "
+            "the combined file also needs `DEPICTIO_STATIC_EXPORT_ENABLED`. On by default: the worker image "
+            "ships Quarto and the Jupyter kernel (`WITH_QUARTO`, `--extra render`). Turn it "
+            "off for a worker built without them; the render executes the exported document "
+            "on a worker and costs a browser pass per rendered tile. "
+            "The render never runs an author's Python itself: code-mode figures are drawn "
+            "through the API's sandbox, and a dashboard carrying them is rendered only for "
+            "the project's owners. Anonymous visitors cannot render."
+        ),
+    )
+    render_timeout_s: int = Field(
+        default=900,
+        description="Seconds allowed for one `quarto render` of an exported document.",
+    )
+    render_prefix: str = Field(
+        default="notebook_reports",
+        description="S3 key prefix the rendered reports and their staged notebooks are written to.",
+    )
+    report_retention_hours: int = Field(
+        default=72,
+        description=(
+            "How long a rendered report (HTML, PDF) is kept for download. Older objects "
+            "under `render_prefix` are deleted by the next render that finishes, and the "
+            "job's record expires with them (a TTL index)."
+        ),
+    )
+    render_max_active_per_user: int = Field(
+        default=2,
+        description="Report renders one user may have queued or running at once (429 past it).",
+    )
+    render_max_per_hour: int = Field(
+        default=20, description="Report renders one user may start in an hour (429 past it)."
+    )
+    render_per_ip_max: int = Field(
+        default=6,
+        ge=1,
+        description=(
+            "Report renders a reader who is not a project editor may start from one address "
+            "per `render_window_s`, on top of the per-user limits: guest accounts are made at "
+            "will. Fail closed (503 when the limiter cannot count)."
+        ),
+    )
+    render_window_s: int = Field(
+        default=3600, ge=1, description="Window of the per-address render limit, in seconds."
+    )
+    report_concurrency: int = Field(
+        default=1,
+        description=(
+            "Reports rendering at once on the whole deployment. Keep it below the slots of "
+            "the worker(s) consuming the report queue: a report waits on its tiles' browser "
+            "passes (export queue), and a pass can wait on a compute task (default queue). "
+            "A report that finds no free slot is retried later, without holding one."
+        ),
+    )
+    extract_max_active_per_user: int = Field(
+        default=4,
+        description=(
+            "Headless figure extractions one user may have pending at once (429 past it)."
+        ),
+    )
+    extract_max_per_hour: int = Field(
+        default=600,
+        description="Headless figure extractions one user may start in an hour (429 past it).",
+    )
+
+    # The report layer editor: lets a dashboard carry its own export notes
+    # (intro, conclusion, cover, tile placement), written by its editors. A
+    # gate of its own so an operator can turn on notebook export (the reader
+    # side) without opening the editor (the authoring side) yet. It only acts
+    # when notebook export is on too: `enabled and report_editor`.
+    report_editor: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "DEPICTIO_REPORT_EDITOR_ENABLED", "DEPICTIO_NOTEBOOK_EXPORT_REPORT_EDITOR"
+        ),
+        description=(
+            "Expose the report layer editor: a dashboard carries its own versioned report "
+            "layer (intro, conclusion, cover, which tiles belong in the report and in which "
+            "order), written by `PUT /dashboards/report_layer/{id}`. Off by default while the "
+            "feature is finalised: the routes answer 404 and the viewer hides the editor "
+            "(`features.report_editor` in `/utils/server-info`). It only acts when `enabled` "
+            "is on too."
+        ),
+    )
+
+    preview_cache_dir: Optional[str] = Field(
+        default=None,
+        description=(
+            "Root directory for the report editor's preview workdirs, one per user and "
+            "dashboard (`<user_id>/<dashboard_id>`): Quarto's jupyter-cache keeps the "
+            "executed cells of the last preview there, so an unchanged tile is not "
+            "re-executed. ``None`` uses the system temporary directory "
+            "(``<tmp>/depictio-preview``). Only the preview render uses it."
+        ),
+    )
+
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_NOTEBOOK_EXPORT_", populate_by_name=True)
+
+
+class StaticExportConfig(BaseSettings):
+    """The serverless dashboard export: one self-contained HTML file.
+
+    Gates every `/serverless` route: the static export (preflight, can-export,
+    dispatch, status, download) and the report runtime/manifest that the rendered
+    report and the combined report + dashboard file embed. Its size and retention
+    knobs stay in `PerformanceConfig`.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Expose the static (serverless) dashboard export and the runtime a rendered "
+            "report embeds. Off by default while the feature is finalised: the API answers "
+            "404 and the viewer hides the export (`features.static_export` in "
+            "`/utils/server-info`). The offline CLI commands (`depictio dashboard "
+            "export-static`, `combine-report`) do not read it."
+        ),
+    )
+
+    public_download_enabled: bool = Field(
+        default=False,
+        description=(
+            "Let visitors of a public project download a pre-built offline bundle, once "
+            "the project owner turns it on for the project (#1480). Needs `enabled` too. "
+            "Visitors never build: the bundle is rebuilt after a save or an ingestion, at "
+            "the dashboard's default state, without the Python runtime and without the "
+            "exporter's email. Off by default (`features.static_export_public_download`)."
+        ),
+    )
+    public_download_default: bool = Field(
+        default=True,
+        description=(
+            "Whether a public project offers visitors its offline copies until its owner "
+            "decides (#1480). A public project's data are public, and every figure carries "
+            "its data anyway, so the offer is on by default; an owner can still turn it off "
+            "(`Project.public_offline_download`). Only acts with `public_download_enabled`."
+        ),
+    )
+    public_download_per_ip_per_minute: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Public bundle downloads one address may start per minute. Counted in Redis; "
+            "with Redis unreachable every download is refused (503), never let through."
+        ),
+    )
+    public_rebuild_delay_s: int = Field(
+        default=120,
+        ge=0,
+        description=(
+            "Seconds between the change that makes a public bundle stale and its rebuild, "
+            "so a burst of autosaves or a multi-collection ingestion costs one build."
+        ),
+    )
+    public_export_per_ip_max: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Exports of their own view a visitor (not an owner) may start from one address "
+            "per `public_export_window_s`, on top of the per-user limit: guest accounts "
+            "are made at will. Fail closed, as the other export limits."
+        ),
+    )
+    public_export_window_s: int = Field(
+        default=600, ge=1, description="Window of the per-address visitor export limit, in seconds."
+    )
+    build_per_user_max: int = Field(
+        default=5,
+        ge=1,
+        description="Static export builds one user may start per `build_per_user_window_s`.",
+    )
+    build_per_user_window_s: int = Field(
+        default=600, ge=1, description="Window of the per-user build limit, in seconds."
+    )
+    queue_max_pending: int = Field(
+        default=20,
+        ge=1,
+        description=(
+            "Static export builds waiting or running on the whole instance (owner exports "
+            "and public bundle rebuilds); one past it is refused with 429."
+        ),
+    )
+
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_STATIC_EXPORT_")
+
+
 # ── Root ──────────────────────────────────────────────────────────────────────
 
 
@@ -2964,13 +3488,15 @@ class Settings(BaseSettings):
 
     # Observability & development
     performance: PerformanceConfig = Field(default_factory=PerformanceConfig)
-    analytics: AnalyticsConfig = Field(default_factory=AnalyticsConfig)
+    usage_stats: UsageStatsConfig = Field(default_factory=UsageStatsConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
     version_check: VersionCheckConfig = Field(default_factory=VersionCheckConfig)
     google_analytics: GoogleAnalyticsConfig = Field(default_factory=GoogleAnalyticsConfig)
     branding: BrandingConfig = Field(default_factory=BrandingConfig)
     feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     profiling: ProfilingConfig = Field(default_factory=ProfilingConfig)
+    notebook_export: NotebookExportConfig = Field(default_factory=NotebookExportConfig)
+    static_export: StaticExportConfig = Field(default_factory=StaticExportConfig)
 
     disable_example_dashboards: bool = Field(
         default=False,

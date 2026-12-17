@@ -21,6 +21,7 @@ import { GlassPage, STROKE, useGlassPages } from '../chrome/variants/glass/pages
 import { usePageTitle } from '../branding';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import GroupsWorkspace from './GroupsWorkspace';
+import { appUrl } from 'depictio-react-core';
 
 /** Personal groups page: the groups the signed-in user belongs to, managed
  *  where they are a group admin. Reached from the profile page's group
@@ -47,7 +48,7 @@ const GroupsApp: React.FC = () => {
           <Stack align="center" gap="xs">
             <Icon icon="mdi:account-off" width={32} color="var(--mantine-color-gray-6)" />
             <Text c="dimmed">Sign in to see your groups.</Text>
-            <Button component="a" href="/auth" variant="light">
+            <Button component="a" href={appUrl('/auth')} variant="light">
               Sign In
             </Button>
           </Stack>
@@ -68,7 +69,7 @@ const GroupsApp: React.FC = () => {
           user?.is_admin ? (
             <Button
               component="a"
-              href="/admin/groups"
+              href={appUrl('/admin/groups')}
               variant="default"
               leftSection={<Settings size={17} strokeWidth={STROKE} aria-hidden />}
             >
@@ -129,7 +130,7 @@ const GroupsApp: React.FC = () => {
             {user?.is_admin && (
               <Button
                 component="a"
-                href="/admin/groups"
+                href={appUrl('/admin/groups')}
                 variant="subtle"
                 color="blue"
                 leftSection={<Icon icon="material-symbols:settings" width={16} />}
@@ -139,7 +140,7 @@ const GroupsApp: React.FC = () => {
             )}
             <Button
               component="a"
-              href="/profile"
+              href={appUrl('/profile')}
               variant="subtle"
               color="gray"
               leftSection={<Icon icon="mdi:arrow-left" width={16} />}

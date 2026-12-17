@@ -251,6 +251,9 @@ async def get_project_with_delta_locations(project_id: PyObjectId, current_user:
                             "last_aggregation": {"$arrayElemAt": ["$aggregation", -1]},
                         }
                     },
+                    # The files a recipe read are the ingestion report's to list,
+                    # not every project payload's to carry.
+                    {"$project": {"last_aggregation.source_files": 0}},
                 ],
                 "as": "delta_info",
             }

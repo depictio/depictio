@@ -704,9 +704,11 @@ def _figure_columns(component: dict[str, Any], dc_id: str) -> list[str] | None:
     if not known:
         return None
     kwargs = component.get("dict_kwargs") or {}
+    y = kwargs.get("y")
     wanted = {
         kwargs.get("x"),
-        kwargs.get("y"),
+        # `y` may list several columns (a wide-form series per column).
+        *(y if isinstance(y, list) else [y]),
         kwargs.get("color"),
         kwargs.get("hover_name"),
         component.get("selection_column"),

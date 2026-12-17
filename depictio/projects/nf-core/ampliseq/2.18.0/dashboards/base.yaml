@@ -22,13 +22,22 @@ main_dashboard:
   # Declared once here, read by every tab of the family: figures, advanced viz
   # and filter chips all colour a value the same way.
   category_colors:
-    '{GROUP_COL}': auto
+    # The groups come first: their pins are the palette's own colours, and the
+    # columns resolved after (Kingdom, Phylum) avoid them, so a composition bar
+    # split by group and stacked by phylum never draws one colour twice. The
+    # phyla the palette has no slot left for take its darker twins. A run
+    # grouped by another column colours its values with `auto`.
+    '{GROUP_COL}':
+      '*': auto
+      Groundwater: '#F68B33'
+      Riverwater: '#37ADA1'
+      Sediment: '#F288C0'
+      Soil: '#6495ED'
     Kingdom:
       '*': auto
-      Bacteria: '#1098ad'
-      Archaea: '#7048e8'
-      Eukaryota: '#c2255c'
-      Unclassified: '#adb5bd'
+      Bacteria: '#925FC4'
+      Archaea: '#EBD244'
+      Eukaryota: '#E53935'
     # The eight most abundant phyla of the run take the palette, largest first,
     # so the composition bars, the stacked composition and the tree agree; those
     # figures show the same eight and fold the rest into Other, kept grey.
@@ -42,7 +51,7 @@ main_dashboard:
   filter_sections:
   - name: Sample filters
     icon: mdi:filter-variant
-    color: teal
+    color: brandPrimary
     description: Applies to every tab
     persistent: true
     pin: top
@@ -462,7 +471,7 @@ main_dashboard:
       metadata_dc_id: 646b0f3c1e4a2d7f8e5b8cdc
       metadata_dc_tag: phylogenetic_tree_metadata_canonical
       taxon_col: taxon
-      color_col: Kingdom
+      color_col: Phylum
       collapse_rank: Phylum
       top_n: 8
       size_by: abundance
@@ -473,7 +482,7 @@ main_dashboard:
     title: Tree of life
     description: >-
       Which lineages make up the community, and do the groups carry them in different shares? Each
-      tip is one of the eight largest phyla, coloured by kingdom, with a dot whose area is its mean
+      tip is one of the eight largest phyla, coloured by phylum, with a dot whose area is its mean
       share of a sample's reads. The strip of dots beside it gives the same share inside each
       {GROUP_COL_DISPLAY} group.
 
@@ -639,6 +648,9 @@ tabs:
     index: mqc-sample-filter
     title: Sample ID
     layout: {x: 0, y: 0, w: 1, h: 3}
+  # QC overview tiles span the row: under Analysis > Split each one draws a panel
+  # per group plus Other, which a half-width tile would squeeze to unreadable.
+  # General Stats is taller: a table per group in Split, banded rows in Overlay.
   - component_type: multiqc
     workflow_tag: ampliseq
     data_collection_tag: multiqc_data
@@ -647,7 +659,7 @@ tabs:
     selected_plot: general_stats
     section: QC overview
     tag: am-mqc-general-stats
-    layout: {x: 0, y: 0, w: 8, h: 4}
+    layout: {x: 0, y: 0, w: 8, h: 6}
   - component_type: multiqc
     workflow_tag: ampliseq
     data_collection_tag: multiqc_data
@@ -656,7 +668,7 @@ tabs:
     selected_plot: Filtered Reads
     section: QC overview
     tag: am-mqc-cutadapt-filtered-reads
-    layout: {x: 0, y: 4, w: 8, h: 4}
+    layout: {x: 0, y: 6, w: 8, h: 4}
   - component_type: multiqc
     workflow_tag: ampliseq
     data_collection_tag: multiqc_data
@@ -665,7 +677,7 @@ tabs:
     selected_plot: Sequence Counts
     section: QC overview
     tag: am-mqc-fastqc-sequence-counts
-    layout: {x: 0, y: 8, w: 4, h: 4}
+    layout: {x: 0, y: 10, w: 8, h: 5}
   - component_type: multiqc
     workflow_tag: ampliseq
     data_collection_tag: multiqc_data
@@ -674,7 +686,7 @@ tabs:
     selected_plot: Sequence Quality Histograms
     section: QC overview
     tag: am-mqc-fastqc-quality-histograms
-    layout: {x: 4, y: 8, w: 4, h: 4}
+    layout: {x: 0, y: 15, w: 8, h: 5}
   # No `Per Sequence GC Content` panel. FastQC forces its x domain to 0-100 %GC
   # with 101 points per sample, but amplicon reads sit in a narrow GC band, so
   # most points lie at y=0 and the panel reads as a flat line at any size.
@@ -832,7 +844,7 @@ tabs:
     secondary_layout: box_plot
     display:
       icon_name: mdi:chart-bell-curve
-      icon_color: grape
+      icon_color: grape.4
       caption: median, with its spread
       decimals: 2
     section: Diversity at a glance
@@ -851,7 +863,7 @@ tabs:
     secondary_layout: histogram
     display:
       icon_name: mdi:counter
-      icon_color: violet
+      icon_color: grape.6
       caption: median, with its distribution
       decimals: 0
     section: Diversity at a glance
@@ -871,7 +883,7 @@ tabs:
     secondary_layout: box_plot
     display:
       icon_name: mdi:source-branch
-      icon_color: indigo
+      icon_color: grape.8
       caption: median, with its spread
       decimals: 2
     section: Diversity at a glance
@@ -891,7 +903,7 @@ tabs:
     coverage_max: 1
     display:
       icon_name: mdi:scale-balance
-      icon_color: pink
+      icon_color: grape.9
       caption: median, 0 to 1
       decimals: 2
     section: Diversity at a glance
@@ -940,6 +952,7 @@ tabs:
     layout: {x: 0, y: 0, w: 8, h: 6}
   # Takes the pieces of the group kwargs rather than spreading them: the box
   # colours by its own x axis, which the spread would name a second time.
+  # Split takes facet_col too, one box per panel.
   - component_type: figure
     workflow_tag: ampliseq
     data_collection_tag: alpha_diversity_multi_canonical
@@ -953,8 +966,10 @@ tabs:
       colors = depictio_group_kwargs.get('color_discrete_map') or depictio_category_colors.get('{GROUP_COL}') or {}
       d = df if grp in df.columns else df.with_columns(pl.lit('All samples').alias(grp))
       d = d.filter(pl.col('shannon').is_not_null() & pl.col(grp).is_not_null()).sort(grp)
-      fig = px.box(d.to_pandas(), x=grp, y='shannon', color=grp, color_discrete_map=colors, category_orders=depictio_group_kwargs.get('category_orders') or {}, points='all', hover_data=['sample_id'], labels={grp: '', 'shannon': 'Shannon'})
+      fig = px.box(d.to_pandas(), x=grp, y='shannon', color=grp, color_discrete_map=colors, category_orders=depictio_group_kwargs.get('category_orders') or {}, facet_col=depictio_group_kwargs.get('facet_col'), facet_col_wrap=depictio_group_kwargs.get('facet_col_wrap', 0), points='all', hover_data=['sample_id'], labels={grp: '', 'shannon': 'Shannon'})
       fig.update_layout(showlegend=False)
+      if depictio_group_kwargs.get('facet_col'):
+          fig.update_xaxes(matches=None, categoryorder='trace', showticklabels=False)
     section: Group comparison
     tag: am-alpha-boxplot-by-group
     index: alpha-boxplot-by-group
@@ -1076,7 +1091,7 @@ tabs:
     breakdown_col: '{GROUP_COL}'
     display:
       icon_name: mdi:flask-outline
-      icon_color: violet
+      icon_color: pink.4
       caption: one point each, by {GROUP_COL_DISPLAY}
     section: Ordination at a glance
     tag: am-ord-card-samples
@@ -1095,7 +1110,7 @@ tabs:
     coverage_max: 1
     display:
       icon_name: mdi:sigma
-      icon_color: pink
+      icon_color: pink.8
       caption: share of the Bray-Curtis variation
       format: percent
     section: Ordination at a glance
@@ -1222,7 +1237,7 @@ tabs:
       (low) through white to red (high), and no cut-off is drawn.
 
       Source: Ward 1963, https://doi.org/10.1080/01621459.1963.10500845
-    layout: {x: 0, y: 0, w: 8, h: 5}
+    layout: {x: 0, y: 0, w: 8, h: 8}
 - title: Community & Diversity
   subtitle: Which taxa make up the samples, and which do groups share?
   tab_group: Taxa
@@ -1345,7 +1360,7 @@ tabs:
     breakdown_col: Kingdom
     display:
       icon_name: mdi:bacteria-outline
-      icon_color: teal
+      icon_color: teal.4
       caption: split by kingdom
     section: Community at a glance
     tag: am-comm-card-phyla
@@ -1364,7 +1379,7 @@ tabs:
     breakdown_col: Kingdom
     display:
       icon_name: mdi:bacteria-outline
-      icon_color: teal
+      icon_color: teal.4
       caption: split by kingdom
     section: Community at a glance
     tag: am-comm-card-phyla-sintax
@@ -1387,7 +1402,7 @@ tabs:
     breakdown_col: sample_id
     display:
       icon_name: mdi:family-tree
-      icon_color: cyan
+      icon_color: teal.6
       caption: the richest samples
     section: Community at a glance
     tag: am-comm-card-classes
@@ -1406,7 +1421,7 @@ tabs:
     breakdown_col: '{GROUP_COL}'
     display:
       icon_name: mdi:sitemap
-      icon_color: blue
+      icon_color: teal.8
       caption: the richest, by {GROUP_COL_DISPLAY}
     section: Community at a glance
     tag: am-comm-card-orders
@@ -1425,7 +1440,7 @@ tabs:
     breakdown_col: Phylum
     display:
       icon_name: mdi:graph-outline
-      icon_color: indigo
+      icon_color: teal.9
       caption: the richest phyla
     section: Community at a glance
     tag: am-comm-card-families
@@ -1434,7 +1449,8 @@ tabs:
     description: Distinct families present in the samples in view.
     layout: {x: 6, y: 0, w: 2, h: 2}
   # One 100% bar per group. Colour is the phylum, so the figure takes the group
-  # column and its order from the kwargs and never spreads them.
+  # column and its order from the kwargs and never spreads them. Split takes
+  # facet_col too, one bar per panel.
   - component_type: figure
     workflow_tag: ampliseq
     data_collection_tag: taxonomy_rel_abundance
@@ -1450,9 +1466,12 @@ tabs:
       d = d.filter(pl.col(grp).is_not_null()).with_columns(pl.when(pl.col('Phylum').is_in(top)).then(pl.col('Phylum')).otherwise(pl.lit('Other')).alias('Phylum'))
       shares = d.group_by([grp, 'Phylum']).agg(pl.col('rel_abundance').sum().alias('n')).with_columns((pl.col('n') / pl.col('n').sum().over(grp) * 100).alias('share')).sort(grp)
       orders = dict(depictio_group_kwargs.get('category_orders') or {}, Phylum=top + ['Other'])
-      fig = px.bar(shares.to_pandas(), x='share', y=grp, color='Phylum', orientation='h', category_orders=orders, color_discrete_map=depictio_category_colors.get('Phylum') or {}, labels={grp: '', 'share': 'Share of the community (%)'})
+      fig = px.bar(shares.to_pandas(), x='share', y=grp, color='Phylum', orientation='h', category_orders=orders, facet_col=depictio_group_kwargs.get('facet_col'), facet_col_wrap=depictio_group_kwargs.get('facet_col_wrap', 0), color_discrete_map=depictio_category_colors.get('Phylum') or {}, labels={grp: '', 'share': 'Share of the community (%)'})
       fig.update_layout(barmode='stack', xaxis_range=[0, 100], margin=dict(t=10))
       fig.update_yaxes(automargin=True)
+      if depictio_group_kwargs.get('facet_col'):
+          fig.update_yaxes(matches=None, categoryorder='trace', showticklabels=False)
+          fig.update_layout(margin=dict(t=30))
     section: Composition
     tag: am-comm-composition-by-group
     index: comm-composition-by-group
@@ -1484,9 +1503,12 @@ tabs:
       d = d.filter(pl.col(grp).is_not_null()).with_columns(pl.when(pl.col('Phylum').is_in(top)).then(pl.col('Phylum')).otherwise(pl.lit('Other')).alias('Phylum'))
       shares = d.group_by([grp, 'Phylum']).agg(pl.col('rel_abundance').sum().alias('n')).with_columns((pl.col('n') / pl.col('n').sum().over(grp) * 100).alias('share')).sort(grp)
       orders = dict(depictio_group_kwargs.get('category_orders') or {}, Phylum=top + ['Other'])
-      fig = px.bar(shares.to_pandas(), x='share', y=grp, color='Phylum', orientation='h', category_orders=orders, color_discrete_map=depictio_category_colors.get('Phylum') or {}, labels={grp: '', 'share': 'Share of the community (%)'})
+      fig = px.bar(shares.to_pandas(), x='share', y=grp, color='Phylum', orientation='h', category_orders=orders, facet_col=depictio_group_kwargs.get('facet_col'), facet_col_wrap=depictio_group_kwargs.get('facet_col_wrap', 0), color_discrete_map=depictio_category_colors.get('Phylum') or {}, labels={grp: '', 'share': 'Share of the community (%)'})
       fig.update_layout(barmode='stack', xaxis_range=[0, 100], margin=dict(t=10))
       fig.update_yaxes(automargin=True)
+      if depictio_group_kwargs.get('facet_col'):
+          fig.update_yaxes(matches=None, categoryorder='trace', showticklabels=False)
+          fig.update_layout(margin=dict(t=30))
     section: Composition
     tag: am-comm-sintax-composition
     index: comm-sintax-composition
@@ -1547,9 +1569,6 @@ tabs:
       - Kingdom
       - Phylum
       - Class
-      # tab10 over the tab20 default: three ranks deep, the wide palette pairs a
-      # light and a dark shade of one hue for neighbouring phyla.
-      palette: tab10
       # Every arc: the 0.5% default drops the rare taxa, and the long tail of an
       # amplicon run is a result, not noise.
       min_percent: 0
@@ -1587,8 +1606,9 @@ tabs:
       # the main tab's category_colors.
       color_intersections_by: set
       set_category_column: '{GROUP_COL}'
-      # Phylum, not the full lineage: one legend entry per phylum.
+      # Kingdom and Phylum, not the full lineage: two annotation tracks.
       default_annotation_cols:
+      - Kingdom
       - Phylum
     section: Set overlap
     tag: am-comm-upset
@@ -1601,7 +1621,7 @@ tabs:
 
       How to read: a tall bar for all groups together is the shared core, and tall single-group bars
       are phyla specific to one group. Few shared phyla means very different communities. An
-      annotation track under the bars breaks each combination down by phylum.
+      annotation track under the bars breaks each combination down by kingdom and phylum.
 
       Lines and annotations: no reference line is drawn. Bars are sorted by size, largest first, and
       every combination of at least one phylum is shown.
@@ -1611,7 +1631,10 @@ tabs:
       Note: a phylum counts as present in a group when its relative abundance is above 0.1% in at
       least one sample of that group. This presence level is set by the dashboard's recipe to drop
       noise and is not a published cut-off.
-    layout: {x: 0, y: 0, w: 8, h: 5}
+
+      Note: the sets are the groups, so this plot follows a filter on the group but not one on
+      individual samples. A sample pick leaves it unchanged.
+    layout: {x: 0, y: 0, w: 8, h: 8}
   - component_type: table
     workflow_tag: ampliseq
     data_collection_tag: taxonomy_rel_abundance
@@ -1758,7 +1781,7 @@ tabs:
     breakdown_col: Kingdom
     display:
       icon_name: mdi:bacteria-outline
-      icon_color: cyan
+      icon_color: red.4
       caption: split by kingdom
     section: Calls at a glance
     tag: am-diff-card-tested
@@ -1778,7 +1801,7 @@ tabs:
     breakdown_col: contrast
     display:
       icon_name: mdi:check-decagram
-      icon_color: red
+      icon_color: red.6
       caption: q < 0.05, by contrast
     section: Calls at a glance
     tag: am-diff-card-significant
@@ -1798,7 +1821,7 @@ tabs:
     breakdown_col: contrast
     display:
       icon_name: mdi:arrow-up-bold-outline
-      icon_color: pink
+      icon_color: red.8
       caption: calls, by contrast
     section: Calls at a glance
     tag: am-diff-card-enriched
@@ -1818,7 +1841,7 @@ tabs:
     breakdown_col: contrast
     display:
       icon_name: mdi:arrow-down-bold-outline
-      icon_color: blue
+      icon_color: red.9
       caption: calls, by contrast
     section: Calls at a glance
     tag: am-diff-card-depleted
@@ -2050,7 +2073,7 @@ tabs:
     breakdown_col: Kingdom
     display:
       icon_name: mdi:dna
-      icon_color: lime
+      icon_color: lime.4
       caption: one tip each, by kingdom
     section: Tree at a glance
     tag: am-phylo-card-asvs
@@ -2068,7 +2091,7 @@ tabs:
     secondary_layout: completeness
     display:
       icon_name: mdi:check-circle-outline
-      icon_color: teal
+      icon_color: lime.6
       caption: ASVs assigned down to a genus
     section: Tree at a glance
     tag: am-phylo-card-classified
@@ -2088,7 +2111,7 @@ tabs:
     threshold_direction: min
     display:
       icon_name: mdi:target
-      icon_color: orange
+      icon_color: lime.8
       caption: median; at or above 0.7, the classifier's default
       decimals: 2
     section: Tree at a glance
@@ -2109,7 +2132,7 @@ tabs:
     breakdown_col: Phylum
     display:
       icon_name: mdi:tag-multiple-outline
-      icon_color: grape
+      icon_color: lime.9
       caption: the richest phyla
     section: Tree at a glance
     tag: am-phylo-card-genera
@@ -2271,7 +2294,7 @@ tabs:
     column_type: object
     display:
       icon_name: mdi:dna
-      icon_color: indigo
+      icon_color: indigo.4
     section: Reconstruction at a glance
     tag: am-sidle-card-features
     index: sidle-card-features
@@ -2287,7 +2310,7 @@ tabs:
     column_type: object
     display:
       icon_name: mdi:flask-outline
-      icon_color: violet
+      icon_color: indigo.6
     section: Reconstruction at a glance
     tag: am-sidle-card-samples
     index: sidle-card-samples
@@ -2305,7 +2328,7 @@ tabs:
     breakdown_col: Kingdom
     display:
       icon_name: mdi:bacteria-outline
-      icon_color: teal
+      icon_color: indigo.8
       caption: split by kingdom
     section: Reconstruction at a glance
     tag: am-sidle-card-phyla
@@ -2323,7 +2346,7 @@ tabs:
     secondary_layout: histogram
     display:
       icon_name: mdi:vector-link
-      icon_color: orange
+      icon_color: indigo.9
       decimals: 1
     section: Reconstruction at a glance
     tag: am-sidle-card-regions

@@ -8,7 +8,7 @@
  * each render's copyable `renders_as` YAML, and a collapsible fixture-data preview.
  * Styling mirrors the Depictio viewer (Card/ThemeIcon/Mantine tokens, no hex chrome).
  */
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Accordion,
   ActionIcon,
@@ -17,22 +17,25 @@ import {
   Box,
   Button,
   Card,
+  Center,
   Code,
   Collapse,
   Divider,
   Group,
   Image,
+  Loader,
   Paper,
   Popover,
   Stack,
+  Switch,
   Text,
   ThemeIcon,
   Title,
   Tooltip,
 } from '@mantine/core';
-import { AgGridReact } from 'ag-grid-react';
 import { Icon } from '@iconify/react';
-import { ComponentRenderer, bulkComputeCards } from 'depictio-react-core';
+import { CategoryColorsContext, ComponentRenderer, bulkComputeCards } from 'depictio-react-core';
+import type { CategoryColorSource } from 'depictio-react-core';
 import type { CatalogRender, StoredMetadata } from 'depictio-react-core';
 import { buildTileSnippet } from '../catalog-shared/tileSnippet';
 import {
@@ -48,8 +51,29 @@ import {
   logoFor,
   metaFor,
   nfCoreLabel,
+  useCatalogPaper,
 } from './shared';
-import type { FixturePreview, OutputEntry, OutputInfo } from './shared';
+import { CategoryTag } from './shared';
+import type { CatalogGlobal, FixturePreview, OutputEntry, OutputInfo } from './shared';
+import ChunkErrorBoundary from './ChunkErrorBoundary';
+import { ModuleHistoryModal, useModuleHistory } from './ModuleVersions';
+import RenderSwitcher from '../catalog-shared/RenderSwitcher';
+import type { SwitcherRender } from '../catalog-shared/RenderSwitcher';
+import { ensureOutputLoaded, isLazy, isOutputLoaded } from './lazyOutput';
+import CatalogHeader from './CatalogHeader';
+import { figureHasMarks, setPreviewMarks, usePreviewMarks } from '../offline/previewMarks';
+import VersionChip from './VersionChip';
+import { firstRender } from './renderGroups';
+
+
+/** The colours the output's figures give a card's breakdown values (`_category_colors`,
+ *  from the payload), as the dashboard a card normally reads them from. */
+function cardColourSource(rec: Record<string, unknown>): CategoryColorSource | null {
+  const colours = rec._category_colors;
+  return colours && typeof colours === 'object'
+    ? { category_colors: colours as CategoryColorSource['category_colors'] }
+    : null;
+}
 
 const DASHBOARD_ID = 'catalog-preview';
 
@@ -75,7 +99,7 @@ class CellBoundary extends React.Component<
 }
 
 const OutputInfoPanel: React.FC<{ out: OutputInfo }> = ({ out }) => (
-  <Paper withBorder radius="md" p="md" bg="var(--mantine-color-default-hover)">
+  <Paper withBorder radius="md" p="md" bg="var(--mantine-color-default-hover)" className="cp-info">
     <Stack gap={6}>
       {out.fixture ? (
         <InfoRow label="Fixture">
@@ -128,16 +152,19 @@ const OutputInfoPanel: React.FC<{ out: OutputInfo }> = ({ out }) => (
   </Paper>
 );
 
+// ag-grid is only needed once a fixture panel is shown — keep it off the first paint.
+const FixtureGrid = lazy(() => import('./FixtureGrid'));
+
 const FixturePreviewPanel: React.FC<{ fixture: FixturePreview; theme?: string }> = ({
   fixture,
   theme,
-}) => (
-  <Accordion variant="separated" chevronPosition="left" radius="md">
+}) => {
+  const { accentVar } = useCatalogPaper();
+  return (
+  <Accordion variant="separated" chevronPosition="left" radius="md" className="cp-fixture">
     <Accordion.Item value="fixture">
       <Accordion.Control
-        icon={
-          <Icon icon="mdi:table-large" width={18} color={`var(--mantine-color-${CATALOG_ACCENT}-5)`} />
-        }
+        icon={<Icon icon="mdi:table-large" width={18} color={accentVar} />}
       >
         <Text size="sm" fw={600}>
           Fixture data — first {fixture.rows.length} of {fixture.total} rows
@@ -148,23 +175,17 @@ const FixturePreviewPanel: React.FC<{ fixture: FixturePreview; theme?: string }>
           className={theme === 'dark' ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}
           style={{ height: 360, width: '100%' }}
         >
-          <AgGridReact
-            rowData={fixture.rows}
-            columnDefs={fixture.columns.map((c) => ({
-              field: c,
-              headerName: c,
-              sortable: true,
-              filter: true,
-              resizable: true,
-            }))}
-            defaultColDef={{ flex: 1, minWidth: 110, resizable: true }}
-            suppressFieldDotNotation
-          />
+          <ChunkErrorBoundary>
+            <Suspense fallback={<Loader size="xs" m="md" />}>
+              <FixtureGrid fixture={fixture} />
+            </Suspense>
+          </ChunkErrorBoundary>
         </div>
       </Accordion.Panel>
     </Accordion.Item>
   </Accordion>
-);
+  );
+};
 
 const CollapsibleBar: React.FC<{
   icon: string;
@@ -266,13 +287,42 @@ const OutputView: React.FC<{
   /** Owning tool id — the first half of the `use:` handle. Not on OutputEntry
    *  (an output is listed under its tool), so the gallery passes it down. */
   toolId?: string;
-}> = ({ entry, onBack, theme, renderId, tileHeight, variant = 'page', toolId }) => {
+  /** The owning tool's category (`stage`), shown next to the title. */
+  toolStage?: string | null;
+}> = ({ entry, onBack, theme, renderId, tileHeight, variant = 'page', toolId, toolStage }) => {
   const out = entry.output;
+  // The owning tool, for its history across releases (site build only): the index
+  // names it on the output (`tool_id`), an older one only by listing.
+  const catalog = window.__CATALOG_PREVIEW__ as unknown as CatalogGlobal | undefined;
+  const ownerId =
+    out.tool_id ??
+    toolId ??
+    catalog?.tools?.find((t) => t.outputs.some((o) => o.output.id === out.id))?.id;
+  const ownerVersion = out.module_version ?? catalog?.tools?.find((t) => t.id === ownerId)?.version;
+  const historyState = useModuleHistory(isLazy(catalog) ? catalog : undefined, ownerId);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const fixture = entry.fixturePreview;
   const renders = entry.renders as unknown as StoredMetadata[];
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const { paper, tone } = useCatalogPaper();
+  // Opens on the first plot, whatever the authored order put first.
+  const [selectedIdx, setSelectedIdx] = useState(() =>
+    firstRender(renders.map((m) => String(m.component_type))),
+  );
+  const switcherRenders = useMemo<SwitcherRender[]>(
+    () =>
+      renders.map((m) => {
+        const rec = m as Record<string, unknown>;
+        return {
+          type: String(m.component_type),
+          kind: (rec._variant as string) || metaFor(m.component_type).name,
+          title: typeof rec.title === 'string' ? rec.title : '',
+        };
+      }),
+    [renders],
+  );
   const [cardValues, setCardValues] = useState<Record<string, unknown>>({});
   const [cardSecondary, setCardSecondary] = useState<Record<string, Record<string, unknown>>>({});
+  const marksOn = usePreviewMarks();
 
   useEffect(() => {
     bulkComputeCards(DASHBOARD_ID, []).then((r) => {
@@ -292,15 +342,20 @@ const OutputView: React.FC<{
       );
     }
     return (
-      <CellBoundary label={String(m.component_type)}>
-        <ComponentRenderer
-          metadata={m}
-          filters={[]}
-          dashboardId={DASHBOARD_ID}
-          cardValue={cardValues[m.index]}
-          cardSecondaryValues={cardSecondary[m.index]}
-          cardLoading={false}
-        />
+      // Keyed on the marks switch: the figure fetches again, with or without them.
+      <CellBoundary key={`${m.index}:${marksOn}`} label={String(m.component_type)}>
+        <ChunkErrorBoundary>
+          <CategoryColorsContext.Provider value={cardColourSource(rec)}>
+            <ComponentRenderer
+              metadata={m}
+              filters={[]}
+              dashboardId={DASHBOARD_ID}
+              cardValue={cardValues[m.index]}
+              cardSecondaryValues={cardSecondary[m.index]}
+              cardLoading={false}
+            />
+          </CategoryColorsContext.Provider>
+        </ChunkErrorBoundary>
       </CellBoundary>
     );
   };
@@ -311,6 +366,23 @@ const OutputView: React.FC<{
     if (!target) return null;
     return (
       <BareOutputView target={target} renderOne={renderOne} tileHeight={tileHeight} />
+    );
+  }
+
+  // Paper: a page of its own is one more Depictio page, the app's floating top
+  // bar with a trail back to the catalogue, and the output in a paper pane.
+  if (paper && variant === 'page') {
+    return (
+      <div className="gp-shell cp-shell" data-view="output">
+        <CatalogHeader context={out.name || out.id} onHome={onBack} />
+        <main className="gp-main cp-main">
+          <div className="gp-page">
+            <div className="cp-pane cp-page-pane">
+              <OutputView entry={entry} theme={theme} variant="pane" toolId={toolId} />
+            </div>
+          </div>
+        </main>
+      </div>
     );
   }
 
@@ -345,7 +417,13 @@ const OutputView: React.FC<{
   const snippet = active && activeRender ? buildTileSnippet(snippetCtx, activeRender) : '';
 
   return (
-    <Stack gap={0} h={pane ? '100%' : undefined} style={{ minHeight: 0 }}>
+    <Stack
+      gap={0}
+      h={pane ? '100%' : undefined}
+      className="cp-out"
+      data-variant={variant}
+      style={{ minHeight: 0 }}
+    >
       {/* Header — identity left, references right. Add / Edit are the builder's
           alone: there is no dashboard here to add to. */}
       <Group
@@ -354,6 +432,7 @@ const OutputView: React.FC<{
         gap="sm"
         justify="space-between"
         wrap="nowrap"
+        className="cp-out-head"
         style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
       >
         <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
@@ -370,20 +449,62 @@ const OutputView: React.FC<{
           ) : (
             <Image src={logoFor(theme)} h={24} w="auto" fit="contain" />
           )}
-          <Text size="sm" fw={600} style={{ flexShrink: 0 }}>
-            {out.name || out.id}
-          </Text>
-          <Code fz={10} style={{ flexShrink: 0 }}>
-            {out.id}
-          </Code>
-          {out.description ? (
-            <Text size="xs" c="dimmed" lineClamp={1} style={{ minWidth: 0 }}>
-              {out.description}
-            </Text>
-          ) : null}
+          <Box style={{ minWidth: 0 }}>
+            <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+              <Text size="sm" fw={700} className="cp-out-title" truncate>
+                {out.name || out.id}
+              </Text>
+              {toolStage !== undefined ? <CategoryTag stage={toolStage} /> : null}
+            </Group>
+            <Group gap={8} wrap="nowrap" mt={3} className="cp-out-meta" style={{ minWidth: 0 }}>
+              <Code fz={10} className="cp-out-id" style={{ flexShrink: 0 }}>
+                {out.id}
+              </Code>
+              <VersionChip
+                out={out}
+                toolId={ownerId}
+                renderVersion={(active as Record<string, unknown> | undefined)?._version as
+                  | string
+                  | undefined}
+                renderLabel={
+                  (active as Record<string, unknown> | undefined)?.title
+                    ? `“${String((active as Record<string, unknown>).title)}”`
+                    : undefined
+                }
+                history={
+                  historyState?.history
+                    ? {
+                        count: historyState.history.versions.length,
+                        onOpen: () => setHistoryOpen(true),
+                      }
+                    : undefined
+                }
+              />
+              {out.description ? (
+                <Text size="xs" c="dimmed" truncate style={{ minWidth: 0 }}>
+                  {out.description}
+                </Text>
+              ) : null}
+            </Group>
+          </Box>
         </Group>
 
         <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+          {figureHasMarks(active?.index) ? (
+            <Tooltip
+              label="Bar values, group sizes, cell values and the note on what is not shown, drawn like a dashboard tile"
+              withArrow
+              multiline
+              w={260}
+            >
+              <Switch
+                size="xs"
+                label="Automatic marks"
+                checked={marksOn}
+                onChange={(e) => setPreviewMarks(e.currentTarget.checked)}
+              />
+            </Tooltip>
+          ) : null}
           <Popover position="bottom-end" withArrow shadow="md" width={400}>
             <Popover.Target>
               <Tooltip label="Details" withArrow>
@@ -420,7 +541,7 @@ const OutputView: React.FC<{
                 <Tooltip label="YAML reference" withArrow>
                   <ActionIcon
                     variant="subtle"
-                    color={CATALOG_ACCENT}
+                    color={paper ? 'gray' : CATALOG_ACCENT}
                     size="md"
                     aria-label="Show use snippet"
                   >
@@ -448,47 +569,32 @@ const OutputView: React.FC<{
             </Popover>
           ) : null}
 
-          <Badge variant="light" size="sm" color={CATALOG_ACCENT} radius="sm">
+          <Badge
+            variant="light"
+            size="sm"
+            color={paper ? 'gray' : CATALOG_ACCENT}
+            radius="sm"
+            className="gp-tag-plain cp-count"
+          >
             {renders.length} component{renders.length === 1 ? '' : 's'}
           </Badge>
         </Group>
       </Group>
 
-      {/* Render switcher */}
-      <Group
+      {/* Render switcher, two levels: the kinds, then the chosen kind's renders
+          (shared with the builder's "Pick from catalog" panel). */}
+      <RenderSwitcher
         px={pane ? 'md' : 'lg'}
-        py={6}
-        gap={4}
-        wrap="wrap"
-        style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
-      >
-        {renders.map((m, i) => {
-          const meta = metaFor(m.component_type);
-          const rec = m as Record<string, unknown>;
-          const variantLabel = (rec._variant as string) || meta.name;
-          const isActive = i === selectedIdx;
-          return (
-            <Button
-              key={m.index}
-              size="xs"
-              variant={isActive ? 'light' : 'subtle'}
-              color={meta.color}
-              leftSection={<Icon icon={meta.icon} width={13} />}
-              onClick={() => setSelectedIdx(i)}
-              styles={{
-                root: { fontWeight: isActive ? 600 : 400, flexShrink: 0 },
-                label: { lineHeight: 1.5, overflow: 'visible' },
-              }}
-            >
-              {variantLabel}
-            </Button>
-          );
-        })}
-      </Group>
+        renders={switcherRenders}
+        selectedIdx={selectedIdx}
+        onSelect={setSelectedIdx}
+        tabsColor={paper ? tone : CATALOG_ACCENT}
+      />
 
       {/* Preview */}
       <Box
         p={pane ? 'md' : 'lg'}
+        className="cp-stage"
         style={pane ? { flex: 1, minHeight: 0, overflowY: 'auto' } : undefined}
       >
         {active ? (
@@ -497,14 +603,19 @@ const OutputView: React.FC<{
                 its edge: at a third of the width, hugging the left reads as a
                 component that failed to fill its box. */}
             <Box
-              h={activeHeight}
+              // A card is as tall as what it holds: a multi-metric card (hero,
+              // strip, median and max) outgrows the bare KPI's height and was
+              // cut at both ends. Other types keep a fixed stage.
+              h={active.component_type === 'card' ? undefined : activeHeight}
+              mih={active.component_type === 'card' ? activeHeight : undefined}
               maw={PREVIEW_MAX_WIDTH[active.component_type]}
               mx={PREVIEW_MAX_WIDTH[active.component_type] ? 'auto' : undefined}
+              className="cp-frame"
             >
               {renderOne(active)}
             </Box>
-            <Group gap={6} mt="xs" wrap="nowrap">
-              <Code fz={10} c="dimmed">
+            <Group gap={6} mt="xs" wrap="nowrap" className="cp-frame-foot">
+              <Code fz={10} c="dimmed" className="cp-out-id">
                 {active.index}
               </Code>
               <CopyYaml
@@ -519,9 +630,76 @@ const OutputView: React.FC<{
             <FixturePreviewPanel fixture={fixture} theme={theme} />
           </Box>
         ) : null}
+        {historyState?.history ? (
+          <ModuleHistoryModal
+            opened={historyOpen}
+            onClose={() => setHistoryOpen(false)}
+            entry={entry}
+            moduleVersion={ownerVersion}
+            state={historyState}
+            theme={theme}
+          />
+        ) : null}
       </Box>
     </Stack>
   );
 };
 
-export default OutputView;
+/** Loads the output's payload first when running as the multi-file site
+ *  (`g.lazyOutputs`); in the single-file bundle it is a pass-through. */
+const LazyOutputView: React.FC<React.ComponentProps<typeof OutputView>> = (props) => {
+  const g = window.__CATALOG_PREVIEW__ as unknown as CatalogGlobal | undefined;
+  const id = props.entry.output.id;
+  // ok:false outputs have no data file (the entry carries `error`): never fetch.
+  const lazy = isLazy(g) && props.entry.ok !== false;
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ id: string; error?: string } | null>(
+    !lazy || isOutputLoaded(id) ? { id } : null,
+  );
+  useEffect(() => {
+    if (!lazy || !g || isOutputLoaded(id)) {
+      setState({ id });
+      return;
+    }
+    let cancelled = false;
+    setState(null);
+    ensureOutputLoaded(g, props.entry).then(
+      () => !cancelled && setState({ id }),
+      (e) => !cancelled && setState({ id, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, lazy, attempt]);
+
+  if (state === null || state.id !== id) {
+    return (
+      <Center h={props.variant === 'pane' ? '60%' : '100vh'} p="xl">
+        <Stack align="center" gap="xs">
+          <Loader size="sm" />
+          <Text size="sm" c="dimmed">
+            Loading {props.entry.output.name || id}…
+          </Text>
+        </Stack>
+      </Center>
+    );
+  }
+  if (state.error) {
+    return (
+      <Box p="lg">
+        <Alert color="red" variant="light" title="Could not load this output">
+          {state.error}
+          <div>
+            <Button size="xs" mt="xs" variant="light" color="red" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      </Box>
+    );
+  }
+  return <OutputView {...props} />;
+};
+
+export default LazyOutputView;

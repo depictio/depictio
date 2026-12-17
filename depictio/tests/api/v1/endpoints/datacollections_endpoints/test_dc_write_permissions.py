@@ -62,12 +62,13 @@ def _run(action, user, project, groups=()):
     """Run one write endpoint against ``project``; True if it was allowed."""
     collection = MagicMock()
     collection.find_one.return_value = project
-    collection.update_one.return_value = SimpleNamespace(modified_count=1)
+    collection.update_one.return_value = SimpleNamespace(matched_count=1, modified_count=1)
     with (
         patch(f"{MODULE}.projects_collection", collection),
         patch(f"{MODULE}.get_user_group_ids", return_value=list(groups)),
         patch(f"{MODULE}._cleanup_s3_delta_table", new=AsyncMock()),
         patch(f"{MODULE}._delete_orphan_links_for_dc", return_value=0),
+        patch(f"{MODULE}.deltatables_collection", MagicMock()),
     ):
         if action == "rename":
             coro = utils._update_data_collection_name(str(DC_ID), "new", user)
@@ -152,3 +153,32 @@ class TestPropertyNames:
         ):
             asyncio.run(utils._update_dc_specific_properties(str(DC_ID), {key: 1}, owner))
         assert exc_info.value.status_code == 400
+
+
+class TestUnchangedProperties:
+    """A MultiQC refresh stores the same samples and modules again."""
+
+    @staticmethod
+    def _store(matched_count: int):
+        collection = MagicMock()
+        collection.find_one.return_value = _project()
+        collection.update_one.return_value = SimpleNamespace(
+            matched_count=matched_count, modified_count=0
+        )
+        with (
+            patch(f"{MODULE}.projects_collection", collection),
+            patch(f"{MODULE}.get_user_group_ids", return_value=[]),
+        ):
+            return asyncio.run(
+                utils._update_dc_specific_properties(
+                    str(DC_ID), {"samples": ["a"]}, _user(admin=True)
+                )
+            )
+
+    def test_storing_the_values_already_there_succeeds(self):
+        assert self._store(matched_count=1)
+
+    def test_a_collection_gone_since_the_access_check_is_404(self):
+        with pytest.raises(HTTPException) as exc_info:
+            self._store(matched_count=0)
+        assert exc_info.value.status_code == 404

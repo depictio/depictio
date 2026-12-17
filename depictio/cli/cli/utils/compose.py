@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -56,6 +56,7 @@ from depictio.models.components.advanced_viz.catalog import (
     Render,
     load_catalog_entries,
 )
+from depictio.recipes import SOURCE_LINE_COLUMN
 
 DASHBOARD_FILE = "dashboards/composed.yaml"
 GENERAL_STATS_FILE = "general_stats.tsv"
@@ -75,15 +76,19 @@ TABULAR = {
 }
 STAGE_STYLE: dict[str, tuple[str, str]] = {
     "qc": ("mdi:check-decagram", "teal"),
-    "alignment": ("mdi:dna", "blue"),
+    "alignment": ("mdi:align-horizontal-left", "blue"),
+    "assembly": ("mdi:puzzle-outline", "lime"),
     "quantification": ("mdi:chart-bar", "cyan"),
-    "peaks": ("mdi:chart-bell-curve", "grape"),
-    "variants": ("mdi:dna", "red"),
-    "fusions": ("mdi:set-merge", "pink"),
-    "taxonomy": ("mdi:bacteria-outline", "green"),
-    "annotation": ("mdi:file-document-outline", "violet"),
-    "immune": ("mdi:account-group-outline", "indigo"),
+    "single_cell": ("mdi:circle-multiple-outline", "grape"),
     "differential": ("mdi:scale-balance", "orange"),
+    "variants": ("mdi:dna", "red"),
+    "tumour_profiling": ("mdi:microscope", "pink"),
+    "fusions": ("mdi:set-merge", "pink"),
+    "epigenomics": ("mdi:chart-bell-curve", "violet"),
+    "taxonomy": ("mdi:bacteria-outline", "green"),
+    "genome_annotation": ("mdi:file-tree-outline", "indigo"),
+    "functional_annotation": ("mdi:file-document-outline", "violet"),
+    "immune": ("mdi:account-group-outline", "indigo"),
     "benchmarking": ("mdi:shield-check-outline", "yellow"),
     "other": ("mdi:folder-outline", "gray"),
 }
@@ -165,35 +170,68 @@ def include_regex(pattern: str) -> str:
     return glob_regex(pattern)
 
 
-def find_regexes(output: CatalogOutput) -> list[str]:
+# A glob with no folder and no literal name (``*.tsv``): it says only the extension.
+_BARE_GLOB = re.compile(r"^(?:\*\*/)?\*\.[A-Za-z0-9]{1,5}(?:\.gz)?$")
+
+
+def find_regexes(output: CatalogOutput, *, strict: bool = False) -> list[str]:
+    """The regexes of an output's ``find`` rules.
+
+    ``strict`` is for naming a file after what it looks like (the builder's
+    "Recognized" hint): only the canonical ``path_glob`` counts, not its
+    looser alternates (``**/*summary.txt``), and a glob that is nothing but an
+    extension (``*.tsv``) recognises no output.
+    """
     find = output.find
     if find.path_glob:
-        return [glob_regex(g) for g in find.path_globs()]
+        globs = [find.path_glob] if strict else find.path_globs()
+        if strict:
+            globs = [g for g in globs if not _BARE_GLOB.match(g)]
+        return [glob_regex(g) for g in globs]
     if find.filename:
         return [filename_regex(find.filename)]
     return []
 
 
+def _render_label(render) -> str:
+    return f"{render.component}:{render.kind}" if render.kind else str(render.component)
+
+
 def match_files(
-    files: Sequence[str], entries: Iterable[CatalogEntry] | None = None
+    files: Sequence[str],
+    entries: Iterable[CatalogEntry] | None = None,
+    *,
+    strict: bool = False,
+    columns_of: Callable[[str], Sequence[str] | None] | None = None,
 ) -> list[CatalogMatch]:
-    """``match_run_dir`` over an already-walked file list: one walk, not one per output."""
+    """``match_run_dir`` over an already-walked file list: one walk, not one per output.
+
+    ``columns_of`` (file -> its columns, None when unknown) is for naming a file
+    as it stands, not as a recipe will rewrite it: an output made by a recipe
+    then recognises the file only when the columns feed some of its renders, the
+    rule the catalog endpoint applies to a collection declared by hand
+    (``via: "columns"``), and lists those renders.
+    """
     matches: list[CatalogMatch] = []
     for entry in entries if entries is not None else load_catalog_entries():
         for output in entry.outputs:
-            regexes = [re.compile(r) for r in find_regexes(output)]
-            renders = [
-                f"{r.component}:{r.kind}" if r.kind else str(r.component) for r in output.renders_as
-            ]
+            regexes = [re.compile(r) for r in find_regexes(output, strict=strict)]
+            renders = [_render_label(r) for r in output.renders_as]
             for path in files:
                 if any(r.match(path) for r in regexes):
+                    shown = renders
+                    if columns_of is not None and output.recipe:
+                        columns = columns_of(path)
+                        if columns is None or not output.covered_by(columns):
+                            continue
+                        shown = [_render_label(r) for r in output.covered_renders(columns)]
                     matches.append(
                         CatalogMatch(
                             tool_id=entry.id,
                             output_id=output.id,
                             path=path,
                             mode=output.mode,
-                            renders=renders,
+                            renders=shown,
                         )
                     )
     return matches
@@ -416,6 +454,10 @@ def _lines_config(files: Sequence[str], column: str, with_path: bool) -> dict[st
     }
     if with_path:
         kwargs["include_file_paths"] = "source_path"
+        # Each line's place in its file: a Delta table does not promise to
+        # keep row order, the recipes read the lines back in this one.
+        kwargs["row_index_name"] = SOURCE_LINE_COLUMN
+        kwargs["row_index_offset"] = 1
     config: dict[str, Any] = {
         "type": "Table",
         "scan": _scan(files),
@@ -1687,6 +1729,7 @@ _CARD_FIELDS = (
     "attrition_cols",
     "trend_col",
     "filter_expr",
+    "caption",
 )
 _TABLE_FIELDS = (
     "columns",
@@ -1737,7 +1780,29 @@ def _render_tile(
     workflow: str,
     tagger: _Tagger,
 ) -> dict[str, Any] | str:
-    """One catalog render as a component dict, or the reason it was left out."""
+    """One catalog render as a component dict, or the reason it was left out.
+
+    A render's own `title` replaces the derived one, and its `description`
+    becomes the tile's info popover ("About this component").
+    """
+    tile = _render_tile_fields(render, output, entry, collection, workflow, tagger)
+    if isinstance(tile, dict):
+        if render.title:
+            tile["title"] = render.title
+        if render.description:
+            tile["description"] = render.description
+    return tile
+
+
+def _render_tile_fields(
+    render: Render,
+    output: CatalogOutput,
+    entry: CatalogEntry,
+    collection: Collection,
+    workflow: str,
+    tagger: _Tagger,
+) -> dict[str, Any] | str:
+    """The component dict a render derives, before its declared title and text."""
     from depictio.catalog.payload import advanced_viz_persist_config
     from depictio.models.components.advanced_viz.catalog import (
         role_config_key,
@@ -1775,6 +1840,12 @@ def _render_tile(
             fields |= {"mode": "code", "code_content": render.code}
         else:
             fields |= {"visu_type": render.visu_type, "dict_kwargs": dict(render.dict_kwargs)}
+            if render.reference_lines:
+                fields["reference_lines"] = [
+                    line.model_dump(exclude_none=True) for line in render.reference_lines
+                ]
+            if render.annotations is not None:
+                fields["annotations"] = render.annotations.model_dump(exclude_none=True)
         return _component(tagger, stem, "figure", **base, **fields)
     if kind == "interactive":
         assert render.column_name and render.interactive_type
@@ -1799,7 +1870,8 @@ def _render_tile(
     if kind == "advanced_viz":
         assert render.kind
         config = advanced_viz_persist_config(output, render) or {
-            role_config_key(render.kind, role): col for role, col in render.roles.items()
+            **{role_config_key(render.kind, role): col for role, col in render.roles.items()},
+            **render.config,
         }
         config = with_inferred_structure_source(render.kind, {**config, "viz_kind": render.kind})
         fields = {

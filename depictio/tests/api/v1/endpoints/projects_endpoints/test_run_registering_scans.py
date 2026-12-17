@@ -1,8 +1,8 @@
 """Every scan that writes a workflow's runs has one leader, and followers gate on their scan.
 
 Two scans write ``WorkflowRun`` documents: the recursive walk, and an
-``s3_prefix`` scan of a ``sequencing-runs`` workflow (what a recursive
-collection becomes under an ``s3://`` data root), one run per run directory.
+``s3_prefix`` scan (what a recursive collection becomes under an ``s3://`` data
+root), one run per run directory, or one for a flat workflow.
 Fanned out one task per collection, the ``s3_prefix`` ones raced to register
 the same runs. They now get the scan leader the recursive ones have: it scans
 for all of them, one after the other, and the others wait for it and only
@@ -23,6 +23,7 @@ from bson import ObjectId
 from depictio.api.v1.endpoints.datacollections_endpoints import utils as dc_utils
 from depictio.api.v1.endpoints.projects_endpoints import manifest_ingest
 from depictio.models.models.users import UserBase
+from depictio.models.utils import convert_model_to_dict
 from depictio.tests.cli.s3_stubs import install_s3_listing
 
 RUN_PREFIX = "s3://b/data/"
@@ -133,9 +134,9 @@ def test_the_s3_prefix_collections_of_a_run_structure_share_one_leader():
     leaders, followers = manifest_ingest._scan_leaders(
         project, _to_dispatch(project, ["c", "b", "a", "d", "e"])
     )
-    # A flat workflow's s3_prefix scans register no run: nothing to lead.
-    assert leaders == {"b": [ids["b"][0], ids["a"][0]]}
-    assert followers == {"a": "b"}
+    # Each workflow has a leader of its own, a flat one included.
+    assert leaders == {"b": [ids["b"][0], ids["a"][0]], "d": [ids["d"][0], ids["e"][0]]}
+    assert followers == {"a": "b", "e": "d"}
 
 
 def test_the_followers_wait_for_the_leader(monkeypatch):
@@ -164,8 +165,9 @@ def test_the_followers_wait_for_the_leader(monkeypatch):
     }
     assert payloads["a"]["scan_dc_ids"] == [ids["a"][0], ids["b"][0]]
     assert (payloads["b"]["scan_leader"], payloads["b"]["depends_on"]) == ("a", ["a"])
-    for tag in ("c", "d"):
-        assert not {"scan_dc_ids", "scan_leader", "depends_on"} & set(payloads[tag])
+    # The flat workflow's only collection of the dispatch leads itself.
+    assert payloads["d"]["scan_dc_ids"] == [ids["d"][0]]
+    assert not {"scan_dc_ids", "scan_leader", "depends_on"} & set(payloads["c"])
 
 
 # ── the leader's scans ───────────────────────────────────────────────────────
@@ -189,8 +191,9 @@ def registry(monkeypatch):
     def _upsert_runs(runs, CLI_config, update):
         known = {run["run_tag"] for run in state.runs.values()}
         for run in runs:
-            if run.run_tag not in known:
-                state.runs[str(run.id)] = {"_id": str(run.id), "run_tag": run.run_tag}
+            if update or run.run_tag not in known:
+                state.runs[str(run.id)] = {**convert_model_to_dict(run), "_id": str(run.id)}
+        return _response({})
 
     def _create_files(files, CLI_config, update):
         for file in files:

@@ -5,6 +5,14 @@ import type { ComponentDiff } from '../../api';
 import { ChangeMarksContext } from '../../changeMarks';
 import { diffSummaryText } from '../../figureDiffOverlay';
 
+/** What the chip compares with: `?before_run=` / `?since=` name their own moment. */
+function against(): string {
+  const q = new URLSearchParams(window.location.search);
+  if (q.get('before_run')?.trim()) return 'just before this ingestion';
+  if (q.get('since')?.trim()) return 'the chosen date';
+  return 'your last visit';
+}
+
 /**
  * The legend chip of "Compare with last visit" (#1397): what changed, in
  * counts, or why this component cannot be compared. Renders nothing before
@@ -31,7 +39,7 @@ const DiffSummaryChip: React.FC<{
   const { tabOverlay } = useContext(ChangeMarksContext);
   if (!diff && !loading && !error) return null;
   if (tabOverlay && !always && !error && diff?.supported !== false) {
-    const text = diff ? diffSummaryText(diff) : null;
+    const text = diff ? diffSummaryText(diff, against()) : null;
     const undrawn = !!text && !text.endsWith('no differences') && matched === 0;
     if (!undrawn) return null;
   }
@@ -53,7 +61,7 @@ const DiffSummaryChip: React.FC<{
       </Text>
     );
   } else if (diff) {
-    const text = diffSummaryText(diff);
+    const text = diffSummaryText(diff, against());
     const hasChanges = text ? !text.endsWith('no differences') : false;
     body = (
       <Group gap={6} wrap="nowrap">

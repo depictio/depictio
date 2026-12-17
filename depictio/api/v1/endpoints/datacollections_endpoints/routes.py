@@ -7,6 +7,10 @@ from pydantic import BaseModel
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.db import db, projects_collection
+from depictio.api.v1.endpoints.datacollections_endpoints.excel_sheets import (
+    MAX_WORKBOOK_BYTES,
+    list_excel_sheets,
+)
 from depictio.api.v1.endpoints.datacollections_endpoints.table_edit import (
     CellEditsRequest,
     CoordinatesRequest,
@@ -155,6 +159,11 @@ async def delete_datacollection(
     data_collection_id: str,
     current_user: str = Depends(get_current_user),
 ):
+    # Deletion cannot be undone, so require owner level (direct or via a
+    # group), like utils._delete_data_collection_by_id. build_access_query
+    # returns {} for admins — an empty filter, not "no filter supplied".
+    group_ids = [] if current_user.is_admin else get_user_group_ids(current_user.id)  # type: ignore[union-attr]
+    permissions = build_access_query(current_user, "owner", group_ids)
     (
         workflow_oid,
         data_collection_oid,
@@ -166,6 +175,7 @@ async def delete_datacollection(
         current_user.id,  # type: ignore[possibly-unbound-attribute]
         workflow_id,
         data_collection_id,
+        permissions=permissions,
     )
     assert_dc_project_unlocked(data_collection_id)
     assert_workflow_project_unlocked(workflow_id)
@@ -466,9 +476,12 @@ async def merge_table_file_route(
     key: str | None = Form(None),
     base_version: int | None = Form(None),
     dry_run: bool = Form(True),
+    sheet_name: str | None = Form(None),
     current_user=Depends(get_current_user),
 ):
     """Preview or apply a file on a table a user added.
+
+    ``sheet_name`` picks the sheet of an Excel workbook (the first one by default).
 
     ``mode``: ``replace``, ``fill_missing``, ``add_columns`` or ``auto``. Rows are
     matched on ``key``, or the best shared column when omitted. ``dry_run`` writes
@@ -500,6 +513,7 @@ async def merge_table_file_route(
         base_version=base_version,
         dry_run=dry_run,
         current_user=current_user,
+        sheet_name=sheet_name,
     )
 
 
@@ -516,6 +530,7 @@ async def create_data_collection_from_upload(
     description: str = Form(""),
     lat_column: str | None = Form(None),
     lon_column: str | None = Form(None),
+    sheet_name: str | None = Form(None),
     file: UploadFile = File(...),
     current_user=Depends(get_user_or_anonymous),
 ):
@@ -530,6 +545,9 @@ async def create_data_collection_from_upload(
     When ``lat_column`` and ``lon_column`` are provided, the resulting DC
     config is a ``DCTableCoordinatesConfig`` (still ``dc_type='table'``) —
     consumed by Map components for geographic data.
+
+    ``sheet_name`` (Excel workbooks only) names the one sheet the collection reads;
+    ``/excel_sheets`` lists them. One collection per sheet means one call per sheet.
     """
     file_bytes = await file.read()
     await _ensure_user_cli_token(current_user)
@@ -549,7 +567,29 @@ async def create_data_collection_from_upload(
         current_user=current_user,
         lat_column=lat_column,
         lon_column=lon_column,
+        sheet_name=sheet_name,
     )
+
+
+@datacollections_endpoint_router.post("/excel_sheets")
+async def post_excel_sheets(
+    file: UploadFile = File(...),
+    current_user=Depends(get_user_or_anonymous),
+):
+    """List the sheets of an uploaded workbook, each with a bounded column preview.
+
+    For the sheet picker of Add data and New project: nothing is stored. Answers
+    ``{filename, file_format, sheets: [{name, hidden, empty, row_count,
+    column_count, columns, rows}]}``. 413 above 50MB, 422 for a file that is not
+    ``.xlsx``/``.xls``, 400 for one that cannot be opened.
+    """
+    if not current_user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    # Before the bytes come into memory.
+    if file.size is not None and file.size > MAX_WORKBOOK_BYTES:
+        raise HTTPException(status_code=413, detail="This workbook is over the 50MB limit.")
+    content = await file.read()
+    return await asyncio.to_thread(list_excel_sheets, content, file.filename or "upload.xlsx")
 
 
 class CreateDCFromURLRequest(BaseModel):

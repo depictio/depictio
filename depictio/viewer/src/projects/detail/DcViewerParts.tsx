@@ -205,8 +205,8 @@ export const CopyId: React.FC<{ id: string }> = ({ id }) => (
   </CopyButton>
 );
 
-/** Columns Depictio adds to every table it ingests. */
-export const SYSTEM_COLUMNS = new Set(['depictio_run_id', 'aggregation_time']);
+/** Columns Depictio adds to every table it ingests (and `join_timestamp` to a joined table). */
+export const SYSTEM_COLUMNS = new Set(['depictio_run_id', 'aggregation_time', 'join_timestamp']);
 
 export const userColumns = (columns: ColumnSpec[]) => columns.filter((c) => !SYSTEM_COLUMNS.has(c.name));
 
@@ -234,6 +234,10 @@ function columnKind(type: string | null): [string, string] {
 const TH = (props: React.ComponentProps<typeof Table.Th>) => (
   <Table.Th fz="xs" fw={600} c="dimmed" style={{ whiteSpace: 'nowrap' }} {...props} />
 );
+
+/** "a", "a and b", "a, b and c". */
+const listInWords = (names: string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
 export const DcColumnsTable: React.FC<{ columns: ColumnSpec[]; rows: number | null }> = ({ columns, rows }) => {
   const shown = userColumns(columns);
@@ -300,7 +304,7 @@ export const DcColumnsTable: React.FC<{ columns: ColumnSpec[]; rows: number | nu
       </Table.ScrollContainer>
       {system.length > 0 && (
         <Text size="xs" c="dimmed">
-          {`Depictio also adds ${system.map((c) => c.name).join(' and ')} to every row.`}
+          {`Depictio also adds ${listInWords(system.map((c) => c.name))} to every row.`}
         </Text>
       )}
     </Stack>
@@ -345,8 +349,9 @@ export const DcLinksTable: React.FC<{
   /** The link whose value mapping shows under its row. */
   inspecting: string | null;
   onInspect: (linkId: string | null) => void;
-  /** The mapping itself, the same view the project's links section opens. */
-  mapping: (linkId: string) => React.ReactNode;
+  /** The mapping itself, the same view the project's links section opens.
+   *  Absent where nothing can compute it (a static bundle): no eye button. */
+  mapping?: (linkId: string) => React.ReactNode;
   onEdit?: (linkId: string) => void;
   canEdit: boolean;
 }> = ({ rows, inspecting, onInspect, mapping, onEdit, canEdit }) => (
@@ -364,7 +369,7 @@ export const DcLinksTable: React.FC<{
       <Table.Tbody>
         {rows.map((r) => {
           const [icon, word] = LINK_KIND[r.kind];
-          const open = !!r.linkId && inspecting === r.linkId;
+          const open = !!r.linkId && !!mapping && inspecting === r.linkId;
           return (
             <React.Fragment key={r.key}>
             <Table.Tr style={r.enabled ? undefined : { opacity: 0.55 }}>
@@ -389,20 +394,22 @@ export const DcLinksTable: React.FC<{
                 <FieldCell field={r.otherField} />
               </Table.Td>
               <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                {r.linkId && (
+                {r.linkId && (mapping || onEdit) && (
                   <Group gap={2} wrap="nowrap" justify="flex-end">
-                    <Tooltip label={open ? 'Hide the value mapping' : 'Show which values match'} withArrow>
-                      <ActionIcon
-                        variant={open ? 'light' : 'subtle'}
-                        color="gray"
-                        size="sm"
-                        onClick={() => onInspect(open ? null : (r.linkId as string))}
-                        aria-label="Value mapping"
-                        data-testid={`dc-link-mapping-${r.linkId}`}
-                      >
-                        <Icon icon="mdi:eye-outline" width={16} />
-                      </ActionIcon>
-                    </Tooltip>
+                    {mapping && (
+                      <Tooltip label={open ? 'Hide the value mapping' : 'Show which values match'} withArrow>
+                        <ActionIcon
+                          variant={open ? 'light' : 'subtle'}
+                          color="gray"
+                          size="sm"
+                          onClick={() => onInspect(open ? null : (r.linkId as string))}
+                          aria-label="Value mapping"
+                          data-testid={`dc-link-mapping-${r.linkId}`}
+                        >
+                          <Icon icon="mdi:eye-outline" width={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
                     {onEdit && (
                       <Tooltip label={canEdit ? 'Edit this link' : 'Owner permission required'} withArrow>
                         <ActionIcon
@@ -422,7 +429,7 @@ export const DcLinksTable: React.FC<{
                 )}
               </Table.Td>
             </Table.Tr>
-            {open && (
+            {open && mapping && (
               <Table.Tr>
                 <Table.Td colSpan={5} p="sm">
                   {mapping(r.linkId as string)}

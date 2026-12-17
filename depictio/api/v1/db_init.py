@@ -9,13 +9,20 @@ from fastapi import HTTPException
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import format_pydantic, logger
-from depictio.api.v1.endpoints.dashboards_endpoints.routes import save_dashboard
+from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
+    _filter_unresolved_components,
+    dcs_being_ingested,
+    save_dashboard,
+)
 from depictio.api.v1.endpoints.projects_endpoints.utils import _helper_create_project_beanie
 from depictio.api.v1.endpoints.user_endpoints.agent_config_utils import (
     _generate_agent_config,
     export_agent_config,
 )
-from depictio.api.v1.endpoints.user_endpoints.core_functions import _create_user_in_db
+from depictio.api.v1.endpoints.user_endpoints.core_functions import (
+    _create_user_in_db,
+    _default_admin,
+)
 from depictio.api.v1.endpoints.user_endpoints.token_utils import create_default_token
 from depictio.api.v1.endpoints.user_endpoints.utils import (
     _ensure_mongodb_connection,
@@ -149,7 +156,8 @@ async def create_initial_project_legacy(
 
     logger.debug(f"Project object after ID restoration: {format_pydantic(project)}")
     token = TokenBeanie(**token_payload["token"])  # type: ignore[missing-argument]
-    logger.debug(f"Token: {format_pydantic(token)}")
+    # SECURITY: log only token metadata — the token document holds secrets.
+    logger.debug(f"Token id: {token.id}, name: {token.name}")
 
     try:
         payload = await _helper_create_project_beanie(project, original_ids=original_ids)
@@ -679,6 +687,25 @@ async def create_dashboard_from_json(
             f"component DC IDs from JSON file"
         )
 
+    # Self-adapting: a seed may reference a collection its project never got (e.g.
+    # viralrecon's `tracks`, dropped when the recipe finds no data). Drop those tiles
+    # so the viewer never asks for a collection that does not exist. The project is
+    # already created at this point, which `_build_dc_meta` needs. Nothing is
+    # ingested yet either: the collections the project does hold count as being
+    # ingested, so an optional one is not read as "empty" for lack of a delta table.
+    seed_tags: set[str] = set()
+    for c in dashboard_data.get("stored_metadata", []):
+        seed_tags.add(c.get("data_collection_tag") or "")
+        # A text tile's live values name their own collections.
+        for spec in (c.get("values") or {}).values():
+            if isinstance(spec, dict):
+                seed_tags.add(spec.get("dc") or "")
+    seed_tags.discard("")
+    with dcs_being_ingested(seed_tags):
+        _filter_unresolved_components(
+            dashboard_data, dashboard_data.get("project_id"), require_dc_id=False
+        )
+
     # Convert dashboard data to the correct format
     dashboard_data = DashboardData.from_mongo(dashboard_data)
     dashboard_data.permissions = Permission(
@@ -799,6 +826,30 @@ async def _resolve_existing_admin_token(
     }
 
 
+async def _backfill_credentials_claimed(admin_user: UserBeanie) -> None:
+    """Give an admin stored before ``credentials_claimed`` existed its real value.
+
+    A missing field reads as ``False`` (claimable without a password), which is
+    right only for the zero-config admin: ``admin@example.com`` with a random
+    password nobody knows (or the old public ``changeme``). Any other admin, or
+    one an operator still declares through ``DEPICTIO_BOOTSTRAP_ADMIN_*``, has a
+    password somebody chose, and a free claim would let anyone replace it.
+    """
+    if await UserBeanie.find_one({"_id": admin_user.id, "credentials_claimed": {"$exists": True}}):
+        return
+    declared = bool(
+        settings.bootstrap.admin_email.strip()
+        and settings.bootstrap.admin_password.get_secret_value()
+        and not settings.bootstrap.admin_password_generated
+    )
+    admin_user.credentials_claimed = declared or admin_user.email != "admin@example.com"
+    await admin_user.save()
+    logger.info(
+        "Admin stored before credentials_claimed existed: set to %s.",
+        admin_user.credentials_claimed,
+    )
+
+
 async def _bootstrap_admin_and_test_user() -> tuple[UserBeanie | None, dict | None]:
     """Seed the admin (and optional CI test user) from env-driven bootstrap.
 
@@ -810,23 +861,34 @@ async def _bootstrap_admin_and_test_user() -> tuple[UserBeanie | None, dict | No
     """
     # Look up any non-anonymous admin; if one is in the DB we never touch
     # their password, so operator-set rotations survive container restarts.
-    admin_user = await UserBeanie.find_one({"is_admin": True, "is_anonymous": {"$ne": True}})
+    admin_user = await _default_admin()
 
     if admin_user is None:
         admin_email = settings.bootstrap.admin_email.strip()
         admin_password = settings.bootstrap.admin_password.get_secret_value()
+        # An operator who set both env vars chose these credentials; every
+        # fallback below makes up a password nobody knows, which the owner
+        # claims later (POST /auth/me/admin_credentials, single-user mode).
+        credentials_claimed = bool(
+            admin_email and admin_password and not settings.bootstrap.admin_password_generated
+        )
         if not admin_email or not admin_password:
-            if settings.auth.is_single_user_mode:
+            if settings.auth.is_single_user_mode or settings.auth.is_public_mode:
                 # Single-user mode has no login UI — the anonymous auto-login
                 # session maps to this admin (see _get_anonymous_user_session).
-                # Seed a default local admin so the zero-config quick start needs
-                # no secrets. The password is random (never used to log in) and
-                # is never logged. Multi-user mode still fails fast below.
+                # Public mode serves anonymous read-only visitors and needs an
+                # owner for the seeded content: a SciLifeLab Serve app created
+                # public starts on an empty database with no values to declare
+                # an admin, and an app switched from private (single-user) to
+                # public keeps exactly this seeded admin. Seed a default local
+                # admin so neither needs secrets. The password is random (never
+                # used to log in) and is never logged. Private multi-user mode
+                # still fails fast below.
                 admin_email = admin_email or "admin@example.com"
                 admin_password = admin_password or secrets.token_urlsafe(32)
                 logger.info(
-                    "Single-user mode: seeding default local admin '%s' "
-                    "(no DEPICTIO_BOOTSTRAP_ADMIN_* set)",
+                    "%s mode: seeding default local admin '%s' (no DEPICTIO_BOOTSTRAP_ADMIN_* set)",
+                    "Single-user" if settings.auth.is_single_user_mode else "Public",
                     admin_email,
                 )
             elif settings.auth.is_password_login_disabled and admin_email:
@@ -863,13 +925,12 @@ async def _bootstrap_admin_and_test_user() -> tuple[UserBeanie | None, dict | No
             email=admin_email,
             password=admin_password,
             is_admin=True,
+            credentials_claimed=credentials_claimed,
         )
         if not payload or not payload.get("success"):
             # Race: another worker won the create_user. Fall back to the
             # already-stored admin and continue.
-            admin_user = await UserBeanie.find_one(
-                {"is_admin": True, "is_anonymous": {"$ne": True}}
-            )
+            admin_user = await _default_admin()
             if admin_user is None:
                 raise RuntimeError(
                     f"Failed to seed bootstrap admin: {payload.get('message') if payload else 'unknown'}"
@@ -882,6 +943,7 @@ async def _bootstrap_admin_and_test_user() -> tuple[UserBeanie | None, dict | No
             "Existing admin user found in MongoDB — skipping bootstrap seed: %s",
             admin_user.email,
         )
+        await _backfill_credentials_claimed(admin_user)
 
     # Optional: seed the CI / Cypress fixture user. Off by default; production
     # values files leave seed_test_user=false so no known-credentials account
@@ -985,11 +1047,8 @@ async def initialize_db() -> UserBeanie | None:
 
     logger.info("Running initial database setup...")
 
-    # Indexes come after the (optional) wipe: dropping the database drops them.
-    from depictio.api.v1.db import ensure_migration_indexes, ensure_project_storage_indexes
-
-    ensure_project_storage_indexes()
-    ensure_migration_indexes()
+    # Indexes are not created here: lifespan.start_core_indexes does it on every
+    # boot (#1482), after the optional wipe.
 
     # ── Groups (idempotent; non-credential bootstrap) ────────────────────────
     for group_config in (

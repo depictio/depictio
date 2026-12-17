@@ -170,7 +170,10 @@ const MiniDonut: React.FC<{ payload: BreakdownTop; color: string }> = ({ payload
     return arc;
   });
   return (
-    <svg width={S} height={S} viewBox={`0 0 ${S} ${S}`} style={{ flexShrink: 0 }}>
+    <svg
+      viewBox={`0 0 ${S} ${S}`}
+      style={{ display: 'block', width: '100%', maxWidth: S, minWidth: 40, height: 'auto' }}
+    >
       <circle r={R} cx={S / 2} cy={S / 2} fill="none" stroke={METRIC.track} strokeWidth={11} />
       {arcs}
     </svg>
@@ -186,7 +189,11 @@ const MiniGauge: React.FC<{ fraction: number; color: string }> = ({ fraction, co
   const len = Math.max(0, Math.min(1, fraction)) * C;
   const d = `M 6 31 A ${R} ${R} 0 0 1 54 31`;
   return (
-    <svg width={60} height={34} viewBox="0 0 60 34" style={{ flexShrink: 0 }}>
+    // Shrinks with its column (down to 36px) so N dials share one row (#1431).
+    <svg
+      viewBox="0 0 60 34"
+      style={{ display: 'block', width: '100%', maxWidth: 60, minWidth: 36, height: 'auto' }}
+    >
       <path d={d} fill="none" stroke={METRIC.track} strokeWidth={9} strokeLinecap="round" />
       <path
         d={d}
@@ -589,28 +596,38 @@ const GroupCompareStrip: React.FC<{
 
   if (rich && isRing) {
     return (
+      // One row, never wrapping: a wrapped dial lands below the card's fold
+      // and its value is cut off (#1431). Columns share the width and the
+      // dials shrink; past their minimum the row scrolls instead.
       <Group
-        gap="md"
+        gap="xs"
         mt={4}
         px={METRIC.paddingX}
         pb={METRIC.paddingBottom}
-        wrap="wrap"
+        wrap="nowrap"
         align="center"
         justify="space-evenly"
-        style={{ zIndex: 2, position: 'relative', flex: '1 1 auto' }}
+        style={{
+          zIndex: 2,
+          position: 'relative',
+          flex: '1 1 auto',
+          minWidth: 0,
+          overflowX: 'auto',
+          overflowY: 'hidden',
+        }}
       >
         {richRows.map((r) => (
           <Tooltip key={r.key} label={tooltipFor(r)} withArrow openDelay={300} multiline w={220}>
-            <Stack gap={2} align="center" style={{ minWidth: 0 }}>
+            <Stack gap={2} align="center" style={{ flex: '1 1 0', minWidth: 0, maxWidth: 96 }}>
               {mini(r)}
-              <Group gap={3} wrap="nowrap" style={{ minWidth: 0 }}>
-                <ColorSwatch color={r.color ?? METRIC.remainder} size={7} />
+              <Group gap={3} wrap="nowrap" style={{ minWidth: 0, maxWidth: '100%' }}>
+                <ColorSwatch color={r.color ?? METRIC.remainder} size={7} style={{ flexShrink: 0 }} />
                 <Text
                   size="xs"
                   c={r.dimmed ? 'dimmed' : undefined}
                   fw={r.dimmed ? 400 : 500}
                   truncate
-                  style={{ maxWidth: 76 }}
+                  style={{ minWidth: 0 }}
                 >
                   {r.label}
                 </Text>
@@ -637,7 +654,7 @@ const GroupCompareStrip: React.FC<{
           </Tooltip>
         ))}
         {hiddenGroups > 0 && (
-          <Text size="xs" c="dimmed" style={{ alignSelf: 'center' }}>
+          <Text size="xs" c="dimmed" style={{ alignSelf: 'center', flexShrink: 0 }}>
             +{hiddenGroups} more
           </Text>
         )}

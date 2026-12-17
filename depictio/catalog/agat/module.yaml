@@ -8,7 +8,19 @@
 # genes, lengths).
 id: agat
 name: AGAT
-version: "1.0.0"
+version: "1.1.1"
+# What changed in each revision, newest first (SCHEMA.md "Versions").
+changelog:
+  - version: "1.1.1"
+    changes:
+      - "Category (stage) is now genome_annotation."
+  - version: "1.1.0"
+    changes:
+      - "agat_statistics: one panel per metric with its own axis, instead of one bar per annotation summing unlike metrics; a Metric selector."
+      - "agat_gene_models: titles and descriptions on every render; log genes axis, median line and labelled points on genes_vs_exons."
+  - version: "1.0.0"
+    changes:
+      - "First revision: gene models per annotation and the full sp_statistics report."
 nf_core_url: https://github.com/nf-core/modules/tree/master/modules/nf-core/agat/spstatistics
 homepage: https://github.com/NBISweden/AGAT
 biotools_url: https://bio.tools/agat
@@ -18,4 +30,4 @@ description: >-
   numbers of a GFF per feature type.
 edam_topics:
   - http://edamontology.org/topic_0219 # Data submission, annotation and curation
-stage: annotation
+stage: genome_annotation

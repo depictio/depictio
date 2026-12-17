@@ -139,8 +139,13 @@ class StorageBackend(Protocol):
 
     # -- handing the store to other libraries ------------------------------
 
-    def presign_get(self, key: str, expires_in: int) -> str:
-        """A GET URL for ``key`` that a browser can use for ``expires_in`` seconds."""
+    def presign_get(self, key: str, expires_in: int, *, filename: str | None = None) -> str:
+        """A GET URL for ``key`` that a browser can use for ``expires_in`` seconds.
+
+        ``filename`` makes the store answer with an attachment of that name. A
+        backend that cannot sign that raises :class:`StorageError`, so the caller
+        streams the object through the API instead.
+        """
         ...
 
     def storage_options(self) -> dict[str, str]:

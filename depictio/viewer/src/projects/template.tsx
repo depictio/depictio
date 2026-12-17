@@ -2,7 +2,7 @@ import React from 'react';
 import { Anchor, Avatar, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 
 import type { ParsedTemplate, ProjectListEntry } from 'depictio-react-core';
-import { parseTemplateOrigin, readTemplateRevision } from 'depictio-react-core';
+import { parseTemplateOrigin, readTemplateRevision, useIsStaticBundle, appUrl } from 'depictio-react-core';
 
 /** Template identifiers are parsed and matched in `depictio-react-core`
  *  (`templateFilter.ts`), where both listings' filters can share the rules and
@@ -47,7 +47,7 @@ const BrandImg: React.FC<{ src: string; alt: string; size?: number }> = ({
   size = 22,
 }) => (
   <img
-    src={src}
+    src={appUrl(src)}
     alt={alt}
     width={size}
     height={size}
@@ -56,16 +56,16 @@ const BrandImg: React.FC<{ src: string; alt: string; size?: number }> = ({
 );
 
 const NfCoreLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('nf-core.png')} alt="nf-core" size={size} />
+  <BrandImg src={appUrl(LOGO('nf-core.png'))} alt="nf-core" size={size} />
 );
 const SnakemakeLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('snakemake.svg')} alt="Snakemake" size={size} />
+  <BrandImg src={appUrl(LOGO('snakemake.svg'))} alt="Snakemake" size={size} />
 );
 const GalaxyLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('galaxy.png')} alt="Galaxy" size={size} />
+  <BrandImg src={appUrl(LOGO('galaxy.png'))} alt="Galaxy" size={size} />
 );
 const IwcLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <BrandImg src={LOGO('iwc.png')} alt="IWC" size={size} />
+  <BrandImg src={appUrl(LOGO('iwc.png'))} alt="IWC" size={size} />
 );
 
 interface SourceMeta {
@@ -104,7 +104,9 @@ export const TemplateSourceLogo: React.FC<{ source: string; size?: number }> = (
   size = 22,
 }) => {
   const meta = sourceMeta(source);
-  const Logo = meta.Logo;
+  // A static bundle opens from file://, where `logos/workflows/*` resolves to
+  // nothing next to the file: the initials stand in rather than a broken image.
+  const Logo = useIsStaticBundle() ? undefined : meta.Logo;
   return Logo ? (
     <Box
       w={size}
@@ -143,6 +145,29 @@ const ENGINES: Record<string, { label: string; logo?: string }> = {
   python: { label: 'Python' },
 };
 
+/** A workflow as the chips name it: its name, engine and catalog (nf-core...). */
+export interface ChipWorkflow {
+  name: string;
+  engine?: string | null;
+  catalog?: string | null;
+}
+
+/** A project's workflows as the chips name them, every one of them (a Python
+ *  workflow included), from the project's `workflows`. */
+export function projectWorkflows(project: ProjectListEntry): ChipWorkflow[] {
+  const list = Array.isArray(project.workflows) ? project.workflows : [];
+  return list.map((w) => {
+    const raw = w as { name?: unknown; engine?: unknown; catalog?: unknown };
+    const engine = raw.engine && typeof raw.engine === 'object' ? (raw.engine as { name?: unknown }).name : raw.engine;
+    const catalog = raw.catalog && typeof raw.catalog === 'object' ? (raw.catalog as { name?: unknown }).name : null;
+    return {
+      name: typeof raw.name === 'string' ? raw.name : '',
+      engine: typeof engine === 'string' ? engine : null,
+      catalog: typeof catalog === 'string' ? catalog : null,
+    };
+  });
+}
+
 /** An engine as written for a reader: `Nextflow` for `nextflow`. */
 export function engineLabel(engine: string): string {
   return ENGINES[engine.toLowerCase()]?.label ?? engine;
@@ -154,7 +179,9 @@ export const WorkflowEngineLogo: React.FC<{ engine: string; size?: number }> = (
   size = 16,
 }) => {
   const logo = ENGINES[engine.toLowerCase()]?.logo;
-  return logo ? <BrandImg src={LOGO(logo)} alt={engineLabel(engine)} size={size} /> : null;
+  // No served logos in a static bundle (see TemplateSourceLogo).
+  const isStatic = useIsStaticBundle();
+  return logo && !isStatic ? <BrandImg src={appUrl(LOGO(logo))} alt={engineLabel(engine)} size={size} /> : null;
 };
 
 /** Shared chip that renders a template's brand mark (or letter fallback) +
@@ -170,7 +197,7 @@ export const TemplateChip: React.FC<{
   plain?: boolean;
   /** The project's workflows, named in place of a Project Builder project's
    *  internal id (`custom/<slug>`), which is no pipeline. */
-  workflows?: { name: string; engine?: string | null }[];
+  workflows?: ChipWorkflow[];
 }> = ({ parsed, verbose, plain, workflows }) => {
   if (isBuilderTemplate(parsed)) {
     return <CustomWorkflowsChip workflows={workflows ?? []} plain={plain} />;
@@ -286,12 +313,14 @@ export const TemplateRevisionBadge: React.FC<{ origin: unknown }> = ({ origin })
 };
 
 /** A Project Builder project: its own workflows, not a pipeline's template. */
-const CustomWorkflowsChip: React.FC<{
-  workflows: { name: string; engine?: string | null }[];
+export const CustomWorkflowsChip: React.FC<{
+  workflows: ChipWorkflow[];
   plain?: boolean;
 }> = ({ workflows, plain }) => {
   const named = workflows.filter((w) => w.name.trim());
   const engine = named.find((w) => w.engine)?.engine ?? null;
+  // The workflow's catalog mark (nf-core...) wins over its engine's.
+  const catalog = named.map((w) => w.catalog?.toLowerCase()).find((c) => c && TEMPLATE_SOURCES[c]?.Logo) ?? null;
   const label = named.length ? named.map((w) => w.name).join(', ') : 'Custom workflows';
   return (
     <Tooltip
@@ -317,7 +346,9 @@ const CustomWorkflowsChip: React.FC<{
       openDelay={150}
     >
       <Group gap={6} wrap="nowrap" className={plain ? 'dc-template' : undefined} style={{ minWidth: 0 }}>
-        {engine && ENGINES[engine.toLowerCase()]?.logo ? (
+        {catalog ? (
+          <TemplateSourceLogo source={catalog} size={plain ? 18 : 22} />
+        ) : engine && ENGINES[engine.toLowerCase()]?.logo ? (
           <WorkflowEngineLogo engine={engine} size={plain ? 16 : 18} />
         ) : (
           <TemplateSourceLogo source={BUILDER_TEMPLATE_SOURCE} size={plain ? 18 : 22} />

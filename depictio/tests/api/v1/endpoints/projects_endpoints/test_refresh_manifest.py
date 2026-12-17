@@ -707,6 +707,51 @@ def test_finalizer_closes_a_run_with_only_skipped_non_success_steps_as_success(m
     assert run_doc["status"] == "success"
 
 
+@pytest.mark.parametrize(
+    ("command", "step_status", "coloured"),
+    [
+        ("from_run", "success", True),
+        ("from_run", "failed", False),
+        ("refresh_manifest", "success", False),
+    ],
+)
+def test_a_closed_from_run_colours_its_dashboards(mock_db, command, step_status, coloured):
+    """from_run imports the dashboards before any table exists: `auto` colours wait for the
+    run's close, and only a from_run that did not wholly fail asks for them."""
+    from depictio.api.v1 import celery_tasks
+    from depictio.api.v1.monitoring import store as monitoring_store
+
+    user_id = ObjectId()
+    project_id = str(ObjectId())
+    mock_db["users"].insert_one({"_id": user_id, "email": "owner@example.com"})
+    mock_db["ingestion_runs"].insert_one(
+        {
+            "run_id": "run_colours",
+            "command": command,
+            "user_id": str(user_id),
+            "project_id": project_id,
+            "status": "running",
+            "steps": [{"name": "counts", "status": step_status, "detail": None}],
+            "data_collections": [],
+        }
+    )
+
+    with (
+        patch.object(monitoring_store, "ingestion_runs_collection", mock_db["ingestion_runs"]),
+        patch(
+            "depictio.api.v1.endpoints.dashboards_endpoints.routes.colour_template_dashboards",
+            return_value=1,
+        ) as colour,
+        patch("depictio.api.v1.db.users_collection", mock_db["users"]),
+    ):
+        celery_tasks._finalize_manifest_refresh_run("run_colours")
+
+    assert colour.called is coloured
+    if coloured:
+        assert colour.call_args.args[0] == project_id
+        assert str(colour.call_args.args[1].id) == str(user_id)
+
+
 def test_poll_endpoint_maps_run_to_report(mock_db):
     from depictio.api.v1.monitoring import store as monitoring_store
 

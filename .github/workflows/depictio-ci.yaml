@@ -290,7 +290,12 @@ jobs:
 
           # Ensure correct polars-lts-cpu version is installed (required for MultiQC)
           echo "📦 Installing polars-lts-cpu 1.33.1..."
-          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1"
+          # The extras resolve the newest numpy, pandas and deltalake unless
+          # pinned: keep the versions pyproject.toml pins (deltalake 1.7.0 slipped
+          # in this way once, pandas 3.1.2 changed ewm and failed a fixture).
+          PINS=$(grep -oE '"(numpy|pandas|deltalake)==[^"]+"' pyproject.toml | tr -d '"')
+          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1" $PINS
+          python -c "import deltalake; print(f'deltalake {deltalake.__version__}')"
 
           # Verify only polars-lts-cpu is installed
           echo "✅ Verifying polars installation..."
@@ -371,8 +376,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -2999,11 +3002,37 @@ jobs:
           # "Changed since your last visit" (#1397) is off by default; its spec
           # needs it on.
           echo "DEPICTIO_DASHBOARD_VERSIONS_CHANGES_SINCE_ENABLED=true" >> docker-compose/.env
+          # The static and notebook exports are off by default while they are
+          # finalised; the export specs need them on.
+          echo "DEPICTIO_STATIC_EXPORT_ENABLED=true" >> docker-compose/.env
+          echo "DEPICTIO_NOTEBOOK_EXPORT_ENABLED=true" >> docker-compose/.env
           # `multiqc_prerender` is bind-mounted into the backend and the worker,
           # both of which run as $UID:$GID. Left to Docker to create, it lands
           # root-owned and every MultiQC render 500s on the cache write.
           mkdir -p data/depictioDB data/seaweedfs_data data/prof_files data/cache data/redis data/multiqc_prerender
           chmod 777 data data/depictioDB data/seaweedfs_data data/prof_files data/cache data/redis data/multiqc_prerender
+
+      # Static-export template — single-user leg only. The celery worker
+      # bind-mounts this checkout (docker-compose.dev.yaml: ./depictio:/app/depictio),
+      # so building depictio/viewer/dist-static/combined-runtime.js on the host makes it
+      # visible to the export task in-container. On the other two legs the export
+      # spec's full-flow test self-skips via its "static-runtime bundle not built"
+      # branch — by design, so only one leg pays the build cost.
+      - name: Set up pnpm (static export template)
+        if: matrix.auth_mode == 'single-user'
+        uses: pnpm/action-setup@v4
+      - name: Set up Node.js 22 (static export template)
+        if: matrix.auth_mode == 'single-user'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+      - name: Build static export template
+        if: matrix.auth_mode == 'single-user'
+        run: |
+          pnpm install --frozen-lockfile
+          cd depictio/viewer
+          NODE_OPTIONS="--max-old-space-size=6144" pnpm run build:static
 
       - name: Log in and start services
         run: |

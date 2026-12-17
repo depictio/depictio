@@ -22,6 +22,7 @@ import {
   fetchImagePaths,
   ImageGridResponse,
   InteractiveFilter,
+  signServeImageUrls,
   StoredMetadata,
 } from '../api';
 import { useDataVersionRequest } from '../dataVersions';
@@ -32,6 +33,7 @@ import { ActiveHighlight } from '../highlight';
 import RefetchOverlay from './RefetchOverlay';
 import ComponentSkeleton from './ComponentSkeleton';
 import { useReportLoadStatus } from './DashboardLoadingProvider';
+import { appUrl } from '../basePath';
 
 interface ImageRendererProps {
   dashboardId: string;
@@ -97,6 +99,11 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
       : 50;
 
   const [response, setResponse] = useState<ImageGridResponse | null>(null);
+  // Signed serve URLs for the fetched rows, keyed by full S3 path: `<img>`
+  // cannot authenticate, so private projects' thumbnails need the short-lived
+  // signature the API mints. Public projects (and offline bundles) keep
+  // working through the plain URLs.
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalSrc, setModalSrc] = useState<string | null>(null);
@@ -161,10 +168,30 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
     }
     setLoading(true);
     setError(null);
+    setSignedUrls({});
     fetchImagePaths(dashboardId, metadata.index, maxImages, filtersForFetch, sortBy, sortDir, versionBody)
       .then((res) => {
         if (cancelled) return;
         setResponse(res);
+        // Join every row's image value to its full S3 path exactly as
+        // ``buildImageUrl`` does below, then swap the plain serve URLs for
+        // signed ones. A failed exchange is silent: the plain URLs still
+        // cover public projects.
+        const base = s3BaseFolder.replace(/\/+$/, '');
+        const lastSegment = base.split('/').pop() || '';
+        const fullPaths: string[] = [];
+        for (const row of res.rows ?? []) {
+          const rel = String(row[imageColumn] ?? '');
+          if (!rel || /^(blob|data|https?):/.test(rel)) continue;
+          let stripped = rel.replace(/^\/+/, '');
+          if (lastSegment && stripped.startsWith(`${lastSegment}/`)) {
+            stripped = stripped.slice(lastSegment.length + 1);
+          }
+          fullPaths.push(`${base}/${stripped}`);
+        }
+        signServeImageUrls(fullPaths).then((urls) => {
+          if (!cancelled) setSignedUrls(urls);
+        });
       })
       .catch((err: Error) => {
         if (cancelled) return;
@@ -203,6 +230,8 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
   // already ends with `/phenobase/`, which would otherwise produce
   // `…/phenobase/phenobase/cell_001.png` and 404.
   const buildImageUrl = (relativePath: string): string => {
+    // An offline bundle hands over the thumbnail it shipped as a blob: URL.
+    if (/^(blob|data):/.test(relativePath)) return relativePath;
     const base = s3BaseFolder.replace(/\/+$/, '');
     const lastSegment = base.split('/').pop() || '';
     let rel = relativePath.replace(/^\/+/, '');
@@ -210,7 +239,11 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
       rel = rel.slice(lastSegment.length + 1);
     }
     const fullS3Path = `${base}/${rel}`;
-    return `/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(fullS3Path)}`;
+    // The signed URL the exchange returned, when the image is not covered by a
+    // public project (whose plain URL serves without credentials).
+    const signed = signedUrls[fullS3Path];
+    if (signed) return signed;
+    return appUrl(`/depictio/api/v1/files/serve/image?s3_path=${encodeURIComponent(fullS3Path)}`);
   };
 
   // Pick a row-id column the backend can filter on. Prefer an explicit
@@ -256,7 +289,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, maxImages, s3BaseFolder, imageColumn, rowIdColumn]);
+  }, [rows, maxImages, s3BaseFolder, imageColumn, rowIdColumn, signedUrls]);
 
   const totalRowsCount = rows ? rows.length : 0;
 
@@ -581,7 +614,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
                             }
                           >
                             <Image
-                              src={it.url}
+                              src={appUrl(it.url)}
                               alt={it.filename}
                               h={thumbnailSize}
                               w="100%"
@@ -674,7 +707,7 @@ const ImageRenderer: React.FC<ImageRendererProps> = ({
       >
         {modalSrc && (
           <Image
-            src={modalSrc}
+            src={appUrl(modalSrc)}
             alt={modalAlt}
             fit="contain"
             mah="80vh"

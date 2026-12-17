@@ -30,7 +30,7 @@ import { AgGridReact } from 'ag-grid-react';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
 import type { ColDef } from 'ag-grid-community';
-import { GlassPage, STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
+import { GlassPage, GlassPageInset, STROKE, useGlassPages } from '../../chrome/variants/glass/pages';
 import '../../chrome/variants/glass/pages/project-detail.css';
 import {
   Check,
@@ -69,8 +69,12 @@ import {
   fetchIngestionReport,
   fetchVizSuggestions,
   listLinkResolvers,
+  listProjectJoins,
   renameDataCollection,
   useBrandAccents,
+  useIsStaticBundle,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   TableEditStatus,
@@ -93,6 +97,7 @@ import {
   DcLinksTable,
   DcSuggestedCharts,
   SortableTh,
+  SYSTEM_COLUMNS,
   userColumns,
   dcColumns,
   dcOrigin,
@@ -104,6 +109,13 @@ import {
 } from './DcViewerParts';
 import type { DcLinkRow, DetailItem, Fact } from './DcViewerParts';
 import type { ProjectJoin } from './ConnectionsMap';
+import {
+  deleteJoinedTableNotice,
+  deleteJoinsBlock,
+  joinRebuildNotice,
+  joinsReadingTable,
+  readableApiError,
+} from './joinForm';
 import ManageDataCollectionModal, {
   type ManageDcType,
 } from './ManageDataCollectionModal';
@@ -158,6 +170,8 @@ import { ProjectTimelinePanel } from './ProjectTimelinePanel';
 import { readTabRequest, resolveTab, type ActivityView } from './projectChanges';
 import { useProjectChanges } from './useProjectChanges';
 import DerivedLineage from './DerivedLineage';
+import RunProvenanceCard from './RunProvenanceCard';
+import { groupRunProvenance } from '../../chrome/DashboardInfoBody';
 
 interface DataCollectionShape {
   _id?: string;
@@ -345,7 +359,7 @@ function engineDescription(wf: WorkflowShape): string | null {
 
 /** Read project ID from /projects/{id}[/permissions] pathname. */
 function readProjectIdFromPath(): string | null {
-  const m = window.location.pathname.match(/^\/projects\/([^/?#]+)/);
+  const m = appPathname().match(/^\/projects\/([^/?#]+)/);
   return m?.[1] || null;
 }
 
@@ -374,8 +388,91 @@ function flattenDataCollections(
   return workflows.flatMap((wf) => wf.data_collections ?? []);
 }
 
-const ProjectDetailApp: React.FC = () => {
+/**
+ * The page drawn inside another one's frame instead of at `/projects/<id>`:
+ * a static bundle's project page, laid over the dashboard canvas. The frame
+ * owns the way back and the scrolling; the page brings its head and body.
+ */
+export interface ProjectDetailEmbed {
+  projectId: string;
+  /** The heading while the project loads (it is known before it is fetched). */
+  title: string;
+  /** One line under the heading. */
+  description?: React.ReactNode;
+  /** The head's actions (the bundle's "Back to <tab>"). */
+  actions?: React.ReactNode;
+  /** Attributes for the heading (its id, to move focus to it). */
+  titleProps?: Record<string, string>;
+}
+
+/** What a static bundle holds of one collection (stamped by its api shim). */
+interface BundleFacts {
+  presence: 'bundled' | 'snapshot' | 'absent';
+  rows: number | null;
+  columns: string[];
+}
+
+function bundleFacts(dc: DataCollectionShape): BundleFacts | null {
+  const facts = dc.bundle as BundleFacts | undefined;
+  return facts && typeof facts === 'object' && typeof facts.presence === 'string' ? facts : null;
+}
+
+/** What the file holds of a collection, in the bundle's own words. */
+const BUNDLE_PRESENCE: Record<
+  BundleFacts['presence'],
+  { label: string; color: string; icon: string; hint: string }
+> = {
+  bundled: {
+    label: 'In this file',
+    color: 'teal',
+    icon: 'mdi:database-check-outline',
+    hint: 'The table travels with this file: its rows show below, and the dashboard recomputes from it.',
+  },
+  snapshot: {
+    label: 'Snapshots only',
+    color: 'blue',
+    icon: 'mdi:camera-outline',
+    hint: 'The views that read it were frozen at export; the table itself is not in this file.',
+  },
+  absent: {
+    label: 'Not included',
+    color: 'gray',
+    icon: 'mdi:database-off-outline',
+    hint: 'Part of the project, but no view of this dashboard reads it, so the export left it out.',
+  },
+};
+
+const BundlePresenceBadge: React.FC<{ facts: BundleFacts; size?: 'xs' | 'sm' }> = ({
+  facts,
+  size = 'sm',
+}) => {
+  const meta = BUNDLE_PRESENCE[facts.presence];
+  return (
+    <Tooltip label={meta.hint} multiline w={280} withArrow withinPortal>
+      <Badge
+        size={size}
+        variant="light"
+        color={meta.color}
+        radius="sm"
+        tt="none"
+        miw="max-content"
+        leftSection={<Icon icon={meta.icon} width={12} />}
+        data-testid="dc-bundle-presence"
+        data-presence={facts.presence}
+      >
+        {meta.label}
+      </Badge>
+    </Tooltip>
+  );
+};
+
+const ProjectDetailApp: React.FC<{ embed?: ProjectDetailEmbed }> = ({ embed }) => {
   const accent = useBrandAccents();
+  // A static bundle (the project page of an exported dashboard): read-only and
+  // offline. What needs a server — editing, ingestion, runs, history,
+  // settings, permissions — is not offered (and not compiled in: see
+  // static-runtime/projectServerStubs.tsx).
+  const offline = useIsStaticBundle();
   const [project, setProject] = useState<ProjectListEntry | null>(null);
   const [deltaLocations, setDeltaLocations] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -461,13 +558,13 @@ const ProjectDetailApp: React.FC = () => {
   // for a <Loader/>, and section-local state would reset to collapsed.
   const [dcManagerOpened, { toggle: toggleDcManager }] = useDisclosure(true);
 
-  const { user, isPublicMode, loading: userLoading } = useCurrentUser();
-  const projectId = readProjectIdFromPath();
+  const { user, isPublicMode, isDemoMode, loading: userLoading } = useCurrentUser();
+  const projectId = embed?.projectId ?? readProjectIdFromPath();
   // "Changed since your last visit" and the Activity timeline (#1397): inert
   // unless the server turns the feature on.
   const changes = useProjectChanges(projectId);
 
-  usePageTitle('Project Data Collections');
+  usePageTitle('Project Data Collections', { enabled: !embed });
   const glass = useGlassPages();
 
   useEffect(() => {
@@ -553,6 +650,14 @@ const ProjectDetailApp: React.FC = () => {
   // Refresh and export are refused to non-admins on a public/demo deployment.
   // Whether this is one is unknown until the auth status lands, so both stay
   // gated until then rather than being enabled for a moment.
+  // Why a user who cannot change the project cannot: a public/demo deployment
+  // (guests are temporary accounts), a published lock, or simply their role.
+  const blockedReason: 'demo' | 'locked' | 'permission' =
+    isDemoMode || (isPublicMode && !!user?.is_temporary)
+      ? 'demo'
+      : project?.published_lock
+        ? 'locked'
+        : 'permission';
   const publicModeReason = userLoading
     ? 'Checking what you can change in this project...'
     : isPublicMode && !user?.is_admin
@@ -678,15 +783,18 @@ const ProjectDetailApp: React.FC = () => {
     const total = dataCollections.length;
     let aggregate = 0;
     let metadata = 0;
+    let joined = 0;
     let totalBytes = 0;
     dataCollections.forEach((dc) => {
       const raw = (dc.config?.metatype as string | undefined) || '';
       const lc = raw.toLowerCase();
-      if (lc.startsWith('aggregat')) aggregate += 1;
+      // A table made by a join is its own kind, not an "Aggregate".
+      if (isJoinedDc(dc)) joined += 1;
+      else if (lc.startsWith('aggregat')) aggregate += 1;
       else if (lc.startsWith('metadat')) metadata += 1;
       totalBytes += getDcSizeBytes(dc);
     });
-    return { total, aggregate, metadata, totalBytes };
+    return { total, aggregate, metadata, joined, totalBytes };
   }, [dataCollections]);
 
   const body = (
@@ -721,6 +829,19 @@ const ProjectDetailApp: React.FC = () => {
                 }}
               />
             ) : null;
+          // Open a collection in the viewer from elsewhere on the page (the
+          // links map), and bring the viewer into view.
+          const openDc = (id: string) => {
+            scrollToDcRef.current = true;
+            setSelectedWorkflowId(null);
+            setSelectedDcId(id);
+          };
+          const runProvenance = (
+            (project as Record<string, unknown>).template_origin as
+              | { run_provenance?: Array<{ group?: string; key: string; value: string }>; run_provenance_files?: string[] }
+              | null
+              | undefined
+          );
           const overviewSections = (
             <Stack gap="lg">
               <DataCollectionsManagerSection
@@ -756,8 +877,11 @@ const ProjectDetailApp: React.FC = () => {
                     type: (d.config?.type as string | undefined) || 'unknown',
                   }))}
                   canMutate={canMutate}
+                  blockedReason={blockedReason}
                   onLinksChange={setProjectLinks}
                   reloadKey={linksReload}
+                  onOpenDc={openDc}
+                  onJoinsChange={refreshQuietly}
                   joins={
                     ((project as Record<string, unknown>).joins as ProjectJoin[] | undefined) || []
                   }
@@ -784,7 +908,7 @@ const ProjectDetailApp: React.FC = () => {
                     published={!!project?.published_lock}
                     onLinkSaved={() => setLinksReload((k) => k + 1)}
                     onDcChanged={refreshQuietly}
-                    onShowRuns={hasRuns ? () => showRuns() : undefined}
+                    onShowRuns={hasRuns && !offline ? () => showRuns() : undefined}
                     onOpenDc={(id) => {
                       scrollToDcRef.current = true;
                       setSelectedDcId(id);
@@ -813,8 +937,8 @@ const ProjectDetailApp: React.FC = () => {
               <ProjectHeader
                 project={project}
                 projectId={projectId}
-                onShowIngestion={showIngestion}
-                onShowRuns={showRuns}
+                onShowIngestion={offline ? undefined : showIngestion}
+                onShowRuns={offline ? undefined : showRuns}
                 refreshKey={refreshKey}
               />
               {projectId && <ProjectDashboardsPanel projectId={projectId} />}
@@ -827,7 +951,20 @@ const ProjectDetailApp: React.FC = () => {
               >
                 <Stack gap="lg">
                   {workflowsPanel}
-                  {projectId ? (
+                  {offline ? (
+                    // A bundle has no runs, ingestion reports or timeline to
+                    // show: the collections, then the run's recorded
+                    // parameters (on a server, the latest ingestion's report).
+                    <Stack gap="lg">
+                      {overviewSections}
+                      {(runProvenance?.run_provenance?.length ?? 0) > 0 && (
+                        <RunProvenanceCard
+                          groups={groupRunProvenance(runProvenance?.run_provenance ?? [])}
+                          files={runProvenance?.run_provenance_files ?? []}
+                        />
+                      )}
+                    </Stack>
+                  ) : projectId ? (
                     <Tabs
                       value={tabValue}
                       onChange={setActiveTab}
@@ -1002,7 +1139,7 @@ const ProjectDetailApp: React.FC = () => {
     </>
   );
 
-  const modals = (
+  const modals = offline ? null : (
     <>
       {/* Outside the loading switch, so reloading the project after a
           refresh keeps the dialog, and the run it follows, mounted. */}
@@ -1032,6 +1169,7 @@ const ProjectDetailApp: React.FC = () => {
         }}
       />
       <DeleteDataCollectionModal
+        projectId={projectId}
         target={deleteTarget}
         onClose={() => setDeleteTarget(null)}
         onSuccess={() => {
@@ -1045,6 +1183,7 @@ const ProjectDetailApp: React.FC = () => {
       {manageTarget && (
         <ManageDataCollectionModal
           opened={!!manageTarget}
+          projectId={projectId}
           dcId={(manageTarget._id ?? manageTarget.id) as string}
           dcName={manageTarget.data_collection_tag || 'data collection'}
           dcType={
@@ -1083,7 +1222,7 @@ const ProjectDetailApp: React.FC = () => {
   const createDashboardButton = (
     <Button
       component="a"
-      href={`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`}
+      href={appUrl(`/dashboards?create_for_project=${encodeURIComponent(projectId ?? '')}`)}
       leftSection={<Icon icon="mdi:view-dashboard-outline" width={16} />}
       data-disabled={!project ? true : undefined}
       data-testid="project-create-dashboard"
@@ -1091,6 +1230,41 @@ const ProjectDetailApp: React.FC = () => {
       Create a dashboard
     </Button>
   );
+
+  if (embed) {
+    const title = project?.name || embed.title;
+    if (glass) {
+      return (
+        <GlassPageInset
+          section="projects"
+          title={title}
+          description={embed.description}
+          actions={embed.actions}
+          titleProps={embed.titleProps}
+        >
+          {body}
+        </GlassPageInset>
+      );
+    }
+    return (
+      <Box px="lg" py="md">
+        <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md" mb="lg">
+          <Box style={{ minWidth: 0 }}>
+            <Title order={1} size="h2" {...embed.titleProps}>
+              {title}
+            </Title>
+            {embed.description && (
+              <Box c="dimmed" fz="sm" mt={4}>
+                {embed.description}
+              </Box>
+            )}
+          </Box>
+          {embed.actions}
+        </Group>
+        {body}
+      </Box>
+    );
+  }
 
   if (glass) {
     const name = project?.name || 'Project';
@@ -1118,7 +1292,7 @@ const ProjectDetailApp: React.FC = () => {
               </Button>
               <Button
                 component="a"
-                href={`/projects/${projectId}/permissions`}
+                href={appUrl(`/projects/${projectId}/permissions`)}
                 variant="default"
                 leftSection={<ShieldCheck size={17} strokeWidth={1.8} aria-hidden />}
               >
@@ -1195,7 +1369,7 @@ const ProjectDetailApp: React.FC = () => {
             </Button>
             <Button
               component="a"
-              href={`/projects/${projectId}/permissions`}
+              href={appUrl(`/projects/${projectId}/permissions`)}
               variant="subtle"
               color="blue"
               leftSection={<Icon icon="mdi:shield-account-outline" width={16} />}
@@ -1204,7 +1378,7 @@ const ProjectDetailApp: React.FC = () => {
             </Button>
             <Button
               component="a"
-              href="/projects"
+              href={appUrl('/projects')}
               variant="subtle"
               color="gray"
               leftSection={<Icon icon="mdi:arrow-left" width={16} />}
@@ -1305,19 +1479,51 @@ const RenameDataCollectionModal: React.FC<{
   );
 };
 
+/** The grid's column count, said as the Columns panel counts: the table's own
+ *  columns, then those Depictio adds (shown in the grid, listed apart there). */
+function gridColumnsLabel(total: number, columns: readonly string[]): string {
+  const added = columns.filter((c) => SYSTEM_COLUMNS.has(c)).length;
+  const own = Math.max(0, total - added);
+  const label = `${own} ${own === 1 ? 'column' : 'columns'}`;
+  return added > 0 ? `${label}, plus ${added} added by Depictio` : label;
+}
+
 const DeleteDataCollectionModal: React.FC<{
+  projectId?: string | null;
   target: DataCollectionShape | null;
   onClose: () => void;
   onSuccess: () => void;
-}> = ({ target, onClose, onSuccess }) => {
+}> = ({ projectId, target, onClose, onSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Sentence naming the joins that read this table (they must go first).
+  const [joinsBlock, setJoinsBlock] = useState<string | null>(null);
+  // Sentence saying the join producing this table goes with it.
+  const [producerNotice, setProducerNotice] = useState<string | null>(null);
+  const offline = useIsStaticBundle();
 
   useEffect(() => {
     if (!target) return;
     setError(null);
     setSubmitting(false);
-  }, [target]);
+    setJoinsBlock(null);
+    setProducerNotice(null);
+    if (!projectId || offline) return undefined;
+    let live = true;
+    const id = (target._id ?? target.id) as string;
+    listProjectJoins(projectId)
+      .then((res) => {
+        if (!live) return;
+        setJoinsBlock(deleteJoinsBlock(joinsReadingTable(res.joins, id)));
+        setProducerNotice(deleteJoinedTableNotice(res.joins, id));
+      })
+      .catch(() => {
+        // The server refuses the delete itself and says why.
+      });
+    return () => {
+      live = false;
+    };
+  }, [target, projectId, offline]);
 
   const handleSubmit = async () => {
     if (!target) return;
@@ -1334,7 +1540,7 @@ const DeleteDataCollectionModal: React.FC<{
       });
       onSuccess();
     } catch (err) {
-      setError((err as Error).message || 'Failed to delete.');
+      setError(readableApiError(err, 'Failed to delete.'));
     } finally {
       setSubmitting(false);
     }
@@ -1363,6 +1569,16 @@ const DeleteDataCollectionModal: React.FC<{
           data left to show. Your original file or folder is not touched. This
           cannot be undone.
         </Alert>
+        {producerNotice && (
+          <Alert color="yellow" variant="light" data-testid="delete-dc-join-too">
+            {producerNotice}
+          </Alert>
+        )}
+        {joinsBlock && (
+          <Alert color="yellow" variant="light" data-testid="delete-dc-joins-block">
+            {joinsBlock}
+          </Alert>
+        )}
         {error && (
           <Alert color="red" variant="light">
             {error}
@@ -1372,7 +1588,7 @@ const DeleteDataCollectionModal: React.FC<{
           <Button variant="default" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button color="red" onClick={handleSubmit} loading={submitting}>
+          <Button color="red" onClick={handleSubmit} loading={submitting} disabled={!!joinsBlock}>
             Delete
           </Button>
         </Group>
@@ -1384,12 +1600,16 @@ const DeleteDataCollectionModal: React.FC<{
 const ProjectHeader: React.FC<{
   project: ProjectListEntry;
   projectId: string | null;
-  onShowIngestion: () => void;
-  onShowRuns: (run?: string) => void;
+  /** Absent in a static bundle, which has no ingestion report or runs. */
+  onShowIngestion?: () => void;
+  onShowRuns?: (run?: string) => void;
   refreshKey: number;
 }> = ({ project, projectId, onShowIngestion, onShowRuns, refreshKey }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
+  // A bundle's project carries no provenance or publishing lock (both are the
+  // instance's): no "Depictio: unknown" badge.
+  const offline = useIsStaticBundle();
   const summary = (
     <ProjectSummary
       project={project}
@@ -1399,7 +1619,7 @@ const ProjectHeader: React.FC<{
       refreshKey={refreshKey}
     />
   );
-  const badges = (
+  const badges = offline ? null : (
     <Group gap="xs" wrap="wrap">
       <ProvenanceBadge provenance={project.provenance} />
       <PublishedLockBadge lock={project.published_lock} />
@@ -1448,6 +1668,7 @@ interface DcStats {
   total: number;
   aggregate: number;
   metadata: number;
+  joined: number;
   totalBytes: number;
 }
 
@@ -1461,6 +1682,27 @@ const WORKFLOW_BRAND_IMAGE: Record<string, string> = {
   iwc: 'iwc.png',
 };
 
+/** An engine's mark where the workflow has no catalog (nf-core...) and the project no template. */
+const ENGINE_BRAND_IMAGE: Record<string, string> = {
+  nextflow: 'nextflow.png',
+  snakemake: 'snakemake.png',
+  galaxy: 'galaxy.png',
+  python: 'python.svg',
+  r: 'r.svg',
+};
+
+/** A workflow's brand image: the project's template source, else the
+ *  workflow's catalog, else its engine. */
+function brandImageFor(wf: WorkflowShape, templateSource: string | null, offline: boolean): string | undefined {
+  if (offline) return undefined;
+  const engine = typeof wf.engine === 'string' ? wf.engine : wf.engine?.name;
+  return (
+    (templateSource ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined) ||
+    (wf.catalog?.name ? WORKFLOW_BRAND_IMAGE[wf.catalog.name.toLowerCase()] : undefined) ||
+    (engine ? ENGINE_BRAND_IMAGE[engine.toLowerCase()] : undefined)
+  );
+}
+
 const WorkflowsPanel: React.FC<{
   workflows: WorkflowShape[];
   /** Lower-cased project template source (e.g. ``'nf-core'``) — when set we
@@ -1473,7 +1715,10 @@ const WorkflowsPanel: React.FC<{
   onSelect: (id: string | null) => void;
 }> = ({ workflows, templateSource, selectedWorkflowId, scope, onSelect }) => {
   const glass = useGlassPages();
-  const brandImage = templateSource ? WORKFLOW_BRAND_IMAGE[templateSource] : undefined;
+  // A static bundle opens from file://, where `logos/workflows/*` resolves to
+  // nothing next to the file: the generic mark and the engine stand in (as
+  // the template chip's initials do).
+  const offline = useIsStaticBundle();
   if (glass) {
     // A lone workflow is the scope whether or not it was clicked, so it
     // always shows as selected and cannot be toggled off.
@@ -1509,6 +1754,7 @@ const WorkflowsPanel: React.FC<{
             const isSelected = only || id === selectedWorkflowId;
             const dcCount = wf.data_collections?.length ?? 0;
             const engine = engineDescription(wf);
+            const brandImage = brandImageFor(wf, templateSource, offline);
             const toggle = () => {
               if (!only) onSelect(isSelected ? null : id);
             };
@@ -1532,7 +1778,7 @@ const WorkflowsPanel: React.FC<{
                 <span className="pd-wf-chip">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt=""
                       width={22}
                       height={22}
@@ -1608,6 +1854,7 @@ const WorkflowsPanel: React.FC<{
           const isSelected = id === selectedWorkflowId;
           const dcCount = wf.data_collections?.length ?? 0;
           const engine = engineDescription(wf);
+          const brandImage = brandImageFor(wf, templateSource, offline);
           return (
             <Card
               key={id}
@@ -1632,7 +1879,7 @@ const WorkflowsPanel: React.FC<{
                 <Group gap="xs" wrap="nowrap">
                   {brandImage ? (
                     <img
-                      src={`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`}
+                      src={appUrl(`${import.meta.env.BASE_URL}logos/workflows/${brandImage}`)}
                       alt={templateSource ?? 'workflow'}
                       width={20}
                       height={20}
@@ -1729,6 +1976,8 @@ const DataCollectionsManagerSection: React.FC<{
 }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
+  // Nothing is added to a static bundle's project.
+  const offline = useIsStaticBundle();
   if (glass) {
     const n = dataCollections.length;
     return (
@@ -1750,15 +1999,17 @@ const DataCollectionsManagerSection: React.FC<{
             </div>
           </UnstyledButton>
           <Group gap="xs" wrap="nowrap">
-            <AddDataButton
-              projectId={projectId}
-              project={project}
-              canMutate={canMutate}
-              onAdded={onAdded}
-              onOpen={() => {
-                if (!opened) onToggle();
-              }}
-            />
+            {!offline && (
+              <AddDataButton
+                projectId={projectId}
+                project={project}
+                canMutate={canMutate}
+                onAdded={onAdded}
+                onOpen={() => {
+                  if (!opened) onToggle();
+                }}
+              />
+            )}
             <ActionIcon
               variant="subtle"
               color="gray"
@@ -1780,6 +2031,9 @@ const DataCollectionsManagerSection: React.FC<{
                   primaryDual={[
                     { count: stats.aggregate, label: 'Aggregate', color: 'var(--gl-accent)' },
                     { count: stats.metadata, label: 'Metadata', color: 'var(--gl-faint)' },
+                    ...(stats.joined > 0
+                      ? [{ count: stats.joined, label: 'Joined', color: 'var(--gl-muted)' }]
+                      : []),
                   ]}
                 />
                 <StatCard
@@ -1799,6 +2053,7 @@ const DataCollectionsManagerSection: React.FC<{
                   <span className="pd-count">{n}</span>
                 </Group>
                 <DataCollectionsTable
+          joins={projectJoinSources(project)}
           pipelineDcIds={pipelineDcIds}
                   dataCollections={dataCollections}
                   selectedDcId={selectedDcId}
@@ -1837,17 +2092,19 @@ const DataCollectionsManagerSection: React.FC<{
           </Group>
         </UnstyledButton>
         <Group gap="xs" wrap="nowrap">
-          <AddDataButton
-            projectId={projectId}
-            project={project}
-            canMutate={canMutate}
-            color={accent.secondary}
-            onAdded={onAdded}
-            onOpen={() => {
-              // Expand the section too, so the new DC lands in view.
-              if (!opened) onToggle();
-            }}
-          />
+          {!offline && (
+            <AddDataButton
+              projectId={projectId}
+              project={project}
+              canMutate={canMutate}
+              color={accent.secondary}
+              onAdded={onAdded}
+              onOpen={() => {
+                // Expand the section too, so the new DC lands in view.
+                if (!opened) onToggle();
+              }}
+            />
+          )}
           <ActionIcon
             variant="subtle"
             color="gray"
@@ -1882,6 +2139,9 @@ const DataCollectionsManagerSection: React.FC<{
           primaryDual={[
             { count: stats.aggregate, label: 'Aggregate', color: AGGREGATE_COLOR },
             { count: stats.metadata, label: 'Metadata', color: METADATA_COLOR },
+            ...(stats.joined > 0
+              ? [{ count: stats.joined, label: 'Joined', color: 'var(--mantine-color-teal-6)' }]
+              : []),
           ]}
         />
         <StatCard
@@ -1906,6 +2166,7 @@ const DataCollectionsManagerSection: React.FC<{
           </Badge>
         </Group>
         <DataCollectionsTable
+          joins={projectJoinSources(project)}
           pipelineDcIds={pipelineDcIds}
           dataCollections={dataCollections}
           selectedDcId={selectedDcId}
@@ -1996,7 +2257,31 @@ type DcSortKey = 'tag' | 'type' | 'size' | 'updated';
 
 /** Sortable + filterable table of a project's data collections. Replaces the
  *  former card list; row click selects the DC (drives the detail viewer). */
+/** The part of a project join that names what a joined table is made of. */
+interface JoinSource {
+  result_dc_id?: unknown;
+  left_dc?: string;
+  right_dc?: string;
+}
+
+const projectJoinSources = (project: ProjectListEntry): JoinSource[] =>
+  ((project as Record<string, unknown>).joins as JoinSource[] | undefined) || [];
+
+/** A table built by a join (`config.source === 'joined'`): the computed table,
+ *  not a file's data. */
+const isJoinedDc = (dc: DataCollectionShape): boolean =>
+  (dc.config as Record<string, unknown> | undefined)?.source === 'joined';
+
+/** "Join of <left> and <right>", from the join whose result is this table. */
+const joinedTooltip = (dc: DataCollectionShape, joins: JoinSource[]): string => {
+  const id = String(dc._id ?? dc.id);
+  const j = joins.find((x) => x.result_dc_id != null && String(x.result_dc_id) === id);
+  return j?.left_dc && j?.right_dc ? `Join of ${j.left_dc} and ${j.right_dc}` : 'Joined table';
+};
+
 const DataCollectionsTable: React.FC<{
+  /** The project's joins, to say what a joined table is made of. */
+  joins: JoinSource[];
   pipelineDcIds: Set<string>;
   dataCollections: DataCollectionShape[];
   selectedDcId: string | null;
@@ -2006,6 +2291,7 @@ const DataCollectionsTable: React.FC<{
   onDelete: (dc: DataCollectionShape) => void;
   onManage?: (dc: DataCollectionShape) => void;
 }> = ({
+  joins,
   pipelineDcIds,
   dataCollections,
   selectedDcId,
@@ -2017,6 +2303,8 @@ const DataCollectionsTable: React.FC<{
 }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
+  // A static bundle: no row actions, and each row says what the file holds.
+  const offline = useIsStaticBundle();
   const [filter, setFilter] = useState('');
   const [sortKey, setSortKey] = useState<DcSortKey>('tag');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -2120,7 +2408,7 @@ const DataCollectionsTable: React.FC<{
               onSort={onSort}
               w={160}
             />
-            <Table.Th w={100} />
+            <Table.Th w={offline ? 130 : 100}>{offline ? 'In this file' : null}</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -2138,6 +2426,7 @@ const DataCollectionsTable: React.FC<{
             const isSelected = id === selectedDcId;
             const type = (dc.config?.type as string | undefined) || 'unknown';
             const isMultiQC = type.toLowerCase() === 'multiqc';
+            const joined = isJoinedDc(dc);
             const sizeBytes = getDcSizeBytes(dc);
             // The two axes come from their own modules, so the row, the DC
             // viewer and the ingestion report name a collection the same way.
@@ -2145,6 +2434,9 @@ const DataCollectionsTable: React.FC<{
             return (
               <Table.Tr
                 key={id}
+                data-testid="dc-row"
+                data-dc-id={id}
+                aria-selected={isSelected}
                 onClick={() => onSelect(isSelected ? null : id)}
                 style={{
                   cursor: 'pointer',
@@ -2160,7 +2452,16 @@ const DataCollectionsTable: React.FC<{
                       identically wherever it is shown. Geomap sits beside the
                       type, never in place of it, since the collection is still
                       a table and still binds to every table component. */}
-                  <DcTypeBadges dc={dc} size="xs" />
+                  <Group gap={4} wrap="wrap">
+                    <DcTypeBadges dc={dc} size="xs" />
+                    {joined && (
+                      <Tooltip label={joinedTooltip(dc, joins)} withArrow>
+                        <Badge size="xs" variant="light" color="grape" data-testid="dc-joined-badge">
+                          joined
+                        </Badge>
+                      </Tooltip>
+                    )}
+                  </Group>
                 </Table.Td>
                 <Table.Td>
                   <Text fw={600} size="sm" style={{ wordBreak: 'break-word' }}>
@@ -2188,45 +2489,63 @@ const DataCollectionsTable: React.FC<{
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Group gap={2} wrap="nowrap" justify="flex-end">
-                    {onManage && (
+                  {offline ? (
+                    (() => {
+                      const facts = bundleFacts(dc);
+                      return facts ? <BundlePresenceBadge facts={facts} size="xs" /> : null;
+                    })()
+                  ) : (
+                    <Group gap={2} wrap="nowrap" justify="flex-end">
+                      {onManage && (
+                        <Tooltip
+                          label="Computed from its sources: update those instead."
+                          disabled={!joined}
+                          withArrow
+                        >
+                          {/* A wrapper keeps the tooltip alive on a disabled button. */}
+                          <span>
+                            <ActionIcon
+                              data-testid="manage-dc-btn"
+                              variant="subtle"
+                              color={glass ? 'gray' : accent.secondary}
+                              size="sm"
+                              disabled={!canMutate || joined}
+                              onClick={guard(() => onManage(dc))}
+                              title={
+                                joined
+                                  ? undefined
+                                  : canMutate
+                                    ? 'Manage data (append / replace / clear)'
+                                    : 'Owner permission required'
+                              }
+                            >
+                              <Icon icon="mdi:database-cog-outline" width={16} />
+                            </ActionIcon>
+                          </span>
+                        </Tooltip>
+                      )}
                       <ActionIcon
-                        data-testid="manage-dc-btn"
                         variant="subtle"
-                        color={glass ? 'gray' : accent.secondary}
+                        color={glass ? 'gray' : 'blue'}
                         size="sm"
                         disabled={!canMutate}
-                        onClick={guard(() => onManage(dc))}
-                        title={
-                          canMutate
-                            ? 'Manage data (append / replace / clear)'
-                            : 'Owner permission required'
-                        }
+                        onClick={guard(() => onRename(dc))}
+                        title={canMutate ? 'Rename' : 'Owner permission required'}
                       >
-                        <Icon icon="mdi:database-cog-outline" width={16} />
+                        <Icon icon="mdi:pencil" width={16} />
                       </ActionIcon>
-                    )}
-                    <ActionIcon
-                      variant="subtle"
-                      color={glass ? 'gray' : 'blue'}
-                      size="sm"
-                      disabled={!canMutate}
-                      onClick={guard(() => onRename(dc))}
-                      title={canMutate ? 'Rename' : 'Owner permission required'}
-                    >
-                      <Icon icon="mdi:pencil" width={16} />
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="subtle"
-                      color="red"
-                      size="sm"
-                      disabled={!canMutate}
-                      onClick={guard(() => onDelete(dc))}
-                      title={canMutate ? 'Delete' : 'Owner permission required'}
-                    >
-                      <Icon icon="mdi:delete" width={16} />
-                    </ActionIcon>
-                  </Group>
+                      <ActionIcon
+                        variant="subtle"
+                        color="red"
+                        size="sm"
+                        disabled={!canMutate}
+                        onClick={guard(() => onDelete(dc))}
+                        title={canMutate ? 'Delete' : 'Owner permission required'}
+                      >
+                        <Icon icon="mdi:delete" width={16} />
+                      </ActionIcon>
+                    </Group>
+                  )}
                 </Table.Td>
               </Table.Tr>
             );
@@ -2284,6 +2603,10 @@ const DataCollectionViewer: React.FC<{
   onClearHighlight,
 }) => {
   const dcId = (dc._id ?? dc.id) as string;
+  // A static bundle: only what the file carries can be read, and nothing is
+  // edited. `shipped` says what the file holds of this collection.
+  const offline = useIsStaticBundle();
+  const shipped = offline ? bundleFacts(dc) : null;
   const type = (dc.config?.type as string | undefined) || 'unknown';
   const format =
     (dc.config?.dc_specific_properties?.format as string | undefined) || null;
@@ -2299,7 +2622,9 @@ const DataCollectionViewer: React.FC<{
   const isGeoJson = type.toLowerCase() === 'geojson';
   const isMapPreview = isCoordTable || isGeoJson;
   let previewBody: React.ReactNode = null;
-  if (isMultiQC) previewBody = <MultiQCViewerPreview dcId={dcId} />;
+  // Offline, every preview but a table's rows reads object storage.
+  if (offline) previewBody = null;
+  else if (isMultiQC) previewBody = <MultiQCViewerPreview dcId={dcId} />;
   else if (isGeoJson) previewBody = <GeoJsonPreview dc={dc} />;
   else if (isCoordTable) previewBody = <CoordinatesMapPreview dc={dc} />;
   else if (type.toLowerCase() === 'image') previewBody = <ImagesPreview dc={dc} />;
@@ -2313,7 +2638,7 @@ const DataCollectionViewer: React.FC<{
   // new version from the table itself, or the "Version" fact stays behind.
   const [editedVersion, setEditedVersion] = useState<number | null>(null);
   useEffect(() => {
-    if (editTick === 0) return;
+    if (editTick === 0 || offline) return;
     let cancelled = false;
     fetchDeltaHistory(dcId, 1)
       .then((h) => {
@@ -2323,7 +2648,7 @@ const DataCollectionViewer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [dcId, editTick]);
+  }, [dcId, editTick, offline]);
   const shownVersion = editedVersion ?? deltaVersion;
 
   // Ranked viz-kind fit scores for this DC — surfaced in the viewer as
@@ -2332,7 +2657,7 @@ const DataCollectionViewer: React.FC<{
   const [vizSuggestions, setVizSuggestions] =
     useState<VizSuggestionsResponse | null>(null);
   useEffect(() => {
-    if (!isTable) {
+    if (!isTable || offline) {
       setVizSuggestions(null);
       return;
     }
@@ -2347,7 +2672,7 @@ const DataCollectionViewer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [dcId, isTable]);
+  }, [dcId, isTable, offline]);
   // Only surface strong matches as "compatible" chips — mirrors the builder's
   // recommended threshold (RECOMMENDED_SCORE in schemas.py).
   const detectedVizKinds = (vizSuggestions?.viz_kinds ?? []).filter((v) => v.score >= 0.8);
@@ -2430,7 +2755,8 @@ const DataCollectionViewer: React.FC<{
 
   // A derived collection says where it comes from: the recipe and its
   // inputs live in the ingestion report, read once it is selected.
-  const isDerived = (dc.config as { source?: string } | undefined)?.source === 'transformed';
+  const isDerived =
+    !offline && (dc.config as { source?: string } | undefined)?.source === 'transformed';
   const [lineage, setLineage] = useState<{
     entry: IngestionDataCollection;
     typeByTag: Record<string, string>;
@@ -2467,9 +2793,11 @@ const DataCollectionViewer: React.FC<{
   // Map coordinates only where it means something: a table already marked,
   // or one whose columns look like a lat/lon pair.
   const showCoordsButton =
-    isTable && (isCoordTable || detectCoordinatesColumns(shownColumns.map((c) => c.name)) != null);
+    !offline &&
+    isTable &&
+    (isCoordTable || detectCoordinatesColumns(shownColumns.map((c) => c.name)) != null);
   const coordsGuess =
-    isTable && !isCoordTable && canMutate
+    !offline && isTable && !isCoordTable && canMutate
       ? detectCoordinatesColumns(shownColumns.map((c) => c.name))
       : null;
   const [inspecting, setInspecting] = useState<string | null>(null);
@@ -2486,8 +2814,20 @@ const DataCollectionViewer: React.FC<{
   const by = (agg?.aggregation_by as { email?: string } | undefined)?.email;
   const details: DetailItem[] = [
     { label: 'Collection id', value: dcId, mono: true },
-    { label: 'Stored at', value: getDcStorageLocation(dc), mono: true },
-    { label: 'Read from', value: scanSource(doc), mono: true },
+    // Where the table lives is the instance's business: a bundle never says.
+    { label: 'Stored at', value: offline ? null : getDcStorageLocation(dc), mono: true },
+    { label: 'Read from', value: offline ? null : scanSource(doc), mono: true },
+    ...(shipped
+      ? [
+          {
+            label: 'In this file',
+            value:
+              shipped.presence === 'bundled'
+                ? `Yes: ${(shipped.rows ?? 0).toLocaleString()} rows, ${shipped.columns.length} of its columns (those the dashboard reads)`
+                : BUNDLE_PRESENCE[shipped.presence].label,
+          },
+        ]
+      : []),
     { label: origin?.label === 'Upload' ? 'Uploaded file' : 'Origin', value: origin?.location },
     { label: 'Added', value: origin?.addedAt },
     { label: 'Last ingestion by', value: by },
@@ -2499,12 +2839,32 @@ const DataCollectionViewer: React.FC<{
   ];
 
   const hasData = !isMultiQC && (isTable || isTracks);
+  // Offline, the rows come from the file: a collection it does not carry says
+  // so where its rows would be (every type, so a report or an image set is not
+  // silently missing its data).
+  const offlineNotice =
+    shipped && shipped.presence !== 'bundled' ? (
+      <Alert
+        variant="light"
+        color="gray"
+        icon={<Icon icon={BUNDLE_PRESENCE[shipped.presence].icon} width={18} />}
+        data-testid="dc-not-in-bundle"
+      >
+        <Text size="sm" fw={600}>
+          Not included in this file
+        </Text>
+        <Text size="sm" c="dimmed">
+          {BUNDLE_PRESENCE[shipped.presence].hint} The live project has its rows.
+        </Text>
+      </Alert>
+    ) : null;
+  const showData = hasData || !!offlineNotice;
   const [opened, setOpened] = useState<string[]>([]);
   // A newly selected collection opens on what it shows.
   useEffect(() => {
     const first = [
       ...(isDerived ? ['lineage'] : []),
-      ...(previewBody ? ['preview'] : hasData ? ['data'] : []),
+      ...(previewBody ? ['preview'] : showData ? ['data'] : []),
     ];
     // A table asked for by the URL opens on its rows.
     setOpened(autoLoadPreview && hasData && !first.includes('data') ? [...first, 'data'] : first);
@@ -2553,6 +2913,7 @@ const DataCollectionViewer: React.FC<{
             </Stack>
           </Group>
           <Group gap="xs" wrap="nowrap">
+            {shipped && <BundlePresenceBadge facts={shipped} />}
             {showCoordsButton && (
               <Tooltip
                 label={
@@ -2590,7 +2951,11 @@ const DataCollectionViewer: React.FC<{
         </Group>
 
         {/* A report's figures come from the report itself, not the collection. */}
-        {isMultiQC ? <MultiQCSummaryCard dc={dc} bare /> : facts.length > 0 && <DcFacts facts={facts} />}
+        {isMultiQC && !offline ? (
+          <MultiQCSummaryCard dc={dc} bare />
+        ) : (
+          facts.length > 0 && <DcFacts facts={facts} />
+        )}
 
         {coordsGuess && (
           <Alert
@@ -2662,13 +3027,13 @@ const DataCollectionViewer: React.FC<{
             )}
           {previewBody &&
             section('preview', isMapPreview ? GEO_ICON : 'mdi:eye-outline', isMapPreview ? 'Map' : 'Preview', previewBody)}
-          {hasData &&
+          {showData &&
             section(
               'data',
               'mdi:table',
               'Data',
               // Read the rows once the section is open, not on every selection.
-              opened.includes('data') ? (
+              offlineNotice ?? (opened.includes('data') ? (
                 <TableDataSection
                   key={dcId}
                   dcId={dcId}
@@ -2678,10 +3043,11 @@ const DataCollectionViewer: React.FC<{
                   onClearHighlight={onClearHighlight}
                   onEdited={() => setEditTick((n) => n + 1)}
                 />
-              ) : null,
+              ) : null),
               rows != null ? count(rows) : undefined,
             )}
           {isMultiQC &&
+            !offline &&
             section('samples', 'mdi:format-list-bulleted', 'Samples, modules and plots', <MultiQCReportsCard dcId={dcId} bare />)}
           {shownColumns.length > 0 &&
             section('columns', 'mdi:table-column', 'Columns', <DcColumnsTable columns={columns} rows={rows} />, count(shownColumns.length))}
@@ -2690,18 +3056,26 @@ const DataCollectionViewer: React.FC<{
                 rows={linkRows}
                 inspecting={inspecting}
                 onInspect={setInspecting}
-                mapping={(id) =>
-                  projectId ? <LinkMappingInspector projectId={projectId} linkId={id} collapsible={false} /> : null
+                // A link's value mapping is computed on the server.
+                mapping={
+                  offline
+                    ? undefined
+                    : (id) =>
+                        projectId ? (
+                          <LinkMappingInspector projectId={projectId} linkId={id} collapsible={false} />
+                        ) : null
                 }
-                onEdit={projectId ? openLinkEdit : undefined}
+                onEdit={projectId && !offline ? openLinkEdit : undefined}
                 canEdit={canMutate}
               />, count(linkRows.length))}
           {section('details', 'mdi:information-outline', 'Details', <DcDetailsGrid items={details} />)}
         </Accordion>
 
-        {hasData && <DeltaVersionHistory key={`history-${dcId}-${editTick}`} dcId={dcId} />}
+        {hasData && !offline && (
+          <DeltaVersionHistory key={`history-${dcId}-${editTick}`} dcId={dcId} />
+        )}
       </Stack>
-      {isTable && (
+      {isTable && !offline && (
         <MapCoordinatesModal
           opened={coordsOpen}
           onClose={() => setCoordsOpen(false)}
@@ -2710,7 +3084,7 @@ const DataCollectionViewer: React.FC<{
           onChanged={onDcChanged}
         />
       )}
-      {projectId && (
+      {projectId && !offline && (
         <LinkEditModal
           key={editingLink?.id ?? 'none'}
           opened={!!editingLink}
@@ -3218,9 +3592,12 @@ const TableDataSection: React.FC<{
   highlightRuns?: string[];
   onClearHighlight?: () => void;
   onEdited: () => void;
-}> = ({ dcId, checkEditable, autoLoad, highlightRuns, onClearHighlight, onEdited }) => {
+}> = ({ dcId, checkEditable: checkEditableProp, autoLoad, highlightRuns, onClearHighlight, onEdited }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
+  // Nothing is edited in a static bundle: straight to the read-only rows.
+  const offline = useIsStaticBundle();
+  const checkEditable = checkEditableProp && !offline;
   const [status, setStatus] = useState<TableEditStatus | null>(null);
   // Until the answer is in, neither grid: one would flash and give way to the other.
   const [statusKnown, setStatusKnown] = useState(!checkEditable);
@@ -3407,6 +3784,8 @@ const DataPreviewPanel: React.FC<{
 }> = ({ dcId, autoLoad = false, restore }) => {
   const accent = useBrandAccents();
   const glass = useGlassPages();
+  // A bundle carries only the columns its dashboard reads: say so.
+  const offline = useIsStaticBundle();
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -3519,7 +3898,8 @@ const DataPreviewPanel: React.FC<{
       <Group gap="sm" justify="space-between" wrap="wrap">
         <Text size="xs" c="dimmed">
           Showing {rows.length} of {preview.total_rows ?? rows.length} rows ·{' '}
-          {preview.total_columns ?? columns.length} columns
+          {gridColumnsLabel(preview.total_columns ?? columns.length, columns)}
+          {offline ? ' in this file (those the dashboard reads)' : ''}
         </Text>
         {showVersionPicker && (
           <Group gap={6} wrap="nowrap">
@@ -3610,10 +3990,15 @@ const RestoreVersionButton: React.FC<{
     setBusy(true);
     try {
       const result = await restoreTableVersion(dcId, version, baseVersion);
+      const notice = joinRebuildNotice(
+        `Saved as v${result.delta_version ?? '?'}; the versions in between stay in the history.`,
+        result.joins,
+      );
       notifications.show({
-        color: 'teal',
+        color: notice.color ?? 'teal',
         title: `v${version} restored`,
-        message: `Saved as v${result.delta_version ?? '?'}; the versions in between stay in the history.`,
+        message: notice.message,
+        ...(notice.color ? { autoClose: 10000 } : {}),
       });
       setOpened(false);
       control.onRestored();

@@ -128,6 +128,24 @@ If you are defining a `Table` type data collection, you need to provide the foll
 - **Description**: Additional arguments for processing data frames.
 - **Required**: No
 
+For an Excel workbook (`format: xlsx` or `xls`), `polars_kwargs: {sheet_name: Countries}` names the
+one sheet the collection reads; without it, the workbook's first sheet is read. One collection holds
+one sheet, so a workbook of several sheets is several collections, each with its own `sheet_name`.
+`sheet_id` counts from 1 and works too; `sheet_id: 0` and lists of sheets return several tables at
+once and are refused. In the web UI, dropping a workbook lists its sheets, with a column preview of
+each, and creates one collection per sheet you tick.
+
+```yaml
+- data_collection_tag: countries
+  config:
+    type: table
+    metatype: Metadata
+    scan: {mode: single, scan_parameters: {filename: funding.xlsx}}
+    dc_specific_properties:
+      format: xlsx
+      polars_kwargs: {sheet_name: Countries}
+```
+
 ##### `workflows.data_collections.config.dc_specific_properties.keep_columns`
 - **Type**: List
 - **Description**: Specifies which columns to retain in the dataset.
@@ -189,3 +207,27 @@ If you are defining a `JBrowse2` type data collection, you need to provide the f
 - **Type**: String
 - **Description**: Location of the JBrowse template for the data collection.
 - **Required**: No
+
+## Server settings: ingestion watchdog
+
+Under `depictio local up`'s threads pool (macOS) Celery enforces no time limit and cannot cancel a running task, so a hung task would hold its worker and leave its ingestion "running". A prefork worker (Linux, Docker, Kubernetes) keeps Celery's 2 h soft time limit and its cancel, which interrupt the work itself, so the watchdog below is not used there.
+
+- `DEPICTIO_INGESTION_STEP_DEADLINE_SECONDS` (default `7200`, `0` disables): on the threads pool, a browser-triggered ingestion stops waiting for a scan, data collection or join step after this long, marks it `failed` and fails the run. The step's thread cannot be killed; it is told to stop and writes nothing more (it stops at its next Delta commit or API write). The same watchdog makes a cancel of the job stop the run, and heartbeats the run while it waits.
+- `DEPICTIO_MONITORING_INGESTION_STEP_STALE_AFTER_MINUTES` (default `240`, `0` disables): a `running` step of a browser-triggered run whose run has reported nothing for this long (its worker was lost) is marked `failed`, and the run with it, the next time the admin monitoring view is read. The value is never below the step deadline plus 30 minutes, so a slow step is the task's to fail. CLI-driven runs are left to `DEPICTIO_MONITORING_INGESTION_STALE_AFTER_HOURS` (default `24`).
+
+## Server settings: code-mode memory
+
+### `DEPICTIO_CODE_MODE_MAX_MEMORY_MB`
+
+Memory budget, in MB, of one code-mode figure. It is applied as `RLIMIT_AS` (growth of the
+virtual address space during the figure), so a runaway allocation fails as a figure error instead
+of draining the worker.
+
+Virtual address space is larger than the memory a figure touches: Polars and pyarrow reserve
+thread stacks and allocator arenas, and a budget that is too tight makes them fail with `malloc
+... failed` or abort the worker process. When the variable is not set, the budget is:
+
+- the container's cgroup memory limit (cgroup v2 `memory.max`, or v1), but at least 1024;
+- 8192 when the process has no cgroup limit.
+
+Set the variable to override it. A value that is not a positive integer is ignored.

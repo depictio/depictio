@@ -19,6 +19,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from depictio.api.v1.endpoints.user_endpoints import core_functions
 from depictio.api.v1.services import screenshot_service
 
 
@@ -73,7 +74,7 @@ class _FakeToken:
         self.refresh_token = "refresh"
         self.user_id = "6a8c335fc04c657c3a615529"
 
-    def model_dump(self, exclude_none: bool = False) -> dict:
+    def model_dump(self, **_kwargs) -> dict:
         return {
             "id": self.id,
             "name": self.name,
@@ -84,7 +85,7 @@ class _FakeToken:
 
 
 def _stub_token_store(monkeypatch, tokens: list[_FakeToken]) -> None:
-    """Stub UserBeanie/TokenBeanie so the loader runs without MongoDB.
+    """Stub the default admin and TokenBeanie so the loader runs without MongoDB.
 
     `find(...).sort(...).to_list()` is reproduced verbatim: the service asks
     for newest-first and the ordering is what makes it prefer a live token
@@ -101,17 +102,15 @@ def _stub_token_store(monkeypatch, tokens: list[_FakeToken]) -> None:
         async def to_list(self):
             return tokens
 
-    class _UserBeanie:
-        @staticmethod
-        async def find_one(_query):
-            return _Admin()
+    async def _default_admin():
+        return _Admin()
 
     class _TokenBeanie:
         @staticmethod
         def find(_query):
             return _Query()
 
-    monkeypatch.setattr(screenshot_service, "UserBeanie", _UserBeanie)
+    monkeypatch.setattr(core_functions, "_default_admin", _default_admin)
     monkeypatch.setattr(screenshot_service, "TokenBeanie", _TokenBeanie)
 
 
@@ -155,3 +154,40 @@ async def test_raises_when_every_token_is_stale(monkeypatch, keypairs) -> None:
 )
 def test_auth_redirect_detection(url: str, expected: bool) -> None:
     assert screenshot_service._is_auth_redirect(url) is expected
+
+
+@pytest.mark.asyncio
+async def test_token_payload_is_json_serializable_after_refresh_rotation(
+    monkeypatch, keypairs
+) -> None:
+    """A rotated admin token carries `previous_refresh_rotated_at` (a datetime).
+
+    The payload is `json.dumps`-ed into the headless browser's localStorage;
+    a raw datetime made every dual-theme screenshot fail with "Object of type
+    datetime is not JSON serializable" once the admin token had been refreshed.
+    The rotation bookkeeping is server-side only and must not reach the browser.
+    """
+    import json
+
+    from depictio.models.models.users import TokenBase
+
+    current, _stale = keypairs
+    _use_current_key(monkeypatch, current)
+    now = datetime.now()
+    rotated = TokenBase(
+        user_id="6a8c335fc04c657c3a615529",
+        access_token=_sign(current),
+        refresh_token="refresh",
+        expire_datetime=now + timedelta(hours=1),
+        refresh_expire_datetime=now + timedelta(days=1),
+        previous_refresh_token_hash="deadbeef",
+        previous_refresh_rotated_at=now,
+    )
+    _stub_token_store(monkeypatch, [rotated])
+
+    token_data = await screenshot_service.get_admin_auth_token()
+
+    payload = json.loads(json.dumps(token_data))
+    assert payload["logged_in"] is True
+    assert "previous_refresh_rotated_at" not in payload
+    assert "previous_refresh_token_hash" not in payload

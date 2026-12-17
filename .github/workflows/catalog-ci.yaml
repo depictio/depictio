@@ -20,6 +20,13 @@ on:
       - "depictio/tests/models/test_catalog.py"
       - "depictio/projects/**/recipes/**"
 
+# A new push to a PR or branch supersedes its runs still queued or in progress.
+# Tag, schedule, dispatch and workflow_run events are grouped by commit and never
+# cancelled, so a release build cannot stop halfway through.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
+
 jobs:
   catalog:
     runs-on: ubuntu-22.04
@@ -43,7 +50,10 @@ jobs:
           uv pip install -e ".[dev]"
           # MultiQC/recipes need polars-lts-cpu (same pin as the quality job)
           uv pip uninstall -y polars polars-runtime-32 2>/dev/null || true
-          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1"
+          # Keep the numpy/pandas/deltalake versions pyproject.toml pins: the extras
+          # would otherwise resolve the newest ones (see depictio-ci.yaml).
+          PINS=$(grep -oE '"(numpy|pandas|deltalake)==[^"]+"' pyproject.toml | tr -d '"')
+          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1" $PINS
 
       - name: Validate bio-catalog
         # schema + component/roles + renders grounded against fixtures/recipes +

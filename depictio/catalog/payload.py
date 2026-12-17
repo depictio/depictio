@@ -8,36 +8,39 @@ renders these through the viewer's real ``ComponentRenderer`` (see
 ``depictio/viewer/src/catalog-preview/``).
 
 No Dash imports: figures use plotly-express / a trusted exec of the catalog's
-code snippet; cards/tables use polars. ``advanced_viz`` / ``multiqc`` / ``image``
-are emitted as metadata without data yet (the bundle shows a friendly
-placeholder) — Phase B wires their computes.
+code snippet; cards/tables use polars; advanced_viz and multiqc are computed from
+the fixture. Components that need a server (image, map, jbrowse) are emitted as
+metadata with a note, and the bundle shows that note beside the render's YAML.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-from depictio.models.components.advanced_viz.catalog import CATALOG_DIR, role_config_key
+from depictio.models import palettes
+from depictio.models.components.advanced_viz.catalog import (
+    CATALOG_DIR,
+    _config_columns,
+    display_kind,
+    output_columns,
+    role_config_key,
+)
 
 # Prebuilt single-file viewer bundle (`pnpm run build:catalog-preview`).
 TEMPLATE_PATH = CATALOG_DIR.parent / "viewer" / "dist-catalog-preview" / "catalog-preview.html"
 
-# depictio brand colourway (from depictio/dash/colors.py — inlined to stay Dash-free).
-_DEPICTIO_COLORWAY = [
-    "#9966CC",
-    "#6495ED",
-    "#45B8AC",
-    "#8BC34A",
-    "#F9CB40",
-    "#F68B33",
-    "#E6779F",
-    "#7A5DC7",
-]
-_CARD_ACCENTS = ["#45B8AC", "#7A5DC7", "#6495ED", "#8BC34A", "#F68B33", "#E6779F"]
+# Prebuilt multi-file catalog site (`pnpm run build:catalog-site`): the bundle
+# `depictio catalog export-site` copies next to the per-output JSON it writes.
+SITE_BUNDLE_DIR = CATALOG_DIR.parent / "viewer" / "dist-catalog-site"
+
+_CARD_ACCENTS = palettes.categorical()
 # Card fields that configure the secondary strip rather than the hero number.
 # Copied verbatim onto the preview metadata — `SecondaryMetrics` reads them
 # from there, exactly as it does for a saved card.
@@ -51,6 +54,7 @@ _CARD_STRIP_META = (
     "threshold_warn",
     "attrition_cols",
     "trend_col",
+    "caption",
 )
 _TABLE_PREVIEW_ROWS = 1000
 
@@ -83,16 +87,67 @@ def _load_fixture_df(output: Any):  # -> pl.DataFrame
 # ---------------------------------------------------------------------------
 
 
-def _apply_template(fig) -> None:
+def _apply_template(fig, theme: str = "light") -> None:
+    """Plot chrome (template, font, text, grid) and default colourway from the shared palette."""
+    mode = _normalise_theme(theme)
+    chrome = palettes.chrome(mode)
     fig.update_layout(
-        template="plotly_white",
-        colorway=_DEPICTIO_COLORWAY,
+        template="plotly_dark" if mode == "dark" else "plotly_white",
+        colorway=palettes.categorical(None, mode),
+        font={"family": palettes.font_family(), "color": chrome["text"]},
         margin={"l": 50, "r": 20, "t": 40, "b": 50},
         autosize=True,
     )
+    fig.update_xaxes(
+        gridcolor=chrome["grid"], linecolor=chrome["axis_line"], zerolinecolor=chrome["zero"]
+    )
+    fig.update_yaxes(
+        gridcolor=chrome["grid"], linecolor=chrome["axis_line"], zerolinecolor=chrome["zero"]
+    )
 
 
-def _figure_payload(df, render) -> dict[str, Any]:
+@contextmanager
+def _palette_defaults(theme: str = "light"):
+    """Shared palette as plotly-express' default colours while a figure is built.
+
+    ``layout.colorway`` alone does nothing for a px figure: px assigns its colours
+    at build time, from ``px.defaults`` when set, and only then from the template.
+    Explicit ``color_discrete_sequence`` / ``color_continuous_scale`` in a render's
+    kwargs or code still win; only the unset ones take the shared palette.
+    """
+    import plotly.express as px
+
+    mode = _normalise_theme(theme)
+    saved = (px.defaults.color_discrete_sequence, px.defaults.color_continuous_scale)
+    px.defaults.color_discrete_sequence = palettes.categorical(None, mode)
+    px.defaults.color_continuous_scale = palettes.sequential(None, mode)
+    try:
+        yield
+    finally:
+        px.defaults.color_discrete_sequence, px.defaults.color_continuous_scale = saved
+
+
+def _aggregated_figure(df, render, theme: str):
+    """The figure a dashboard tile draws for this render, when it reduces the rows.
+
+    A dashboard reduces a bar, box, histogram or density before plotting (one bar
+    per group, not one stacked segment per row), through ``plan_aggregation``. A
+    preview that handed the raw fixture to px drew each bar as a stack of thin
+    segments split by white lines, a chart no dashboard shows. ``None`` when the
+    render is not one the dashboard reduces, as there.
+    """
+    from depictio.api.v1.services.figure.aggregate import (
+        build_aggregated_figure,
+        plan_aggregation,
+    )
+
+    plan = plan_aggregation(render.visu_type or "", render.dict_kwargs or {})
+    if plan is None:
+        return None
+    return build_aggregated_figure(df.lazy(), plan, _normalise_theme(theme))
+
+
+def _figure_payload(df, render, theme: str = "light") -> dict[str, Any]:
     import plotly.express as px
     import plotly.graph_objects as go  # noqa: F401 — exposed to catalog code
 
@@ -110,7 +165,8 @@ def _figure_payload(df, render) -> dict[str, Any]:
         # before anyone has saved a group.
         ns.update(code_group_globals())
         try:
-            exec(render.code, ns)  # noqa: S102 — trusted, repo-authored catalog snippet
+            with _palette_defaults(theme):
+                exec(render.code, ns)  # noqa: S102 — trusted, repo-authored catalog snippet
         except Exception as exc:
             raise CatalogPayloadError(f"figure code failed: {exc}") from exc
         fig = ns.get("fig")
@@ -120,13 +176,74 @@ def _figure_payload(df, render) -> dict[str, Any]:
         fn = getattr(px, render.visu_type or "", None)
         if fn is None:
             raise CatalogPayloadError(f"unknown plotly-express visu_type {render.visu_type!r}")
-        fig = fn(df.to_pandas(), **render.dict_kwargs)
+        from depictio.api.v1.services.figure.figure_builder import (
+            _prepare_hierarchy,
+            add_secondary_axis,
+            label_wide_series,
+            normalize_series_kwargs,
+            pop_secondary_axis,
+        )
 
-    _apply_template(fig)
-    return {
-        "figure": fig.to_plotly_json(),
+        # Several y columns and a secondary axis read as the dashboard reads
+        # them: the y2 keys are not px's, the builder adds that series itself.
+        # The aggregated figure already carries its secondary series.
+        kwargs = normalize_series_kwargs(dict(render.dict_kwargs))
+        secondary = pop_secondary_axis(kwargs)
+        with _palette_defaults(theme):
+            fig = _aggregated_figure(df, render, theme)
+            if fig is None:
+                plot_df = _prepare_hierarchy(df, kwargs)
+                fig = fn(plot_df.to_pandas(), **kwargs)
+                label_wide_series(fig, kwargs)
+                if secondary:
+                    add_secondary_axis(fig, plot_df, render.visu_type or "", kwargs, secondary)
+        if render.reference_lines:
+            # The server builder's own helpers: a `stat` line is placed on the
+            # whole fixture, the preview's rows on show, and named as such.
+            from depictio.api.v1.services.figure.reference_lines import (
+                apply_reference_lines,
+                normalise_reference_lines,
+                resolve_reference_lines,
+            )
+
+            lines = normalise_reference_lines(render.reference_lines)
+            apply_reference_lines(
+                fig, resolve_reference_lines(lines, df), theme=_normalise_theme(theme)
+            )
+
+    _apply_template(fig, theme)
+    # The preview draws like a dashboard tile does: the default (overview) style,
+    # on the serialised figure, after the template.
+    figure = json.loads(fig.to_json())
+    try:
+        from depictio.api.v1.services.figure.style_presets import apply_figure_style
+
+        figure = apply_figure_style(figure, "default", theme=_normalise_theme(theme))
+    except Exception:  # noqa: BLE001 -- a style never costs the preview its figure
+        figure = fig.to_plotly_json()
+    # The automatic marks (``annotations``), declared or by figure type, like a
+    # dashboard tile draws them. A code render cannot declare them and gets
+    # none, as in the API worker.
+    marks_off = None
+    if not render.code:
+        from depictio.api.v1.services.figure.annotations import apply_annotations, marks_off_patch
+
+        try:
+            plain = figure
+            figure = apply_annotations(
+                plain, render.annotations, figure_style="default", theme=_normalise_theme(theme)
+            )
+            # What the preview's "Automatic marks" switch takes off again.
+            marks_off = marks_off_patch(figure, plain)
+        except Exception:  # noqa: BLE001 -- a mark never costs the preview its figure
+            pass
+    payload: dict[str, Any] = {
+        "figure": figure,
         "metadata": {"visu_type": render.visu_type or "code", "filter_applied": False},
     }
+    if marks_off is not None:
+        payload["marks_off"] = marks_off
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +273,10 @@ def _aggregate(df, column: str, aggregation: str):
     elif aggregation in ("q1", "q3"):
         value = col.quantile(0.25 if aggregation == "q1" else 0.75, interpolation="linear")
     elif aggregation == "mode":
-        modes = col.mode()
+        # Polars returns tied modes in hash order, which changes between runs;
+        # the server's pandas `mode()` sorts them and takes the first. Same here,
+        # so a tie gives the dashboard's value and the export stays reproducible.
+        modes = col.drop_nulls().mode().sort()
         value = modes[0] if len(modes) else None
     else:
         raise CatalogPayloadError(f"unsupported card aggregation {aggregation!r}")
@@ -233,11 +353,6 @@ def _table_payload(df) -> dict[str, Any]:
 # Advanced viz (client-side `fetchAdvancedVizData` kinds)
 # ---------------------------------------------------------------------------
 
-# Kinds whose viewer renderer computes server-side via a Celery dispatch/poll
-# (not wired into the offline preview yet) — shown as a placeholder.
-_ADVANCED_VIZ_DISPATCH_KINDS = frozenset(
-    {"embedding", "upset_plot", "upset", "coverage_track", "sankey"}
-)
 # The two spellings the catalog and the renderer use for the same plot.
 _UPSET_KINDS = frozenset({"upset_plot", "upset"})
 
@@ -287,6 +402,20 @@ def _column_menu_support(df, dc_id: str, data: dict[str, Any], columns: list[str
         ]
 
 
+def _render_viz_config(render) -> dict[str, Any]:
+    """The render's role bindings as config keys, then its declared `config`.
+
+    The declared options (labels, top-N, thresholds, reference lines) come last
+    so they win over anything derived; the data-derived defaults in
+    ``_advanced_viz_defaults`` only fill keys still unset.
+    """
+    config: dict[str, Any] = {"viz_kind": render.kind}
+    for role, col in (render.roles or {}).items():
+        config[role_config_key(render.kind, role)] = col
+    config.update(getattr(render, "config", None) or {})
+    return config
+
+
 def _advanced_viz_config_and_data(df, render) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build the advanced-viz ``config`` blob + the projected role columns.
 
@@ -296,13 +425,13 @@ def _advanced_viz_config_and_data(df, render) -> tuple[dict[str, Any], dict[str,
     so the payload is just those columns projected from the fixture — plus, for
     a kind with a column menu, whatever else the menu may be pointed at.
     """
-    config: dict[str, Any] = {"viz_kind": render.kind}
+    config = _render_viz_config(render)
     columns: list[str] = []
     for role, col in (render.roles or {}).items():
-        config[role_config_key(render.kind, role)] = col
         if role == "compute_method":
             continue  # a setting (pca/umap/…), not a column to project
         columns.extend(col if isinstance(col, list) else [col])
+    columns.extend(sorted(_config_columns(getattr(render, "config", None) or {})))
 
     # Sunburst needs ≥2 hierarchical rank columns. Catalog cards bind only
     # `abundance` and let the runtime auto-bind the taxonomy ranks by name;
@@ -352,6 +481,9 @@ def _coverage_track_payload(df, render) -> tuple[dict[str, Any], dict[str, Any]]
             )
     sample_col = "sample" if "sample" in df.columns else None
     end_col = "end" if "end" in df.columns else None
+    # The region class a track colours by (`color_by: category`): A/B
+    # compartments, a CNV call. Dropping it drew every track in one hue.
+    category_col = roles.get("category") if roles.get("category") in df.columns else None
 
     config: dict[str, Any] = {
         "viz_kind": "coverage_track",
@@ -363,8 +495,11 @@ def _coverage_track_payload(df, render) -> tuple[dict[str, Any], dict[str, Any]]
         config["sample_col"] = sample_col
     if end_col:
         config["end_col"] = end_col
+    if category_col:
+        config["category_col"] = category_col
+    config.update(getattr(render, "config", None) or {})
 
-    proj = [c for c in dict.fromkeys([chrom, pos, val, end_col, sample_col]) if c]
+    proj = [c for c in dict.fromkeys([chrom, pos, val, end_col, sample_col, category_col]) if c]
     result = {
         "rows": {c: df[c].to_list() for c in proj},
         "columns": {
@@ -373,12 +508,14 @@ def _coverage_track_payload(df, render) -> tuple[dict[str, Any], dict[str, Any]]
             "value": val,
             "end": end_col,
             "sample": sample_col,
-            "category": None,
+            "category": category_col,
         },
         "summary": {
             "row_count": df.height,
-            "chromosomes": df[chrom].unique().to_list(),
-            "samples": df[sample_col].unique().to_list() if sample_col else [],
+            # First-seen order: a hash-ordered unique() reshuffles between runs,
+            # which makes every export of the same catalog look changed.
+            "chromosomes": df[chrom].unique(maintain_order=True).to_list(),
+            "samples": df[sample_col].unique(maintain_order=True).to_list() if sample_col else [],
             "n_samples": df[sample_col].n_unique() if sample_col else 0,
             "mean_value": float(df[val].mean()),
             "max_value": float(df[val].max()),
@@ -395,22 +532,73 @@ def _coverage_track_payload(df, render) -> tuple[dict[str, Any], dict[str, Any]]
 _MULTIQC_MAX_PLOTS = 3
 
 
+# Plot anchors whose leading token is not the name of the module that draws
+# them: AdapterRemoval abbreviates (``ar_retained_plot``) and DamageProfiler
+# names its plots after what they show (``fiveprime_misinc_plot``,
+# ``length-distribution-Forward``). Matched on the start of the anchor, so a
+# module whose own anchors merely begin with ``length`` is not swept in.
+_MULTIQC_ANCHOR_MODULES: tuple[tuple[str, str], ...] = (
+    ("ar_", "adapterremoval"),
+    ("fiveprime_misinc", "damageprofiler"),
+    ("threeprime_misinc", "damageprofiler"),
+    ("length-distribution-", "damageprofiler"),
+)
+
+
 def multiqc_module(anchor: str) -> str:
-    """MultiQC module that owns a plot anchor — its leading token.
+    """MultiQC module that owns a plot anchor — usually its leading token.
 
     Anchors are prefixed by the producing module: ``fastqc_*``, ``samtools-*``,
     ``bcftools_stats_*``, ``mosdepth-*``, … One catalog output per module keys
     off this so each ``section: <module>`` card surfaces only that tool's plots.
+    The few modules whose anchors do not carry their name are listed in
+    ``_MULTIQC_ANCHOR_MODULES``.
 
     Public because the compose endpoint normalises an ingested report's anchor
     list with the same rule before deciding which sections a project offers.
     """
     import re
 
-    return re.split(r"[-_]", anchor or "")[0]
+    anchor = anchor or ""
+    for prefix, module in _MULTIQC_ANCHOR_MODULES:
+        if anchor.lower().startswith(prefix):
+            return module
+    return re.split(r"[-_]", anchor)[0]
 
 
-def _multiqc_payload(df, render) -> list[dict[str, Any]]:
+def _multiqc_section_rows(df, render) -> list[dict[str, Any]]:
+    """The fixture's plot rows that belong to a multiqc render's section.
+
+    Rows with renderable plot data; for a per-module card keep only the plots
+    whose anchor belongs to that module ("report" = the whole parquet).
+    """
+    section = render.section or "report"
+    if "plot_input_data" not in df.columns:
+        return []
+    plot_rows = df.filter(df["plot_input_data"].is_not_null())
+    return [
+        r
+        for r in plot_rows.iter_rows(named=True)
+        # Lowercased on both sides. The compose endpoint already normalises this
+        # way (`multiqc_module(str(m).lower())`), and a recipe names the module
+        # in lower case, so a camelCase anchor like `featureCounts_assignment_plot`
+        # matched there and not here — the one module in the catalog whose
+        # preview was a placeholder for no reason but casing.
+        if section == "report" or multiqc_module(r["anchor"]).lower() == section.lower()
+    ]
+
+
+# What a multiqc render says when it has no plot to draw. The fixture is a whole
+# pipeline report shared by many modules, so "no rows for this module" is a gap
+# in the bundled sample, not a feature the preview lacks.
+MULTIQC_NO_FIXTURE = "No MultiQC fixture for this module yet"
+MULTIQC_NOT_DRAWN = (
+    "The bundled MultiQC fixture has plot data for this module, but none of it "
+    "could be drawn as a figure"
+)
+
+
+def _multiqc_payload(df, render, theme: str = "light") -> list[dict[str, Any]]:
     """Pre-compute Plotly figures for a multiqc render from the parquet fixture.
 
     Returns a list of ``{"figure": <plotly_json>, "anchor": str}`` dicts —
@@ -421,21 +609,7 @@ def _multiqc_payload(df, render) -> list[dict[str, Any]]:
 
     from multiqc.core.special_case_modules.load_multiqc_data import load_plot_input
 
-    section = render.section or "report"
-
-    # Rows with renderable plot data; for a per-module card keep only the plots
-    # whose anchor belongs to that module ("report" = the whole parquet).
-    plot_rows = df.filter(df["plot_input_data"].is_not_null())
-    rows_sorted = [
-        r
-        for r in plot_rows.iter_rows(named=True)
-        # Lowercased on both sides. The compose endpoint already normalises this
-        # way (`multiqc_module(str(m).lower())`), and a recipe names the module
-        # in lower case, so a camelCase anchor like `featureCounts_assignment_plot`
-        # matched there and not here — the one module in the catalog whose
-        # preview was a placeholder for no reason but casing.
-        if section == "report" or multiqc_module(r["anchor"]).lower() == section.lower()
-    ]
+    rows_sorted = _multiqc_section_rows(df, render)
 
     results = []
     for row in rows_sorted:
@@ -447,11 +621,8 @@ def _multiqc_payload(df, render) -> list[dict[str, Any]]:
             if plot is None or isinstance(plot, str) or not hasattr(plot, "get_figure"):
                 continue  # not a renderable Plot (table/raw section)
             fig = plot.get_figure(0)
-            fig.update_layout(
-                template="plotly_white",
-                margin={"l": 50, "r": 20, "t": 50, "b": 50},
-                autosize=True,
-            )
+            _apply_template(fig, theme)
+            fig.update_layout(margin={"l": 50, "r": 20, "t": 50, "b": 50})
             results.append({"figure": fig.to_plotly_json(), "anchor": row["anchor"]})
         except Exception:  # noqa: BLE001 — skip unrenderable plots gracefully
             continue
@@ -463,7 +634,7 @@ def _multiqc_payload(df, render) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def _complex_heatmap_payload(df, render) -> dict[str, Any]:
+def _complex_heatmap_payload(df, render, theme: str = "light") -> dict[str, Any]:
     """Pre-compute a ComplexHeatmap figure from the fixture.
 
     Returns a ``ComplexHeatmapResult``-shaped dict that the mockApi's
@@ -474,6 +645,7 @@ def _complex_heatmap_payload(df, render) -> dict[str, Any]:
       - ``column`` + ``value``: present iff the fixture is in long format and
         needs pivoting (long → wide) before clustering.
     """
+    import numpy as np
     import polars as pl
     from plotly_complexheatmap import ComplexHeatmap
 
@@ -494,6 +666,9 @@ def _complex_heatmap_payload(df, render) -> dict[str, Any]:
     index_col = roles.get("index")
     pivot_col = roles.get("column")
     value_col = roles.get("value")
+    # The value columns a render names, as the live tile draws them: without
+    # them every numeric column is drawn and a count column washes the rest out.
+    named_values = list(roles.get("value_columns") or [])
 
     # Main's catalog binds complex_heatmap with `roles: {}` and lets the live
     # backend infer structure from the DC. Replicate that inference so the
@@ -527,7 +702,7 @@ def _complex_heatmap_payload(df, render) -> dict[str, Any]:
         wide = df.pivot(values=value_col, index=index_col, on=pivot_col, aggregate_function="mean")
         pdf = wide.fill_null(0.0).to_pandas().set_index(index_col)
     else:
-        numeric_cols = [
+        numeric_cols = named_values or [
             c
             for c in df.columns
             if c != index_col
@@ -551,9 +726,22 @@ def _complex_heatmap_payload(df, render) -> dict[str, Any]:
             )
         pdf = df.select([index_col] + numeric_cols).to_pandas().set_index(index_col)
 
-    hm = ComplexHeatmap(pdf, cluster_rows=True, cluster_cols=True)
+    # The render's own normalisation, as the live tile applies it
+    # (celery_tasks: row_z / col_z map to the library's row / column; log1p is
+    # applied to the values first), so a tile described as scaled per gene
+    # previews scaled per gene.
+    cfg = getattr(render, "config", None) or {}
+    normalize = cfg.get("normalize", "none")
+    if normalize == "log1p":
+        pdf = pdf.astype(float).apply(np.log1p)
+    hm = ComplexHeatmap(
+        pdf,
+        cluster_rows=cfg.get("cluster_rows", True),
+        cluster_cols=cfg.get("cluster_cols", True),
+        normalize={"row_z": "row", "col_z": "column"}.get(normalize, "none"),
+    )
     fig = hm.to_plotly()
-    _apply_template(fig)
+    _apply_template(fig, theme)
     # Shape mirrors ComplexHeatmapResult (row_count/col_count/compute_ms expected by renderer)
     return {
         "figure": fig.to_plotly_json(),
@@ -584,20 +772,27 @@ def _card_secondary_payload(df, render) -> tuple[dict[str, Any], list[str]]:
     """
     layout = render.secondary_layout
     aggregations = list(render.aggregations or [])
+    # The declared scalar aggregations, computed under every layout like the
+    # server does: the card lists them below whatever strip it draws.
+    scalar_aggs = [a for a in aggregations if a != "box_plot_stats"]
+    scalars = {a: _aggregate(df, render.column, a) for a in scalar_aggs}
     # Tukey: one synthetic aggregation, computed locally (the server's own
     # box_plot_stats path is not a frame-level service).
     if layout == "box_plot" or "box_plot_stats" in aggregations:
-        return {"box_plot_stats": _box_plot_stats(df, render.column)}, ["box_plot_stats"]
+        return (
+            {"box_plot_stats": _box_plot_stats(df, render.column), **scalars},
+            ["box_plot_stats", *scalar_aggs],
+        )
     if not layout or layout in ("coverage", "gauge"):
         # coverage/gauge draw from the hero value + `coverage_max` alone.
-        return {}, []
+        return scalars, scalar_aggs
 
     from depictio.api.v1.services.card_breakdown import BREAKDOWN_LAYOUTS, compute_breakdown
     from depictio.api.v1.services.card_metrics import NUMERIC_LAYOUTS, numeric_layout_payload
 
     if layout in BREAKDOWN_LAYOUTS:
         if not render.breakdown_col:
-            return {}, []
+            return scalars, scalar_aggs
         breakdown = compute_breakdown(
             df,
             render.column,
@@ -605,12 +800,13 @@ def _card_secondary_payload(df, render) -> tuple[dict[str, Any], list[str]]:
             render.aggregation or "count",
             render.top_n_count or 3,
         )
-        return {"__breakdown__": breakdown}, []
+        return {"__breakdown__": breakdown, **scalars}, scalar_aggs
     if layout in NUMERIC_LAYOUTS:
         payload = numeric_layout_payload(df, render.model_dump(), render.column, layout)
-        return ({f"__{layout}__": payload}, []) if payload is not None else ({}, [])
+        strip = {f"__{layout}__": payload} if payload is not None else {}
+        return {**strip, **scalars}, scalar_aggs
     # vertical / compact / grid — the declared scalar aggregations.
-    return {a: _aggregate(df, render.column, a) for a in aggregations}, aggregations
+    return scalars, scalar_aggs
 
 
 def _empty_data() -> dict[str, Any]:
@@ -713,13 +909,42 @@ _FIXTURE_PREVIEW_ROWS = 50
 def _advanced_viz_defaults(df, render, config: dict[str, Any]) -> None:
     """Set sensible default viz params so the plot isn't bare on first open."""
     if render.kind == "manhattan":
-        score_col = (render.roles or {}).get("score")
-        if score_col and score_col in df.columns and "score_threshold" not in config:
-            try:
-                config["score_threshold"] = round(float(df[score_col].quantile(0.95)), 4)
-            except Exception:  # noqa: BLE001 — defaults are best-effort
-                pass
+        # The line a Manhattan opens with is the 95th percentile of its own
+        # score, named as such and recomputed on the rows on show: a fixed
+        # number taken off the fixture would neither follow the filters nor say
+        # where it came from (RULES §17).
+        if config.get("score_threshold") is None and not config.get("score_threshold_stat"):
+            config["score_threshold_stat"] = "p95"
         config.setdefault("top_n_labels", 8)
+
+
+def _reference_stats(df, config: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``reference_stats`` the data route would answer for this config.
+
+    Computed on the whole fixture with the server's own helper, so the preview
+    draws the line where a dashboard over the same rows would. The requests
+    travel too (``reference_stat_requests``), so the offline ``mockApi`` only
+    answers a field when the renderer asks the same column and statistic (a
+    reader who flips a scatter's line to vertical asks for x, not y).
+    """
+    from depictio.api.v1.services.advanced_viz.reference_stats import (
+        compute_requests,
+        config_reference_requests,
+    )
+
+    requests = config_reference_requests(config.get("viz_kind"), config)
+    if not requests:
+        return None
+    values = {
+        field: (float(f"{value:.6g}") if value is not None else None)
+        for field, value in compute_requests(df, requests).items()
+    }
+    return {
+        "reference_stats": values,
+        "reference_stat_requests": {
+            field: {"column": column, "stat": stat} for field, (column, stat) in requests.items()
+        },
+    }
 
 
 def advanced_viz_persist_config(output: Any, render, df: Any = None) -> dict[str, Any] | None:
@@ -727,7 +952,7 @@ def advanced_viz_persist_config(output: Any, render, df: Any = None) -> dict[str
 
     Returns *exactly* the config the offline preview renders with — role bindings
     (``<role>_col`` + the ``rank_cols`` / ``compute_method`` special cases) plus
-    the same data-derived viz-control defaults (e.g. manhattan ``score_threshold``,
+    the same viz-control defaults (e.g. manhattan ``score_threshold_stat: p95``,
     ``top_n_labels``). Mirrors ``buildAdvancedVizConfigBlob`` on the JS side, so a
     component added from the catalog renders identically to the catalog preview
     instead of re-deriving a bare config from roles alone.
@@ -767,6 +992,11 @@ def _is_live_embedding(render) -> bool:
     return bool((render.roles or {}).get("compute_method"))
 
 
+def _without_timing(result: dict[str, Any]) -> dict[str, Any]:
+    """Zero the measured duration: a catalog export must be reproducible byte for byte."""
+    return {**result, "compute_ms": 0}
+
+
 def _upset_payload(df, render) -> dict[str, Any]:
     """Pre-compute the UpSet figure from the fixture.
 
@@ -783,7 +1013,7 @@ def _upset_payload(df, render) -> dict[str, Any]:
     # actually carry the setting.
     roles = render.roles or {}
     set_columns = roles.get("sets")
-    return _upset_result_from_frame(
+    result = _upset_result_from_frame(
         df,
         set_columns=list(set_columns) if isinstance(set_columns, list) else None,
         sort_by="cardinality",
@@ -796,6 +1026,7 @@ def _upset_payload(df, render) -> dict[str, Any]:
         set_colors=None,
         annotation_cols=[],
     )
+    return _without_timing(result)
 
 
 def _sankey_payload(df, render) -> dict[str, Any]:
@@ -811,13 +1042,15 @@ def _sankey_payload(df, render) -> dict[str, Any]:
         raise CatalogPayloadError(
             f"sankey: step column(s) {missing} absent from fixture {list(df.columns)}"
         )
-    return _sankey_result_from_frame(
-        df,
-        value_col=roles.get("value"),
-        step_cols=step_cols,
-        sort_mode="total_flow",
-        min_link_value=0.0,
-        step_filters={},
+    return _without_timing(
+        _sankey_result_from_frame(
+            df,
+            value_col=roles.get("value"),
+            step_cols=step_cols,
+            sort_mode=(render.config or {}).get("sort_mode", "total_flow"),
+            min_link_value=float((render.config or {}).get("min_link_value", 0.0)),
+            step_filters={},
+        )
     )
 
 
@@ -836,22 +1069,31 @@ def _embedding_payload(df, render) -> dict[str, Any]:
         raise CatalogPayloadError(
             f"embedding: sample id column {feature_id_col!r} absent from fixture {list(df.columns)}"
         )
-    return _embedding_result_from_frame(
-        df,
-        feature_id_col=feature_id_col,
-        method=str(roles.get("compute_method") or "pca"),
-        params={},
-        extra_cols=[],
+    return _without_timing(
+        _embedding_result_from_frame(
+            df,
+            feature_id_col=feature_id_col,
+            method=str(roles.get("compute_method") or "pca"),
+            params={},
+            extra_cols=[],
+        )
     )
 
 
-def _render_variant(render) -> str:
+def _render_variant(render, output: Any = None) -> str:
     """Sub-label qualifying a component (the type itself is shown as a badge).
 
-    e.g. figure → ``code``/``box``; advanced_viz → ``manhattan``; card → ``mean``.
+    e.g. figure → ``code``/``box``/``bar (count)``; advanced_viz → ``manhattan``;
+    card → ``mean``. A figure is named for what it draws (a histogram over a
+    category is a bar of counts), which needs the output's column types; without
+    them it keeps the declared chart type. A label only: the figure is built from
+    ``visu_type``.
     """
     if render.component == "figure":
-        return "code" if render.code else str(render.visu_type or "")
+        if render.code:
+            return "code"
+        columns = output_columns(output)[0] if output is not None else None
+        return display_kind(render, columns)
     if render.component == "card":
         return str(render.aggregation or "")
     if render.component == "advanced_viz":
@@ -918,6 +1160,17 @@ def _output_info(output: Any, tool: Any = None, df: Any = None) -> dict[str, Any
         "nf_core_url": output.nf_core_url or (tool.nf_core_url if tool else None),
         "biotools_url": output.biotools_url or (tool.biotools_url if tool else None),
         "edam": edam,
+        # The module revision this output's definition comes from
+        # (`module.yaml` `version`, held by catalog_versions.lock.json): the
+        # catalog keeps one revision of each module, so this says which one.
+        "tool_id": tool.id if tool else None,
+        "tool_name": tool.name if tool else None,
+        "module_version": getattr(tool, "version", None) if tool else None,
+        # Since which module revision this output is as it is (optional).
+        "output_version": getattr(output, "version", None),
+        "changelog": [
+            e.model_dump(exclude_none=True) for e in (getattr(tool, "changelog", None) or [])
+        ],
     }
     if df is not None:
         info["n_rows"] = df.height
@@ -938,13 +1191,20 @@ def _render_meta(render, output: Any, i: int) -> dict[str, Any]:
         "component_type": render.component,
         "wf_id": "catalog::wf",
         "dc_id": f"catalog::{index}",
-        "_variant": _render_variant(render),
+        "_variant": _render_variant(render, output),
         "_yaml": _render_yaml(render),
         # The `renders_as` entry itself, so the panel can build the dashboard
         # tile that reproduces this render without reconstructing it from the
         # preview metadata (which is a lossy, differently-shaped view of it).
-        "_render": render.model_dump(exclude_none=True, exclude_defaults=True),
+        # Without `version`: that is catalog bookkeeping, not part of the tile.
+        "_render": render.model_dump(exclude_none=True, exclude_defaults=True, exclude={"version"}),
     }
+    if render.version:
+        meta["_version"] = render.version
+    if render.title:
+        meta["title"] = render.title
+    if render.description:
+        meta["description"] = render.description
     binds = _render_binds(render)
     if binds:
         meta["_binds"] = binds
@@ -983,6 +1243,11 @@ def _normalise_theme(theme: str) -> str:
 # unique values / ranges / specs computed below.
 _NON_TABULAR_COMPONENTS = frozenset({"image", "text", "map"})
 
+# What a component the offline preview cannot draw says: they read data from a
+# Depictio server (images from object storage, map layers, a genome browser's
+# tracks), which a static page does not have. The render's YAML still shows.
+_SERVER_ONLY_NOTE = "Rendered on a Depictio server; not in the offline preview"
+
 
 def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[str, Any]:
     """Compute the full ``window.__CATALOG_PREVIEW__`` blob for an output."""
@@ -1000,7 +1265,7 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
         comp = render.component
         try:
             if comp == "multiqc":
-                plots = _multiqc_payload(df, render) if df is not None else []
+                plots = _multiqc_payload(df, render, theme) if df is not None else []
                 if plots:
                     meta["_preview_height"] = 460
                     # mockApi.renderMultiQC looks up DATA().multiqc[metadata.index]
@@ -1008,11 +1273,24 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                     data["multiqc"][index] = {"figure": plots[0]["figure"]}
                     meta["_multiqc_anchor"] = plots[0]["anchor"]
                 else:
-                    meta["_unsupported"] = "preview for 'multiqc' is not wired yet"
+                    # A fixture with no rows for this module is a gap in the
+                    # bundled sample; rows that would not draw are a failure.
+                    has_rows = df is not None and bool(_multiqc_section_rows(df, render))
+                    if has_rows:
+                        meta["_error"] = MULTIQC_NOT_DRAWN
+                    else:
+                        meta["_unsupported"] = MULTIQC_NO_FIXTURE
+                renders.append(meta)
+                continue
+            if comp == "text" and (render.title or render.description):
+                # `TextRenderer` draws a heading and a markdown body: the
+                # render's own title and description are exactly those.
+                meta["body"] = render.description or ""
+                meta["_preview_height"] = 160
                 renders.append(meta)
                 continue
             if comp in _NON_TABULAR_COMPONENTS:
-                meta["_unsupported"] = f"preview for '{comp}' is not wired yet"
+                meta["_unsupported"] = _SERVER_ONLY_NOTE
                 renders.append(meta)
                 continue
             if df is None:
@@ -1024,7 +1302,7 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 if render.code:
                     meta["mode"] = "code"  # code shown via the _yaml block
                 meta["_preview_height"] = _FIGURE_PREVIEW_HEIGHT
-                data["figures"][index] = _figure_payload(df, render)
+                data["figures"][index] = _figure_payload(df, render, theme)
             elif comp == "interactive":
                 meta.update(_interactive_meta(df, render))
                 _interactive_data(df, render, dc_id, data)
@@ -1037,7 +1315,7 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 # the point — but `_aggregate` has no default, so the hero falls
                 # back to the median the strip already computed.
                 if is_box_plot:
-                    meta["title"] = render.column
+                    meta["title"] = render.title or render.column
                     meta["aggregation"] = render.aggregation or "median"
                     meta["icon_name"] = "mdi:chart-box-outline"
                     hero = (
@@ -1075,15 +1353,18 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 # mockApi.dispatchComplexHeatmap → finishedJob(dc_id) → DATA().compute[dc_id]
                 # Store ComplexHeatmapResult so ComplexHeatmapRenderer gets its figure immediately.
                 meta["viz_kind"] = "complex_heatmap"
+                meta["config"] = _render_viz_config(render)
                 meta["_preview_height"] = _AV_PREVIEW_HEIGHT.get("complex_heatmap", 680)
-                data["compute"][dc_id] = _complex_heatmap_payload(df, render)
+                data["compute"][dc_id] = _complex_heatmap_payload(df, render, theme)
             elif comp == "advanced_viz" and render.kind in _UPSET_KINDS:
                 # mockApi.dispatchUpset → finishedJob(dc_id) → DATA().compute[dc_id]
                 meta["viz_kind"] = render.kind
+                meta["config"] = _render_viz_config(render)
                 meta["_preview_height"] = _AV_PREVIEW_HEIGHT.get(render.kind, 520)
                 data["compute"][dc_id] = _upset_payload(df, render)
             elif comp == "advanced_viz" and render.kind == "sankey":
                 meta["viz_kind"] = "sankey"
+                meta["config"] = _render_viz_config(render)
                 meta["_preview_height"] = _AV_PREVIEW_HEIGHT.get("sankey", 520)
                 data["compute"][dc_id] = _sankey_payload(df, render)
             elif (
@@ -1095,12 +1376,16 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 meta["config"] = {
                     "viz_kind": "embedding",
                     "compute_method": render.roles["compute_method"],
+                    **(render.config or {}),
                 }
                 meta["_preview_height"] = _AV_PREVIEW_HEIGHT.get("embedding", 480)
                 data["compute"][dc_id] = _embedding_payload(df, render)
             elif comp == "advanced_viz":
                 config, av = _advanced_viz_config_and_data(df, render)
                 _advanced_viz_defaults(df, render, config)
+                stats = _reference_stats(df, config)
+                if stats is not None:
+                    av.update(stats)
                 meta["viz_kind"] = render.kind
                 meta["config"] = config
                 meta["_preview_height"] = _AV_PREVIEW_HEIGHT.get(render.kind, 480)
@@ -1108,14 +1393,12 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
                 if render.kind in _COLUMN_MENU_KINDS:
                     _column_menu_support(df, dc_id, data, av["columns"])
             else:
-                # Phase B: multiqc / image / map / interactive / text.
-                meta["_unsupported"] = (
-                    f"preview for '{comp}' is not wired yet (figure/card/table/advanced_viz supported)"
-                )
+                meta["_unsupported"] = _SERVER_ONLY_NOTE
         except Exception as exc:  # noqa: BLE001 — one bad render degrades to a per-card error, never blanks the page
             meta["_error"] = str(exc)
         renders.append(meta)
 
+    _share_figure_colours(output, renders, data)
     return {
         "output": _output_info(output, tool, df),
         "fixturePreview": _fixture_preview(df) if df is not None else None,
@@ -1123,6 +1406,40 @@ def build_payload(output: Any, theme: str = "light", tool: Any = None) -> dict[s
         "renders": renders,
         "data": data,
     }
+
+
+def _share_figure_colours(output: Any, renders: list[dict[str, Any]], data: dict[str, Any]) -> None:
+    """Give a card's breakdown the colours the output's figures draw its values in.
+
+    A dashboard pins a column's colours once (``category_colors``) and every
+    tile reads them, so a sample is one colour on the histogram and on the
+    card's top-N strip. A catalog output has no dashboard: its card would draw
+    every row in its own accent beside a figure that colours them. The colours
+    a UI figure gave its traces, by the column it colours by, travel on the
+    card's metadata (``_category_colors``) instead.
+    """
+    by_column: dict[str, dict[str, str]] = {}
+    for render, meta in zip(output.renders_as, renders, strict=False):
+        column = (getattr(render, "dict_kwargs", None) or {}).get("color")
+        figure = (data.get("figures") or {}).get(meta.get("index"), {}).get("figure")
+        if render.component != "figure" or not isinstance(column, str) or not figure:
+            continue
+        colours = by_column.setdefault(column, {})
+        for trace in figure.get("data") or []:
+            name = trace.get("name")
+            colour = (trace.get("marker") or {}).get("color")
+            legendgroup = str(trace.get("legendgroup") or "")
+            # Folded traces share the "Other" grey: a colour of the fold, not of the value.
+            if (
+                isinstance(name, str)
+                and isinstance(colour, str)
+                and not legendgroup.startswith("__")
+            ):
+                colours.setdefault(name, colour)
+    for meta in renders:
+        column = meta.get("breakdown_col")
+        if meta.get("component_type") == "card" and by_column.get(column):
+            meta["_category_colors"] = {column: by_column[column]}
 
 
 # ---------------------------------------------------------------------------
@@ -1176,13 +1493,32 @@ def _tool_dict(tool: Any, outputs: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "id": tool.id,
         "name": tool.name,
+        "version": getattr(tool, "version", None),
+        "changelog": [e.model_dump(exclude_none=True) for e in (tool.changelog or [])],
         "description": tool.description or "",
         "homepage": tool.homepage,
         "nf_core_url": tool.nf_core_url,
         "biotools_url": tool.biotools_url,
         "edam_topics": list(tool.edam_topics),
+        "stage": getattr(tool, "stage", None) or "other",
         "outputs": outputs,
     }
+
+
+def _claim_output_id(output_id: str, seen_ids: set[str]) -> None:
+    """Record an output id, refusing one another tool already used.
+
+    Every output's data lands in one map keyed by output id (the gallery merges
+    them, the site names a file after each), so an id reused across tools would
+    silently overwrite. IDs are unique within a tool (validated); this enforces
+    it across tools too.
+    """
+    if output_id in seen_ids:
+        raise CatalogPayloadError(
+            f"output id {output_id!r} appears in more than one tool — "
+            "catalog output ids must be globally unique for the gallery"
+        )
+    seen_ids.add(output_id)
 
 
 def build_gallery_payload(entries: Any, theme: str = "light") -> dict[str, Any]:
@@ -1197,15 +1533,7 @@ def build_gallery_payload(entries: Any, theme: str = "light") -> dict[str, Any]:
     for entry in entries:
         outputs = []
         for output in entry.outputs:
-            # _merge_data folds all outputs into one data map keyed by output id —
-            # an id reused across tools would silently overwrite. IDs are unique
-            # within a tool (validated); enforce it across tools here too.
-            if output.id in seen_ids:
-                raise CatalogPayloadError(
-                    f"output id {output.id!r} appears in more than one tool — "
-                    "catalog output ids must be globally unique for the gallery"
-                )
-            seen_ids.add(output.id)
+            _claim_output_id(output.id, seen_ids)
             out_entry, out_data = _output_entry(output, entry, theme)
             _merge_data(data, out_data)
             outputs.append(out_entry)
@@ -1233,8 +1561,18 @@ def _logo_data_uris() -> dict[str, str]:
         path = logos_dir / name
         if path.exists():
             b64 = base64.b64encode(path.read_bytes()).decode()
-            result[f"/dashboard-beta/logos/{name}"] = f"data:image/svg+xml;base64,{b64}"
+            # The viewer serves them under /dashboard/logos/ (earlier under
+            # /dashboard-beta/); a static page has neither.
+            for prefix in ("/dashboard/logos/", "/dashboard-beta/logos/"):
+                result[f"{prefix}{name}"] = f"data:image/svg+xml;base64,{b64}"
     return result
+
+
+def inline_logos(text: str) -> str:
+    """Swap the server-relative MultiQC logo paths in a bundle for data URIs."""
+    for server_path, data_uri in _logo_data_uris().items():
+        text = text.replace(server_path, data_uri)
+    return text
 
 
 def json_safe(o: Any) -> Any:
@@ -1275,7 +1613,11 @@ def _inject(payload: dict[str, Any], nonce: str | None = None) -> str:
             f"`cd depictio/viewer && pnpm run build:catalog-preview`"
         )
     blob = json.dumps(json_safe(payload), default=str).replace("</", "<\\/")
-    html = TEMPLATE_PATH.read_text().replace("__CATALOG_PAYLOAD__", blob)
+    # Exactly one replacement: the sentinel is the payload <script>'s body. Any
+    # other occurrence (a comment quoting it, say) would get the whole payload
+    # too: the template once named it in a comment and every gallery shipped
+    # its ~26 MB JSON twice.
+    html = TEMPLATE_PATH.read_text().replace("__CATALOG_PAYLOAD__", blob, 1)
     if nonce is not None:
         # Only the module tag: it is the bundle's sole executable script, and
         # matching bare "<script" would also rewrite the tag strings that appear
@@ -1289,9 +1631,7 @@ def _inject(payload: dict[str, Any], nonce: str | None = None) -> str:
             )
         html = html.replace(marker, f'<script nonce="{nonce}" type="module"', 1)
     # Patch server-relative logo paths → inline data URIs so they render offline.
-    for server_path, data_uri in _logo_data_uris().items():
-        html = html.replace(server_path, data_uri)
-    return html
+    return inline_logos(html)
 
 
 def render_html(
@@ -1341,3 +1681,99 @@ def render_html(
 def render_gallery_html(entries: Any, theme: str = "light", nonce: str | None = None) -> str:
     """Inject the whole catalog (gallery + every output's live payload)."""
     return _inject(build_gallery_payload(entries, theme), nonce)
+
+
+# ---------------------------------------------------------------------------
+# Static catalog site (`depictio catalog export-site`)
+# ---------------------------------------------------------------------------
+
+# Output ids name files on a static host, so keep them to a plain filename.
+_SITE_OUTPUT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _write_json(path: Path, payload: Any) -> int:
+    """Write compact JSON (NaN-free, numpy-free) and return its size in bytes."""
+    body = json.dumps(json_safe(payload), default=str, separators=(",", ":"))
+    path.write_text(body)
+    return len(body.encode("utf-8"))
+
+
+# How many ``output_id:index`` of failed renders the export stats name.
+RENDER_ERROR_LIST_LIMIT = 20
+
+
+def export_site_data(entries: Any, out_dir: Path, version: str) -> dict[str, Any]:
+    """Write the catalog as an index plus one JSON file per output.
+
+    The gallery puts every output's payload in one page, ~26 MB of JSON before
+    the bundle. The site (``build:catalog-site``) opens on ``index.json`` alone,
+    the gallery payload minus every output's fixture and data, and fetches
+    ``outputs/<output_id>.json`` (``{fixturePreview, data}``) when that output
+    is shown. Same entries, same renders, same data as the gallery: only when
+    it is downloaded changes.
+
+    The payload does not depend on the theme (the bundle applies it), so one
+    export serves both; the site takes the theme from its URL.
+
+    An output whose payload cannot be built is still listed, with ``ok: false``
+    and its error, as in the gallery; it gets no file.
+
+    A render that failed inside an output that is otherwise fine carries ``_error``
+    and shows as an error card; it does not fail the output, so ``failed`` misses it.
+    ``render_errors`` counts them and ``render_error_ids`` names the first
+    ``RENDER_ERROR_LIST_LIMIT`` as ``output_id:index``.
+
+    Returns counts and sizes: ``tools``, ``outputs``, ``failed``, ``render_errors``,
+    ``render_error_ids``, ``index_bytes``, ``outputs_bytes``.
+    """
+    out_dir = Path(out_dir)
+    outputs_dir = out_dir / "outputs"
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+
+    tools: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    render_error_ids: list[str] = []
+    stats: dict[str, Any] = {
+        "tools": 0,
+        "outputs": 0,
+        "failed": 0,
+        "render_errors": 0,
+        "render_error_ids": render_error_ids,
+        "index_bytes": 0,
+        "outputs_bytes": 0,
+    }
+    for entry in entries:
+        listed = []
+        for output in entry.outputs:
+            _claim_output_id(output.id, seen_ids)
+            if not _SITE_OUTPUT_ID.fullmatch(output.id):
+                raise CatalogPayloadError(
+                    f"output id {output.id!r} cannot name a file of the catalog site"
+                )
+            out_entry, out_data = _output_entry(output, entry, "light")
+            if out_entry["ok"]:
+                stats["outputs_bytes"] += _write_json(
+                    outputs_dir / f"{output.id}.json",
+                    {"fixturePreview": out_entry["fixturePreview"], "data": out_data},
+                )
+            else:
+                stats["failed"] += 1
+            for render in out_entry["renders"]:
+                if render.get("_error"):
+                    stats["render_errors"] += 1
+                    if len(render_error_ids) < RENDER_ERROR_LIST_LIMIT:
+                        render_error_ids.append(f"{output.id}:{render.get('index')}")
+            listed.append({**out_entry, "fixturePreview": None})
+            stats["outputs"] += 1
+        tools.append(_tool_dict(entry, listed))
+        stats["tools"] += 1
+
+    index = {
+        "version": version,
+        "theme": "light",
+        "initialOutputId": None,
+        "tools": tools,
+        "data": _empty_data(),
+    }
+    stats["index_bytes"] = _write_json(out_dir / "index.json", index)
+    return stats

@@ -70,7 +70,10 @@ class ReferenceDatasetProcessor:
                     CLI_config=self.CLI_config,
                     project_config=project,
                     mode="scan",
-                    workflow_name=workflow.name,
+                    # The tag, not the name: the scan and the process step select
+                    # the workflow by tag, and an nf-core workflow's is
+                    # ``nf-core/<name>``.
+                    workflow_name=workflow.workflow_tag,
                     data_collection_tag=None,  # Scan all DCs in workflow
                 )
             except Exception as e:
@@ -94,7 +97,7 @@ class ReferenceDatasetProcessor:
                     CLI_config=self.CLI_config,
                     project_config=project,
                     mode="process",
-                    workflow_name=workflow.name,
+                    workflow_name=workflow.workflow_tag,
                     data_collection_tag=dc_tag,
                     command_parameters={"overwrite": True},
                 )
@@ -288,12 +291,18 @@ async def process_all_reference_datasets() -> None:
         )
 
         # Get admin user credentials
-        admin_user = users_collection.find_one({"is_admin": True})
+        # The default admin, as `_default_admin()` resolves it (oldest by _id).
+        admin_user = users_collection.find_one(
+            {"is_admin": True, "is_anonymous": {"$ne": True}}, sort=[("_id", 1)]
+        )
         if not admin_user:
             logger.error("No admin user found")
             return
 
-        token = tokens_collection.find_one({"user_id": admin_user["_id"]})
+        token = tokens_collection.find_one(
+            {"user_id": admin_user["_id"], "expire_datetime": {"$gt": datetime.now()}},
+            sort=[("expire_datetime", -1)],
+        )
         if not token:
             logger.error("No token found for admin user")
             return

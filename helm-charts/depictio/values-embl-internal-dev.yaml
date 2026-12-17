@@ -99,6 +99,11 @@ backend:
       cpu: "2"          # Balanced CPU limit
 
   env:
+    # Per-address limits and usage stats read the visitor from X-Forwarded-For
+    # only when it comes from these proxies: the cluster's pod network, where
+    # the Traefik ingress and the viewer's nginx run. EMBL clients come from
+    # other ranges (10.11.x), so they cannot forge their address.
+    DEPICTIO_AUTH_TRUSTED_PROXIES: "10.133.0.0/16"
     # Anonymous user configuration
     DEPICTIO_AUTH_ANONYMOUS_USER_EMAIL: "anonymous@depict.io"
     DEPICTIO_AUTH_TEMPORARY_USER_EXPIRY_HOURS: "1"
@@ -106,8 +111,8 @@ backend:
     # Performance - Balanced workers for multiple replicas
     DEPICTIO_FASTAPI_WORKERS: "4"
 
-    # Analytics Configuration
-    DEPICTIO_ANALYTICS_ENABLED: "true"
+    # Internal usage statistics (on by default)
+    DEPICTIO_USAGE_STATS_ENABLED: "true"
     DEPICTIO_GOOGLE_ANALYTICS_ENABLED: "true"
 
     # Google OAuth Configuration (legacy, deprecated: see oidc below)
@@ -301,3 +306,15 @@ global:
 #   -f ./helm-charts/depictio/values-embl-internal-dev.yaml \
 #   -f ./helm-charts/depictio/values-embl-secrets.yaml \
 #   -n datasci-depictio-internal-dev
+
+# MongoDB backups: daily at 03:00 UTC, kept 14 days. Also where restores are
+# rehearsed before touching prod.
+backups:
+  persistence:
+    enabled: true
+    size: 2Gi
+  schedule:
+    enabled: true
+    intervalHours: 24
+    timeOfDay: "03:00"
+    retentionDays: 14

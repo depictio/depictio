@@ -13,6 +13,7 @@ import {
   parseAnnotations,
   parseSharedColumns,
 } from './sessionAnnotations';
+import type { AnalysisState } from './analysisState';
 import type { BrandTheme } from './brandTheme';
 import { enqueueFetch } from './fetchQueue';
 import type { GroupStatusEntry } from './groupStatus';
@@ -25,18 +26,24 @@ import type {
   AnnotationStyle,
   Geometry,
 } from './annotations/types';
+import type {
+  ReferenceStat,
+  ReferenceStatRequests,
+} from './components/advanced_viz/referenceStats';
 import type { VariantLegendPayload } from './components/jbrowse/trackLegend';
 import type {
   BuilderDcDraft,
   BuilderDcType,
   BuilderProjectDraft,
+  BuilderReaderOptions,
   BuilderRootSpec,
   BuilderScanMode,
   BuilderWildcard,
   BuilderWorkflowStructure,
 } from './projectBuilder';
+import { appUrl, appPathname } from './basePath';
 
-const API_BASE = '/depictio/api/v1';
+const API_BASE = appUrl('/depictio/api/v1');
 
 /** localStorage key shared with the Dash app — same payload shape. */
 const SESSION_KEY = 'local-store';
@@ -63,19 +70,26 @@ function readStoredSession(): Record<string, unknown> | null {
  *  while the login page itself is loading. */
 function redirectToAuth(): void {
   if (typeof window === 'undefined') return;
-  if (window.location.pathname.startsWith('/auth')) return;
-  window.location.replace('/auth');
+  if (appPathname().startsWith('/auth')) return;
+  window.location.replace(appUrl('/auth'));
 }
 
-/** Trade a refresh token for a new access token via the public `/auth/refresh`
+/** Trade a refresh token for a new token pair via the public `/auth/refresh`
  *  endpoint (no api-key required — the refresh token is itself the credential).
- *  Mirrors the Dash-side ``refresh_access_token`` helper.
  *
- *  Returns the updated access_token + expire_datetime, or null on failure
- *  (expired / invalidated refresh token, server error, etc.). */
+ *  The server rotates the refresh token on every refresh, so the response
+ *  carries a new refresh_token + refresh_expire_datetime alongside the new
+ *  access_token + expire_datetime. Those two refresh fields are optional
+ *  here so an older or mocked backend that only mints the access token
+ *  keeps working (the stored refresh token is then simply left as is).
+ *
+ *  Returns the updated pair, or null on failure (expired / invalidated /
+ *  reused refresh token, server error, etc.). */
 async function refreshAccessToken(refreshToken: string): Promise<{
   access_token: string;
   expire_datetime: string;
+  refresh_token?: string;
+  refresh_expire_datetime?: string;
 } | null> {
   try {
     const res = await fetch(`${API_BASE}/auth/refresh`, {
@@ -84,7 +98,12 @@ async function refreshAccessToken(refreshToken: string): Promise<{
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
     if (!res.ok) return null;
-    const body = (await res.json()) as { access_token: string; expire_datetime: string };
+    const body = (await res.json()) as {
+      access_token: string;
+      expire_datetime: string;
+      refresh_token?: string;
+      refresh_expire_datetime?: string;
+    };
     return body;
   } catch {
     return null;
@@ -99,21 +118,26 @@ let pendingRefresh: Promise<string | null> | null = null;
 /** Incremented by ``clearSession``. A refresh started before a logout must not
  *  write its result back afterwards.
  *
- *  Logout is client-side only: the refresh token stays valid server-side for 7
- *  days, so a late write does not just restore stale bytes, it restores a
- *  *working* session and the user is silently signed back in. The window is
- *  real because every authenticated request now refreshes through here, and a
+ *  Logout also revokes server-side now (POST /auth/logout), but the revoke is
+ *  best-effort: a late write does not just restore stale bytes, it can restore
+ *  a *working* session and silently sign the user back in. The window is
+ *  real because every authenticated request refreshes through here, and a
  *  page like /profile has several in flight at the moment the button is
  *  clicked. Writers capture the epoch before awaiting and drop their result if
  *  it moved. */
 let sessionEpoch = 0;
 
-/** Persist a refreshed token, unless the session was cleared while we awaited.
- *  Returns false when the write was dropped. */
+/** Persist a refreshed token pair, unless the session was cleared while we
+ *  awaited. Returns false when the write was dropped. */
 function persistRefreshedSession(
   epoch: number,
   base: Record<string, unknown> | null,
-  refreshed: { access_token: string; expire_datetime: string },
+  refreshed: {
+    access_token: string;
+    expire_datetime: string;
+    refresh_token?: string;
+    refresh_expire_datetime?: string;
+  },
 ): boolean {
   if (epoch !== sessionEpoch) return false;
   try {
@@ -179,6 +203,78 @@ async function ensureFreshAccessToken(windowMs = REFRESH_WINDOW_MS): Promise<str
   return next ?? access;
 }
 
+// ── Internal read-only access (#1526) ───────────────────────────────────────
+// On an instance behind single sign-on, a visitor from an allowed internal
+// network may browse the projects their owners opened to it without signing
+// in. The server decides who qualifies (by address) and what it may read; the
+// browser only remembers that the visitor chose this, and sends a random
+// session id so two people behind one address do not share export jobs.
+
+const INTERNAL_READONLY_KEY = 'depictio:internal-readonly';
+const READONLY_SCOPE_KEY = 'depictio:readonly-scope';
+
+/** Which door the visitor came through: an internal network, or the
+ *  instance's "Public" projects. Only words on the page depend on it. */
+export type ReadonlyScope = 'internal' | 'public';
+
+/** Header carrying the internal read-only session id. */
+export const INTERNAL_SESSION_HEADER = 'X-Depictio-Internal-Session';
+
+const INTERNAL_SESSION_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** The visitor's internal read-only session id, or null when they are not
+ *  browsing that way. */
+export function internalReadonlySession(): string | null {
+  try {
+    const raw = localStorage.getItem(INTERNAL_READONLY_KEY);
+    return raw && INTERNAL_SESSION_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The visitor browses read-only without an account (see above). */
+export function isInternalReadonly(): boolean {
+  return internalReadonlySession() !== null;
+}
+
+/** The scope the visitor chose to browse in (see `ReadonlyScope`). */
+export function readonlyScope(): ReadonlyScope {
+  try {
+    return localStorage.getItem(READONLY_SCOPE_KEY) === 'public' ? 'public' : 'internal';
+  } catch {
+    return 'internal';
+  }
+}
+
+/** Start browsing read-only: a fresh random session id, kept until sign-in. */
+export function enterInternalReadonly(scope: ReadonlyScope = 'internal'): void {
+  try {
+    localStorage.setItem(READONLY_SCOPE_KEY, scope);
+  } catch {
+    // Storage blocked: only the marker's wording depends on it.
+  }
+  if (internalReadonlySession()) return;
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    localStorage.setItem(INTERNAL_READONLY_KEY, id);
+  } catch {
+    // Storage blocked: the visitor lands on the sign-in page next time.
+  }
+}
+
+/** Stop browsing read-only (signing in, or the server no longer offers it). */
+export function leaveInternalReadonly(): void {
+  try {
+    localStorage.removeItem(INTERNAL_READONLY_KEY);
+    localStorage.removeItem(READONLY_SCOPE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Fetch wrapper that injects the Bearer token, proactively refreshes the
  * access token when it's near expiry, and on a 401 retries once with a freshly
@@ -208,14 +304,21 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
+  const internalSession = token ? null : internalReadonlySession();
+  if (internalSession && !headers.has(INTERNAL_SESSION_HEADER)) {
+    headers.set(INTERNAL_SESSION_HEADER, internalSession);
+  }
 
-  const first = await fetch(url, { ...init, headers });
+  const first = await fetch(appUrl(url), { ...init, headers });
   if (first.status !== 401) return first;
 
   // Single retry: force a refresh, then re-issue.
   const refresh = typeof existing?.refresh_token === 'string' ? existing.refresh_token : null;
   if (!refresh) {
-    redirectToAuth();
+    // An internal reader meets a 401 on every route outside its read-only
+    // set (writes, comments, its own profile): an answer, not a lapsed
+    // session, so the page stays where it is.
+    if (!internalSession) redirectToAuth();
     return first;
   }
   const epoch = sessionEpoch;
@@ -233,7 +336,7 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   if (!retryHeaders.has('Content-Type') && init.body && typeof init.body === 'string') {
     retryHeaders.set('Content-Type', 'application/json');
   }
-  return fetch(url, { ...init, headers: retryHeaders });
+  return fetch(appUrl(url), { ...init, headers: retryHeaders });
 }
 
 /** An HTTP failure that keeps its status code, so a caller can tell "the
@@ -330,6 +433,13 @@ export function apiErrorCode(err: unknown): string | null {
  *  report, or an `HTTPException(detail={detail, code})`), else the raw JSON. */
 function detailMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail;
+  // FastAPI validation errors: a list of {loc, msg, ...}.
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (typeof (d as { msg?: unknown })?.msg === 'string' ? (d as { msg: string }).msg : null))
+      .filter((m): m is string => !!m);
+    if (msgs.length > 0) return msgs.join('; ');
+  }
   const structured = detail as { message?: unknown; detail?: unknown } | null;
   if (typeof structured?.message === 'string') return structured.message;
   if (typeof structured?.detail === 'string') return structured.detail;
@@ -365,6 +475,14 @@ export interface DataVersionGoneDetail {
  *  than the live component does (HTTP 409 on a `definition_version` render). */
 export const DEFINITION_COLLECTION_CHANGED_MESSAGE =
   'This component read a different data collection in that version, so it cannot be drawn from it.';
+
+/** `code` of the 410 a render answers when the data collection the component
+ *  reads no longer exists (deleted, e.g. with the join that produced it). */
+export const DATA_COLLECTION_DELETED_CODE = 'data_collection_deleted';
+
+/** Shown on the tile when the server sends no wording of its own. */
+export const DATA_COLLECTION_DELETED_MESSAGE =
+  'The data collection this component reads was deleted.';
 
 /**
  * Does this failure mean "the data version you asked for is gone"?
@@ -402,9 +520,17 @@ async function throwRenderError(
   prefix: string,
   dataVersions?: Record<string, unknown>,
 ): Promise<never> {
-  const detail = await readErrorDetail(res);
+  const { detail, code } = await readErrorBody(res);
   if (res.status === 409) {
     throw new HttpError(DEFINITION_COLLECTION_CHANGED_MESSAGE, 409, detail);
+  }
+  if (code === DATA_COLLECTION_DELETED_CODE || res.status === 410) {
+    throw new ApiDetailError(
+      detail ?? DATA_COLLECTION_DELETED_MESSAGE,
+      res.status,
+      code ?? DATA_COLLECTION_DELETED_CODE,
+      detail,
+    );
   }
   if (isStaleDataVersionDetail(res.status, detail)) {
     const asOf = dataVersions?.as_of_version;
@@ -618,7 +744,7 @@ export interface StoredMetadata {
    *  components/figureStyle.ts). Unset takes its grid section's
    *  `figure_style`. `minimal`: the title in a card header with an icon badge
    *  and an inline subtitle, the plot restyled server-side. */
-  figure_style?: 'default' | 'minimal' | (string & {});
+  figure_style?: 'default' | 'minimal' | 'classic' | (string & {});
   /** Figures: a few dimmed words after the title in the `minimal` header. */
   subtitle?: string;
   /** Figures: draw without the legend. */
@@ -754,7 +880,7 @@ export interface FilterSectionSpec {
   visible_filters?: number | null;
   /** Grid sections: the style every figure in the section is drawn in unless
    *  the figure sets its own `figure_style`. */
-  figure_style?: 'default' | 'minimal' | null;
+  figure_style?: 'default' | 'minimal' | 'classic' | null;
 }
 
 /** Column name → categorical value → CSS colour. See `categoryColors.ts`. */
@@ -1009,18 +1135,48 @@ export interface DashboardSummary {
   guide_intro?: string;
 }
 
-export async function fetchAllDashboards(): Promise<DashboardSummary[]> {
-  const res = await authFetch(`${API_BASE}/dashboards/list?include_child_tabs=true`);
+/**
+ * Dashboards (and child tabs) the caller can open. `familyOf` (any tab id)
+ * narrows the answer to that tab's family, which is all a tab list needs: the
+ * full listing grows with the instance. The offline shims ignore it; they only
+ * ever hold one family.
+ */
+export async function fetchAllDashboards(
+  options: { familyOf?: string } = {},
+): Promise<DashboardSummary[]> {
+  const family = options.familyOf ? `&family_of=${encodeURIComponent(options.familyOf)}` : '';
+  const res = await authFetch(`${API_BASE}/dashboards/list?include_child_tabs=true${family}`);
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data) ? data : data.dashboards || [];
 }
 
-/** Fetch precomputed column specs for a data collection (includes aggregations). */
+const SPECS_SHARE_MS = 30_000;
+const specsRequests = new Map<string, { startedAt: number; body: Promise<Record<string, unknown>> }>();
+
+/** Fetch precomputed column specs for a data collection (includes aggregations).
+ *
+ *  Every slider, date picker and filter of a tab asked for the same collection's
+ *  specs on mount, five requests for one answer on a small dashboard. Calls
+ *  within `SPECS_SHARE_MS` share one request; each caller gets its own copy, so
+ *  none can change what another reads. A failure is not shared with later calls,
+ *  and a page left open past the window asks again (specs change on ingestion). */
 export async function fetchSpecs(dcId: string): Promise<Record<string, unknown>> {
-  const res = await authFetch(`${API_BASE}/deltatables/specs/${dcId}`);
-  if (!res.ok) throw new Error(`Failed to fetch specs: ${res.status}`);
-  return res.json();
+  const now = Date.now();
+  let entry = specsRequests.get(dcId);
+  if (!entry || now - entry.startedAt >= SPECS_SHARE_MS) {
+    const body = authFetch(`${API_BASE}/deltatables/specs/${dcId}`).then((res) => {
+      if (!res.ok) throw new Error(`Failed to fetch specs: ${res.status}`);
+      return res.json() as Promise<Record<string, unknown>>;
+    });
+    const created = { startedAt: now, body };
+    body.catch(() => {
+      if (specsRequests.get(dcId) === created) specsRequests.delete(dcId);
+    });
+    specsRequests.set(dcId, created);
+    entry = created;
+  }
+  return structuredClone(await entry.body);
 }
 
 /** Fetch unique values for a column (backing MultiSelect options).
@@ -1038,32 +1194,63 @@ export function fetchUniqueValues(
   columnName: string,
   filterExpr?: string | null,
   orderBy?: string | null,
+  /** Values to ask for (the server's default is 1,000, its ceiling 100,000).
+   *  Past it the server returns an arbitrary subset. */
+  limit?: number,
 ): Promise<string[]> {
+  return fetchUniqueValuePage(dcId, columnName, { filterExpr, orderBy, limit }).then((page) => page.values);
+}
+
+/** A column's distinct values, and whether the server cut the list at its limit. */
+export interface UniqueValuePage {
+  values: string[];
+  /** More values exist than were returned: search for the others (`search`). */
+  truncated: boolean;
+}
+
+export interface UniqueValueQuery {
+  filterExpr?: string | null;
+  orderBy?: string | null;
+  limit?: number;
+  /** Case-insensitive literal substring the values must contain. */
+  search?: string | null;
+}
+
+/** `fetchUniqueValues` with the `truncated` flag, and a server-side search. */
+export function fetchUniqueValuePage(
+  dcId: string,
+  columnName: string,
+  query: UniqueValueQuery = {},
+): Promise<UniqueValuePage> {
+  const { filterExpr, orderBy, limit } = query;
+  const search = query.search?.trim() || '';
   // One request per (collection, column, scope) while one is in flight: a
   // dashboard mounts several filters on the same column (the filter panel, the
   // viz controls, a card), and a page load sent ~45 requests for ~20 lists.
   // Nothing is kept once it settles, so a later call still sees fresh data.
-  const key = `${dcId}|${columnName}|${filterExpr ?? ''}|${orderBy ?? ''}`;
+  const key = `${dcId}|${columnName}|${filterExpr ?? ''}|${orderBy ?? ''}|${limit ?? ''}|${search}`;
   const pending = UNIQUE_VALUES_IN_FLIGHT.get(key);
   // A copy per caller, so one caller sorting its list cannot reorder another's.
-  if (pending) return pending.then((values) => values.slice());
+  if (pending) return pending.then((page) => ({ ...page, values: page.values.slice() }));
   const request = (async () => {
     const params = new URLSearchParams({ column: columnName });
     if (filterExpr) params.set('filter_expr', filterExpr);
     // The server orders the values by this companion column.
     if (orderBy) params.set('order_by', orderBy);
+    if (limit) params.set('limit', String(limit));
+    if (search) params.set('search', search);
     const res = await authFetch(
       `${API_BASE}/deltatables/unique_values/${dcId}?${params.toString()}`,
     );
     if (!res.ok) throw new Error(`Failed to fetch unique values: ${res.status}`);
-    const body = (await res.json()) as { values?: string[] };
-    return body.values || [];
+    const body = (await res.json()) as { values?: string[]; truncated?: boolean };
+    return { values: body.values || [], truncated: Boolean(body.truncated) };
   })().finally(() => UNIQUE_VALUES_IN_FLIGHT.delete(key));
   UNIQUE_VALUES_IN_FLIGHT.set(key, request);
   return request;
 }
 
-const UNIQUE_VALUES_IN_FLIGHT = new Map<string, Promise<string[]>>();
+const UNIQUE_VALUES_IN_FLIGHT = new Map<string, Promise<UniqueValuePage>>();
 
 /** The distinct values of a column, ranked by the largest value of another
  *  column each one carries (``default_by`` of an ``always_selected`` Select). */
@@ -1244,6 +1431,412 @@ export async function fetchFunnelValues(
   return res.json();
 }
 
+// =============================================================================
+// Notebook export (dashboard → a Quarto document, and its rendered report)
+// =============================================================================
+
+/** How a component reaches the notebook: as explicit code, re-rendered
+ *  through the API with the exported state, or not at all (with a reason). */
+export type NotebookInclusion = 'code' | 'api' | 'omitted';
+
+export interface NotebookPreflightComponent {
+  index: string;
+  title?: string | null;
+  component_type: string;
+  kind?: string | null;
+  status: NotebookInclusion;
+  /** What an `api` tile looks like in the report: a Plotly figure, static HTML,
+   *  or a PNG snapshot of a renderer that is not Plotly. */
+  output?: 'interactive' | 'static' | 'snapshot' | null;
+  reason?: string | null;
+  name?: string | null;
+  tab?: string | null;
+  section?: string | null;
+}
+
+export interface NotebookPreflight {
+  components: NotebookPreflightComponent[];
+  dcs: { dc_id: string; tag?: string | null; rows?: number | null }[];
+  stages: { index?: string | null; label?: string | null; rows_by_dc: Record<string, number | null> }[];
+  warnings: string[];
+  /** Whether this deployment offers the rendered HTML report as well. */
+  render_available?: boolean;
+  counts: Record<string, number>;
+  /** Whether this caller can have the combined report + dashboard file. */
+  combined_available?: boolean;
+  /** Why not, when it cannot (the export then defaults to the dashboard alone). */
+  combined_reason?: string | null;
+  /** Why this reader cannot have the report rendered (HTML / PDF), when the
+   *  server renders reports; the .qmd stays theirs. */
+  render_reason?: string | null;
+}
+
+/** What a render produces: the report alone, or the report and the dashboard
+ *  in one file behind a "Report | Dashboard" switch. */
+export type NotebookRenderOutput = 'report' | 'combined';
+/** The view a combined file opens on. */
+export type CombinedDefaultView = 'report' | 'dashboard';
+
+/** A render job: the notebook being executed on a worker, which takes minutes. */
+export interface NotebookRenderStatus {
+  job_id: string;
+  status: 'queued' | 'running' | 'ready' | 'error';
+  phase?: string | null;
+  filename?: string | null;
+  size?: number | null;
+  reason?: string | null;
+  /** The PDF beside the report, when one was asked for and rendered. */
+  pdf_filename?: string | null;
+  /** Why the PDF is missing, when it was asked for and failed. */
+  pdf_error?: string | null;
+  /** A ready report preview: the address of its `report.html`, to put in a frame. */
+  preview_url?: string | null;
+}
+
+/** What an export will contain, before anything is generated. `state` is an
+ *  `AnalysisState` (see `analysisState.ts`). */
+export async function fetchNotebookPreflight(
+  dashboardId: string,
+  state: unknown,
+  signal?: AbortSignal,
+): Promise<NotebookPreflight> {
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/${dashboardId}/preflight`, {
+    method: 'POST',
+    body: JSON.stringify({ state }),
+    signal,
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to prepare the notebook export');
+  return res.json();
+}
+
+/** The report's look: Depictio's Paper chrome (the app's default, from the
+ *  instance brand), or the classic one (Quarto's stock page, Plotly's figures). */
+export type NotebookTheme = 'paper' | 'classic';
+
+/** The PDF's colours: tab colours on headings and in the contents, or the
+ *  print-friendly neutral text colour throughout. */
+export type NotebookPdfStyle = 'colour' | 'mono';
+
+/** Download the dashboard as a Quarto document (`.qmd`). The server never
+ *  executes it: the document is generated text, run by whoever renders it. */
+export async function exportNotebook(
+  dashboardId: string,
+  state: unknown,
+  theme: NotebookTheme = 'paper',
+  pdf = false,
+  pdfStyle: NotebookPdfStyle = 'colour',
+): Promise<string> {
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/${dashboardId}`, {
+    method: 'POST',
+    body: JSON.stringify({ state, theme, pdf, pdf_style: pdfStyle }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to export the notebook');
+  const blob = await res.blob();
+  const filename = filenameFromDisposition(
+    res.headers.get('Content-Disposition'),
+    `dashboard_${dashboardId}.qmd`,
+  );
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return filename;
+}
+
+/** Start rendering the dashboard's notebook into an HTML report.
+ *
+ *  This is the one export path that executes: the notebook runs end to end on
+ *  a worker, with the caller's own rights, and every tile the export renders
+ *  rather than computes costs a browser pass. Minutes, not seconds — hence a
+ *  job id to poll rather than a file. */
+export async function startNotebookRender(
+  dashboardId: string,
+  state: unknown,
+  theme: NotebookTheme = 'paper',
+  options: {
+    output?: NotebookRenderOutput;
+    defaultView?: CombinedDefaultView;
+    pdf?: boolean;
+    pdfStyle?: NotebookPdfStyle;
+  } = {},
+): Promise<NotebookRenderStatus> {
+  const body: Record<string, unknown> = { state, theme };
+  if (options.output) body.output = options.output;
+  if (options.defaultView) body.default_view = options.defaultView;
+  if (options.pdf) body.pdf = true;
+  if (options.pdfStyle) body.pdf_style = options.pdfStyle;
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/${dashboardId}/render`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to start the report render');
+  return res.json();
+}
+
+/** Where a render job is: queued, running, ready to download, or failed. */
+export async function fetchNotebookRenderStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<NotebookRenderStatus> {
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/render/${jobId}`, { signal });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to read the render status');
+  return res.json();
+}
+
+/** Download a finished report: the HTML, or the PDF rendered beside it. */
+export async function downloadNotebookRender(
+  jobId: string,
+  format: 'html' | 'pdf' = 'html',
+): Promise<string> {
+  const res = await authFetch(
+    `${API_BASE}/dashboards/notebook_export/render/${jobId}/download?format=${format}`,
+  );
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to download the report');
+  const blob = await res.blob();
+  const filename = filenameFromDisposition(
+    res.headers.get('Content-Disposition'),
+    `report_${jobId}.${format}`,
+  );
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return filename;
+}
+
+/** A finished render's file as a Blob, without saving it: the report editor
+ *  opens the exact PDF in a tab instead of downloading it. */
+export async function fetchNotebookRenderBlob(
+  jobId: string,
+  format: 'html' | 'pdf' = 'html',
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const res = await authFetch(
+    `${API_BASE}/dashboards/notebook_export/render/${jobId}/download?format=${format}`,
+    { signal },
+  );
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to download the report');
+  return res.blob();
+}
+
+// ── Report layer: what the report says around the tiles ────────────────────
+
+/** TipTap's JSON document (`editor.getJSON()`). */
+export interface ReportDoc {
+  type: string;
+  content?: unknown[];
+  [key: string]: unknown;
+}
+
+export interface ReportCover {
+  title: string | null;
+  subtitle: string | null;
+  authors: string[];
+  date: string | null;
+}
+
+export type ReportOrientation = 'auto' | 'portrait' | 'landscape';
+export type ReportTabPlacement = 'body' | 'appendix';
+
+/** One tile's place in the report. A tile with no entry takes the defaults. */
+export interface ReportTile {
+  tab_id: string;
+  component_id: string;
+  caption: string | null;
+  in_report: boolean;
+  in_pdf: boolean;
+  order: number | null;
+  orientation: ReportOrientation;
+  section: string | null;
+  page_break_before: boolean;
+  /** Across the whole page, out of the dashboard row it shares. */
+  /** True: the page's width; false: its dashboard row; null: the report's settings. */
+  full_width?: boolean | null;
+}
+
+export interface ReportTab {
+  tab_id: string;
+  placement: ReportTabPlacement;
+  order: number | null;
+}
+
+/** The layer stored on a dashboard: the prose, cover and per-tile choices the
+ *  report adds around what the dashboard already is. */
+/** The report's own options, for the whole document (Report settings). */
+export interface ReportSettings {
+  paper: 'a4' | 'letter';
+  landscape: boolean;
+  table_page_break: boolean;
+  tile_width: 'row' | 'full';
+  viz_controls: 'popover' | 'rail' | 'header';
+  toc: boolean;
+  export_details: boolean;
+  how_to_run: boolean;
+  methods: boolean;
+  code: boolean;
+  numbering: boolean;
+  provenance: boolean;
+}
+
+export interface ReportLayer {
+  intro: ReportDoc | null;
+  conclusion: ReportDoc | null;
+  cover: ReportCover | null;
+  state: AnalysisState | null;
+  revision: number;
+  style: 'colour' | 'mono' | null;
+  /** Absent from a layer written before the settings existed. */
+  settings?: ReportSettings;
+  tiles: ReportTile[];
+  tabs: ReportTab[];
+  /** The intro was drafted from the dashboard notes, not written here. */
+  seeded_from_notes: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface ReportOutlineEntry {
+  kind: 'tab' | 'section' | 'component';
+  tab_id: string;
+  title: string;
+  level: number | null;
+  component_id: string | null;
+  component_type: string | null;
+  caption: string | null;
+  in_report: boolean;
+  in_pdf: boolean;
+  orientation: ReportOrientation;
+  section: string | null;
+  page_break_before: boolean;
+  /** True: the page's width; false: its dashboard row; null: the report's settings. */
+  full_width?: boolean | null;
+  order: number | null;
+  /** A section's own look, as the dashboard draws its header: an Iconify id,
+   *  a Mantine palette name and the line under its title. Sections only. */
+  icon?: string | null;
+  color?: string | null;
+  description?: string | null;
+}
+
+export interface ReportOutlineTab {
+  tab_id: string;
+  title: string;
+  placement: ReportTabPlacement;
+  order: number | null;
+  /** The tab's Iconify id, as the dashboard shows it. */
+  icon?: string | null;
+  /** The tab's accent colour (hex), the one the report uses. */
+  color?: string | null;
+  entries: ReportOutlineEntry[];
+}
+
+/** The report's structure as the generator would lay it out, in its own order. */
+export interface ReportOutline {
+  dashboard_id: string;
+  title: string;
+  revision: number;
+  tabs: ReportOutlineTab[];
+  cover_defaults: ReportCover;
+  preview_available: boolean;
+  preview_unavailable_reason: string | null;
+}
+
+/** Someone else wrote the layer since this editor last read it (HTTP 409). */
+export interface ReportLayerConflictDetail {
+  message: string;
+  layer: ReportLayer | null;
+  revision: number | null;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export class ReportLayerConflict extends Error {
+  readonly detail: ReportLayerConflictDetail;
+
+  constructor(detail: ReportLayerConflictDetail) {
+    super(detail.message);
+    this.name = 'ReportLayerConflict';
+    this.detail = detail;
+  }
+}
+
+export async function fetchReportLayer(
+  dashboardId: string,
+  signal?: AbortSignal,
+): Promise<ReportLayer> {
+  const res = await authFetch(`${API_BASE}/dashboards/report_layer/${dashboardId}`, { signal });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to load the report layer');
+  return res.json();
+}
+
+/** Store the layer. `baseRevision` is the revision this editor last saw; a
+ *  newer one on the server throws `ReportLayerConflict` instead of overwriting. */
+export async function saveReportLayer(
+  dashboardId: string,
+  baseRevision: number,
+  layer: ReportLayer,
+  /** `keepalive`: the request outlives the page (a save on leaving it). */
+  opts: { keepalive?: boolean } = {},
+): Promise<ReportLayer> {
+  const res = await authFetch(`${API_BASE}/dashboards/report_layer/${dashboardId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ base_revision: baseRevision, layer }),
+    keepalive: opts.keepalive,
+  });
+  if (res.status === 409) {
+    let detail: Partial<ReportLayerConflictDetail> = {};
+    try {
+      const body = await res.json();
+      if (body?.detail && typeof body.detail === 'object') detail = body.detail;
+    } catch {
+      // A 409 without a readable body is still a conflict.
+    }
+    throw new ReportLayerConflict({
+      message: detail.message ?? 'The report was changed by someone else.',
+      layer: detail.layer ?? null,
+      revision: detail.revision ?? null,
+      updated_by: detail.updated_by ?? null,
+      updated_at: detail.updated_at ?? null,
+    });
+  }
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to save the report layer');
+  return res.json();
+}
+
+export async function fetchReportOutline(
+  dashboardId: string,
+  signal?: AbortSignal,
+): Promise<ReportOutline> {
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/${dashboardId}/outline`, {
+    signal,
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to load the report outline');
+  return res.json();
+}
+
+/** Render the real report for the editor's live preview. The job is rendered
+ *  on a neutral layer; once ready its status carries `preview_url`, the address
+ *  of the report to show in a frame. Poll it with `fetchNotebookRenderStatus`. */
+export async function startReportPreview(
+  dashboardId: string,
+  options: { force?: boolean } = {},
+): Promise<NotebookRenderStatus> {
+  const res = await authFetch(`${API_BASE}/dashboards/notebook_export/${dashboardId}/preview`, {
+    method: 'POST',
+    body: JSON.stringify(options.force ? { force: true } : {}),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to start the report preview');
+  return res.json();
+}
+
 /** Payload for a card's numeric / QC secondary layout (histogram, threshold,
  *  completeness, attrition), computed server-side by the same dispatcher the
  *  saved card uses.
@@ -1324,6 +1917,8 @@ export interface FilterOptionsRequest extends DataPinFields {
   filter_expr?: string | null;
   /** `unique` only: the companion column ordering the values. */
   order_by?: string | null;
+  /** `unique` only: case-insensitive literal substring the values contain. */
+  search?: string | null;
 }
 
 /**
@@ -1425,16 +2020,34 @@ export async function fetchUniqueValuesAt(
   filterExpr?: string | null,
   orderBy?: string | null,
 ): Promise<string[]> {
+  const page = await fetchUniqueValuePageAt(dashboardId, dcId, columnName, pins, { filterExpr, orderBy });
+  return page.values;
+}
+
+/** `fetchUniqueValuePage` at a data version (see `fetchFilterOptions`). */
+export async function fetchUniqueValuePageAt(
+  dashboardId: string,
+  dcId: string,
+  columnName: string,
+  pins: DataPinFields,
+  query: UniqueValueQuery = {},
+): Promise<UniqueValuePage> {
+  const { filterExpr, orderBy } = query;
+  const search = query.search?.trim() || '';
   const body = await fetchFilterOptions(dashboardId, {
     dc_id: dcId,
     column: columnName,
     kind: 'unique',
     ...(filterExpr ? { filter_expr: filterExpr } : {}),
     ...(orderBy ? { order_by: orderBy } : {}),
+    ...(search ? { search } : {}),
     ...pins,
   });
   const values = body.values;
-  return Array.isArray(values) ? values.map(String) : [];
+  return {
+    values: Array.isArray(values) ? values.map(String) : [],
+    truncated: Boolean(body.truncated),
+  };
 }
 
 /** `fetchColumnRange` at a data version (see `fetchFilterOptions`). */
@@ -1595,6 +2208,9 @@ export interface InteractiveFilter {
      *  (case-insensitive regex); the server reads them with the value. */
     case_sensitive?: boolean;
     match_mode?: string;
+    /** Categorical only: keep the rows the values do NOT name (a split's
+     *  "Other" panel, `splitPanels.ts`); resolved through links like any set. */
+    exclude?: boolean;
   };
 }
 
@@ -1706,11 +2322,23 @@ export interface FigureResponse {
     /** Column the figure was actually colored by (global "Color by" mode),
      *  null/absent when the override didn't apply to this frame. */
     column_colored?: string | null;
+    /** Whether an asked Split really cut the figure; false when it was
+     *  grouped but came out whole (a chart type Plotly cannot facet). Null
+     *  when no split was asked or nothing was grouped. */
+    group_split?: boolean | null;
     /** Grid rows this figure's content needs, one count the client cannot
      *  make, since a Plotly figure fills whatever box it is given. Sent for the
      *  categorical visu types (bar, box, violin) and absent everywhere else;
      *  acted on only when the component's `fit` is `auto`. */
     content_demand?: { rows: number };
+    /** Country map only (`map_type: choropleth_country`): the distinct location
+     *  values that matched no country (capped) and how many there are. */
+    unmatched_locations?: string[];
+    unmatched_total?: number;
+    /** Country map only: the values that matched a country too small to have
+     *  a shape on the world outline (Singapore, Malta...), so not drawn. */
+    undrawn_locations?: string[];
+    undrawn_total?: number;
   };
 }
 
@@ -1738,7 +2366,7 @@ export interface RenderFigureOptions {
 /** The `style` override of a render request; see `figure_style_payload` in
  *  depictio/api/v1/services/figure/style_presets.py. */
 export interface FigureStyleRequest {
-  figure_style?: 'default' | 'minimal';
+  figure_style?: 'default' | 'minimal' | 'classic';
   /** The card header shows the title, so the plot drops its own. */
   header_title?: boolean;
   hide_legend?: boolean;
@@ -1883,6 +2511,28 @@ export interface AdvancedVizKindDescriptor {
    *  an older backend's descriptor does not carry the flag, and an absent flag
    *  means "not legacy". */
   legacy?: boolean;
+  /** What a table must look like for this kind, with example rows the builder
+   *  offers as a downloadable CSV. Present only for the kinds whose input is not
+   *  obvious from a column role (sankey, complex_heatmap); null or absent
+   *  otherwise, and absent on an older backend. */
+  expected_shape?: KindExpectedShape | null;
+}
+
+/** One example table of a kind's expected input. The CSV is generated client
+ *  side from `header` and `rows`, so the file always matches what is shown. */
+export interface KindExampleTable {
+  id: string;
+  label: string;
+  description: string;
+  /** Suggested download name, e.g. `sankey_example.csv`. */
+  filename: string;
+  header: string[];
+  rows: (string | number)[][];
+}
+
+export interface KindExpectedShape {
+  summary: string;
+  examples: KindExampleTable[];
 }
 
 /** Metadata used by the builder's viz-kind picker. Cached on first load. */
@@ -1972,6 +2622,13 @@ export interface AdvancedVizDataResponse {
    *  estimate rather than a total. */
   sampling?: { policy: string; exact: boolean; degraded: boolean };
   filter_applied: boolean;
+  /** The statistics the request's `referenceStats` asked for, keyed by the
+   *  config field each stands in for (`reference_value`, `reference_y`,
+   *  `score_threshold`). Computed server-side on the filtered rows *before*
+   *  sampling, so a line at "the median of this table" is the table's median
+   *  and not the sample's. Null when no finite value was left; absent when
+   *  nothing was asked. */
+  reference_stats?: Record<string, number | null>;
 }
 
 /** The rows a tail-preserving reduction must keep whole — the significant end
@@ -1979,11 +2636,20 @@ export interface AdvancedVizDataResponse {
  *  keeps exactly the rows the plot would mark as hits instead of guessing a
  *  cutoff. `direction` is `low` for a raw p-value, `high` for a -log10 score,
  *  `both` for a signed effect size. */
-export interface AdvancedVizTailSpec {
-  column: string;
-  direction: 'low' | 'high' | 'both';
-  threshold: number;
-}
+export type AdvancedVizTailSpec =
+  | {
+      column: string;
+      direction: 'low' | 'high' | 'both';
+      threshold: number;
+    }
+  | {
+      column: string;
+      direction: 'low' | 'high' | 'both';
+      /** The cut as a statistic of `column` (a line at "the 95th percentile of
+       *  this table"): the server settles it on the unreduced rows, so the
+       *  tail kept whole is the side of the line the plot marks. */
+      threshold_stat: ReferenceStat;
+    };
 
 export interface AdvancedVizDataRequest {
   wfId: string;
@@ -2007,6 +2673,9 @@ export interface AdvancedVizDataRequest {
    *  needs (e.g. which column carries significance). */
   roles?: Record<string, string>;
   tail?: AdvancedVizTailSpec;
+  /** References computed from the data on show, `{config field: {column,
+   *  stat}}`; answered in the response's `reference_stats`. */
+  referenceStats?: ReferenceStatRequests;
   /** Sum `sum` per distinct `group_by` combination on the server, for a renderer
    *  that only adds the rows up (the sunburst). One row per lineage instead of
    *  one per lineage and sample. */
@@ -2038,6 +2707,7 @@ export async function fetchAdvancedVizData(
         roles: req.roles,
         tail: req.tail,
         aggregate: req.aggregate,
+        reference_stats: req.referenceStats,
       }),
       signal,
     });
@@ -2115,15 +2785,37 @@ export interface ComplexHeatmapPayload {
   cluster_cols?: boolean;
   cluster_method?: string;
   cluster_metric?: string;
+  /** Per-axis overrides of the shared pair. Sent only when set, so a heatmap
+   *  that never chose them keeps the cache entry it had. */
+  row_cluster_method?: string;
+  row_cluster_metric?: string;
+  col_cluster_method?: string;
+  col_cluster_metric?: string;
+  /** Long-format input: the table is one line per (row, column) pair and the
+   *  worker pivots it to the matrix before drawing. */
+  long_row_column?: string;
+  long_col_column?: string;
+  long_value_column?: string;
+  long_aggregation?: string;
   normalize?: string;
   colorscale?: string | null;
   filter_metadata: InteractiveFilter[];
+  /** Set by a panel of a split: the filters WITHOUT the panel's own
+   *  constraints. The worker clusters the rows and fixes the colour range once
+   *  on that matrix, so the panels share one row order and one colour scale. */
+  shared_from_filters?: InteractiveFilter[];
 }
 
 export interface ComplexHeatmapResult {
   figure: { data: unknown[]; layout: Record<string, unknown> };
   row_count: number;
   col_count: number;
+  /** Which axes the worker clustered in the end (an ordered axis of a long
+   *  list is left in its order unless the author asked). */
+  cluster_rows?: boolean;
+  cluster_cols?: boolean;
+  /** The value columns the tile drew (a split panel's own samples). */
+  columns?: string[];
   load_ms?: number;
   compute_ms?: number;
   /** Metadata columns the viz-controls picker may offer for the column strips,
@@ -2655,6 +3347,64 @@ export async function fetchImagePaths(
   );
   if (!res.ok) await throwRenderError(res, 'Failed to fetch image paths', dataVersions);
   return (await res.json()) as ImageGridResponse;
+}
+
+/** Exchange S3 image paths for short-lived signed serve/image URLs.
+ *
+ *  `<img>` tags cannot send the Authorization header, so serve/image requires
+ *  a signature for anything a public project does not cover; this is where the
+ *  viewer gets one, one request per batch. Paths the caller cannot read are
+ *  absent from the response — callers keep the unsigned URL, which still works
+ *  for public projects and degrades to the broken-image placeholder otherwise.
+ *  Fails soft: any error returns an empty map. */
+export async function signServeImageUrls(
+  s3Paths: string[],
+): Promise<Record<string, string>> {
+  const unique = [...new Set(s3Paths)].filter(Boolean);
+  if (unique.length === 0) return {};
+  try {
+    const res = await authFetch(`${API_BASE}/files/serve/image/sign`, {
+      method: 'POST',
+      body: JSON.stringify({ s3_paths: unique }),
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { urls?: Record<string, string> };
+    return data.urls ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Exchange dashboard ids for short-lived signed logo URLs.
+ *
+ *  The stored logo URLs are unsigned (they live in the document and must
+ *  survive round-trips); a bare `<img>` cannot authenticate, so brand logo
+ *  slots resolve their dashboard-layer URL through this before rendering.
+ *  Fails soft like `signServeImageUrls`. */
+export async function signDashboardLogoUrls(
+  dashboardIds: string[],
+): Promise<Record<string, string>> {
+  const unique = [...new Set(dashboardIds)].filter(Boolean);
+  if (unique.length === 0) return {};
+  try {
+    const res = await authFetch(`${API_BASE}/dashboards/logo/sign`, {
+      method: 'POST',
+      body: JSON.stringify({ dashboard_ids: unique }),
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { urls?: Record<string, string> };
+    return data.urls ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The dashboard id a stored dashboard-logo URL points at, or null when the
+ *  URL is not one (instance logos, data URIs, offline blobs). */
+export function dashboardLogoIdFromUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = /\/dashboards\/logo\/([^/?#]+)/.exec(url);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 /** Server-rendered Plotly map (px.scatter_map / density_map / choropleth_map). */
@@ -3302,6 +4052,20 @@ export interface ServerInfo {
   features?: {
     migration?: boolean;
     changes_since?: boolean;
+    static_export?: boolean;
+    /** Visitors of a public project may download a pre-built offline copy
+     *  (#1480): both `DEPICTIO_STATIC_EXPORT_*` switches. */
+    static_export_public_download?: boolean;
+    /** What a public project offers its visitors until its owner decides. */
+    static_export_public_download_default?: boolean;
+    notebook_export?: boolean;
+    report_editor?: boolean;
+    /** Owners may open a project to anonymous read-only visitors from the
+     *  instance's internal networks (#1526). */
+    internal_readonly?: boolean;
+    /** Owners may choose the "Public" visibility (anyone, without an
+     *  account) on this instance behind sign-in. */
+    anonymous_public_projects?: boolean;
     /** The instance's storage backend (`s3`, `gcs`) and the scheme of the
      *  locations it stores (`s3`, `gs`). */
     storage?: { backend: string; scheme: string };
@@ -3965,7 +4729,7 @@ export interface SaveComponentOptions {
  *  pixel height. */
 export const GRID_COLS = 8;
 export const GRID_ROW_HEIGHT = 100;
-export const GRID_ROW_GAP = 4;
+export const GRID_ROW_GAP = 12;
 
 /** Pixel height of a box `h` rows tall, gaps included. */
 export function gridBoxHeight(h: number): number {
@@ -3973,7 +4737,7 @@ export function gridBoxHeight(h: number): number {
 }
 
 /** Default grid box for a freshly-created component, in `DashboardGrid` units
- *  (`cols=8`, `rowHeight=100`, `margin=[12, 4]` at the lg breakpoint). Sizes
+ *  (`cols=8`, `rowHeight=100`, `margin=[12, 12]` at the lg breakpoint). Sizes
  *  track the seeded dashboards under
  *  depictio/projects/<project>/.db_seeds/dashboard*.json — small KPI tiles for
  *  cards, full-width tables, medium plots elsewhere.
@@ -4489,6 +5253,10 @@ export interface AuthStatusResponse {
      *  choose. The SPA sends them to their profile to replace it. Older
      *  backends omit it, which reads as "no". */
     must_change_password?: boolean;
+    /** Someone chose this account's credentials. In single-user mode, false
+     *  means the default admin still has its random password and the SPA
+     *  offers to set one. Older backends omit it, which reads as "no". */
+    credentials_claimed?: boolean;
   } | null;
   is_public_mode: boolean;
   is_single_user_mode: boolean;
@@ -4511,6 +5279,10 @@ export interface AuthStatusResponse {
    *  temporary session, ask for the code first. Older backends omit this —
    *  treat absent as `false`. */
   public_access_code_required?: boolean;
+  /** Public mode: offer guests an "Admin sign-in" link to the password form,
+   *  even without a single sign-on provider. Older backends omit this — treat
+   *  absent as `false`. */
+  public_admin_sign_in?: boolean;
   /** Enabled OpenID Connect providers, in display order. Older backends omit
    *  this — treat absent as `[]`. */
   sso_providers?: SsoProvider[];
@@ -4518,6 +5290,9 @@ export interface AuthStatusResponse {
   is_dev_mode?: boolean;
   /** Explicit walkthrough kill switch (DEPICTIO_WALKTHROUGH_DISABLED). */
   walkthrough_disabled?: boolean;
+  /** Realtime events (DEPICTIO_EVENTS_ENABLED): false means the server has no
+   *  WebSocket route. Older backends omit it — treat absent as "try". */
+  events_enabled?: boolean;
   /** TTL of a temporary public-mode user. */
   temporary_user_expiry_hours?: number;
   /** Sub-hour component of the temporary-user TTL. */
@@ -4548,6 +5323,17 @@ export interface AuthStatusResponse {
    *  `DEPICTIO_FASTAPI_EMBED_ALLOWED_ORIGINS`). The origins themselves are not
    *  sent. False means an `<iframe>` of an embed is refused by its own CSP. */
   embed_framing_enabled?: boolean;
+  /** Internal read-only access (#1526), for this client: `available` when the
+   *  request came from an allowed internal network and some project is open to
+   *  it; `exports` when such a visitor may also export. Older backends omit
+   *  it: treat absent as unavailable. */
+  internal_readonly?: {
+    available: boolean;
+    exports: boolean;
+    /** `internal`: from an allowed internal network (#1526); `public`: the
+     *  instance opens its "Public" projects to everyone. */
+    scope?: 'internal' | 'public' | null;
+  };
 }
 
 /** Session payload persisted to localStorage['local-store'] on successful auth.
@@ -4738,17 +5524,43 @@ export function persistSession(session: SessionPayload): void {
   } catch (err) {
     console.error('Failed to persist auth session:', err);
   }
+  leaveInternalReadonly();
   announceSessionChange();
+}
+
+/** Revoke the stored session server-side, best-effort. Never awaited and
+ *  never thrown from: sign-out must proceed even when the network (or the
+ *  API) is down. `keepalive` lets the request survive the navigation to
+ *  /auth that typically follows a sign-out. */
+function revokeSessionServerSide(): void {
+  if (typeof window === 'undefined') return;
+  let access: string | null = null;
+  try {
+    const session = readStoredSession();
+    access = typeof session?.access_token === 'string' ? session.access_token : null;
+  } catch {
+    // ignore — unreadable storage: nothing to revoke
+  }
+  if (!access) return;
+  void fetch(`${API_BASE}/auth/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${access}` },
+    keepalive: true,
+  }).catch(() => {
+    // best-effort: the client-side copy is cleared regardless
+  });
 }
 
 /** Clear the persisted session — used for logout.
  *
- *  Also invalidates any refresh already in flight. Logout only removes the
- *  client's copy of the credential (there is no server-side revocation), so a
- *  refresh that resolved after this point would write back a *working* session
- *  and sign the user straight back in. */
+ *  Also invalidates any refresh already in flight. Logout revokes the
+ *  session server-side (POST /auth/logout deletes the token document, killing
+ *  the refresh token with it), but that call is best-effort and this side
+ *  clears the client's copy unconditionally. A refresh that resolved after
+ *  this point must still never write back — the epoch check below drops it. */
 export function clearSession(): void {
   sessionEpoch += 1;
+  revokeSessionServerSide();
   try {
     localStorage.removeItem(SESSION_KEY);
   } catch {
@@ -4767,11 +5579,15 @@ function announceSessionChange(): void {
   window.dispatchEvent(new Event(AUTH_SESSION_EVENT));
 }
 
-/** Who is signed in, as an opaque id: the refresh token, which stays the same
- *  while the access token is renewed and changes on a login or a logout.
- *  Null when nobody is. */
+/** Who is signed in, as an opaque id. Null when nobody is.
+ *
+ *  Prefers the user id: the refresh token used to be stable for the life of
+ *  a session, but it now rotates on every refresh, so keying the identity on
+ *  it would report a "new session" roughly hourly. A session record without
+ *  a user_id falls back to the old refresh-token behaviour. */
 export function currentSessionId(): string | null {
   const session = readStoredSession();
+  if (typeof session?.user_id === 'string' && session.user_id) return `user:${session.user_id}`;
   if (typeof session?.refresh_token === 'string') return session.refresh_token;
   return typeof session?.access_token === 'string' ? session.access_token : null;
 }
@@ -4925,6 +5741,17 @@ export interface ProjectListEntry {
   /** User override of the detected layout; null/absent = detect. */
   layout?: 'runs' | 'pipeline' | 'tables' | null;
   is_public?: boolean;
+  /** Visitors may download its dashboards' offline copy (#1480). Written only
+   *  by `setPublicOfflineDownload`. */
+  /** The owner's choice; null/absent: the instance default
+   *  (`features.static_export_public_download_default`). */
+  public_offline_download?: boolean | null;
+  /** Visitors from the instance's internal networks may read it without
+   *  signing in (#1526). Written only by `setInternalAnonymousRead`. */
+  internal_anonymous_read?: boolean;
+  /** With `is_public`: anyone, without an account, may read it (the "Public"
+   *  visibility). Written only by `setProjectVisibility`. */
+  anonymous_read?: boolean | null;
   /** Creation time, UTC "YYYY-MM-DD HH:MM:SS". */
   registration_time?: string;
   /** Last modification time, UTC. Empty when never edited since creation. */
@@ -5027,14 +5854,24 @@ export interface IngestionDataCollection {
   /** What the recipe computes: its docstring's title and first paragraph. */
   recipe_summary?: string | null;
   recipe_description?: string | null;
-  /** The recipe's inputs: collections by tag, files by name and location. */
+  /** The recipe's inputs: collections by tag, files and glob patterns by name and location. */
   recipe_inputs?: RecipeInput[];
 }
 
 export interface RecipeInput {
-  kind: 'collection' | 'file' | string;
+  kind: 'collection' | 'file' | 'pattern' | string;
   name: string;
   path?: string | null;
+  /** A pattern's: what the recipe read at ingestion (capped), and how many in
+   *  all. Absent or null when the ingestion did not record them. */
+  files?: RecipeInputFile[] | null;
+  files_total?: number | null;
+}
+
+export interface RecipeInputFile {
+  /** Relative to the data root; the full location when outside it. */
+  name: string;
+  path: string;
 }
 
 export interface IngestionRun {
@@ -5136,6 +5973,9 @@ export interface RunScan {
 export interface ProjectRun {
   run_tag: string;
   workflow: string | null;
+  /** Tells apart two workflows' runs that share a tag; pass it to
+   *  `fetchProjectRunFiles`. */
+  workflow_id?: string | null;
   run_location: string | null;
   folder_created: string | null;
   folder_modified: string | null;
@@ -5209,11 +6049,17 @@ export interface RunFiles {
 }
 
 /** The files of one run of a project, with what each scan did to them.
- *  Backend: GET /projects/project-runs/{id}/files?run_tag=. */
-export async function fetchProjectRunFiles(projectId: string, runTag: string): Promise<RunFiles> {
-  const res = await authFetch(
-    `${API_BASE}/projects/project-runs/${projectId}/files?run_tag=${encodeURIComponent(runTag)}`,
-  );
+ *  `workflowId` (`ProjectRun.workflow_id`) picks the workflow's run when two
+ *  workflows hold a run with that tag; without it their files are mixed.
+ *  Backend: GET /projects/project-runs/{id}/files?run_tag=&workflow_id=. */
+export async function fetchProjectRunFiles(
+  projectId: string,
+  runTag: string,
+  workflowId?: string | null,
+): Promise<RunFiles> {
+  const params = new URLSearchParams({ run_tag: runTag });
+  if (workflowId) params.set('workflow_id', workflowId);
+  const res = await authFetch(`${API_BASE}/projects/project-runs/${projectId}/files?${params}`);
   if (!res.ok) await throwHttpError(res, `Failed to fetch the files of run ${runTag}`);
   return (await res.json()) as RunFiles;
 }
@@ -5395,6 +6241,14 @@ export interface FromRunDCPreview {
   /** For a recipe: the recipe applied and what each of its inputs found.
    *  Older backends omit it. */
   recipe?: FromRunRecipePreview | null;
+  /** The type the template declares (`table`, `multiqc`, `phylogeny`,
+   *  `image`...), lower-cased. Older backends omit it. */
+  dc_type?: string | null;
+  /** Project Builder plans: whether a text table reads as ingestion reads it;
+   *  null when it is not one or nothing could be read. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
 }
 
 /** One input a recipe reads: files found by a pattern or a path, another
@@ -5462,6 +6316,17 @@ export interface FromRunRequest {
    *  The project is previewed and created from the first; the others are
    *  added as runs before the one ingestion that reads them all. */
   runs?: string[] | null;
+}
+
+/** A MultiQC collection of one run whose reports the shared-samples check
+ *  did not all read (#1400): it reads the first few a collection matched, and
+ *  none when one cannot be read (`checked` 0). No shared sample then means
+ *  none among the reports read. */
+export interface SamplesCheckGap {
+  data_collection_tag: string;
+  run: string;
+  checked: number;
+  reports: number;
 }
 
 /** Samples one MultiQC collection finds in more than one run
@@ -5537,6 +6402,8 @@ export interface FromRunReport {
    *  merge them, so a creation is refused (`runs_share_samples`). Empty for
    *  one run; older backends omit it. */
   shared_samples?: SharedRunSamples[];
+  /** The runs' collections that check read only some reports of. */
+  samples_check_gaps?: SamplesCheckGap[];
   resolved_variables: Record<string, string>;
   data_collections: FromRunDCPreview[];
   /** Empty on a dry run. */
@@ -5786,6 +6653,14 @@ export interface RunFilePreview {
   /** column → inferred dtype, when the request asked for it (`inferTypes`)
    *  and the file is a table. Older backends omit it. */
   dtypes?: Record<string, string> | null;
+  /** Lines before the table that were not read as part of it (leading `#` lines
+   *  a default read drops, or the reader options' `skip_rows`). Project Builder
+   *  backends only. */
+  skipped_lines?: number;
+  /** The first of them. */
+  skipped_text?: string[];
+  /** With reader options: why ingestion would refuse the file. */
+  read_error?: string | null;
 }
 
 /** Read the start of one file of a run folder: its first rows as a table, or
@@ -5799,6 +6674,14 @@ export async function previewRunFile(
     maxRows?: number;
     /** Ask for each column's dtype (`RunFilePreview.dtypes`). */
     inferTypes?: boolean;
+    /** Read a text table with this one-character separator, not the one its
+     *  name or text implies. Older backends ignore it. */
+    separator?: string | null;
+    /** Columns shown of a table (30 when absent); ask for more to see them all. */
+    maxColumns?: number;
+    /** The collection's reader options (Project Builder): the file is read as
+     *  ingestion reads it, no comment line dropped on the side. */
+    reader?: Record<string, unknown> | null;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RunFilePreview> {
@@ -5810,6 +6693,9 @@ export async function previewRunFile(
       max_rows: input.maxRows ?? 20,
       ...(input.storage ? { storage: input.storage } : {}),
       ...(input.inferTypes ? { infer_types: true } : {}),
+      ...(input.separator ? { separator: input.separator } : {}),
+      ...(input.maxColumns ? { max_columns: input.maxColumns } : {}),
+      ...(input.reader ? { reader: input.reader } : {}),
     }),
     signal: options.signal,
   });
@@ -5983,6 +6869,11 @@ export interface BuilderTreeEntry {
   size: number | null;
   /** A `*.zarr` folder: one pickable leaf, never opened. */
   store?: 'zarr' | null;
+  /** On the default ignore list (pipeline bookkeeping, logs, reports): the
+   *  rule that says so, else null. Older backends omit it. */
+  ignored?: string | null;
+  /** A file over 50 MB: shown with a badge, never added on its own. */
+  large?: boolean;
 }
 
 /** Response of POST /projects/builder/tree: one folder level. */
@@ -6012,7 +6903,11 @@ export interface BuilderSuggestion {
   in_run?: boolean;
   path: string;
   tag: string;
-  type: BuilderDcType;
+  /** null: the file is no table and no other kind of collection reads it
+   *  (`reason` says what it is, "not a table (pdf)"). */
+  type: BuilderDcType | null;
+  /** Why `type` is null. */
+  reason?: string | null;
   mode: BuilderScanMode;
   glob: string | null;
   regex: string | null;
@@ -6031,6 +6926,14 @@ export interface BuilderSuggestion {
   /** What the reader should know about the file, e.g. why its suggested
    *  type is not available on this server. */
   warnings?: string[];
+  /** The file is on the default ignore list (the rule), and/or over 50 MB. */
+  ignored?: string | null;
+  large?: boolean;
+  /** Reader options the file needs to be read (skipped lines, no header, a
+   *  types row, a header one name short); null when it reads as it is. */
+  reader?: BuilderReaderOptions | null;
+  /** Columns holding numbers written as text (`1,234`, `45%`): ingestion reads them as text. */
+  hints?: { column: string; kind: 'thousands' | 'percent' }[];
 }
 
 /** What `/suggest` reads of a store: its format, NGFF version and elements. */
@@ -6089,6 +6992,11 @@ export interface BuilderMatchResult {
   /** Indexed files whose index was not found next to them. */
   missing_indexes: string[];
   warnings: string[];
+  /** Read as ingestion reads them: false when ingestion would refuse a file
+   *  (`ingest_errors` names the first ones); null when nothing was judged. */
+  ingest_ok?: boolean | null;
+  ingest_failed?: number;
+  ingest_errors?: { file: string; error: string }[];
   /** The matches are stores (`*.zarr` folders), not files. */
   stores?: boolean;
   /** Genomic tracks only: the manifest's checks. */
@@ -6108,6 +7016,11 @@ export interface BuilderTemplateResult {
   warnings: string[];
   /** Collections the edits take out, with why (a dependant of one removed). */
   removed?: Record<string, string>;
+  /** The same project as a project file, for `depictio ingest
+   *  --project-config-path`: no `template` block, every location on the data
+   *  root. Only when the root was sent, and null for an edit of a shipped
+   *  template (that stays a template). */
+  project_yaml?: string | null;
 }
 
 /** How a collection of a shipped template is read: one file, a folder scan,
@@ -6139,6 +7052,9 @@ export interface BuilderBaseCollection {
   location: string | null;
   /** The `{name}` wildcards a scan's regex must keep. */
   wildcards: string[];
+  /** What each wildcard matches, to match an edited pattern the way the scan
+   *  reads it. Older backends omit it. */
+  wildcard_defs?: Array<{ name: string; regex: string }>;
   /** The template variables its location reads. */
   variables: string[];
   /** What may be edited of its location: a path, a regex, or nothing (a
@@ -6253,6 +7169,12 @@ export interface BuilderContext {
   data_root: string;
   /** Where `/write` puts the template bundle. */
   out_dir: string;
+  /** The project file `/write` makes, absolute. */
+  project_file?: string;
+  /** The folder the builder was started from: paths are shown relative to it. */
+  launch_dir?: string;
+  /** The home folder, for `~/...` display. */
+  home?: string;
   writable: boolean;
   /** `depictio ingest <dir> --template <bundle>`. */
   ingest_command?: string | null;
@@ -6373,6 +7295,24 @@ export function builderRunsRegex(
 }
 
 /** Response of POST /projects/builder/runs_overview. */
+export interface BuilderRunsShape {
+  shape: string;
+  /** In how many of the runs read the shape is found. */
+  runs: number;
+  /** A real file of that shape, from the first run that holds it, relative to
+   *  the data root: what a collection for the shape is suggested from. */
+  example: string;
+  /** What a collection for it would be: a table (csv, tsv, parquet), MultiQC,
+   *  a text that may be one (`maybe_table`), a type of its own, or no table. */
+  kind?: 'table' | 'multiqc' | 'maybe_table' | 'other' | 'not_table';
+  /** 0 first: tables, then maybe-tables, other types, then non-tables. */
+  rank?: number;
+  /** Why it is no table ("not a table (json)"). */
+  reason?: string | null;
+  /** The example file is over 50 MB: never added on its own. */
+  large?: boolean;
+}
+
 export interface BuilderRunsOverview {
   regex: string;
   /** Folders of the data root the regex takes as runs. */
@@ -6385,9 +7325,13 @@ export interface BuilderRunsOverview {
   skipped: string[];
   /** Files seen in the runs read. */
   files: number;
+  /** Shapes in all (the layout lists the first ones), and files left aside by
+   *  the default ignore list. */
+  layout_total?: number;
+  ignored_files?: number;
   /** The shapes of the files the runs hold (`*` for a name that belongs to
    *  one run), with how many runs hold each. */
-  layout: { shape: string; runs: number }[];
+  layout: BuilderRunsShape[];
   /** Runs that hold the whole layout. */
   consistent: number;
   deviating: { run: string; files: number; missing: string[]; extra: string[] }[];
@@ -6433,17 +7377,134 @@ export function builderMatch(
   );
 }
 
+/** A link of the draft, as the check reads it. */
+export interface BuilderLinkCheckRef {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  resolver?: string | null;
+  target_field?: string | null;
+  pattern?: string | null;
+}
+
+/** A link worth making: the values of `source_column` found in the target. */
+export interface BuilderLinkSuggestion {
+  source_tag: string;
+  source_column: string;
+  target_tag: string;
+  /** The target's column, or `sample_name` for a MultiQC report. */
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  /** Source values reached, and the target values they reach (three at most). */
+  source_examples: string[];
+  target_examples: string[];
+  /** The source is a metadata table. */
+  metadata: boolean;
+  /** The target's values were read from a sample of its files: `matched` is a lower bound. */
+  partial?: boolean;
+}
+
+/** How many source values a link reaches in its target; `unchecked` says why not. */
+export interface BuilderLinkCheck {
+  status: 'full' | 'partial' | 'none' | 'unchecked';
+  matched?: number;
+  total?: number;
+  /** Source values not reached (the ones reached when all are), three at most. */
+  source_examples?: string[];
+  /** Target values no source value reaches (the ones reached when all are). */
+  target_examples?: string[];
+  reason?: string;
+  /** Read from a sample of the files, rows or values. */
+  sampled?: boolean;
+  /** The target was read from a sample: `matched` is a lower bound, and the
+   *  `source_examples` are values not verified there, not values known missing. */
+  unverified?: boolean;
+  /** Files read of the files matched, when the sample is of files. */
+  sample?: { read: number; total: number } | null;
+}
+
+/** One column of a collection as the files hold it (a bounded sample of all the
+ *  matched files, not one), with the other collections that hold its values. */
+export interface BuilderColumnInfo {
+  name: string;
+  dtype: 'String' | 'Int64' | 'Float64';
+  /** Distinct values in the sample (at least this many when `capped`). */
+  distinct: number;
+  capped: boolean;
+  /** The first few distinct values, to show. */
+  examples: string[];
+  /** The first hundred or so, to search in. */
+  values: string[];
+  /** A scan wildcard: its values come from the file names. */
+  from_file_name: boolean;
+  matches: { tag: string; field: string; resolver: string; matched: number; total: number }[];
+}
+
+/** A column of the source and a field of the target that share values. */
+export interface BuilderColumnPair {
+  source_column: string;
+  target_field: string;
+  resolver: string;
+  matched: number;
+  total: number;
+  source_examples: string[];
+  target_examples: string[];
+  /** The target's values were read from a sample of its files: `matched` is a lower bound. */
+  partial?: boolean;
+}
+
+/** Response of POST /projects/builder/links_check. */
+export interface BuilderLinksCheck {
+  suggestions: BuilderLinkSuggestion[];
+  /** One per link sent, in order. */
+  checks: BuilderLinkCheck[];
+  /** The columns of `columnsOf`, wildcards first; empty when not asked for. */
+  columns: BuilderColumnInfo[];
+  /** The column pairs of `compare` that share values; empty when not asked for. */
+  pairs: BuilderColumnPair[];
+  collections: Record<string, { problem: string | null; sampled: boolean }>;
+}
+
+/** Whether the values of the draft's collections meet: the links worth making
+ *  (`suggest`) and each of `links` checked. `collections` carry the files each
+ *  matched (root-relative); the server reads a bounded sample of them. */
+export function builderLinksCheck(
+  root: BuilderRootSpec,
+  collections: { collection: BuilderDcDraft; files: string[] }[],
+  links: BuilderLinkCheckRef[],
+  options: BuilderRequestOptions & {
+    suggest?: boolean;
+    /** The tag of a collection whose columns are wanted. */
+    columnsOf?: string | null;
+    /** [source tag, target tag]: the column pairs they share values in. */
+    compare?: [string, string] | null;
+  } = {},
+): Promise<BuilderLinksCheck> {
+  const { suggest = true, columnsOf = null, compare = null, ...request } = options;
+  return postBuilder(
+    'links_check',
+    { root: builderRoot(root), collections, links, suggest, columns_of: columnsOf, compare },
+    'Failed to check the links',
+    request,
+  );
+}
+
 /** Turn the draft into a template. `remote` is true for an `s3://` root. A
- *  draft breaking a rule is a 422 with code `inline_template_invalid`. */
+ *  draft breaking a rule is a 422 with code `inline_template_invalid`.
+ *  `dataRoot`: the root the draft reads; with it, the answer also holds the
+ *  project file (`project_yaml`). */
 export function builderTemplate(
   draft: BuilderProjectDraft,
   remote: boolean,
   options: BuilderRequestOptions = {},
   base: BuilderTemplateBaseEdits | null = null,
+  dataRoot: string | null = null,
 ): Promise<BuilderTemplateResult> {
   return postBuilder(
     'template',
-    { draft, remote, ...(base ? { base } : {}) },
+    { draft, remote, ...(base ? { base } : {}), ...(dataRoot ? { data_root: dataRoot } : {}) },
     'Failed to build the template',
     options,
   );
@@ -7185,6 +8246,31 @@ export async function toggleProjectVisibility(
   if (!res.ok) await throwHttpError(res, 'Failed to toggle project visibility');
 }
 
+/** The three positions of a project's visibility: members only, every
+ *  signed-in account of the instance, or anyone without an account. */
+export type ProjectVisibility = 'private' | 'instance' | 'public';
+
+/** Move a project to one of the three visibility positions. Owners only;
+ *  moving up to `public` needs `acknowledged`. */
+export async function setProjectVisibility(
+  projectId: string,
+  visibility: ProjectVisibility,
+  acknowledged = false,
+): Promise<{
+  success: boolean;
+  visibility: ProjectVisibility;
+  is_public: boolean;
+  anonymous_read: boolean;
+}> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/visibility`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ visibility, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change project visibility');
+  return res.json();
+}
+
 export interface ProjectPermissionsInput {
   project_id: string;
   permissions: {
@@ -7567,6 +8653,39 @@ export async function fetchUserByEmail(email: string): Promise<{
   };
 }
 
+/** The filename a `Content-Disposition` header names, else `fallback`.
+ *  The RFC 5987 `filename*=UTF-8''…` form wins over the plain `filename=`
+ *  (which a server may have reduced to ASCII). */
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  const extended = header?.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/);
+  if (extended) {
+    try {
+      return decodeURIComponent(extended[1].trim());
+    } catch {
+      // A malformed escape: fall through to the plain form.
+    }
+  }
+  const m = header?.match(/filename\s*=\s*"?([^";]+)"?/);
+  return m ? m[1].trim() : fallback;
+}
+
+/** Save a successful download response to the user's disk (blob → anchor
+ *  click), under the name its `Content-Disposition` gives, else
+ *  `fallbackName`. Returns the name used. */
+async function saveResponseAs(res: Response, fallbackName: string): Promise<string> {
+  const filename = filenameFromDisposition(res.headers.get('Content-Disposition'), fallbackName);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return filename;
+}
+
 /** Export a project bundle as a ZIP. Backend returns binary content; we
  *  wrap it in a Blob and trigger a browser download. Mirrors the Dash
  *  flow at projects.py:2360 (`/migrate/export-project`). */
@@ -7576,15 +8695,7 @@ export async function exportProjectZip(projectId: string): Promise<void> {
     body: JSON.stringify({ project_id: projectId, mode: 'all' }),
   });
   if (!res.ok) await throwHttpError(res, 'Failed to export project');
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `depictio_export_${projectId}.zip`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  await saveResponseAs(res, `depictio_export_${projectId}.zip`);
 }
 
 /** POST body for /projects/{id}/export_template. `template_id` is a
@@ -7685,7 +8796,7 @@ export async function deleteDataCollection(dcId: string): Promise<void> {
   const res = await authFetch(`${API_BASE}/datacollections/${dcId}`, {
     method: 'DELETE',
   });
-  if (!res.ok) await throwHttpError(res, 'Failed to delete data collection');
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to delete data collection');
 }
 
 // ── Editing a table a user added ─────────────────────────────────────────
@@ -7760,6 +8871,8 @@ export interface TableEditResult {
   delta_version: number;
   aggregation_version: number | null;
   row_count: number;
+  /** What happened to each join that reads this table (empty when none does). */
+  joins?: JoinRebuildOutcome[];
 }
 
 /** A refused table edit. `code` is `stale_version` (409, someone else saved
@@ -7877,6 +8990,7 @@ export interface TableRestoreResult {
   restored_version: number;
   delta_version: number | null;
   row_count: number;
+  joins?: JoinRebuildOutcome[];
 }
 
 /** Bring past version `version` back as a new version of the table. Throws `TableEditError`. */
@@ -7931,6 +9045,8 @@ export interface TableMergeReport {
   changed: { row: number; column: string }[];
   columns: TableMergeColumn[];
   rows: Record<string, unknown>[];
+  /** Set on an apply: what happened to each join that reads this table. */
+  joins?: JoinRebuildOutcome[];
 }
 
 /** Preview (`dryRun`, the default) or apply a file on a table. Throws `TableEditError`. */
@@ -7975,6 +9091,48 @@ export interface CreateDataCollectionUploadInput {
   // DCTableCoordinatesConfig payload so Map components can bind to it.
   latColumn?: string | null;
   lonColumn?: string | null;
+  /** Excel workbooks: the one sheet the collection reads (the first without it). */
+  sheetName?: string | null;
+}
+
+/** One sheet of an uploaded workbook, from POST /datacollections/excel_sheets. */
+export interface ExcelSheetPreview {
+  name: string;
+  /** A sheet hidden in the workbook. */
+  hidden: boolean;
+  /** No header and no rows: a table cannot be made from it. */
+  empty: boolean;
+  row_count: number;
+  column_count: number;
+  /** The names of the first columns (capped); `column_count` says how many there are. */
+  columns: string[];
+  /** The first rows, as text, in the order of `columns`. */
+  rows: Array<Array<string | null>>;
+  /** Set when this sheet could not be read; the others still are. */
+  error?: string;
+}
+
+export interface ExcelSheetsResponse {
+  filename: string;
+  file_format: 'xlsx' | 'xls';
+  sheets: ExcelSheetPreview[];
+}
+
+/** The sheets of a workbook with a column preview each, before a table is made
+ *  of any of them. Nothing is stored. */
+export async function previewExcelSheets(
+  file: File,
+  options: { signal?: AbortSignal } = {},
+): Promise<ExcelSheetsResponse> {
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  const res = await authFetch(`${API_BASE}/datacollections/excel_sheets`, {
+    method: 'POST',
+    body: fd,
+    signal: options.signal,
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to read the workbook');
+  return (await res.json()) as ExcelSheetsResponse;
 }
 
 export interface CreateDataCollectionResult {
@@ -8001,6 +9159,7 @@ export async function createDataCollectionFromUpload(
   fd.append('has_header', input.hasHeader ? 'true' : 'false');
   if (input.latColumn) fd.append('lat_column', input.latColumn);
   if (input.lonColumn) fd.append('lon_column', input.lonColumn);
+  if (input.sheetName) fd.append('sheet_name', input.sheetName);
   fd.append('file', input.file, input.file.name);
 
   const res = await authFetch(`${API_BASE}/datacollections/create_from_upload`, {
@@ -8159,6 +9318,8 @@ export interface AttachRunReport {
   /** Per MultiQC collection, the samples of the new run a report already in
    *  the project names; a real call refuses them (`runs_share_samples`). */
   shared_samples?: SharedRunSamples[];
+  /** The new run's collections that check read only some reports of. */
+  samples_check_gaps?: SamplesCheckGap[];
   /** Ingestion to poll with `getManifestRefreshRun`; null on a dry run. */
   run_id: string | null;
   dry_run: boolean;
@@ -8421,6 +9582,331 @@ export async function exportDashboardJson(
   const res = await authFetch(`${API_BASE}/dashboards/${dashboardId}/json`);
   if (!res.ok) await throwHttpError(res, 'Failed to export dashboard');
   return res.json();
+}
+
+// ---- Serverless static export --------------------------------------------
+//
+// Owner-gated "Export static" flow: preflight tells the user which components
+// stay live / degrade / drop before they commit; dispatch + poll mirror the
+// advanced-viz Celery job contract; download streams the built single-file
+// HTML artifact. Endpoints live under `/serverless/export-static`.
+
+/** One row of the preflight per-component liveness verdict. `tier` mirrors
+ *  `StaticTierEntry` in StaticBadgeContext (the badge the bundle itself
+ *  renders); `reason`/`detail` explain non-live verdicts. */
+/** One tab of a static export's family, as its preflight lists it. */
+export interface StaticExportTab {
+  id: string;
+  title?: string | null;
+  tab_order?: number | null;
+  is_main_tab?: boolean;
+  counts?: Record<string, number>;
+}
+
+export interface StaticExportTierRow {
+  component_id: string;
+  title?: string | null;
+  component_type?: string | null;
+  tier: 'live' | 'partial' | 'frozen' | 'omitted';
+  reason?: string | null;
+  detail?: string | null;
+  /** Dashboard id of the tab this component sits on, for a tab-family export. */
+  tab_id?: string | null;
+  /** True while the build can still overturn this row. A provisional row is
+   *  undecided, not a verdict.
+   *
+   *  The preflight now runs the real bind-and-refill decision before it
+   *  answers, so no figure comes back provisional from a current API. The field
+   *  survives for a viewer talking to an older one, which classified without
+   *  reading data: it called every figure frozen and left the build to upgrade
+   *  the ones it could redraw. */
+  provisional?: boolean;
+}
+
+/** Cross-DC link resolution plan for the bundle. */
+export interface StaticExportLinkRow {
+  link_id: string;
+  source: string;
+  target: string;
+  resolver: string;
+  tier: 'A' | 'B' | 'inert';
+  enabled: boolean;
+  entries: number;
+  note?: string | null;
+}
+
+/** How big the bundle would be, and which side of the deployment's two
+ *  ceilings it lands on — the preflight's answer to "is this worth building?".
+ *
+ *  Every field is optional: an API older than this block returns nothing at
+ *  all, and a report that read no data returns `null` rather than a fabricated
+ *  zero. Sizes are bytes; the ceilings are megabytes, because that is how they
+ *  are configured, and `0` means that check is disabled.
+ *
+ *  `estimated_total_bytes` is an UPPER BOUND, not a measurement: the exact
+ *  `runtime_bytes` plus a data figure derived from row/column counts before any
+ *  compression, which runs roughly 2x high on compressible frames. Present it
+ *  as a ceiling ("up to about N MB"), never as a size. */
+export interface StaticExportSizeEstimate {
+  estimated_total_bytes?: number;
+  estimated_data_bytes?: number;
+  /** The static runtime every bundle carries whatever its data. Exact, and on
+   *  a small dashboard most of the total. */
+  runtime_bytes?: number;
+  soft_limit_mb?: number;
+  hard_limit_mb?: number;
+  /** The thresholds already applied, so a caller cannot disagree with the
+   *  producer that would run the build. */
+  verdict?: 'ok' | 'over_soft_limit' | 'would_be_refused';
+}
+
+/** The optional Python runtime (Pyodide) a bundle can embed: which tiles it
+ *  makes live and what it adds to the file. */
+export interface StaticExportPythonRuntime {
+  mode: 'auto' | 'on' | 'off';
+  embedded: boolean;
+  version: string;
+  /** Tiles the runtime would make live (empty: nothing to gain). */
+  candidates: string[];
+  components: string[];
+  bytes: number;
+  bytes_if_embedded: number;
+  unavailable?: string;
+  /** Each candidate's tier without the runtime (what it ships as when it is off). */
+  without?: Record<string, { tier: string; reason: string | null; detail: string | null }>;
+}
+
+export type PythonRuntimeMode = 'auto' | 'on' | 'off';
+
+export interface StaticExportPreflight {
+  dashboard_id: string;
+  /** True when the figures were really bound (data read: a caller who may
+   *  export); false for the data-free plan everyone else gets. */
+  bound?: boolean;
+  tiers: StaticExportTierRow[];
+  links: StaticExportLinkRow[];
+  counts: { live: number; partial: number; frozen: number; omitted: number };
+  size_estimate?: StaticExportSizeEstimate | null;
+  python_runtime?: StaticExportPythonRuntime | null;
+  /** What the file would hold, per collection (empty when not bound). */
+  collections?: StaticExportCollection[];
+  /** The tabs of the family the bundle carries; tier rows name theirs by id. */
+  tabs?: StaticExportTab[];
+}
+
+/** One collection a bundle carries, as the binding preflight reads it. */
+export interface StaticExportCollection {
+  dc_id: string;
+  name: string;
+  type?: string | null;
+  /** The columns its Parquet holds (runtime-derived companions left out). */
+  columns: string[];
+  rows: number;
+  /** Read by a live table: ships every column, not just the ones named. */
+  whole: boolean;
+}
+
+/** The visitor's offline copy of a public dashboard (#1480), or null when none
+ *  can be downloaded (either switch off, private project, download off, or not
+ *  built yet: the server answers all of them alike). */
+export interface PublicBundleStatus {
+  dashboard_id: string;
+  available: boolean;
+  built_at?: string | null;
+  size_bytes?: number | null;
+  /** A newer copy is being built; the one offered is the previous. */
+  rebuilding: boolean;
+  /** Owners only: built from the dashboard and data as they are now. */
+  fresh?: boolean;
+  status?: string | null;
+  error?: string | null;
+  /** Present where the instance renders reports: the report + dashboard file
+   *  and its PDF, rendered after the bundle. */
+  report?: PublicReportStatus;
+}
+
+export interface PublicReportStatus {
+  available: boolean;
+  built_at?: string | null;
+  size_bytes?: number | null;
+  pdf_available: boolean;
+  pdf_size_bytes?: number | null;
+  /** A newer report is on its way (the bundle or the report is being made). */
+  rebuilding: boolean;
+  status?: string | null;
+  error?: string | null;
+}
+
+/** Which pre-built file a visitor downloads. */
+export type PublicCopyFile = 'dashboard' | 'report' | 'pdf';
+
+export async function getPublicBundleStatus(
+  dashboardId: string,
+): Promise<PublicBundleStatus | null> {
+  try {
+    const res = await authFetch(`${API_BASE}/serverless/public-bundle/${dashboardId}`);
+    if (!res.ok) return null;
+    return (await res.json()) as PublicBundleStatus;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a visitor's browser downloads the offline copy: a plain link, since the
+ *  route needs no credentials and answers with a redirect or an attachment. */
+export function publicBundleDownloadUrl(
+  dashboardId: string,
+  file: PublicCopyFile = 'dashboard',
+): string {
+  const query = file === 'dashboard' ? '' : `?file=${file}`;
+  return `${API_BASE}/serverless/public-bundle/${dashboardId}/download${query}`;
+}
+
+/** Let visitors of a public project download its offline copies, or stop. */
+export async function setPublicOfflineDownload(
+  projectId: string,
+  enabled: boolean,
+  acknowledged = false,
+): Promise<{ public_offline_download: boolean; queued: number }> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/public_offline_download`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change the offline download');
+  return res.json();
+}
+
+/** Open a project to anonymous read-only visitors from the instance's internal
+ *  networks, or close it (#1526). Owners only; opening needs `acknowledged`. */
+export async function setInternalAnonymousRead(
+  projectId: string,
+  enabled: boolean,
+  acknowledged = false,
+): Promise<{ success: boolean; internal_anonymous_read: boolean }> {
+  const res = await authFetch(`${API_BASE}/projects/${projectId}/internal_anonymous_read`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, acknowledged }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to change internal read-only access');
+  return res.json();
+}
+
+export interface StaticExportResult {
+  s3_key: string;
+  bucket: string;
+  size_bytes: number;
+  built_at: string;
+  /** Pre-signed URL when the deployment can mint one; null otherwise —
+   *  callers should prefer the authenticated download endpoint anyway. */
+  download_url: string | null;
+}
+
+export interface StaticExportJob {
+  job_id: string;
+  status: 'pending' | 'done' | 'failed';
+  result?: StaticExportResult | null;
+  error?: string | null;
+}
+
+/** Preflight a static export: per-component tier verdicts + link plan.
+ *  404 (`detail`) when the dashboard is unknown or not viewable. */
+export async function preflightStaticExport(
+  dashboardId: string,
+  pythonRuntime: PythonRuntimeMode = 'auto',
+): Promise<StaticExportPreflight> {
+  const res = await authFetch(
+    `${API_BASE}/serverless/export-static/${dashboardId}/preflight?python_runtime=${pythonRuntime}`,
+  );
+  if (!res.ok) await throwHttpDetailError(res, 'Static export preflight failed');
+  return res.json();
+}
+
+/** Dispatch the static-export Celery build. Owner-only (404 otherwise).
+ *  Returns a job the caller polls via pollStaticExport(). */
+export async function dispatchStaticExport(
+  dashboardId: string,
+  pythonRuntime: PythonRuntimeMode = 'auto',
+  /** An `AnalysisState` (see `analysisState.ts`). */
+  state: unknown = null,
+): Promise<StaticExportJob> {
+  // With a state, the bundle's frozen tiles are computed at that view and the
+  // bundle opens on it; without one, at the dashboard's interactive defaults.
+  const res = await authFetch(
+    `${API_BASE}/serverless/export-static/${dashboardId}?python_runtime=${pythonRuntime}`,
+    state
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ state }),
+        }
+      : { method: 'POST' },
+  );
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to dispatch static export');
+  return res.json();
+}
+
+/** Poll a previously-dispatched static export build. */
+export async function pollStaticExport(jobId: string): Promise<StaticExportJob> {
+  const res = await authFetch(`${API_BASE}/serverless/export-static/status/${jobId}`);
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to poll static export');
+  return res.json();
+}
+
+/** Download the built HTML artifact (409 while not ready) and save it under
+ *  the server's name for it (`filename` when the response names none). */
+export async function downloadStaticExport(
+  jobId: string,
+  filename: string,
+): Promise<void> {
+  const res = await authFetch(`${API_BASE}/serverless/export-static/download/${jobId}`);
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to download static export');
+  await saveResponseAs(res, filename);
+}
+
+/** Whether the server would accept a static export of this dashboard from the
+ *  current user: the very rule `dispatchStaticExport` is held to (project
+ *  owner), so the button is enabled exactly when the export would go through.
+ *  Any failure reads as "no". */
+/** The filters an offline bundle opens on (its manifest's `initial_filters`,
+ *  the view it was exported at). Always null on a server: the static runtime's
+ *  shim answers it in a bundle. */
+export function bundleOpeningFilters(): InteractiveFilter[] | null {
+  return null;
+}
+
+/** Who may export this dashboard: an owner, or (`public`) a visitor of a
+ *  public project that offers its copies, whose export is a public build. */
+export interface StaticExportAccess {
+  allowed: boolean;
+  public: boolean;
+}
+
+export async function getStaticExportAccess(dashboardId: string): Promise<StaticExportAccess> {
+  try {
+    const res = await authFetch(
+      `${API_BASE}/serverless/export-static/${dashboardId}/can-export`,
+    );
+    if (!res.ok) return { allowed: false, public: false };
+    const body = (await res.json()) as { can_export?: unknown; public?: unknown };
+    return { allowed: body.can_export === true, public: body.public === true };
+  } catch {
+    return { allowed: false, public: false };
+  }
+}
+
+export async function canExportStatic(dashboardId: string): Promise<boolean> {
+  try {
+    const res = await authFetch(
+      `${API_BASE}/serverless/export-static/${dashboardId}/can-export`,
+    );
+    if (!res.ok) return false;
+    const body = (await res.json()) as { can_export?: unknown };
+    return body.can_export === true;
+  } catch {
+    return false;
+  }
 }
 
 // ---- Admin (system-wide) helpers ----------------------------------------
@@ -8732,15 +10218,7 @@ export async function createBackup(): Promise<BackupCreateResult> {
 export async function downloadBackup(backupId: string): Promise<void> {
   const res = await authFetch(`${API_BASE}/backup/download/${backupId}`);
   if (!res.ok) await throwHttpDetailError(res, 'Failed to download backup');
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `depictio_backup_${backupId}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  await saveResponseAs(res, `depictio_backup_${backupId}.json`);
 }
 
 /** Upload a backup file; the server stores it as a first-class backup and
@@ -9262,6 +10740,27 @@ export async function editPassword(oldPassword: string, newPassword: string): Pr
   if (!res.ok) await throwHttpDetailError(res, 'Password update failed');
 }
 
+/** Single-user mode: set the default admin's email and password, the
+ *  credentials the password form accepts if the instance goes public.
+ *  `currentPassword` is needed once they were set before. Throws
+ *  Error(<detail>) on non-200. */
+export async function setAdminCredentials(
+  email: string,
+  newPassword: string,
+  currentPassword?: string,
+): Promise<{ email: string }> {
+  const res = await authFetch(`${API_BASE}/auth/me/admin_credentials`, {
+    method: 'POST',
+    body: JSON.stringify({
+      email,
+      new_password: newPassword,
+      current_password: currentPassword || null,
+    }),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Could not save the admin credentials');
+  return (await res.json()) as { email: string };
+}
+
 // ---- Profile picture -------------------------------------------------------
 
 /** What the server answers after storing a picture. */
@@ -9485,6 +10984,166 @@ export async function deleteProjectLink(projectId: string, linkId: string): Prom
     method: 'DELETE',
   });
   if (!res.ok) await throwHttpDetailError(res, 'Failed to delete link');
+}
+
+// ── Table joins (a join of two table DCs, stored as `joined_<name>`) ────────
+
+export type JoinType = 'left' | 'inner' | 'outer' | 'right';
+
+export interface ProjectJoinEntry {
+  name: string;
+  left_dc: string;
+  right_dc: string;
+  on_columns: string[];
+  how: JoinType;
+  description?: string | null;
+  /** Ids are null when a side of the join is gone. */
+  left_dc_id: string | null;
+  right_dc_id: string | null;
+  left_tag: string | null;
+  right_tag: string | null;
+  result_dc_id: string | null;
+  result_tag: string | null;
+  result_dc_tag: string | null;
+  row_count: number | null;
+  column_count: number | null;
+  executed_at: string | null;
+  /** Set when the last rebuild failed; the joined table is then stale. */
+  last_error: string | null;
+  last_checked_at: string | null;
+  /** Dashboards with a component reading the joined table. */
+  dashboards?: JoinDashboardRef[];
+}
+
+export interface JoinDashboardRef {
+  id: string;
+  title: string;
+}
+
+/** What a table write did to one join that reads the written table. */
+export interface JoinRebuildOutcome {
+  join: string | null;
+  status: 'rebuilt' | 'unchanged' | 'failed';
+  error?: string;
+  rows?: number;
+  data_collection_id?: string | null;
+  /** It had failed before and follows its sources again. */
+  recovered?: boolean;
+}
+
+export interface ProjectJoinsResponse {
+  joins: ProjectJoinEntry[];
+  can_edit: boolean;
+}
+
+export interface JoinInput {
+  name: string;
+  left_dc_id: string;
+  right_dc_id: string;
+  /** Empty = let the server suggest (preview only; create needs columns). */
+  on_columns: string[];
+  how: JoinType;
+}
+
+export interface JoinSideSummary {
+  data_collection_id: string;
+  tag: string;
+  rows: number;
+  columns: string[];
+  unmatched_rows: number;
+  unmatched_sample: string[];
+}
+
+export interface JoinRenamedColumn {
+  column: string;
+  renamed_to: string;
+}
+
+export interface JoinPreview {
+  name: string;
+  name_problem: string | null;
+  result_tag: string | null;
+  how: JoinType;
+  on_columns: string[];
+  suggested_on_columns: string[];
+  shared_columns: string[];
+  left: JoinSideSummary;
+  right: JoinSideSummary;
+  matched_keys: number;
+  joined_rows: number;
+  joined_columns: string[];
+  sample_rows: Record<string, unknown>[];
+  warnings: string[];
+  /** Non-key columns in both tables: the right table's copy is kept as `<col>_right`. */
+  renamed_columns?: JoinRenamedColumn[];
+}
+
+export interface CreateJoinResult {
+  success: boolean;
+  join: ProjectJoinEntry;
+  data_collection_id: string;
+  data_collection_tag: string;
+  rows: number;
+  columns: string[];
+  delta_version: number | string | null;
+}
+
+export interface DeleteJoinResult {
+  success: boolean;
+  name: string;
+  data_collection_id: string | null;
+}
+
+// Errors carry `detail: {code, message}`: `throwHttpDetailError` reduces that
+// to the message (readable as is) and exposes the code through
+// `apiErrorCode(err)` (no_shared_column, name_taken, join_in_use, ...).
+
+export async function listProjectJoins(projectId: string): Promise<ProjectJoinsResponse> {
+  const res = await authFetch(`${API_BASE}/joins/${projectId}`);
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to list joins');
+  const body = await res.json();
+  return {
+    joins: (body?.joins ?? []) as ProjectJoinEntry[],
+    can_edit: Boolean(body?.can_edit),
+  };
+}
+
+export async function previewProjectJoin(
+  projectId: string,
+  input: JoinInput,
+  signal?: AbortSignal,
+): Promise<JoinPreview> {
+  const res = await authFetch(`${API_BASE}/joins/${projectId}/preview`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to preview the join');
+  return (await res.json()) as JoinPreview;
+}
+
+export async function createProjectJoin(
+  projectId: string,
+  input: JoinInput,
+): Promise<CreateJoinResult> {
+  const res = await authFetch(`${API_BASE}/joins/${projectId}`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to create the join');
+  return (await res.json()) as CreateJoinResult;
+}
+
+export async function deleteProjectJoin(
+  projectId: string,
+  joinName: string,
+): Promise<DeleteJoinResult> {
+  const res = await authFetch(
+    `${API_BASE}/joins/${projectId}/${encodeURIComponent(joinName)}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to delete the join');
+  return (await res.json()) as DeleteJoinResult;
 }
 
 // Static label/description so the dropdown stays readable even when the
@@ -9771,6 +11430,7 @@ export interface TableMutationResult {
   rows_total?: number;
   rows_added?: number;
   aggregation_version?: number;
+  joins?: JoinRebuildOutcome[];
 }
 
 async function postTableUpload(url: string, files: File[]): Promise<TableMutationResult> {
@@ -9809,15 +11469,59 @@ export async function clearTableDC(dcId: string): Promise<TableMutationResult> {
 // Catalog compose — matches ingested DCs against catalog entries
 // =============================================================================
 
+/** A guide line on a UI figure: a fixed `value`, or a `stat` of `column` over
+ *  the rows on show, computed by the server figure builder and named as such
+ *  ("median of this table"). Mirrors `ReferenceLine` in
+ *  depictio/models/components/lite.py: exactly one of `value` / `stat`. */
+export interface FigureReferenceLine {
+  axis: 'x' | 'y';
+  value?: number | null;
+  stat?: ReferenceStat | null;
+  column?: string | null;
+  label?: string | null;
+  /** Where the line's value comes from (tool default, paper, data-defined);
+   *  shown in the line's label and hover. */
+  source?: string | null;
+}
+
+/** The automatic marks a figure draws on itself, declared rather than drawn.
+ *  No block: each mark is automatic by figure type. A given block draws only
+ *  the marks it turns on, so `{}` draws none.
+ *  Mirrors `FigureAnnotations` in depictio/models/components/lite.py. */
+export interface FigureAnnotations {
+  bar_labels?: 'value' | 'percent' | null;
+  group_n?: boolean | null;
+  cell_values?: boolean | null;
+  hidden_note?: boolean | null;
+}
+
 export interface CatalogRender {
   component: string;
+  /** Position in the output's full render list (the preview bundle's render id). */
+  render_index?: number;
   /** Tool-unique render handle, when declared in the catalog. Combined with the
    *  tool id it forms the `use: <tool>/<id>` snippet (advanced_viz renders). */
   id?: string;
+  /** Any component: the tile title and its info popover text ("About this
+   *  component"), when the catalog declares them. */
+  title?: string;
+  description?: string;
   kind?: string;
   roles?: Record<string, string>;
   visu_type?: string;
-  dict_kwargs?: Record<string, string>;
+  /** figure (UI mode): what the chart looks like, for labels only ("bar (count)"
+   *  for a histogram over a category). Set by the server from the output's
+   *  column types; the figure itself is still built from `visu_type`. */
+  display_kind?: string;
+  /** Column-valued kwargs are strings; `labels` maps column -> axis title. */
+  dict_kwargs?: Record<string, unknown>;
+  /** figure (UI mode): guide lines, fixed or at a statistic of the rows on
+   *  show. Mirrors `ReferenceLine` in depictio/models/components/lite.py. */
+  reference_lines?: FigureReferenceLine[];
+  /** figure (UI mode): the automatic marks the figure draws on itself (bar
+   *  labels, per-group counts...). Mirrors `FigureAnnotations` in
+   *  depictio/models/components/lite.py. */
+  annotations?: FigureAnnotations | null;
   column?: string;
   aggregation?: string;
   /** card only: the secondary-metric strip. `aggregations` drives the stats
@@ -9834,6 +11538,8 @@ export interface CatalogRender {
   attrition_cols?: string[];
   trend_col?: string | null;
   filter_expr?: string | null;
+  /** card: what the secondary strip shows ("median, with its spread"). */
+  caption?: string;
   /** multiqc only: the report module this render surfaces. */
   section?: string;
   code?: string;
@@ -11033,4 +12739,161 @@ export async function fetchComponentDiff(
   );
   if (!res.ok) await throwHttpDetailError(res, 'Failed to compare with your last visit');
   return (await res.json()) as ComponentDiff;
+}
+
+// ── Usage statistics (Admin > Activity > Usage; `/analytics`) ────────────────
+
+export type UsageGranularity = 'day' | 'week' | 'month' | 'year';
+
+/** One period of `UsageReport.series`. Mirrors `UsagePoint` in models/usage.py. */
+export interface UsagePoint {
+  period_start: string;
+  active_users: number;
+  new_users: number;
+  returning_users: number;
+  logins: number;
+  logins_by_method: Record<string, number>;
+  visitors: number;
+  new_visitors: number;
+  returning_visitors: number;
+  visitors_fp: number;
+  unique_ips: number;
+  pageviews: number;
+  dashboard_views: number;
+  /** Offline-bundle downloads of a dashboard (daily total, no visitor attached). */
+  downloads: number;
+  temporary_users: number;
+  signups: number;
+  new_projects: number;
+  new_dashboards: number;
+  ingestions: number;
+}
+
+export interface UsageReport {
+  granularity: UsageGranularity;
+  start: string;
+  end: string;
+  generated_at: string;
+  mode: 'single_user' | 'public' | 'multi_user';
+  geoip_available: boolean;
+  archived_periods: number;
+  timezone: string;
+  totals: Record<string, number>;
+  kpis: Record<string, { current: number; previous: number }>;
+  series: UsagePoint[];
+  breakdowns: Record<string, Array<Record<string, string | number>>>;
+  hours_heatmap: number[][];
+}
+
+export interface UsageQuery {
+  granularity: UsageGranularity;
+  periods?: number;
+  start?: string;
+  end?: string;
+}
+
+function usageQueryString(q: UsageQuery, format?: 'csv'): string {
+  const params = new URLSearchParams({ granularity: q.granularity });
+  if (q.periods) params.set('periods', String(q.periods));
+  if (q.start) params.set('start', q.start);
+  if (q.end) params.set('end', q.end);
+  if (format) params.set('format', format);
+  return params.toString();
+}
+
+/** The usage report (admin-only). */
+export async function fetchUsageReport(q: UsageQuery): Promise<UsageReport> {
+  const res = await authFetch(`${API_BASE}/analytics/usage?${usageQueryString(q)}`);
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to load usage statistics');
+  return (await res.json()) as UsageReport;
+}
+
+/** The report's series as CSV text (admin-only). */
+export async function fetchUsageCsv(q: UsageQuery): Promise<string> {
+  const res = await authFetch(`${API_BASE}/analytics/usage?${usageQueryString(q, 'csv')}`);
+  if (!res.ok) await throwHttpDetailError(res, 'Failed to export usage statistics');
+  return res.text();
+}
+
+const VISITOR_KEY = 'depictio-visitor-id';
+const USAGE_OPT_OUT_KEY = 'depictio-usage-opt-out';
+/** The browser id is renewed after 13 months (CNIL audience-measurement rule). */
+const VISITOR_ID_MAX_AGE_MS = 395 * 24 * 3600 * 1000;
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** True when this browser refuses usage statistics: its own opt-out, Do Not
+ *  Track or Global Privacy Control. The server checks the headers too. */
+export function isUsageOptedOut(): boolean {
+  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
+  if (nav.doNotTrack === '1' || nav.globalPrivacyControl === true) return true;
+  return storage()?.getItem(USAGE_OPT_OUT_KEY) === '1';
+}
+
+/** Opt this browser out of (or back into) usage statistics. Opting out also
+ *  forgets the browser id. */
+export function setUsageOptOut(optOut: boolean): void {
+  const s = storage();
+  if (!s) return;
+  if (optOut) {
+    s.setItem(USAGE_OPT_OUT_KEY, '1');
+    s.removeItem(VISITOR_KEY);
+  } else {
+    s.removeItem(USAGE_OPT_OUT_KEY);
+  }
+}
+
+function visitorId(): string | null {
+  const s = storage();
+  if (!s) return null; // storage blocked: not counted, never an error
+  try {
+    const stored = JSON.parse(s.getItem(VISITOR_KEY) || 'null') as { id?: string; at?: number } | null;
+    if (
+      stored?.id &&
+      /^[0-9a-f-]{36}$/i.test(stored.id) &&
+      typeof stored.at === 'number' &&
+      Date.now() - stored.at < VISITOR_ID_MAX_AGE_MS
+    ) {
+      return stored.id;
+    }
+  } catch {
+    /* a pre-expiry plain string, or garbage: renew below */
+  }
+  try {
+    // randomUUID needs a secure context; setItem can throw (quota, private mode).
+    const id = crypto.randomUUID();
+    s.setItem(VISITOR_KEY, JSON.stringify({ id, at: Date.now() }));
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+/** Fire-and-forget navigation beacon. Never redirects, never throws. */
+export function sendUsageHit(hit: { path_kind: string; dashboard_id?: string | null }): void {
+  if (isUsageOptedOut()) return;
+  const id = visitorId();
+  if (!id) return;
+  const session = readStoredSession();
+  const token = typeof session?.access_token === 'string' ? session.access_token : null;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  void fetch(`${API_BASE}/analytics/hit`, {
+    method: 'POST',
+    headers,
+    keepalive: true,
+    body: JSON.stringify({
+      visitor_id: id,
+      path_kind: hit.path_kind,
+      dashboard_id: hit.dashboard_id ?? null,
+      referrer: document.referrer || null,
+      lang: navigator.language || null,
+    }),
+  }).catch(() => undefined);
 }

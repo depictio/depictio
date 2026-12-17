@@ -26,7 +26,11 @@ _STRICT = ConfigDict(extra="forbid")
 
 
 class ReaderOptions(BaseModel):
-    """How a csv/tsv file is read (polars ``scan_csv`` options), beyond its separator."""
+    """How a table file is read, beyond its separator.
+
+    The csv/tsv options are polars ``scan_csv`` ones; ``sheet_name`` is the sheet
+    of an Excel workbook (``read_excel``) and the only option an Excel table takes.
+    """
 
     model_config = _STRICT
     has_header: bool | None = None
@@ -35,6 +39,12 @@ class ReaderOptions(BaseModel):
     null_values: list[str] | None = Field(default=None, max_length=50)
     quote_char: str | None = Field(default=None, max_length=1)
     decimal_comma: bool | None = None
+    sheet_name: str | None = Field(default=None, min_length=1, max_length=255)
+    # A second row that is not data (qiime2's ``#q2:types``), the names of the
+    # columns when the header is missing or one name short, ragged lines cut.
+    skip_rows_after_header: int | None = Field(default=None, ge=0, le=100)
+    new_columns: list[str] | None = Field(default=None, max_length=2000)
+    truncate_ragged_lines: bool | None = None
 
     def polars_kwargs(self) -> dict[str, Any]:
         return {
@@ -328,13 +338,17 @@ def scan_block(dc: DcDraft) -> dict[str, Any]:
 def _table_properties(
     fmt: str, separator: str | None, reader: ReaderOptions | None = None
 ) -> dict[str, Any]:
-    """``format`` and, for a text table, the reader options as ``polars_kwargs``."""
+    """``format`` and, for a table that has them, the reader options as ``polars_kwargs``."""
     properties: dict[str, Any] = {"format": fmt}
+    options = reader.polars_kwargs() if reader else {}
+    sheet = options.pop("sheet_name", None)
     if fmt in ("csv", "tsv"):
         kwargs = {"separator": separator} if separator else {}
-        kwargs.update(reader.polars_kwargs() if reader else {})
+        kwargs.update(options)
         if kwargs:
             properties["polars_kwargs"] = kwargs
+    elif fmt in ("xls", "xlsx") and sheet:
+        properties["polars_kwargs"] = {"sheet_name": sheet}
     return properties
 
 
@@ -612,7 +626,7 @@ def build_template(
             ],
         },
         "name": draft.name,
-        "project_type": "advanced",
+        # No project_type: legacy, it decides nothing any more (models/projects.py).
         "is_public": draft.is_public,
     }
     if draft.description:
@@ -644,3 +658,48 @@ YAML_HEADER = """\
 
 def template_yaml(template: dict[str, Any]) -> str:
     return YAML_HEADER + yaml.safe_dump(template, sort_keys=False, allow_unicode=True, width=100)
+
+
+PROJECT_YAML_HEADER = """\
+# Defined with the Depictio Project Builder.
+# This project, on the folder it was built from. Edit it, then:
+#   depictio ingest --project-config-path <this file>
+"""
+
+
+def build_project(template: dict[str, Any], data_root: str) -> dict[str, Any]:
+    """The project ``template`` stands for on ``data_root``: a project file.
+
+    The ``template`` block is left out and every ``{DATA_ROOT}`` is the root
+    itself, so the file reads as the project it is, with real locations.
+
+    On an ``s3://`` root, each scan is rewritten to its remote counterpart
+    (``single`` -> ``url``, ``recursive`` -> ``s3_prefix``), as resolving a
+    template on a remote root does (``bindings.apply_remote_data_root``): a
+    project file is ingested as written, and a ``single`` or ``recursive`` scan
+    only reads the local disk.
+    """
+    from depictio.cli.cli.utils.bindings import apply_remote_data_root
+    from depictio.cli.cli.utils.templates import substitute_template_variables
+
+    root = data_root.rstrip("/") or data_root
+    body = {key: value for key, value in template.items() if key != "template"}
+    project = substitute_template_variables(body, {"DATA_ROOT": root})
+    if root.lower().startswith("s3://"):
+        apply_remote_data_root(project, _RootLocation(root))  # type: ignore[arg-type]
+    return project
+
+
+class _RootLocation:
+    """A remote root by its location alone: all the scan rewrite reads, with no listing."""
+
+    is_remote = True
+
+    def __init__(self, location: str) -> None:
+        self.location = location
+
+
+def project_yaml(project: dict[str, Any]) -> str:
+    return PROJECT_YAML_HEADER + yaml.safe_dump(
+        project, sort_keys=False, allow_unicode=True, width=100
+    )

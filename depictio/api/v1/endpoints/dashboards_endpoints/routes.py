@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from uuid import UUID
 
 import yaml
 from bson import ObjectId
-from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
@@ -28,7 +28,10 @@ from depictio.api.v1.endpoints.dashboards_endpoints import version_store, versio
 from depictio.api.v1.endpoints.dashboards_endpoints.annotation_cascade import (
     delete_annotations_for_dashboards,
 )
-from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import refuse_new_figure_code
+from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import (
+    refuse_figure_code_without_rights,
+    refuse_new_figure_code,
+)
 from depictio.api.v1.endpoints.dashboards_endpoints.core_functions import (
     effective_category_colors,
     family_brand_theme,
@@ -48,6 +51,7 @@ from depictio.api.v1.endpoints.dashboards_endpoints.data_versions import (
 from depictio.api.v1.endpoints.dashboards_endpoints.filter_state_cascade import (
     delete_filter_states_for_dashboards,
 )
+from depictio.api.v1.endpoints.files_endpoints.routes import optional_media_viewer
 from depictio.api.v1.endpoints.projects_endpoints.publish_lock import (
     assert_dashboard_creation_allowed,
     assert_dashboard_unlocked,
@@ -64,10 +68,12 @@ from depictio.api.v1.permissions import (
     has_permission,
     resolve_effective_role,
 )
+from depictio.api.v1.services import signed_media
 from depictio.api.v1.services.branding import (
     LOGO_CACHE_CONTROL,
     dashboard_logo_key,
     delete_logo_asset,
+    logo_asset_url,
     read_logo_asset,
     store_logo_asset,
     validate_logo_upload,
@@ -94,7 +100,9 @@ from depictio.api.v1.services.figure.figure_builder import (
 )
 from depictio.api.v1.services.figure.style_presets import figure_style_payload
 from depictio.api.v1.services.multiqc.dc_lookup import report_set_digest
-from depictio.models.components.category_palette import assign_category_colors
+from depictio.api.v1.services.signed_media import SCOPE_DASHBOARD_LOGO
+from depictio.models import palettes
+from depictio.models.components.category_palette import CATEGORY_PALETTE, assign_category_colors
 from depictio.models.components.constants import FLOATING_ADVANCED_VIZ_KINDS
 from depictio.models.components.lite import (
     TEXT_ONLY_AGGREGATIONS,
@@ -365,6 +373,96 @@ def _render_component(
         version_id=version_id,
         label=label,
     )
+
+
+DELTA_TABLE_UNAVAILABLE_CODE = "delta_table_unavailable"
+DELTA_TABLE_UNAVAILABLE_MESSAGE = (
+    "The data for this component is not available yet. It may still be loading."
+)
+
+
+def _delta_table_unavailable(exc: Exception) -> HTTPException:
+    """404 for a collection whose Delta table the loader could not read.
+
+    The loader's self-call answers 401 (no bearer on the fallback), 403 or 404
+    when nothing is registered for the collection yet. Passing the 401 on would
+    make the browser renew a perfectly good session; a 500 would blame the
+    server. A 404 with a stable ``code`` says what is missing.
+    """
+    logger.warning(f"render: delta table unavailable ({exc.__class__.__name__}): {exc}")
+    return HTTPException(
+        status_code=404,
+        detail={
+            "code": DELTA_TABLE_UNAVAILABLE_CODE,
+            "message": DELTA_TABLE_UNAVAILABLE_MESSAGE,
+        },
+    )
+
+
+DATA_COLLECTION_DELETED_CODE = "data_collection_deleted"
+DATA_COLLECTION_DELETED_MESSAGE = "The data collection this component reads was deleted."
+
+
+def _require_live_data_collection(project_id: Any, dc_id: Any) -> None:
+    """410 when the data collection a component reads is no longer in its project.
+
+    Deleting a data collection (directly, or as a side effect such as removing the
+    join that produced it) leaves the dashboards that read it untouched. A render
+    then went on to look for the collection's Delta table and failed deep inside
+    the loader, which surfaced as an opaque 500 on the tile. One indexed lookup
+    on the project catches it up front and gives the tile a sentence to show,
+    with a stable ``code`` the viewer maps on.
+
+    A malformed id is left to the render's own handling, so behaviour for any
+    collection that still exists is unchanged.
+    """
+    try:
+        project_oid = ObjectId(str(project_id))
+        dc_oid = ObjectId(str(dc_id))
+    except Exception:  # noqa: BLE001 — not an ObjectId: not this check's call
+        return
+    if projects_collection.find_one(
+        {"_id": project_oid, "workflows.data_collections._id": dc_oid}, {"_id": 1}
+    ):
+        return
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "code": DATA_COLLECTION_DELETED_CODE,
+            "message": DATA_COLLECTION_DELETED_MESSAGE,
+        },
+    )
+
+
+#: Under ``secondary_values[<card>]``: why a card has no value, for the card to say.
+CARD_UNAVAILABLE_KEY = "__unavailable__"
+
+
+def _cards_reading_deleted_collections(project_id: Any, cards: list[dict]) -> set[str]:
+    """Indexes of the cards whose data collection is no longer in the project.
+
+    One project lookup for every card, like ``_require_live_data_collection``
+    for one component. Empty when the project cannot be read: the cards are
+    then computed as before and fail, or not, on their own.
+    """
+    try:
+        project = projects_collection.find_one(
+            {"_id": ObjectId(str(project_id))}, {"workflows.data_collections._id": 1}
+        )
+    except Exception:  # noqa: BLE001 - not an ObjectId: not this check's call
+        return set()
+    if not project:
+        return set()
+    live = {
+        str(dc.get("_id"))
+        for workflow in project.get("workflows") or []
+        for dc in workflow.get("data_collections") or []
+    }
+    return {
+        str(card.get("index"))
+        for card in cards
+        if card.get("dc_id") and str(card.get("dc_id")) not in live
+    }
 
 
 def _ensure_baseline_quietly(
@@ -944,6 +1042,7 @@ async def init_dashboard(
 @dashboards_endpoint_router.get("/list")
 async def list_dashboards(
     include_child_tabs: bool = False,
+    family_of: PyObjectId | None = None,
     current_user: User = Depends(get_user_or_anonymous),
 ):
     """
@@ -952,12 +1051,16 @@ async def list_dashboards(
     Args:
         include_child_tabs: If True, includes child tabs in addition to main dashboards.
                            If False (default), returns only main dashboards.
+        family_of: Any tab id: only that tab's family (main tab + child tabs) is
+                   listed, under the same project access. Empty when the tab is
+                   unknown or out of reach.
     """
     result = load_dashboards_from_db(
         owner=current_user.id,
         admin_mode=False,
         user=current_user,
         include_child_tabs=include_child_tabs,
+        family_of=family_of,
     )
 
     if not result["success"]:
@@ -1115,6 +1218,10 @@ async def save_dashboard(
     # whole document, so saving it here would undo labels shared since the
     # editor loaded the dashboard.
     save_payload.pop("shared_labels", None)
+    # Written only by the report-layer route, and revision-stamped: a `/save`
+    # of a document the editor loaded earlier would both undo a colleague's
+    # report text and reset the layer to a stale revision.
+    save_payload.pop("report_layer", None)
 
     # `creation_time` is write-once: the client round-trips the whole dashboard
     # document, so trusting its payload would let a save clobber (or invent) the
@@ -1139,6 +1246,10 @@ async def save_dashboard(
     # `template_origin` is provenance the template import writes; a client that
     # never loaded it would blank it, and one that did could forge it.
     save_payload.pop("template_origin", None)
+    # Logo URLs round-trip signed (GET answers carry exp/sig for the <img>
+    # tags); stored, the signature would expire. Keep the stable unsigned URL.
+    if save_payload.get("brand_theme"):
+        _strip_logo_signatures(save_payload["brand_theme"])
 
     if existing_dashboard:
         project_id = existing_dashboard.get("project_id")
@@ -1153,6 +1264,12 @@ async def save_dashboard(
             )
 
         assert_dashboard_unlocked(existing_dashboard)
+
+        # The dashboard's own owner may save it without being an editor of the
+        # project (a copy a viewer made), but not bring in code to run.
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
 
         # Visibility, permissions and project binding all have dedicated,
         # owner-gated paths (project visibility toggle, creation-time
@@ -1189,6 +1306,9 @@ async def save_dashboard(
                 status_code=403,
                 detail="You don't have permission to create a dashboard in this project.",
             )
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
         # In a published project only a visitor's own copy may be created.
         assert_dashboard_creation_allowed(
             project_id, current_user, save_payload.get("parent_dashboard_id")
@@ -1196,6 +1316,12 @@ async def save_dashboard(
         # Visibility is project-driven: dashboards are born with their
         # project's flag, whatever the client sent.
         save_payload["is_public"] = get_project_visibility(project_id)
+        # Ownership is the server's too: a client could otherwise create a
+        # dashboard owned by anyone it names (or by nobody), and owners are
+        # who may change it.
+        save_payload["permissions"] = _creation_permissions(
+            current_user, save_payload.get("parent_dashboard_id"), project_id
+        )
 
         result = dashboards_collection.find_one_and_update(
             {"dashboard_id": dashboard_id},
@@ -1235,10 +1361,17 @@ async def save_dashboard(
         #
         # capture_quietly swallows everything: a missing version is a lost
         # undo step, a failed save is lost work.
+        #
+        # A new child tab is part of its family's creation when it comes right
+        # after it: a copy saves its main tab, then each tab, one /save each,
+        # and must be one version, not one per tab (`fold_creation`).
+        created_tab = not existing_dashboard and bool(save_payload.get("parent_dashboard_id"))
         versioning.capture_quietly(
             dashboard_id,
             kind="explicit" if force_screenshot or not existing_dashboard else "auto",
             seal=force_screenshot,
+            creation=not existing_dashboard and not created_tab,
+            fold_creation=created_tab,
             author=current_user,
         )
 
@@ -1247,6 +1380,43 @@ async def save_dashboard(
         return {"message": message, "dashboard_id": dashboard_id_str}
     else:
         raise HTTPException(status_code=404, detail="Failed to insert or update dashboard data.")
+
+
+def _creation_permissions(
+    current_user: User, parent_dashboard_id: Any, project_id: Any
+) -> dict[str, Any]:
+    """A new dashboard's permissions, set by the server rather than the client.
+
+    A main tab (a new or duplicated dashboard) is owned by its creator alone,
+    the shape the React client sends. A child tab belongs to its family and
+    takes its main tab's permissions, which only someone who may edit that main
+    tab can add to.
+    """
+    if parent_dashboard_id:
+        parent = dashboards_collection.find_one(
+            {"dashboard_id": ObjectId(str(parent_dashboard_id))},
+            {"permissions": 1, "project_id": 1},
+        )
+        if parent is None or str(parent.get("project_id")) != str(project_id):
+            raise HTTPException(
+                status_code=422, detail="A tab's parent dashboard must exist in its project."
+            )
+        if not check_dashboard_mutation_permission(parent, current_user, "editor"):
+            raise HTTPException(
+                status_code=403, detail="You don't have permission to add a tab to this dashboard."
+            )
+        return parent.get("permissions") or {"owners": [], "editors": [], "viewers": []}
+    return {
+        "owners": [
+            {
+                "_id": ObjectId(str(current_user.id)),
+                "email": current_user.email,
+                "is_admin": bool(getattr(current_user, "is_admin", False)),
+            }
+        ],
+        "editors": [],
+        "viewers": [],
+    }
 
 
 def _queue_screenshot(dashboard_id_str: str, current_user: Any, *, force: bool) -> None:
@@ -1314,6 +1484,24 @@ def _require_dashboard_content_editor(dashboard_id: PyObjectId, current_user: Us
     return dashboard
 
 
+def _strip_logo_signatures(brand_theme: dict | None) -> dict | None:
+    """Drop the short-lived ``exp``/``sig`` params from a brand theme's logo URLs.
+
+    GET answers carry a signed logo URL (an ``<img>`` tag cannot authenticate),
+    and the editor round-trips what it loaded back through ``/save`` and
+    ``/appearance``: storing it would freeze an expired signature into the
+    document. The stored URL stays unsigned; every render mints a fresh
+    signature client-side.
+    """
+    if not brand_theme:
+        return brand_theme
+    for field in ("logo_url", "logo_url_dark"):
+        url = brand_theme.get(field)
+        if url:
+            brand_theme[field] = signed_media.strip_signature(url)
+    return brand_theme
+
+
 @dashboards_endpoint_router.patch("/appearance/{dashboard_id}")
 async def update_dashboard_appearance(
     dashboard_id: PyObjectId,
@@ -1331,6 +1519,7 @@ async def update_dashboard_appearance(
     _require_dashboard_content_editor(dashboard_id, current_user)
 
     payload = brand_theme.model_dump(exclude_none=True)
+    _strip_logo_signatures(payload)
     update = {"$set": {"brand_theme": payload}} if payload else {"$unset": {"brand_theme": ""}}
     # Before the write, as for every route that bypasses `/save`: on a family
     # with no history, the look being replaced would otherwise be the one state
@@ -1384,17 +1573,41 @@ async def upload_dashboard_logo(
     logger.info(f"Dashboard {dashboard_id} logo updated ({len(content)} bytes)")
     # No version capture: the bytes live in `branding_assets`, which no snapshot
     # holds, and the next capture of the family absorbs the URL change.
-    return {"logo_url": logo_url}
+    # Signed for the <img> preview: the caller's session rides the fetch, not
+    # the image tag. The document keeps the unsigned URL.
+    return {
+        "logo_url": signed_media.append_signature(logo_url, SCOPE_DASHBOARD_LOGO, str(dashboard_id))
+    }
 
 
 @dashboards_endpoint_router.get("/logo/{dashboard_id}")
-async def get_dashboard_logo(dashboard_id: PyObjectId):
+async def get_dashboard_logo(
+    dashboard_id: PyObjectId,
+    exp: str | None = Query(None, description="Expiry of the URL signature (unix seconds)"),
+    sig: str | None = Query(None, description="HMAC over the dashboard id and expiry"),
+    current_user: User | None = Depends(optional_media_viewer),
+):
     """Serve a dashboard's stored logo.
 
-    Unauthenticated, matching what `/static/dashboard_logos` served before the
-    bytes moved into MongoDB: the image is one an editor deliberately put on a
-    dashboard, and gating it would break the public/demo viewer.
+    Previously unauthenticated (matching `/static/dashboard_logos`): the image
+    is one an editor deliberately put on a dashboard, so anyone could read it
+    for any dashboard, private ones included. Now a caller needs viewer access
+    to the dashboard's project, or a valid short-lived signature (minted by
+    ``POST /dashboards/logo/sign``, since ``<img>`` tags cannot send an
+    Authorization header). Anonymous callers are served only when the project
+    is public, which keeps the public/demo viewer working.
     """
+    if not signed_media.verify(SCOPE_DASHBOARD_LOGO, str(dashboard_id), exp, sig):
+        if current_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        dashboard = dashboards_collection.find_one(
+            {"dashboard_id": dashboard_id}, {"project_id": 1}
+        )
+        if not dashboard or not dashboard.get("project_id"):
+            raise HTTPException(status_code=404, detail="No logo stored for this dashboard.")
+        if not check_project_permission(dashboard["project_id"], current_user, "viewer"):
+            raise HTTPException(status_code=403, detail="No access to this dashboard logo.")
+
     asset = read_logo_asset(dashboard_logo_key(dashboard_id))
     if asset is None:
         raise HTTPException(status_code=404, detail="No logo stored for this dashboard.")
@@ -1404,6 +1617,41 @@ async def get_dashboard_logo(dashboard_id: PyObjectId):
         media_type=content_type,
         headers={"Cache-Control": LOGO_CACHE_CONTROL},
     )
+
+
+@dashboards_endpoint_router.post("/logo/sign")
+async def sign_dashboard_logos(
+    payload: dict,
+    current_user: User = Depends(get_user_or_anonymous),
+):
+    """Signed logo URLs for a batch of dashboards.
+
+    ``<img>`` tags cannot carry the caller's Authorization header, so the
+    viewer swaps the stored logo URLs for signed ones here. Each dashboard is
+    authorized like reading it (viewer on its project); denied ids are omitted.
+    """
+    dashboard_ids = (payload or {}).get("dashboard_ids")
+    if not isinstance(dashboard_ids, list) or len(dashboard_ids) > 100:
+        raise HTTPException(status_code=400, detail="dashboard_ids list required (max 100).")
+    urls: dict[str, str] = {}
+    for raw in dict.fromkeys(str(d) for d in dashboard_ids if d):
+        try:
+            dashboard_oid = PyObjectId(raw)
+        except Exception:
+            continue
+        dashboard = dashboards_collection.find_one(
+            {"dashboard_id": dashboard_oid}, {"project_id": 1}
+        )
+        if not dashboard or not dashboard.get("project_id"):
+            continue
+        if not check_project_permission(dashboard["project_id"], current_user, "viewer"):
+            continue
+        key = dashboard_logo_key(dashboard_oid)
+        query = signed_media.signed_query(SCOPE_DASHBOARD_LOGO, str(dashboard_oid))
+        # Same version-aware prefix `logo_asset_url` builds the stored URLs with.
+        base_url = logo_asset_url(key).split("?")[0]
+        urls[raw] = f"{base_url}?{query}"
+    return {"urls": urls, "expires_in": signed_media.MEDIA_URL_TTL_SECONDS}
 
 
 @dashboards_endpoint_router.delete("/delete/{dashboard_id}")
@@ -1487,6 +1735,13 @@ async def delete_dashboard(
                     logger.info(f"Removed {removed} version(s) for dashboard {dashboard_id}")
             except Exception as exc:  # noqa: BLE001 — cleanup must not fail the delete
                 logger.warning(f"Could not clear version ledger for {dashboard_id}: {exc}")
+            # Its public offline bundle (#1480) goes with it.
+            try:
+                from depictio.serverless import public_bundle
+
+                public_bundle.drop(str(dashboard_id))
+            except Exception as exc:  # noqa: BLE001 — cleanup must not fail the delete
+                logger.warning(f"Could not drop the public bundle of {dashboard_id}: {exc}")
         elif dashboard.get("parent_dashboard_id"):
             # A child tab deleted through this route is the same change as
             # DELETE /tab: anchored on the parent, since the deleted tab can no
@@ -2408,6 +2663,9 @@ def _resolve_link_filters(
                 # collection with the same rules the component filters by.
                 "case_sensitive": meta.get("case_sensitive", f.get("case_sensitive")),
                 "match_mode": meta.get("match_mode", f.get("match_mode")),
+                # A split's "Other" panel: resolved like any value set, then
+                # negated on the target.
+                "exclude": bool(meta.get("exclude", f.get("exclude"))),
             },
         }
         filters_by_dc.setdefault(dc_id, []).append(entry)
@@ -2446,6 +2704,7 @@ def _resolve_link_filters(
                     "column_name": meta.get("column_name"),
                     "interactive_component_type": meta.get("interactive_component_type")
                     or "MultiSelect",
+                    **({"exclude": True} if meta.get("exclude") else {}),
                 },
             }
         )
@@ -2506,6 +2765,7 @@ def _link_filter_key(
                 # TextInput options change what a pattern resolves to.
                 str((f.get("metadata") or {}).get("case_sensitive", f.get("case_sensitive"))),
                 str((f.get("metadata") or {}).get("match_mode", f.get("match_mode"))),
+                str(bool((f.get("metadata") or {}).get("exclude", f.get("exclude")))),
             )
             for f in filters
         ),
@@ -2731,6 +2991,7 @@ def _component_context(
     dc_id = component.get("dc_id")
     if not wf_id or not dc_id:
         raise HTTPException(status_code=400, detail="Component missing wf_id/dc_id.")
+    _require_live_data_collection(project_id, dc_id)
 
     merged_filters = _resolve_link_filters_cached(
         filters=filters,
@@ -2948,7 +3209,8 @@ def bulk_compute_cards(
             "component_ids": ["...", ...],  # optional; defaults to all cards
             "as_of_version": "<version id>",   # optional, see ``_data_pins``
             "data_versions": {"<dc_id>": <int | null>},
-            "definition_version": "<version id>"  # optional, see below
+            "definition_version": "<version id>",  # optional, see below
+            "include_icons": bool           # default False; see below
         }
 
     ``definition_version`` computes the cards as that version defined them on
@@ -2965,9 +3227,15 @@ def bulk_compute_cards(
             },
             "aggregations": {"<component_index>": ["<aggregation>", ...], ...},
             "group_status": {"<component_index>": [<group status>, ...], ...},
+            "icons": {"<icon_id>": "<svg markup>", ...},  # only with include_icons
             "filter_applied": bool,
             "filter_count": int
         }
+
+        ``icons`` is only present when ``include_icons`` is set — the React
+        viewer draws icons itself and never needs this; ``depictio.notebook``
+        sets it to get an inline SVG (resolved from Iconify, cached) it can
+        bake into a self-contained notebook cell.
 
         ``secondary_values`` and ``aggregations`` are only populated for cards
         that declare ``aggregations`` in YAML (multi-metrics card).
@@ -3002,6 +3270,11 @@ def bulk_compute_cards(
 
     filters = request.get("filters") or []
     requested_ids: list[str] | None = request.get("component_ids")
+    # The React viewer draws icons itself (@iconify/react) and never sets
+    # this, so the default path here does no icon work at all. Only
+    # depictio.notebook's CardComponent sets it, to get an inline SVG it can
+    # bake into a self-contained notebook cell.
+    include_icons = bool(request.get("include_icons"))
     # "Compare groups in cards" (issue #89): sanitized at this trust boundary,
     # reduced per group on the frame path below. ``include_other`` mirrors the
     # figure toggle: False omits the "Other" bucket from the comparison strip.
@@ -3035,12 +3308,22 @@ def bulk_compute_cards(
     texts = _texts_to_compute(dashboard_data, request, requested_ids)
     cards = cards + [vc for text in texts for vc in _text_value_cards(text)]
 
+    # A card reading a deleted collection (its join or its table removed) is
+    # not computed: it says why it has no value, as a figure does (410).
+    gone = _cards_reading_deleted_collections(project_id, cards)
+    if gone:
+        cards = [m for m in cards if str(m.get("index")) not in gone]
+
     if not cards and not texts:
         empty: dict[str, Any] = {
-            "values": {idx: None for idx in definition_errors},
+            "values": {idx: None for idx in [*definition_errors, *gone]},
             "filter_applied": bool(filters),
             "filter_count": len(filters),
         }
+        if gone:
+            empty["secondary_values"] = {
+                idx: {CARD_UNAVAILABLE_KEY: DATA_COLLECTION_DELETED_MESSAGE} for idx in gone
+            }
         if definition_errors:
             empty["definition_errors"] = definition_errors
         return empty
@@ -3650,6 +3933,12 @@ def bulk_compute_cards(
             folded[f"param:{key}"] = run_params.get(key)
         values[text_idx] = folded
 
+    # A text tile's value (``<text>::<name>``) is folded above and stays null.
+    for idx in gone:
+        if "::" not in idx:
+            values[idx] = None
+            secondary_values[idx] = {CARD_UNAVAILABLE_KEY: DATA_COLLECTION_DELETED_MESSAGE}
+
     result: dict[str, Any] = {
         "values": values,
         "secondary_values": secondary_values,
@@ -3658,6 +3947,10 @@ def bulk_compute_cards(
         "filter_applied": len(base_filter_metadata) > 0,
         "filter_count": len(base_filter_metadata),
     }
+    if include_icons:
+        from depictio.api.v1.services.icons import resolve_icons
+
+        result["icons"] = resolve_icons(m.get("icon_name") for m in cards)
     if definition_errors:
         for idx in definition_errors:
             values.setdefault(idx, None)
@@ -3942,6 +4235,7 @@ async def render_figure_endpoint(
     dc_id = component.get("dc_id")
     if not wf_id or not dc_id:
         raise HTTPException(status_code=400, detail="Component missing wf_id/dc_id.")
+    _require_live_data_collection(project_id, dc_id)
 
     # Off the event loop. This endpoint is ``async def``, and link resolution is
     # fully synchronous — a pymongo ``find_one`` plus, when links apply, an HTTP
@@ -4025,6 +4319,10 @@ async def render_figure_endpoint(
         "theme": theme,
         "delta_version": pins.for_dc(str(dc_id)),
         "full_load": full_load,
+        # Whether the caller may see a code failure's detail: editors keep the
+        # executor message; a viewer or anonymous visitor gets the generic
+        # message, with no traceback lines or paths.
+        "code_error_detail": check_project_permission(project_id, current_user, "editor"),
         # The figure's own style, else its section's; a highlight drawing this
         # figure on another tab asks for its own through `style`.
         "style": figure_style_payload(component, dashboard_data, request.get("style")),
@@ -4046,6 +4344,8 @@ async def render_figure_endpoint(
                 payload["group_overall"] = True
     import time as _time
 
+    from depictio.api.v1.deltatables_utils import DeltaTableUnavailable
+
     _t0 = _time.perf_counter()
     try:
         result = await offload_or_run(
@@ -4056,6 +4356,8 @@ async def render_figure_endpoint(
         )
     except HTTPException:
         raise
+    except DeltaTableUnavailable as e:
+        raise _delta_table_unavailable(e) from e
     except Exception as e:
         logger.error(f"render_figure: build failed for {component_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Figure render failed: {e}")
@@ -4145,6 +4447,7 @@ def render_table_endpoint(
     dc_id = component.get("dc_id")
     if not wf_id or not dc_id:
         raise HTTPException(status_code=400, detail="Component missing wf_id/dc_id.")
+    _require_live_data_collection(project_id, dc_id)
 
     # One pin for every read below — schema, total, sorted page, natural page.
     # Each of them used to be a separate way to answer a pinned request with
@@ -4417,6 +4720,7 @@ def render_image_paths_endpoint(
     image_column = component.get("image_column")
     if not (wf_id and dc_id and image_column):
         raise HTTPException(status_code=400, detail="Component missing wf_id/dc_id/image_column.")
+    _require_live_data_collection(project_id, dc_id)
 
     merged_filters = _resolve_link_filters_cached(
         filters=filters,
@@ -4634,6 +4938,15 @@ def render_map_endpoint(
                 # when the viewport was authored rather than derived, which is
                 # the viewer's signal to leave it alone.
                 "fit": data_info.get("fit"),
+                # choropleth_country only: the distinct location values that
+                # matched no country (capped list, exact total), so the tile
+                # can say what the map left out instead of drawing less.
+                "unmatched_locations": data_info.get("unmatched_locations"),
+                "unmatched_total": data_info.get("unmatched_total"),
+                # ... and those that matched a country too small to have a
+                # shape on the world outline (Singapore, Malta...).
+                "undrawn_locations": data_info.get("undrawn_locations"),
+                "undrawn_total": data_info.get("undrawn_total"),
             },
         }
     except HTTPException:
@@ -5092,6 +5405,12 @@ def dcs_being_ingested(tags: Collection[str]) -> Iterator[None]:
         _dc_tags_being_ingested.reset(token)
 
 
+# The DC types whose rows land in a delta table, so that a missing delta table means
+# "the run lacked the inputs". A `genomic_tracks` DC is a manifest table (one row per
+# track file); MultiQC and phylogeny DCs register none and are never judged on it.
+_DELTA_BACKED_DC_TYPES = frozenset({"table", "genomic_tracks"})
+
+
 def _is_unpopulated_optional_dc(dc: dict) -> bool:
     """An optional, delta-backed table that holds no data: the run lacked its inputs.
 
@@ -5099,7 +5418,8 @@ def _is_unpopulated_optional_dc(dc: dict) -> bool:
     (skipped at ingestion, not removed), so a reader that looks a DC up by tag
     must pass over it, or a `locus_from` naming it reads a table that is not there.
     """
-    if not dc.get("optional") or str((dc.get("config") or {}).get("type") or "").lower() != "table":
+    dc_type = str((dc.get("config") or {}).get("type") or "").lower()
+    if not dc.get("optional") or dc_type not in _DELTA_BACKED_DC_TYPES:
         return False
     if dc.get("data_collection_tag") in _dc_tags_being_ingested.get():
         return False
@@ -6245,6 +6565,49 @@ def _sent_filter_metadata(f: dict) -> dict:
     }
 
 
+def _unique_ids(frame: Any, columns: list[str]) -> list[str]:
+    """The distinct non-null values of ``columns`` in ``frame``, as strings, in order."""
+    return list(
+        dict.fromkeys(
+            str(v) for column in columns for v in frame[column].unique().to_list() if v is not None
+        )
+    )
+
+
+def _group_bridges(
+    project_links: list[dict], leaf_dc: str, links_by_source: dict[str, list[str]]
+) -> list[tuple[str, list[str], str]]:
+    """The tables a group drawn on ``leaf_dc`` can be read back through.
+
+    ``links_by_source`` holds the collections that link straight to the reports.
+    One of them that also links to ``leaf_dc`` by a ``direct`` link (equal ids on
+    both sides) is a bridge: ``(table, [its join column to the leaf], the leaf's
+    name for that join)``. The same rule as a group's colouring, which may walk
+    a ``direct`` link backwards (``filter_links._link_paths``); the other
+    resolvers rename or expand ids one way and have no inverse.
+    """
+    bridges: list[tuple[str, list[str], str]] = []
+    for lk in project_links:
+        hub = str(lk.get("source_dc_id"))
+        config = lk.get("link_config") or {}
+        if (
+            str(lk.get("target_dc_id")) != leaf_dc
+            or not lk.get("enabled", True)
+            or config.get("resolver", "direct") != "direct"
+            or hub not in links_by_source
+            or not lk.get("source_column")
+        ):
+            continue
+        bridges.append(
+            (
+                hub,
+                [str(lk["source_column"])],
+                str(config.get("target_field") or lk["source_column"]),
+            )
+        )
+    return bridges
+
+
 def _resolve_multiqc_sample_filter(
     dashboard_data: dict,
     component: dict,
@@ -6261,6 +6624,12 @@ def _resolve_multiqc_sample_filter(
         links are pooled and expanded to variants. Every metadata DC with an
         enabled link contributes, not just the first one seen, and a DC linked
         twice (two join columns) contributes both.
+
+    A filter flagged ``metadata.exclude`` (or a top-level ``exclude``) is the
+    complement: the sample set is every sample of the MultiQC DC that its
+    values do NOT resolve to. That is the "Other" panel of an analysis-group
+    split (samples in none of the groups). Each exclude filter is its own
+    constraint, never folded into the include filters of the same DC.
 
     The result is the INTERSECTION of all constraint sets — each active filter
     can only narrow the sample set further. (The previous implementation
@@ -6288,10 +6657,12 @@ def _resolve_multiqc_sample_filter(
     multiqc_dc_id_str = str(component.get("dc_id") or component.get("data_collection_id") or "")
     stored_meta_index = _filter_metadata_index(dashboard_data, filters)
 
-    # One entry per direct sample filter (each is its own AND constraint).
-    direct_sample_filters: list[list[str]] = []
+    # One entry per direct sample filter (each is its own AND constraint),
+    # with whether it is an exclude (the complement of its values).
+    direct_sample_filters: list[tuple[list[str], bool]] = []
     # Metadata DCs keyed by dc_id: each contributes one constraint computed
-    # from ALL of its own filters applied together.
+    # from ALL of its own filters applied together. An exclude filter gets a
+    # key of its own, since its rows are complemented, not intersected.
     indirect_by_dc: dict[str, dict] = {}
 
     for f in filters:
@@ -6302,6 +6673,7 @@ def _resolve_multiqc_sample_filter(
         comp_meta = stored_meta_index.get(fdx) or _sent_filter_metadata(f)
         comp_dc = str(comp_meta.get("dc_id") or comp_meta.get("data_collection_id") or "")
         column_name = f.get("column_name") or comp_meta.get("column_name")
+        exclude = bool((f.get("metadata") or {}).get("exclude") or f.get("exclude"))
 
         if (
             comp_dc == multiqc_dc_id_str
@@ -6314,17 +6686,25 @@ def _resolve_multiqc_sample_filter(
                 # sample and empty the figure, so it leaves the sample set alone.
                 continue
             values_list = value if isinstance(value, list) else [value]
-            direct_sample_filters.append([str(v) for v in values_list])
+            direct_sample_filters.append(([str(v) for v in values_list], exclude))
             continue
 
         if comp_dc and comp_dc != multiqc_dc_id_str:
             entry = indirect_by_dc.setdefault(
-                comp_dc,
+                f"{comp_dc}\0exclude{len(indirect_by_dc)}" if exclude else comp_dc,
                 {
+                    "dc_id": comp_dc,
+                    "exclude": exclude,
+                    "group": False,
                     "wf_id": comp_meta.get("wf_id") or comp_meta.get("workflow_id") or wf_id,
                     "comp_meta": comp_meta,
                     "filters": [],
                 },
+            )
+            # A saved analysis group (one panel of a split): it may be read back
+            # through a collection that links to both its own and the reports'.
+            entry["group"] = entry["group"] or (
+                (f.get("source") or (f.get("metadata") or {}).get("source")) == "group_filter"
             )
             entry["filters"].append(
                 {
@@ -6347,13 +6727,17 @@ def _resolve_multiqc_sample_filter(
     # (e.g. ``NA12878``) get expanded into the variant names that actually
     # appear in plot traces (``NA12878_R1``, ``NA12878_R2``).
     sample_mappings: dict[str, list[str]] = {}
+    # Every sample name the reports hold (plot names and canonical ids): the
+    # universe an exclude filter takes its complement in.
+    all_samples: set[str] = set()
     try:
         from depictio.api.v1.db import multiqc_collection as _mc
 
         for rep in _mc.find(
             {"data_collection_id": multiqc_dc_id_str},
-            {"metadata.sample_mappings": 1},
+            {"metadata.sample_mappings": 1, "metadata.samples": 1},
         ):
+            all_samples.update(str(s) for s in (rep.get("metadata") or {}).get("samples") or [])
             m = (rep.get("metadata") or {}).get("sample_mappings") or {}
             for k, vlist in m.items():
                 bucket = sample_mappings.setdefault(str(k), [])
@@ -6374,12 +6758,28 @@ def _resolve_multiqc_sample_filter(
     # variant names, or a mix.
     constraint_sets: list[set[str]] = []
 
-    for values in direct_sample_filters:
+    def _add_constraint(samples: set[str], exclude: bool) -> None:
+        """Add the samples a filter resolved to, or their complement."""
+        if not exclude:
+            constraint_sets.append(samples)
+            return
+        universe = (
+            all_samples | set(sample_mappings) | {v for vs in sample_mappings.values() for v in vs}
+        )
+        if not universe:
+            logger.info(
+                f"_resolve_multiqc_sample_filter: exclude filter ignored, no sample "
+                f"names known for DC {multiqc_dc_id_str}"
+            )
+            return
+        constraint_sets.append(universe - samples)
+
+    for values, exclude in direct_sample_filters:
         wanted = list(dict.fromkeys(values))
         expanded = expand_canonical_samples_to_variants(
             wanted, remap_mappings_to_hub(sample_mappings, wanted)
         )
-        constraint_sets.append({str(s) for s in expanded})
+        _add_constraint({str(s) for s in expanded}, exclude)
 
     if indirect_by_dc:
         from depictio.api.v1.db import projects_collection
@@ -6396,13 +6796,15 @@ def _resolve_multiqc_sample_filter(
         # same table joined on its library id and on its sample name): every
         # source_column counts, and the ids they yield are pooled.
         links_by_source: dict[str, list[str]] = {}
+        project_links: list[dict] = []
         try:
             project_id = dashboard_data.get("project_id")
             if project_id:
                 project_doc = projects_collection.find_one({"_id": ObjectId(str(project_id))})
                 if project_doc:
                     resolve_link_tag_refs(project_doc)
-                for lk in (project_doc or {}).get("links", []) or []:
+                project_links = list((project_doc or {}).get("links", []) or [])
+                for lk in project_links:
                     if (
                         str(lk.get("target_dc_id")) == multiqc_dc_id_str
                         and lk.get("enabled", True)
@@ -6414,9 +6816,36 @@ def _resolve_multiqc_sample_filter(
         except Exception as e:
             logger.debug(f"_resolve_multiqc_sample_filter: project link lookup failed: {e}")
 
-        for metadata_dc_id, entry in indirect_by_dc.items():
+        def _delta_init_data(dc_id: str, dc_config: dict) -> dict[str, dict]:
+            """Where a collection's Delta table lives, so the loader reads it directly."""
+            delta_loc = dc_config.get("delta_location")
+            if not delta_loc:
+                from depictio.api.v1.db import deltatables_collection as _dt_coll
+
+                dt = _dt_coll.find_one({"data_collection_id": ObjectId(str(dc_id))})
+                if dt:
+                    delta_loc = dt.get("delta_table_location")
+            if not delta_loc:
+                return {}
+            return {
+                str(dc_id): {
+                    "delta_location": delta_loc,
+                    "dc_type": dc_config.get("type") or "table",
+                    "size_bytes": dc_config.get("size_bytes", 0),
+                }
+            }
+
+        for entry in indirect_by_dc.values():
+            metadata_dc_id = entry["dc_id"]
             link_source_columns = links_by_source.get(str(metadata_dc_id))
-            if not link_source_columns:
+            # A group drawn on a collection with no link of its own to the
+            # reports (a leaf the metadata table links to) is read back through
+            # that table: ``bridges`` is ``(table, its join column in the
+            # reports' ids, the leaf's name for the same join)``.
+            bridges: list[tuple[str, list[str], str]] = []
+            if not link_source_columns and entry["group"]:
+                bridges = _group_bridges(project_links, str(metadata_dc_id), links_by_source)
+            if not link_source_columns and not bridges:
                 logger.info(
                     f"_resolve_multiqc_sample_filter: no enabled DCLink from "
                     f"{metadata_dc_id} → {multiqc_dc_id_str}; cross-DC filter ignored. "
@@ -6429,21 +6858,9 @@ def _resolve_multiqc_sample_filter(
             # delta_location directly instead of falling back to an
             # unauthenticated internal API hop (which returns 404 on
             # non-public projects and silently drops the cross-DC filter).
-            init_data: dict[str, dict] = {}
-            dc_config = metadata_comp_meta.get("dc_config") or {}
-            delta_loc = dc_config.get("delta_location")
-            if not delta_loc:
-                from depictio.api.v1.db import deltatables_collection as _dt_coll
-
-                dt = _dt_coll.find_one({"data_collection_id": ObjectId(str(metadata_dc_id))})
-                if dt:
-                    delta_loc = dt.get("delta_table_location")
-            if delta_loc:
-                init_data[str(metadata_dc_id)] = {
-                    "delta_location": delta_loc,
-                    "dc_type": dc_config.get("type") or "table",
-                    "size_bytes": dc_config.get("size_bytes", 0),
-                }
+            init_data = _delta_init_data(
+                str(metadata_dc_id), metadata_comp_meta.get("dc_config") or {}
+            )
 
             try:
                 wfid = entry["wf_id"]
@@ -6455,23 +6872,53 @@ def _resolve_multiqc_sample_filter(
                 )
                 if meta_df is None:
                     continue
-                present = [c for c in link_source_columns if c in meta_df.columns]
-                for missing in (c for c in link_source_columns if c not in meta_df.columns):
-                    logger.warning(
-                        f"_resolve_multiqc_sample_filter: link.source_column "
-                        f"{missing!r} not in metadata DC {metadata_dc_id}; "
-                        f"available columns={meta_df.columns}"
-                    )
+                canonical: list[str] = []
+                if link_source_columns:
+                    present = [c for c in link_source_columns if c in meta_df.columns]
+                    for missing in (c for c in link_source_columns if c not in meta_df.columns):
+                        logger.warning(
+                            f"_resolve_multiqc_sample_filter: link.source_column "
+                            f"{missing!r} not in metadata DC {metadata_dc_id}; "
+                            f"available columns={meta_df.columns}"
+                        )
+                    canonical = _unique_ids(meta_df, present)
+                else:
+                    present = []
+                    # Leaf -> table: the table's rows that carry the leaf's ids,
+                    # then the table's own link to the reports as above.
+                    for hub_dc, hub_columns, leaf_column in bridges:
+                        if leaf_column not in meta_df.columns:
+                            continue
+                        leaf_ids = _unique_ids(meta_df, [leaf_column])
+                        if not leaf_ids:
+                            # The group matched no leaf row: an answer (no sample),
+                            # not a filter to drop, and an empty value list would
+                            # read as "no filter" on the table.
+                            present = links_by_source[hub_dc]
+                            continue
+                        hub_df = load_deltatable_lite(
+                            workflow_id=ObjectId(str(wfid))
+                            if not isinstance(wfid, ObjectId)
+                            else wfid,
+                            data_collection_id=hub_dc,
+                            metadata=[
+                                {
+                                    "interactive_component_type": "MultiSelect",
+                                    "column_name": hub_columns[0],
+                                    "value": leaf_ids,
+                                }
+                            ],
+                            init_data=_delta_init_data(hub_dc, {}) or None,
+                        )
+                        if hub_df is None:
+                            continue
+                        present = [c for c in links_by_source[hub_dc] if c in hub_df.columns]
+                        canonical.extend(_unique_ids(hub_df, present))
+                    canonical = list(dict.fromkeys(canonical))
+                    if not present:
+                        continue
                 if not present:
                     continue
-                canonical = list(
-                    dict.fromkeys(
-                        str(s)
-                        for column in present
-                        for s in meta_df[column].unique().to_list()
-                        if s is not None
-                    )
-                )
                 # Always run the canonical→variants expansion. When no
                 # mappings are available, this returns canonical unchanged.
                 expanded = expand_canonical_samples_to_variants(
@@ -6484,7 +6931,7 @@ def _resolve_multiqc_sample_filter(
                 )
                 # An empty set here is a real answer: the metadata filters
                 # matched no row, so no sample survives this constraint.
-                constraint_sets.append({str(s) for s in expanded})
+                _add_constraint({str(s) for s in expanded}, bool(entry["exclude"]))
             except Exception as e:
                 logger.warning(
                     f"_resolve_multiqc_sample_filter: filter resolution on DC {metadata_dc_id} "
@@ -6808,14 +7255,16 @@ def render_multiqc_endpoint(
 
             if not prerender_ready or build_running:
                 if not build_running:
-                    from depictio.api.celery_app import build_multiqc_prerender
+                    from depictio.api.celery_app import enqueue_multiqc_prerender_once
 
                     try:
-                        build_multiqc_prerender.delay(str(dc_id))
-                        logger.info(
-                            f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
-                            f"→ enqueued build_multiqc_prerender({dc_id})"
-                        )
+                        # The viewer re-polls every 1.5 s while it gets 202: only
+                        # the first poll enqueues (atomic marker, see celery_app).
+                        if enqueue_multiqc_prerender_once(str(dc_id), cache=cache):
+                            logger.info(
+                                f"render_multiqc cid={component_id} dc={dc_id}: cold cache "
+                                f"→ enqueued build_multiqc_prerender({dc_id})"
+                            )
                     except Exception as exc:
                         logger.warning(
                             f"render_multiqc: failed to enqueue build task for dc={dc_id}: {exc}"
@@ -6910,7 +7359,7 @@ def render_multiqc_endpoint(
                             },
                         )
                     if dc_id and cache.get(rebuild_lock_key) is None:
-                        from depictio.api.celery_app import build_multiqc_prerender
+                        from depictio.api.celery_app import enqueue_multiqc_prerender_once
                         from depictio.api.v1.db import multiqc_prerender_collection
 
                         try:
@@ -6925,15 +7374,18 @@ def render_multiqc_endpoint(
                             # nobody started. Mark the ledger stale first, the
                             # same way an upload does, so the task rebuilds
                             # what we have just proved is missing.
-                            multiqc_prerender_collection.update_one(
-                                {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
-                            )
-                            build_multiqc_prerender.delay(str(dc_id))
-                            logger.info(
-                                f"render_multiqc cid={component_id} dc={dc_id}: "
-                                f"ready-but-missing figure → re-enqueued "
-                                f"build_multiqc_prerender({dc_id})"
-                            )
+                            if enqueue_multiqc_prerender_once(
+                                str(dc_id),
+                                cache=cache,
+                                before_enqueue=lambda: multiqc_prerender_collection.update_one(
+                                    {"dc_id": str(dc_id)}, {"$set": {"status": "pending"}}
+                                ),
+                            ):
+                                logger.info(
+                                    f"render_multiqc cid={component_id} dc={dc_id}: "
+                                    f"ready-but-missing figure → re-enqueued "
+                                    f"build_multiqc_prerender({dc_id})"
+                                )
                         except Exception as exc:
                             logger.warning(
                                 f"render_multiqc: failed to re-enqueue build task "
@@ -7626,17 +8078,37 @@ def _build_dc_meta(project_id: PyObjectId | None) -> dict[str, dict]:
                 entry["mqc_plots"] = plots
                 entry["mqc_general_stats"] = general_stats
             meta[tag] = entry
+    # A join's result is a collection of the project too, tagged `joined_<name>`. It is
+    # only registered once the join has run (after the reference dashboards are seeded,
+    # or whenever the CLI runs it), yet the project already declares it: a tile reading
+    # it is waiting for data, not bound to a collection that does not exist.
+    from depictio.api.v1.endpoints.joins_endpoints.service import JOINED_TAG_PREFIX
+
+    for join in proj.get("joins") or []:
+        if join.get("name"):
+            meta.setdefault(
+                f"{JOINED_TAG_PREFIX}{join['name']}",
+                {"type": "table", "metatype": "aggregate", "optional": False, "ingesting": False},
+            )
     return meta
 
 
-def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
+def _component_has_data(
+    component: dict, dc_meta: dict[str, dict], *, require_dc_id: bool = True
+) -> bool:
     """Whether a component's data collection is present in the project and populated.
 
     Self-adapting-dashboard gating (hide only *authorized* gaps):
       - No data_collection_tag (text/header) -> always kept.
       - DC tag did not resolve (dc_id unset) -> DC was removed by template
         conditionals / optional-file pruning -> absent -> DROP.
-      - DC present but declared `optional` AND a delta-backed Table AND has no
+      - DC tag absent from the project's collections (while the project does list
+        some) -> the collection was never created, e.g. a seed dashboard whose
+        recipe collection was dropped for lack of data -> DROP. A DC the project
+        does hold, non-optional, is never hidden here. An empty `dc_meta` (project
+        unknown or without collections) says nothing, so nothing is dropped.
+      - DC present but declared `optional` AND delta-backed (a Table, or the manifest
+        of a genomic-tracks DC, which the genome-browser tile reads) AND has no
         deltatables record (processing skipped it, no data) AND not queued for
         ingestion (see `dcs_being_ingested`) -> DROP.
       - Otherwise KEEP. In particular a NON-optional DC is always kept so a genuine
@@ -7646,7 +8118,9 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
     dc_tag = component.get("data_collection_tag")
     if not dc_tag:
         return True
-    if not component.get("dc_id"):
+    if require_dc_id and not component.get("dc_id"):
+        return False
+    if dc_meta and dc_tag not in dc_meta:
         return False
 
     info = dc_meta.get(dc_tag, {})
@@ -7679,8 +8153,9 @@ def _component_has_data(component: dict, dc_meta: dict[str, dict]) -> bool:
         return True
 
     # Stored config.type is normalised lower-case (e.g. "table"); MultiQC/phylogeny
-    # types don't register delta tables, so only delta-backed Table DCs are checked.
-    if not info.get("optional") or (info.get("type") or "").lower() != "table":
+    # types don't register delta tables, so only delta-backed DCs (tables and
+    # genomic-track manifests) are checked.
+    if not info.get("optional") or (info.get("type") or "").lower() not in _DELTA_BACKED_DC_TYPES:
         return True
     if info.get("ingesting"):
         return True
@@ -7830,7 +8305,7 @@ def _data_bound_sections(components: list[dict]) -> set[tuple[str, str]]:
 
 
 def _filter_unresolved_components(
-    dashboard_dict: dict, project_id: PyObjectId | None = None
+    dashboard_dict: dict, project_id: PyObjectId | None = None, *, require_dc_id: bool = True
 ) -> None:
     """Drop components whose DC is absent or (optional &) unpopulated; prune their layout.
 
@@ -7849,6 +8324,10 @@ def _filter_unresolved_components(
 
     After pruning, the main grid (`right_panel_layout_data`) is re-compacted so a
     dropped component never leaves a half-width card alone on a row.
+
+    `require_dc_id=False` stops an unset `dc_id` from counting as an unresolved tag.
+    A bundled seed carries tag-only tiles (the conformance project's text tiles) that
+    nothing resolves before the viewer does; there the tag alone is judged.
     """
     components = dashboard_dict.get("stored_metadata")
     if not components:
@@ -7862,7 +8341,7 @@ def _filter_unresolved_components(
                 f"Hiding text tile (index='{component.get('index')}'): every line citing a "
                 "live value was removed, nothing else is left"
             )
-        elif _component_has_data(component, dc_meta):
+        elif _component_has_data(component, dc_meta, require_dc_id=require_dc_id):
             kept.append(component)
         else:
             dropped.append(component.get("index"))
@@ -8145,24 +8624,75 @@ def _ranked_column_values(dc_id: str, column: str, rank_by: str) -> list[str] | 
     return frame[column].to_list()
 
 
+def _columns_named_in(node: Any, columns: set[str], found: set[str]) -> set[str]:
+    """The `columns` a component's config names anywhere, as a whole string value."""
+    if isinstance(node, str):
+        if node in columns:
+            found.add(node)
+    elif isinstance(node, dict):
+        for value in node.values():
+            _columns_named_in(value, columns, found)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            _columns_named_in(value, columns, found)
+    return found
+
+
+def _codisplayed_columns(columns: Iterable[str], components: Iterable[Any]) -> dict[str, set[str]]:
+    """For each column, the other columns some component draws beside it.
+
+    A component that names two coloured columns (a composition bar split by
+    habitat and stacked by phylum, a sunburst from kingdom to phylum, an UpSet
+    with a kingdom strip) shows both palettes at once; two columns no component
+    shares never meet, so they may reuse each other's colours.
+    """
+    wanted = set(columns)
+    beside: dict[str, set[str]] = {column: set() for column in wanted}
+    for component in components:
+        named = _columns_named_in(component, wanted, set())
+        for column in named:
+            beside[column] |= named - {column}
+    return beside
+
+
 def _resolve_auto_category_colors(
-    dashboard_dict: dict, project_id: Any, previous: dict | None = None
+    dashboard_dict: dict,
+    project_id: Any,
+    previous: dict | None = None,
+    components: Iterable[Any] | None = None,
 ) -> None:
     """Replace `category_colors`' `"*": "auto"` by a colour per value of the data, in place.
 
     For each column so marked, the values are read from the collection
     `_category_column_dc` finds, and coloured by `assign_category_colors`:
-    `previous` (the column's colours on the dashboard this import replaces)
-    first, the template's pins next, palette slots for the rest. `auto:<column>`
+    the template's pins first, `previous` (the column's colours on the dashboard
+    this import replaces) next, palette slots for the rest. `auto:<column>`
     hands the slots out largest first, by that column's sum, and stops when they
-    run out. A column no collection of the project holds is dropped, pins
-    included: nothing on the dashboard can be drawn by it. The stored map never
+    run out. Auto columns resolve in the order the dashboard declares them, and
+    each avoids (`avoid`) the colours of the columns some component draws beside
+    it (`components`, the family's; the dashboard's own by default): their pins,
+    and what the earlier auto ones took. Two columns drawn side by side (Kingdom
+    and Phylum in a sunburst, habitat and Phylum in a composition bar) then do not
+    share a hue: the first declared gets the palette, later ones its darker twins.
+    Columns that never meet keep the whole palette. A column
+    no collection of the project holds is dropped, pins included: nothing on the
+    dashboard can be drawn by it. The stored map never
     keeps a `"*"`.
     """
     colors = dashboard_dict.get("category_colors")
     if not isinstance(colors, dict):
         return
+    explicit: dict[str, set[str]] = {
+        column: {v for k, v in mapping.items() if k != AUTO_CATEGORY_KEY and isinstance(v, str)}
+        for column, mapping in colors.items()
+        if isinstance(mapping, dict)
+    }
+    beside = _codisplayed_columns(
+        colors,
+        dashboard_dict.get("stored_metadata") or [] if components is None else components,
+    )
     resolved: dict[str, dict[str, str]] = {}
+    claimed: dict[str, list[str]] = {}
     for column, mapping in colors.items():
         if parse_auto_category_spec(mapping)[0]:
             mapping = {AUTO_CATEGORY_KEY: mapping}
@@ -8189,9 +8719,22 @@ def _resolve_auto_category_colors(
             pinned,
             before if isinstance(before, dict) else None,
             ranked=rank_by is not None,
+            avoid=[
+                c
+                for other in beside.get(column, ())
+                for c in (*explicit.get(other, ()), *claimed.get(other, ()))
+            ],
         )
         if colours:
             resolved[column] = colours
+            # What the column draws: a ranked column folds every value past the
+            # palette's size into Other, so the colours its folded values keep
+            # from earlier imports (a phylum of an earlier run) bind nothing.
+            drawn = set(pinned)
+            if rank_by:
+                ranked_free = [v for v in values or [] if palettes.reserved_kind(v) is None]
+                drawn |= set(ranked_free[: len(CATEGORY_PALETTE)])
+            claimed[column] = [c for v, c in colours.items() if not rank_by or v in drawn]
     dashboard_dict["category_colors"] = resolved or None
 
 
@@ -8402,10 +8945,79 @@ def _gained_category_colors(
         "category_colors": json.loads(json.dumps(colour_spec)),
         "stored_metadata": existing.get("stored_metadata") or [],
     }
-    _resolve_auto_category_colors(probe, project_id, current)
+    family_id = _family_main_id(existing)
+    family = dashboards_collection.find(
+        {"$or": [{"dashboard_id": family_id}, {"parent_dashboard_id": family_id}]},
+        {"stored_metadata": 1},
+    )
+    components = [c for doc in family for c in doc.get("stored_metadata") or []]
+    _resolve_auto_category_colors(probe, project_id, current, components=components)
     # The stored map wins value by value: a resolve only ever adds.
     merged = _layered_category_colors(probe.get("category_colors"), current)
     return merged if merged != current else None
+
+
+def colour_template_dashboards(project_id: Any, current_user: Any) -> int:
+    """Colour the `auto` columns of a project's template dashboards from the data it holds now.
+
+    `POST /projects/from_run` imports the template's dashboards before a worker
+    has ingested a table, so an `auto` column finds nothing to read and the
+    dashboard is stored with no colours for it (`depictio ingest` imports them
+    after the data, and has no such gap). Run when that ingestion closes, this
+    resolves the template's spec again, as an attached run does for a kept
+    dashboard (`_gained_category_colors`): the colours already stored, edited in
+    the viewer or not, hold, and only the values without one take a palette slot.
+
+    The spec is read from the template file the dashboard was imported from
+    (`template_origin` + `source_key`, `{VAR}`s from the project's resolved
+    variables), the one place the `auto` markers survive. Main tabs only, like
+    `_keep_existing_dashboard`. Returns how many dashboards gained colours.
+    """
+    import yaml
+
+    from depictio.cli.cli.utils.templates import (
+        _main_dashboard_of,
+        locate_template,
+        substitute_template_variables,
+    )
+
+    project_oid = ObjectId(str(project_id))
+    project = projects_collection.find_one({"_id": project_oid}, {"template_origin": 1}) or {}
+    variables = (project.get("template_origin") or {}).get("variables") or {}
+    coloured = 0
+    for existing in dashboards_collection.find(
+        {
+            "project_id": project_oid,
+            "is_main_tab": {"$ne": False},
+            "template_origin.template_id": {"$exists": True},
+            "source_key": {"$exists": True},
+        }
+    ):
+        try:
+            # `<template family>:<path in the template>`; a tab's key adds `#<title>`.
+            relative = str(existing["source_key"]).partition(":")[2]
+            if not relative or "#" in relative:
+                continue
+            template_dir = locate_template(existing["template_origin"]["template_id"]).parent
+            path = (template_dir / relative).resolve()
+            if not path.is_relative_to(template_dir.resolve()) or not path.is_file():
+                continue
+            parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if variables:
+                parsed = substitute_template_variables(parsed, variables)
+            spec = (_main_dashboard_of(parsed) or {}).get("category_colors")
+            gained = _gained_category_colors(spec, existing, project_oid)
+            if gained is None:
+                continue
+            _keep_existing_dashboard(
+                existing, project_oid, None, None, current_user=current_user, colour_spec=spec
+            )
+            coloured += 1
+        except Exception as exc:  # noqa: BLE001 - one dashboard must not stop the others
+            logger.warning(
+                f"category_colors: colouring dashboard {existing.get('_id')} failed: {exc}"
+            )
+    return coloured
 
 
 def _keep_existing_dashboard(
@@ -8608,9 +9220,16 @@ def _import_multi_tab_dashboard(
     # Hide components whose DC is absent/unpopulated (self-adapting dashboard)
     _filter_unresolved_components(main_dashboard_dict, project_id=project_id)
     _regenerate_component_indices(main_dashboard_dict, keep_indices=_tag_derived_indices(main_lite))
-    # Colours of the dashboard this one replaces win, so a refresh keeps them.
+    # Colours of the dashboard this one replaces carry over (the template's pins
+    # win), so a refresh keeps every auto value's colour.
     _resolve_auto_category_colors(
-        main_dashboard_dict, project_id, (existing_main or {}).get("category_colors")
+        main_dashboard_dict,
+        project_id,
+        (existing_main or {}).get("category_colors"),
+        components=[
+            *(main_dashboard_dict.get("stored_metadata") or []),
+            *(c for tab in tabs_data or [] for c in (tab or {}).get("components") or []),
+        ],
     )
 
     # Validate and insert/update main dashboard
@@ -9505,18 +10124,25 @@ async def export_dashboard_family_as_yaml(
             "Use the parent dashboard ID for family export.",
         )
 
-    # Check permissions (read access)
+    # Check permissions (read access): same rule as export_dashboard_as_yaml
     project_id = main_dashboard.get("project_id")
     if project_id:
         project = projects_collection.find_one({"_id": ObjectId(project_id)})
         is_public = project.get("is_public", False) if project else False
         project_name = project.get("name", "") if project else ""
+        if not is_public and not check_project_permission(project_id, current_user, "viewer"):
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
     else:
         is_public = main_dashboard.get("is_public", False)
         project_name = ""
-
-    if not is_public and current_user is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
+        if not is_public:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to export this dashboard.",
+            )
 
     # Get all child tabs
     child_tabs = list(
@@ -10685,13 +11311,15 @@ def _computed_filter_options(
     limit: int,
     delta_version: int | None,
     order_by: str | None = None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     """Filter options read from the collection itself, at ``delta_version``.
 
     The path for a pinned read, and for a range narrowed by ``filter_expr``
     (the precomputed specs describe the whole latest commit only). Cached
     under a key salted with the pin, so a historical option list is never
-    filed under, nor served from, the live one.
+    filed under, nor served from, the live one. ``search`` narrows the unique
+    list like ``GET /deltatables/unique_values`` does, and is part of the key.
     """
     import polars as pl
 
@@ -10705,9 +11333,15 @@ def _computed_filter_options(
     from depictio.models.components.filter_expr import build_filter_expr, validate_filter_expr
 
     salt = _version_salt_for(dc_id, delta_version)
+    # The search is part of the key, length-prefixed so no search string can
+    # read as another segment of the key: one query's answer is never served
+    # for another's.
     cache_key = (
-        f"filter_options_{kind}_{dc_id}_{column}_{limit}_{filter_expr or 'nofilter'}_{salt}"
-        + (f"_by_{order_by}" if order_by else "")
+        # v2: a unique list now carries `truncated`; an entry cached before
+        # it must not be served as a complete list.
+        f"filter_options_v2_{kind}_{dc_id}_{column}_{limit}_{filter_expr or 'nofilter'}_{salt}"
+        + (f"_by{len(order_by)}_{order_by}" if order_by else "")
+        + (f"_search{len(search)}_{search}" if search else "")
     )
     try:
         cached = get_cache().get(cache_key)
@@ -10757,8 +11391,22 @@ def _computed_filter_options(
                 raise HTTPException(status_code=400, detail=f"Invalid filter_expr: {exc}")
 
         if kind == "unique":
+            from depictio.api.v1.endpoints.deltatables_endpoints.routes import (
+                closest_matches_first,
+            )
             from depictio.models.components.value_order import order_values
 
+            if search:
+                # Applied before the unique so the limit caps the matches, not
+                # the whole column: a value past where an unsearched list was
+                # cut can still be found. Nulls never match, which the reads
+                # drop anyway.
+                scan = scan.filter(
+                    pl.col(column)
+                    .cast(pl.Utf8)
+                    .str.to_lowercase()
+                    .str.contains(search.lower(), literal=True)
+                )
             keys: dict[str, Any] | None = None
             if order_by and order_by != column:
                 if order_by not in schema.names():
@@ -10767,10 +11415,17 @@ def _computed_filter_options(
                         detail=f"Column '{order_by}' not found in data collection {dc_id}.",
                     )
                 pairs = (
-                    scan.select(column, order_by)
-                    .group_by(column)
-                    .agg(pl.col(order_by).min().alias("_order_key"))
-                    .limit(limit)
+                    closest_matches_first(
+                        scan.select(column, order_by)
+                        # A null is not a value: it must not eat a slot the
+                        # limit counts.
+                        .filter(pl.col(column).is_not_null())
+                        .group_by(column)
+                        .agg(pl.col(order_by).min().alias("_order_key")),
+                        column,
+                        search,
+                    )
+                    .limit(limit + 1)
                     .collect()
                 )
                 keys = {
@@ -10780,17 +11435,21 @@ def _computed_filter_options(
                 }
                 unique_values = list(keys)
             else:
+                # Nulls go before the limit: one must not take a counted slot.
                 unique_values = (
-                    scan.select(column)
-                    .unique()
-                    .limit(limit)
+                    closest_matches_first(scan.select(column).drop_nulls().unique(), column, search)
+                    .limit(limit + 1)
                     .collect()[column]
-                    .drop_nulls()
                     .to_list()
                 )
+            # One value past ``limit`` was read to tell exactly ``limit``
+            # matches from more, the same contract as unique_values.
+            truncated = len(unique_values) > limit
+            unique_values = unique_values[:limit]
             result: dict[str, Any] = {
                 "column": column,
                 "values": order_values(unique_values, keys),
+                "truncated": truncated,
             }
         else:
             dtype = schema[column]
@@ -10847,11 +11506,13 @@ async def filter_options_endpoint(
     Request body:
         {"dc_id": str, "column": str, "kind": "unique" | "range",
          "filter_expr": str (optional), "order_by": str (optional, unique only),
+         "search": str (optional, unique only: a literal, case-insensitive
+                       substring match, at most 200 characters, empty = none),
          "as_of_version": str, "data_versions": {"<dc_id>": int | null}}
 
     Response, the shapes ``GET /deltatables/unique_values/{dc}`` and a column's
     ``/deltatables/specs/{dc}`` entry give:
-        unique: {"column": str, "values": [str, ...]}
+        unique: {"column": str, "values": [str, ...], "truncated": bool}
         range:  {"min": number | null, "max": number | null,
                  "dtype": str | null, "unique": int | null}
 
@@ -10865,6 +11526,7 @@ async def filter_options_endpoint(
     kind = request.get("kind")
     filter_expr = request.get("filter_expr") or None
     order_by = request.get("order_by") or None
+    search = request.get("search")
     if not isinstance(dc_id, str) or not dc_id or not isinstance(column, str) or not column:
         raise HTTPException(status_code=400, detail="dc_id and column are required.")
     if kind not in ("unique", "range"):
@@ -10873,6 +11535,14 @@ async def filter_options_endpoint(
         raise HTTPException(status_code=400, detail="filter_expr must be a string.")
     if order_by is not None and not isinstance(order_by, str):
         raise HTTPException(status_code=400, detail="order_by must be a string.")
+    if search is not None:
+        if not isinstance(search, str):
+            raise HTTPException(status_code=400, detail="search must be a string.")
+        search = search.strip()
+        if len(search) > 200:
+            raise HTTPException(status_code=400, detail="search must be at most 200 characters.")
+        # Empty or whitespace-only means no search, like on unique_values.
+        search = search or None
 
     def _resolve() -> tuple[dict[str, Any], int | None]:
         dashboard_data = _viewable_dashboard(dashboard_id, current_user)
@@ -10896,6 +11566,7 @@ async def filter_options_endpoint(
             limit=_FILTER_OPTIONS_LIMIT,
             filter_expr=filter_expr,
             order_by=order_by,
+            search=search,
             current_user=current_user,
         )
     if delta_version is None and not filter_expr:
@@ -10911,6 +11582,7 @@ async def filter_options_endpoint(
             limit=_FILTER_OPTIONS_LIMIT,
             delta_version=delta_version,
             order_by=order_by if kind == "unique" else None,
+            search=search if kind == "unique" else None,
         )
     )
 
@@ -11252,3 +11924,10 @@ def data_version_status_endpoint(
         raise HTTPException(status_code=400, detail=str(exc))
     identities = _project_collections(dashboard_data.get("project_id"))
     return {"collections": collection_statuses(pins, referenced, identities)}
+
+
+# Notebook export and component embeds live in their own modules but register
+# on this router; the imports must come last so the helpers they borrow from
+# here already exist.
+import depictio.api.v1.endpoints.dashboards_endpoints.embed  # noqa: E402, F401
+import depictio.api.v1.endpoints.dashboards_endpoints.notebook_export  # noqa: E402, F401

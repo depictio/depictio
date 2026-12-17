@@ -55,8 +55,45 @@ data:
   # fully configured, so a half-done configuration cannot lock every user out. Not a secret, so it
   # belongs here; the public-mode access code does not (see secrets.yaml).
   DEPICTIO_AUTH_PASSWORD_LOGIN_DISABLED: {{ .Values.backend.env.DEPICTIO_AUTH_PASSWORD_LOGIN_DISABLED | default "false" | quote }}
+  # Public mode: offer guests an "Admin sign-in" link to the password form. On
+  # unless set; `default` would read an unquoted false as unset, hence kindIs.
+  {{- $adminSignIn := .Values.backend.env.DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN }}
+  DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN: {{ if kindIs "invalid" $adminSignIn }}"true"{{ else }}{{ $adminSignIn | toString | quote }}{{ end }}
   DEPICTIO_AUTH_ANONYMOUS_USER_EMAIL: {{ .Values.backend.env.DEPICTIO_AUTH_ANONYMOUS_USER_EMAIL | default "anonymous@example.com" | quote }}
   DEPICTIO_AUTH_TEMPORARY_USER_EXPIRY_HOURS: {{ .Values.backend.env.DEPICTIO_AUTH_TEMPORARY_USER_EXPIRY_HOURS | default "24" | quote }}
+  # Internal read-only access (#1526): anonymous visitors from the allowed
+  # networks read the projects their owners opened to them. Off unless set,
+  # and off while ALLOWED_NETWORKS or ALLOWED_HOSTS is empty (both required);
+  # networks, proxies and hosts take a comma-separated string or a YAML list.
+  DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ENABLED | default "false" | quote }}
+  DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_INTERNAL_ANONYMOUS_EXPORTS_ENABLED | default "false" | quote }}
+  # "Public" projects behind sign-in: anyone, without an account, reads the
+  # projects whose owners chose the Public visibility. Off unless set.
+  DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED | default "false" | quote }}
+  # Proxies whose X-Forwarded-For names the visitor, for every per-address limit
+  # (login, access code, guest sessions) and the usage statistics: the ingress
+  # controller pods and the viewer's nginx, never the clients' own range.
+  {{- range $name := list "DEPICTIO_AUTH_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS" }}
+  {{- with index $.Values.backend.env $name }}
+  {{ $name }}: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}
+  {{- end }}
+  {{- end }}
+
+  # Backup schedule defaults (values: backups.schedule)
+  {{- $bk := .Values.backups | default dict }}
+  {{- $sched := $bk.schedule | default dict }}
+  {{- $bkPvc := ($bk.persistence | default dict).enabled }}
+  {{- if and $sched.enabled (not $bkPvc) }}
+  {{- fail "backups.schedule.enabled needs backups.persistence.enabled: without a volume every backup is lost on the next restart" }}
+  {{- end }}
+  DEPICTIO_BACKUP_AUTO_BACKUP_ENABLED: {{ $sched.enabled | default false | toString | quote }}
+  DEPICTIO_BACKUP_AUTO_BACKUP_INTERVAL_HOURS: {{ $sched.intervalHours | default 24 | toString | quote }}
+  {{- with $sched.timeOfDay }}
+  DEPICTIO_BACKUP_AUTO_BACKUP_TIME_OF_DAY: {{ . | quote }}
+  {{- end }}
+  DEPICTIO_BACKUP_BACKUP_FILE_RETENTION_DAYS: {{ (hasKey $sched "retentionDays" | ternary $sched.retentionDays 30) | toString | quote }}
+  DEPICTIO_BACKUP_BACKUP_RETENTION_WEEKLY_WEEKS: {{ $sched.weeklyWeeks | default 0 | toString | quote }}
+  DEPICTIO_BACKUP_BACKUP_RETENTION_MONTHLY_MONTHS: {{ $sched.monthlyMonths | default 0 | toString | quote }}
 
   # Legacy Google OAuth (deprecated, still honoured for one release). The backend
   # maps these onto the `google` OIDC provider; prefer `oidc.providers`. The client
@@ -89,6 +126,15 @@ data:
   {{- end }}
   {{- end }}
 
+  # Offline exports (static dashboard file, notebook / report). Forwarded by
+  # prefix like branding: their settings models own the names. The worker
+  # builds public offline bundles and renders reports, so it gets them too.
+  {{- range $key, $value := .Values.backend.env }}
+  {{- if and (or (hasPrefix "DEPICTIO_STATIC_EXPORT_" $key) (hasPrefix "DEPICTIO_NOTEBOOK_EXPORT_" $key)) (ne (toString $value) "") }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+
   # Genome browser (jbrowse component + genomic_tracks collections). Forwarded
   # by prefix like branding: JBrowseConfig (env_prefix DEPICTIO_JBROWSE_) owns
   # the names. The remote-S3 secret key is a credential: pass it through a
@@ -111,12 +157,12 @@ data:
 
   # Performance
   DEPICTIO_FASTAPI_WORKERS: {{ .Values.backend.env.DEPICTIO_FASTAPI_WORKERS | quote }}
-  # Analytics
-  DEPICTIO_ANALYTICS_ENABLED: {{ .Values.backend.env.DEPICTIO_ANALYTICS_ENABLED | default "true" | quote }}
-  DEPICTIO_ANALYTICS_SESSION_TIMEOUT_MINUTES: {{ .Values.backend.env.DEPICTIO_ANALYTICS_SESSION_TIMEOUT_MINUTES | default "30" | quote }}
-  DEPICTIO_ANALYTICS_CLEANUP_DAYS: {{ .Values.backend.env.DEPICTIO_ANALYTICS_CLEANUP_DAYS | default "90" | quote }}
-  DEPICTIO_ANALYTICS_TRACK_ANONYMOUS_USERS: {{ .Values.backend.env.DEPICTIO_ANALYTICS_TRACK_ANONYMOUS_USERS | default "true" | quote }}
-  DEPICTIO_ANALYTICS_CLEANUP_ENABLED: {{ .Values.backend.env.DEPICTIO_ANALYTICS_CLEANUP_ENABLED | default "true" | quote }}
+  # Internal usage statistics (Admin > Activity > Usage, GET /analytics/usage)
+  DEPICTIO_USAGE_STATS_ENABLED: {{ .Values.backend.env.DEPICTIO_USAGE_STATS_ENABLED | default "true" | quote }}
+  DEPICTIO_USAGE_STATS_RETENTION_DAYS: {{ .Values.backend.env.DEPICTIO_USAGE_STATS_RETENTION_DAYS | default "395" | quote }}
+  {{- if .Values.backend.env.DEPICTIO_USAGE_STATS_GEOIP_DB_PATH }}
+  DEPICTIO_USAGE_STATS_GEOIP_DB_PATH: {{ .Values.backend.env.DEPICTIO_USAGE_STATS_GEOIP_DB_PATH | quote }}
+  {{- end }}
   # Anonymous installation telemetry (see docs/telemetry.md). Enabled by default;
   # set backend.env.DEPICTIO_TELEMETRY_ENABLED=false to opt out. The deployment
   # kind is stated outright rather than guessed — a Helm pod and a hand-rolled
@@ -261,6 +307,8 @@ data:
   DEPICTIO_LOGGING_VERBOSITY_LEVEL: {{ .Values.backend.env.DEPICTIO_LOGGING_VERBOSITY_LEVEL | quote }}
   DEPICTIO_CELERY_WORKERS: {{ .Values.celery.env.DEPICTIO_CELERY_WORKERS | quote }}
   DEPICTIO_CELERY_ENABLED: {{ .Values.celery.env.DEPICTIO_CELERY_ENABLED | quote }}
+  # The worker must consume the notebook export's queues too (celery_app.task_routes).
+  DEPICTIO_CELERY_QUEUES: {{ .Values.celery.env.DEPICTIO_CELERY_QUEUES | default "celery,export,report" | quote }}
 
   # Authentication mode — MUST mirror the backend (sourced from the same
   # backend.env keys). The screenshot task validates dashboard ownership
@@ -280,6 +328,15 @@ data:
   # the stock palette and screenshots would not match the live dashboard.
   {{- range $key, $value := .Values.backend.env }}
   {{- if and (hasPrefix "DEPICTIO_BRANDING_" $key) $value }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+
+  # Offline exports (static dashboard file, notebook / report). Forwarded by
+  # prefix like branding: their settings models own the names. The worker
+  # builds public offline bundles and renders reports, so it gets them too.
+  {{- range $key, $value := .Values.backend.env }}
+  {{- if and (or (hasPrefix "DEPICTIO_STATIC_EXPORT_" $key) (hasPrefix "DEPICTIO_NOTEBOOK_EXPORT_" $key)) (ne (toString $value) "") }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   {{- end }}

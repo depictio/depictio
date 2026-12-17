@@ -33,6 +33,7 @@ import {
   collectionFolderStatus,
   folderStatusOf,
   scopeRemovals,
+  templateFileClaims,
   useBrandAccents,
 } from 'depictio-react-core';
 import type {
@@ -46,7 +47,10 @@ import type {
   BuilderIssue,
   BuilderState,
   BuilderWorkflowState,
+  BuilderWorkflowStructure,
   CollectionFolderStatus,
+  FromRunDCPreview,
+  RunStorageIn,
   WorkflowEditKey,
 } from 'depictio-react-core';
 
@@ -54,6 +58,7 @@ import { FactBadge, StatusBadge } from '../../badges';
 import { DcTypeIcon } from '../../dcTypeIcon';
 import { useRunPlan } from '../../fromRun/runPlan';
 import { useBuilderFolder } from '../FolderRunsContext';
+import { CollectionMatches } from './CollectionMatches';
 import { RunsBadge } from './RunsBadge';
 import { DcCard } from '../collections/DcCard';
 import { SectionHead } from '../Requirement';
@@ -110,13 +115,22 @@ const CollectionRow: React.FC<{
   collection: BuilderBaseCollection;
   /** Null while the folder is being read, or for a collection it says nothing of. */
   folder: CollectionFolderStatus | null;
+  /** What the plan found for it (its files, or its recipe's inputs), if it names it. */
+  preview: FromRunDCPreview | null;
+  /** The plan is being read. */
+  planLoading: boolean;
+  /** The folder the plan was read from, and its private bucket's details. */
+  dataRoot: string | null;
+  storage: RunStorageIn | null;
+  root: BuilderRootSpec | null;
+  workflow: { structure: BuilderWorkflowStructure; runs_regex?: string | null };
   removedWhy: string | undefined;
   issues: BuilderIssue[];
   open: boolean;
   onToggle: () => void;
   dispatch: React.Dispatch<BuilderAction>;
   rowRef?: (el: HTMLDivElement | null) => void;
-}> = ({ base, collection: c, folder, removedWhy, issues, open, onToggle, dispatch, rowRef }) => {
+}> = ({ base, collection: c, folder, preview, planLoading, dataRoot, storage, root, workflow, removedWhy, issues, open, onToggle, dispatch, rowRef }) => {
   const accent = useBrandAccents();
   const removed = removedWhy !== undefined;
   // Removed by the reader (restorable here) or by what it is built from.
@@ -242,6 +256,17 @@ const CollectionRow: React.FC<{
                 </Text>
               </Tooltip>
             )}
+            <CollectionMatches
+              collection={c}
+              preview={preview}
+              loading={planLoading}
+              dataRoot={dataRoot}
+              storage={storage}
+              editedLocation={base.scans[c.tag] ? scan.value : null}
+              sourcesEdited={sourcesEdited}
+              root={root}
+              workflow={workflow}
+            />
             {c.description && !open && (
               <Text size="xs" c="dimmed" lineClamp={1}>
                 {c.description}
@@ -491,6 +516,10 @@ const WorkflowSettings: React.FC<{
 };
 
 interface TemplateBasePanelProps {
+  /** `workflow`: the template's workflow settings and variables (the
+   *  Workflow step); `collections`: its collections and the reader's own
+   *  (the Data collections step). */
+  part: 'workflow' | 'collections';
   state: BuilderState;
   workflow: BuilderWorkflowState;
   dispatch: React.Dispatch<BuilderAction>;
@@ -505,9 +534,13 @@ interface TemplateBasePanelProps {
   filePane?: React.ReactNode;
   /** The data folder: each template collection says whether it has files there. */
   root?: BuilderRootSpec | null;
+  /** The template's files for the file tree: file → the collection reading it
+   *  (a recipe by its inputs), and the files of the collection opened here. */
+  onTreeFiles?: (claims: Map<string, string>, openFiles: string[]) => void;
 }
 
 export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
+  part,
   state,
   workflow,
   dispatch,
@@ -517,6 +550,7 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
   onPickFile,
   filePane = null,
   root = null,
+  onTreeFiles,
 }) => {
   const accent = useBrandAccents();
   const base = state.base;
@@ -549,6 +583,31 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
         : new Map<string, CollectionFolderStatus>(),
     [plan],
   );
+  const previews = useMemo(
+    () =>
+      new Map(
+        plan?.status === 'ready' ? plan.report.data_collections.map((dc) => [dc.data_collection_tag, dc]) : [],
+      ),
+    [plan],
+  );
+  // The tree marks the template's files as it marks the reader's own
+  // collections', and highlights those of the collection opened here.
+  const treeRoot = root?.data_root ?? null;
+  const treeClaims = useMemo(
+    () =>
+      plan?.status === 'ready' && treeRoot
+        ? templateFileClaims(plan.report.data_collections, treeRoot)
+        : new Map<string, string>(),
+    [plan, treeRoot],
+  );
+  const marksTree = part === 'collections';
+  useEffect(() => {
+    if (!onTreeFiles || !marksTree) return;
+    const openFiles = open ? [...treeClaims].filter(([, tag]) => tag === open).map(([f]) => f) : [];
+    onTreeFiles(treeClaims, openFiles);
+  }, [onTreeFiles, marksTree, treeClaims, open]);
+  useEffect(() => () => (marksTree ? onTreeFiles?.(new Map(), []) : undefined), [onTreeFiles, marksTree]);
+
   // "Only the found", by the rule the New project dialog applies.
   const foundRemovals = useMemo(
     () => (base && folderStatus.size ? scopeRemovals(base.template, folderStatus) : []),
@@ -587,6 +646,12 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
       base={base}
       collection={c}
       folder={folderStatusOf(folderStatus, c.tag)}
+      preview={previews.get(c.tag) ?? null}
+      planLoading={plan?.status === 'loading'}
+      dataRoot={plan?.status === 'ready' ? plan.report.data_root : null}
+      storage={root?.storage ?? null}
+      root={root}
+      workflow={workflow}
       removedWhy={removed.get(c.tag)}
       issues={issues.filter((i) => i.tag === c.tag)}
       open={open === c.tag}
@@ -630,50 +695,92 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
   const shownEngineVersion = wfEdit.engine_version?.trim() || shipped.engine_version;
   const shownCatalog = wfEdit.catalog_name !== undefined ? wfEdit.catalog_name || null : shipped.catalog?.name;
 
-  return (
-    <Stack gap="md" data-testid="builder-template-workflow">
-      <Paper withBorder radius="md" p="md">
-        <Stack gap="xs">
-          <Group gap="xs" wrap="nowrap">
-            <WorkflowLogo engine={workflow.engine} catalog={shownCatalog} size={22} />
-            <Text fw={700} size="lg" truncate data-testid="builder-template-workflow-name">
-              {shownName}
-            </Text>
-            {workflow.engine && (
-              <FactBadge
-                icon={<WorkflowLogo engine={workflow.engine} size={12} />}
-                data-testid="builder-template-engine"
+  if (part === 'workflow') {
+    return (
+      <Stack gap="md" data-testid="builder-template-workflow">
+        <Paper withBorder radius="md" p="md">
+          <Stack gap="xs">
+            <Group gap="xs" wrap="nowrap">
+              <WorkflowLogo engine={workflow.engine} catalog={shownCatalog} size={22} />
+              <Text fw={700} size="lg" truncate data-testid="builder-template-workflow-name">
+                {shownName}
+              </Text>
+              {workflow.engine && (
+                <FactBadge
+                  icon={<WorkflowLogo engine={workflow.engine} size={12} />}
+                  data-testid="builder-template-engine"
+                >
+                  {engineLabel(workflow.engine)}
+                  {shownEngineVersion ? ` ${shownEngineVersion}` : ''}
+                </FactBadge>
+              )}
+              {shownVersion && <FactBadge icon="mdi:tag-outline">v{shownVersion.replace(/^v/, '')}</FactBadge>}
+              {/* A template that refused the runs reads one: the badge says so. */}
+              <RunsBadge workflow={workflow} runs={plan?.status === 'error' ? null : runs} />
+            </Group>
+            {plan?.status === 'error' && (
+              <Alert
+                color="yellow"
+                variant="light"
+                icon={<Icon icon="mdi:folder-alert-outline" width={16} />}
+                data-testid="builder-template-folder-error"
               >
-                {engineLabel(workflow.engine)}
-                {shownEngineVersion ? ` ${shownEngineVersion}` : ''}
-              </FactBadge>
+                The data folder could not be checked against this template: {plan.error}
+              </Alert>
             )}
-            {shownVersion && <FactBadge icon="mdi:tag-outline">v{shownVersion.replace(/^v/, '')}</FactBadge>}
-            {/* A template that refused the runs reads one: the badge says so. */}
-            <RunsBadge workflow={workflow} runs={plan?.status === 'error' ? null : runs} />
-          </Group>
-          {plan?.status === 'error' && (
-            <Alert
-              color="yellow"
-              variant="light"
-              icon={<Icon icon="mdi:folder-alert-outline" width={16} />}
-              data-testid="builder-template-folder-error"
-            >
-              The data folder could not be checked against this template: {plan.error}
-            </Alert>
-          )}
-          <Text size="sm" c="dimmed">
-            From the template{' '}
-            <Text span fw={600} c="var(--mantine-color-text)">
-              {template.title ?? template.template_id}
+            <Text size="sm" c="dimmed">
+              From the template{' '}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {template.title ?? template.template_id}
+              </Text>
+              . Change any of its settings below. The next step lists its collections: remove what this project
+              does not need, change where a file is read from, or add your own. The template&apos;s recipes and
+              dashboards come along.
             </Text>
-            . Change any of its settings below, remove what this project does not need, change where a file
-            is read from, or add your own collections. The template&apos;s recipes and dashboards come along.
-          </Text>
-          <WorkflowSettings base={base} workflow={shipped} issues={issues} dispatch={dispatch} />
-        </Stack>
-      </Paper>
+            <WorkflowSettings base={base} workflow={shipped} issues={issues} dispatch={dispatch} />
+          </Stack>
+        </Paper>
 
+        {variables.length > 0 && (
+          <Paper withBorder radius="md" p="md" data-testid="builder-template-variables">
+            <UnstyledButton onClick={() => setShowVariables((v) => !v)} style={{ width: '100%' }}>
+              <Group justify="space-between" wrap="nowrap">
+                <SectionHead
+                  icon="mdi:variable"
+                  title="Template variables"
+                  hint="Values the template reads: left blank, its default is used"
+                />
+                <Icon icon={showVariables ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} />
+              </Group>
+            </UnstyledButton>
+            <Collapse in={showVariables}>
+              <Stack gap="xs" pt="sm">
+                {variables.map((v) => (
+                  <TextInput
+                    key={v.name}
+                    size="xs"
+                    label={v.name}
+                    description={v.description ?? undefined}
+                    withAsterisk={v.required}
+                    placeholder={v.default ?? (v.required ? 'Required' : '')}
+                    value={base.variables[v.name] ?? ''}
+                    onChange={(e) => dispatch({ type: 'base/variable', name: v.name, value: e.currentTarget.value })}
+                    styles={MONO}
+                    spellCheck={false}
+                    data-testid="builder-template-variable"
+                    data-name={v.name}
+                  />
+                ))}
+              </Stack>
+            </Collapse>
+          </Paper>
+        )}
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack gap="md" data-testid="builder-template-collections-step">
       <Paper withBorder radius="md" p="md" data-testid="builder-template-own">
         <Stack gap="sm">
           <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -727,41 +834,6 @@ export const TemplateBasePanel: React.FC<TemplateBasePanelProps> = ({
 
       {/* Where a new collection starts, right under the reader's own. */}
       {filePane}
-
-      {variables.length > 0 && (
-        <Paper withBorder radius="md" p="md" data-testid="builder-template-variables">
-          <UnstyledButton onClick={() => setShowVariables((v) => !v)} style={{ width: '100%' }}>
-            <Group justify="space-between" wrap="nowrap">
-              <SectionHead
-                icon="mdi:variable"
-                title="Template variables"
-                hint="Values the template reads: left blank, its default is used"
-              />
-              <Icon icon={showVariables ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} />
-            </Group>
-          </UnstyledButton>
-          <Collapse in={showVariables}>
-            <Stack gap="xs" pt="sm">
-              {variables.map((v) => (
-                <TextInput
-                  key={v.name}
-                  size="xs"
-                  label={v.name}
-                  description={v.description ?? undefined}
-                  withAsterisk={v.required}
-                  placeholder={v.default ?? (v.required ? 'Required' : '')}
-                  value={base.variables[v.name] ?? ''}
-                  onChange={(e) => dispatch({ type: 'base/variable', name: v.name, value: e.currentTarget.value })}
-                  styles={MONO}
-                  spellCheck={false}
-                  data-testid="builder-template-variable"
-                  data-name={v.name}
-                />
-              ))}
-            </Stack>
-          </Collapse>
-        </Paper>
-      )}
 
       <Paper withBorder radius="md" p="md" data-testid="builder-template-collections">
         <Stack gap="sm">

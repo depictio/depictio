@@ -11,12 +11,14 @@ from depictio.cli.cli.utils.api_calls import (
 )
 from depictio.cli.cli.utils.common import (
     describe_api_target,
+    generate_api_headers,
     load_depictio_config,
     report_login_failure,
     report_unreachable,
     say_local_server_running,
 )
 from depictio.cli.cli.utils.config import validate_project_config_and_check_S3_storage
+from depictio.cli.cli.utils.config_compat import check_server_version_of_config
 from depictio.cli.cli.utils.rich_utils import (
     rich_print_checked_statement,
     rich_print_command_usage,
@@ -385,6 +387,10 @@ def check(
                 user_info.append("Admin privileges: Yes")
             suffix = f" - {', '.join(user_info)}" if user_info else ""
             rich_print_checked_statement(f"Server accessible{suffix}", "success")
+            # The doctor is also where a version mismatch belongs: a CLI on
+            # another major.minor line than its server warns here. Never
+            # blocks, never fails the check.
+            check_server_version_of_config(config_path)
         else:
             report_login_failure(config_path, login_result, "Server check failed")
             failed = True
@@ -477,3 +483,55 @@ def sync(
             "error",
         )
         raise typer.Exit(code=2)
+
+
+@app.command("set-admin-credentials")
+def set_admin_credentials(
+    email: Annotated[str, typer.Option("--email", help="The admin's email address.")],
+    ask_current: Annotated[
+        bool,
+        typer.Option(
+            "--ask-current",
+            help="Ask for the current password: needed once the credentials were set before.",
+        ),
+    ] = False,
+    server: ServerOption = None,
+    CLI_config_path: LegacyConfigPathOption = None,
+):
+    """
+    Choose the email and password of a single-user server's admin.
+
+    A single-user server signs everyone in as its admin, whose password nobody
+    knows at first. These are the credentials its sign-in form accepts if the
+    server is switched to public mode. The password is asked for, never passed
+    on the command line.
+    """
+    rich_print_command_usage("config set-admin-credentials")
+    config_path = resolve_server(server, CLI_config_path)
+    cli_config = load_depictio_config(yaml_config_path=config_path, quiet=True)
+    current = typer.prompt("Current password", hide_input=True) if ask_current else None
+    new_password = typer.prompt("New password", hide_input=True, confirmation_prompt=True)
+    try:
+        response = httpx.post(
+            f"{cli_config.api_base_url}/depictio/api/v1/auth/me/admin_credentials",
+            headers=generate_api_headers(cli_config),
+            json={"email": email, "new_password": new_password, "current_password": current},
+            timeout=30,
+        )
+    except httpx.HTTPError as exc:
+        report_unreachable(config_path, exc)
+        raise typer.Exit(code=1) from exc
+    if response.status_code != 200:
+        try:
+            detail = response.json().get("detail")
+        except ValueError:
+            detail = response.text
+        rich_print_checked_statement(f"Not saved: {detail}", "error")
+        if response.status_code == 400 and not ask_current:
+            rich_print_checked_statement(
+                "If these credentials were set before, run again with --ask-current", "info"
+            )
+        raise typer.Exit(code=1)
+    rich_print_checked_statement(
+        f"Admin credentials saved for {response.json().get('email', email)}", "success"
+    )

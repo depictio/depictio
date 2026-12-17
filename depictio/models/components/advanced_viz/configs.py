@@ -21,12 +21,24 @@ from pydantic import (
 )
 
 from depictio.models.components.color_scale import ColorScale
+from depictio.models.components.types import ReferenceStat
 
 # The continuous colour scales every viz kind that exposes one offers. Single
 # definition on the Python side; its React twin lives in
 # packages/depictio-react-core/src/components/advanced_viz/colourScales.ts and
 # must list the same names in the same order.
 ColourScale = Literal["Viridis", "Plasma", "Inferno", "Magma", "Cividis", "RdBu", "Spectral"]
+
+
+#: A reference computed from the data on show, named for what it is. RULES.md
+#: §17 allows a data-defined reference only when it is called that, so every
+#: ``*_stat`` field below draws a line labelled "median of this table" and
+#: never passes for a tool threshold. The value is computed server-side on the
+#: filtered, unsampled rows and comes back with the data
+#: (``reference_stats``); an explicit value on the sibling field always wins.
+#: Defined in ``types.py`` (``Literal["median", "mean", "p75", "p90", "p95",
+#: "p99"]``) so a UI figure's ``reference_lines`` share it without importing
+#: this package; imported above, and importable from here.
 
 
 #: Assembly aliases a template's ``GENOME`` variable may carry, mapped onto
@@ -184,6 +196,14 @@ class VolcanoConfig(_BaseVizConfig):
         max_length=40,
         description=(
             "Volcano y-axis title, e.g. '-log10 q-value'. Null shows -log10(<significance_col>)"
+        ),
+    )
+    intensity_label: str | None = Field(
+        default=None,
+        max_length=40,
+        description=(
+            "MA view x-axis title, e.g. 'Mean expression (log2)'. Null shows "
+            "avg_log_intensity_col. The MA y axis is the effect size, so it takes effect_label"
         ),
     )
 
@@ -437,6 +457,14 @@ class ManhattanConfig(_BaseVizConfig):
     )
     score_threshold: float | None = Field(
         default=None, description="Horizontal threshold line; None hides it"
+    )
+    score_threshold_stat: ReferenceStat | None = Field(
+        default=None,
+        description=(
+            "Draw the threshold at a statistic of the score column over the rows on "
+            "show (median, mean, p75..p99), computed server-side before sampling and "
+            "labelled as such. An explicit ``score_threshold`` wins"
+        ),
     )
     marker_size_above: int = Field(
         default=6,
@@ -1024,17 +1052,83 @@ class ComplexHeatmapConfig(_BaseVizConfig):
         description=(
             "Optional per-annotation colour overrides for the column-annotation "
             "track. Shape: ``{annotation_name: {category_value: hex}}``. When "
-            "unset the server picks colours from a Dark2 palette (chosen to "
-            "contrast with the row-track's Set2 pastels so the two tracks "
-            "read as distinct families). Use to pin domain palettes (e.g. "
+            "unset the server picks colours from the shared depictio palette, "
+            "minus the hues at the ends of the heatmap's colour scale. Use to "
+            "pin domain palettes (e.g. "
             "habitat → Set1) across PCoA + UpSet + heatmap. Applies to both "
             "``col_annotations`` and ``col_annotation_cols`` strips."
         ),
     )
-    cluster_rows: bool = Field(default=True)
-    cluster_cols: bool = Field(default=True)
+    cluster_rows: bool | None = Field(
+        default=None,
+        description=(
+            "Cluster the rows. Unset: on, except for an ordered axis of a long list "
+            "(years, dates, numbers), which keeps its own order."
+        ),
+    )
+    cluster_cols: bool | None = Field(
+        default=None,
+        description=(
+            "Cluster the columns. Unset: on, except for an ordered axis of a long list "
+            "(years, dates, numbers), which keeps its own order. Set true to cluster it."
+        ),
+    )
     cluster_method: Literal["ward", "single", "complete", "average"] = Field(default="ward")
     cluster_metric: Literal["euclidean", "correlation", "cosine"] = Field(default="euclidean")
+    row_cluster_method: Literal["ward", "single", "complete", "average"] | None = Field(
+        default=None,
+        description=(
+            "Linkage for the ROW dendrogram. Null keeps ``cluster_method``, so a "
+            "heatmap saved before the per-axis choice clusters exactly as it did."
+        ),
+    )
+    row_cluster_metric: Literal["euclidean", "correlation", "cosine"] | None = Field(
+        default=None,
+        description="Distance for the ROW dendrogram. Null keeps ``cluster_metric``.",
+    )
+    col_cluster_method: Literal["ward", "single", "complete", "average"] | None = Field(
+        default=None,
+        description="Linkage for the COLUMN dendrogram. Null keeps ``cluster_method``.",
+    )
+    col_cluster_metric: Literal["euclidean", "correlation", "cosine"] | None = Field(
+        default=None,
+        description="Distance for the COLUMN dendrogram. Null keeps ``cluster_metric``.",
+    )
+    long_row_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the column whose values become the heatmap ROWS. "
+            "Set together with ``long_col_column`` to read a tidy table (one line per "
+            "row/column pair, e.g. funder, country, success rate) and pivot it to a "
+            "matrix on the server before drawing. Overrides ``index_column``. Null "
+            "means the table already is a matrix (one column per heatmap column)."
+        ),
+    )
+    long_col_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the column whose distinct values become the heatmap "
+            "COLUMNS, in order of first appearance."
+        ),
+    )
+    long_value_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Long-format input: the numeric column that fills the cells. Optional "
+            "with ``long_aggregation='count'`` (the cell is the number of lines)."
+        ),
+    )
+    long_aggregation: Literal["mean", "sum", "count", "first"] = Field(
+        default="mean",
+        description=(
+            "Long-format input: how lines sharing a (row, column) pair combine into "
+            "one cell. A pair with no line has no value and is drawn as no data "
+            "(a count of 0 under `count`)."
+        ),
+    )
     normalize: Literal["none", "row_z", "col_z", "log1p"] = Field(default="none")
     colorscale: str | None = Field(default=None, description="Plotly colorscale name override")
     min_cell_px: int | None = Field(
@@ -1072,6 +1166,35 @@ class ComplexHeatmapConfig(_BaseVizConfig):
             raise ValueError(
                 "value_columns and value_columns_pattern are mutually exclusive: list the "
                 "columns or name them by pattern, not both"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _long_format_is_complete(self) -> ComplexHeatmapConfig:
+        """Long-format input names a row column and a column column, and a value to fill."""
+        named = {
+            "long_row_column": self.long_row_column,
+            "long_col_column": self.long_col_column,
+            "long_value_column": self.long_value_column,
+        }
+        if not any(named.values()):
+            # Not in long mode: an aggregation on its own is a default left behind.
+            return self
+        if not (self.long_row_column and self.long_col_column):
+            raise ValueError(
+                "long-format input needs both long_row_column and long_col_column "
+                "(the columns that become the heatmap's rows and columns)"
+            )
+        if self.long_value_column is None and self.long_aggregation != "count":
+            raise ValueError(
+                f"long_aggregation={self.long_aggregation!r} needs long_value_column; "
+                "only 'count' can fill the cells without one"
+            )
+        picked = [c for c in named.values() if c]
+        if len(set(picked)) != len(picked):
+            raise ValueError(
+                "long_row_column, long_col_column and long_value_column must be three "
+                "different columns"
             )
         return self
 
@@ -1695,9 +1818,12 @@ class SunburstConfig(_BaseVizConfig):
         ge=1,
         description="How many rings to draw from the start rank outwards",
     )
-    palette: Literal["tab10", "tab20"] = Field(
-        default="tab20",
-        description="Categorical palette for the colour key; tab20 for wider hierarchies",
+    palette: Literal["default", "tab10", "tab20"] = Field(
+        default="default",
+        description=(
+            "Categorical palette for the colour key: the dashboard's palette, whose tail "
+            "past its slots goes grey (default), or matplotlib tab10 / tab20"
+        ),
     )
     show_counts: bool = Field(default=True, description="Label each arc with its share of the root")
     min_percent: float = Field(
@@ -2154,6 +2280,15 @@ class ScatterXyConfig(_BaseVizConfig):
     reference_value: float | None = Field(
         default=None, description="Where a horizontal or vertical reference line sits"
     )
+    reference_stat: ReferenceStat | None = Field(
+        default=None,
+        description=(
+            "Place a horizontal line at this statistic of the y column, a vertical "
+            "one at this statistic of the x column, over the rows on show (computed "
+            "server-side before sampling). An explicit ``reference_value`` wins; the "
+            "default label names the statistic (``median of this table``)"
+        ),
+    )
     reference_label: str | None = Field(
         default=None,
         description=(
@@ -2248,6 +2383,19 @@ class ScatterXyConfig(_BaseVizConfig):
         ),
     )
 
+    @model_validator(mode="after")
+    def _reference_stat_needs_a_straight_line(self) -> ScatterXyConfig:
+        """A computed reference is a horizontal (y) or vertical (x) line."""
+        if self.reference_stat is not None and self.reference_line not in (
+            "horizontal",
+            "vertical",
+        ):
+            raise ValueError(
+                "reference_stat needs reference_line: horizontal (a statistic of y) "
+                "or vertical (a statistic of x)"
+            )
+        return self
+
     @field_validator("quadrants")
     @classmethod
     def _quadrants_are_two_numbers_and_four_labels(
@@ -2305,6 +2453,33 @@ class ProfileConfig(_BaseVizConfig):
         description="Draw a marker at this x, e.g. 0 for a transcription start site",
     )
     reference_label: str | None = Field(default=None, description="Label for the marker")
+    x_label_col: str | None = Field(
+        default=None,
+        description=(
+            "Column naming an anchor at some x values and null elsewhere (deepTools' "
+            "``bin_label``: TSS, TES, flank ends): each anchor is drawn as a vertical "
+            "guide and labels the x axis, so a window whose anchors move between runs "
+            "needs no hard-coded marker"
+        ),
+    )
+    reference_y: float | None = Field(
+        default=None, description="Draw a horizontal reference line at this y"
+    )
+    reference_y_stat: ReferenceStat | None = Field(
+        default=None,
+        description=(
+            "Draw the horizontal line at this statistic of the y column over the rows "
+            "on show (computed server-side before sampling). An explicit "
+            "``reference_y`` wins"
+        ),
+    )
+    reference_y_label: str | None = Field(
+        default=None,
+        description=(
+            "Label for the horizontal line; null names the statistic "
+            "(``median of this table``) or writes ``y = value``"
+        ),
+    )
     shaded_bands: list[tuple[float, float, str]] = Field(
         default_factory=list,
         description="x ranges to shade, as (start, end, label); e.g. nucleosome windows",
@@ -2945,6 +3120,14 @@ class GenomeViewConfig(_BaseVizConfig):
     score_title: str = Field(default="score", description="Y-axis label")
     score_threshold: float | None = Field(
         default=None, description="Horizontal reference rule; None hides it"
+    )
+    score_threshold_stat: ReferenceStat | None = Field(
+        default=None,
+        description=(
+            "Draw the rule at a statistic of the score column over the rows on show "
+            "(median, mean, p75..p99), computed server-side before sampling and "
+            "labelled as such. An explicit ``score_threshold`` wins"
+        ),
     )
     point_size: int = Field(default=5, ge=1, le=30, description="Point diameter in pixels")
     hover_cols: list[str] = Field(

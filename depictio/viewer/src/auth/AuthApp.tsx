@@ -1,7 +1,7 @@
 import { Button, Loader, Stack, Text } from '@mantine/core';
 import { UserRound } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { createTemporaryUser, getAnonymousSession, persistSession } from 'depictio-react-core';
+import { createTemporaryUser, getAnonymousSession, persistSession, appUrl, appPathname } from 'depictio-react-core';
 
 import AuthBackground from './components/AuthBackground';
 import AuthCard from './components/AuthCard';
@@ -9,6 +9,7 @@ import LegacyOAuthCallbackForwarder from './components/LegacyOAuthCallbackForwar
 import MagicLinkCallback from './components/MagicLinkCallback';
 import LoginForm from './components/LoginForm';
 import PublicAccessGate from './components/PublicAccessGate';
+import InternalReadonlyOption from './components/InternalReadonlyOption';
 import RegisterForm from './components/RegisterForm';
 import { useAuthMode } from './hooks/useAuthMode';
 import { withAuthPreview } from './preview';
@@ -37,7 +38,7 @@ function detectView(pathname: string): View {
 }
 
 export default function AuthApp() {
-  const initialView = useMemo<View>(() => detectView(window.location.pathname), []);
+  const initialView = useMemo<View>(() => detectView(appPathname()), []);
   const [view, setView] = useState<View>(initialView);
   const { loading, status: served, error } = useAuthMode();
   const status = useMemo(() => withAuthPreview(served), [served]);
@@ -50,7 +51,7 @@ export default function AuthApp() {
   // `/auth` mints a guest session and moves on; here the form is shown
   // instead, so a guest can swap that session for an account.
   const wantsSignIn = useMemo(
-    () => window.location.pathname.replace(/\/+$/, '') === SIGN_IN_PATH,
+    () => appPathname().replace(/\/+$/, '') === SIGN_IN_PATH,
     [],
   );
 
@@ -91,7 +92,7 @@ export default function AuthApp() {
         } else if (!status.user) {
           return; // let the login form render
         }
-        window.location.assign(postAuthDestination());
+        window.location.assign(appUrl(postAuthDestination()));
       } catch (err) {
         console.error(err);
         if (!cancelled) {
@@ -106,8 +107,19 @@ export default function AuthApp() {
   }, [loading, status, view, wantsSignIn]);
 
   const providers = status?.sso_providers ?? [];
+  // Read-only access without an account: the server offers it to this request,
+  // from an internal network (#1526) or, where the instance opens "Public"
+  // projects to everyone, from anywhere. Never beside a session.
+  const internalOffer = Boolean(
+    status?.internal_readonly?.available &&
+      !status.user &&
+      !status.is_public_mode &&
+      !status.is_single_user_mode,
+  );
 
-  const handleSuccess = () => window.location.assign(postAuthDestination());
+  const offerScope = status?.internal_readonly?.scope === 'public' ? 'public' : 'internal';
+
+  const handleSuccess = () => window.location.assign(appUrl(postAuthDestination()));
 
   if (glass) {
     const appName = branding?.app_name || 'depictio';
@@ -206,6 +218,7 @@ export default function AuthApp() {
               </Button>
             </>
           )}
+          {internalOffer && <InternalReadonlyOption glass scope={offerScope} />}
         </GlassAuthCard>
       );
     }
@@ -276,6 +289,7 @@ export default function AuthApp() {
               }
               onSuccess={handleSuccess}
             />
+            {internalOffer && <InternalReadonlyOption scope={offerScope} />}
           </AuthCard>
         )}
       </div>

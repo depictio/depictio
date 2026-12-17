@@ -59,6 +59,7 @@ window.addEventListener('load', () => {
 // chosen tree's chunk on demand behind the Suspense boundary below.
 const App = React.lazy(() => import('./App'));
 const EditorApp = React.lazy(() => import('./EditorApp'));
+const ReportEditorApp = React.lazy(() => import('./report-editor/ReportEditorApp'));
 import { rememberReturnTo } from './auth/postAuthTarget';
 const AuthApp = React.lazy(() => import('./auth/AuthApp'));
 const DashboardsApp = React.lazy(() => import('./dashboards/DashboardsApp'));
@@ -70,6 +71,7 @@ const AdminApp = React.lazy(() => import('./admin/AdminApp'));
 const ProfileApp = React.lazy(() => import('./profile/ProfileApp'));
 const ActivityApp = React.lazy(() => import('./activity/ActivityApp'));
 const GroupsApp = React.lazy(() => import('./groups/GroupsApp'));
+const ComponentFrameApp = React.lazy(() => import('./component-frame/ComponentFrameApp'));
 const CreateComponentPage = React.lazy(() => import('./builder/CreateComponentPage'));
 const EditComponentPage = React.lazy(() => import('./builder/EditComponentPage'));
 const ProjectBuilderPage = React.lazy(() => import('./projects/builder/ProjectBuilderPage'));
@@ -82,9 +84,13 @@ import {
   fetchAuthStatus,
   fetchPublicConfig,
   getAnonymousSession,
+  isInternalReadonly,
+  leaveInternalReadonly,
   persistSession,
   startSessionKeepAlive,
   validateSession,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import { UiScaleContext, useChromeStyle } from 'depictio-react-core';
 import BootSplash from './components/BootSplash';
@@ -96,11 +102,15 @@ import {
   onParentColorScheme,
 } from './lib/embedColorScheme';
 import { useUiScalePref } from './hooks/useUiScalePref';
+import { primeAuthStatus } from './hooks/useCurrentUser';
 import { BrandingContext, getBranding, setBranding, subscribeBranding } from './branding';
 import { setFeedback } from './feedback';
 import { initGoogleAnalytics } from './googleAnalytics';
+import { trackPageView } from './usageBeacon';
 import { CoachHost } from './coach';
 import { MigrationPushHost } from './projects/MigrationPushHost';
+import AdminCredentialsNotice from './profile/AdminCredentialsNotice';
+import InternalReadonlyMarker from './auth/InternalReadonlyMarker';
 
 /** Served by `depictio project-builder <dir>` (or `vite dev` with
  *  VITE_PROJECT_BUILDER_STANDALONE=1): every route is the builder, and none
@@ -114,44 +124,49 @@ function resolveTree(): React.ReactElement {
   if (STANDALONE_BUILDER) {
     return <ProjectBuilderPage mode="standalone" />;
   }
-  if (window.location.pathname.startsWith('/auth')) {
+  if (appPathname().startsWith('/auth')) {
     return <AuthApp />;
   }
-  if (window.location.pathname.startsWith('/dashboards')) {
+  // The report editor lives under /dashboard-report/, which is neither the
+  // /dashboards listing nor an editor route: match it before both.
+  if (/^\/dashboard-report\/[^/]+/.test(appPathname())) {
+    return <ReportEditorApp />;
+  }
+  if (appPathname().startsWith('/dashboards')) {
     return <DashboardsApp />;
   }
-  if (window.location.pathname.startsWith('/projects')) {
+  if (appPathname().startsWith('/projects')) {
     // /projects                  → list page
     // /projects/build            → project builder (before the detail match)
     // /projects/{id}             → data-collections detail
     // /projects/{id}/permissions → permissions editor
-    if (isProjectBuilderPath(window.location.pathname)) {
+    if (isProjectBuilderPath(appPathname())) {
       return <ProjectBuilderPage mode="server" />;
     }
     if (
-      /\/projects\/[^/]+\/permissions(\/|$)/.test(window.location.pathname)
+      /\/projects\/[^/]+\/permissions(\/|$)/.test(appPathname())
     ) {
       return <PermissionsApp />;
     }
-    const detailMatch = window.location.pathname.match(/^\/projects\/[^/]+/);
+    const detailMatch = appPathname().match(/^\/projects\/[^/]+/);
     return detailMatch ? <ProjectDetailApp /> : <ProjectsApp />;
   }
-  if (window.location.pathname.startsWith('/about')) {
+  if (appPathname().startsWith('/about')) {
     return <AboutApp />;
   }
-  if (window.location.pathname.startsWith('/admin')) {
+  if (appPathname().startsWith('/admin')) {
     return <AdminApp />;
   }
-  if (window.location.pathname.startsWith('/profile')) {
+  if (appPathname().startsWith('/profile')) {
     return <ProfileApp />;
   }
-  if (window.location.pathname.startsWith('/activity')) {
+  if (appPathname().startsWith('/activity')) {
     return <ActivityApp />;
   }
-  if (window.location.pathname.startsWith('/groups')) {
+  if (appPathname().startsWith('/groups')) {
     return <GroupsApp />;
   }
-  if (window.location.pathname.startsWith('/cli-agents')) {
+  if (appPathname().startsWith('/cli-agents')) {
     // CLI agents became a section of the account settings page. Rewrite the
     // address before rendering so a refresh, bookmark or copied link stays on
     // the new URL; replace (not push) so Back does not return to a redirect.
@@ -159,11 +174,15 @@ function resolveTree(): React.ReactElement {
     window.history.replaceState(
       window.history.state,
       '',
-      `/profile${window.location.search}#cli-agents`,
+      appUrl(`/profile${window.location.search}#cli-agents`),
     );
     return <ProfileApp />;
   }
-  const route = matchEditorRoute(window.location.pathname);
+  if (appPathname().startsWith('/embed/')) {
+    // One component, standalone — for headless figure extraction and notebook embeds.
+    return <ComponentFrameApp />;
+  }
+  const route = matchEditorRoute(appPathname());
   if (!route) return <App />;
   if (route.kind === 'create') {
     return (
@@ -263,6 +282,8 @@ function ThemeRoot({
               <>
                 <CoachHost />
                 <MigrationPushHost />
+                <AdminCredentialsNotice />
+                <InternalReadonlyMarker />
               </>
             )}
           </DatesProvider>
@@ -288,7 +309,8 @@ function ThemeRoot({
 //      backend doesn't recognize the user.
 //   4. Standard mode without a valid session — redirect to /auth so the
 //      user lands on the login form instead of a broken /dashboards
-//      where every API call 401s.
+//      where every API call 401s. Unless they chose internal read-only
+//      access and the server still offers it (#1526).
 /** Cross-origin hand-off: the Dash app's beta-switcher pill links here
  *  with a `#auth=<base64-utf8 JSON>` fragment carrying the session it
  *  has in its own localStorage (different origin, so we can't read it
@@ -330,7 +352,7 @@ function consumeCrossOriginSessionHandoff(): void {
  *  lands there rather than on the listing once they are through. */
 function redirectToAuth(): void {
   rememberReturnTo();
-  window.location.replace('/auth');
+  window.location.replace(appUrl('/auth'));
 }
 
 /** An admin created this account with a password the person did not choose:
@@ -338,12 +360,12 @@ function redirectToAuth(): void {
  *  lock — the page they land on is the only one that needs no other call. */
 function redirectToPasswordChangeIfRequired(user: { must_change_password?: boolean }): void {
   if (!user.must_change_password) return;
-  if (window.location.pathname.startsWith('/profile')) return;
-  window.location.replace('/profile#password');
+  if (appPathname().startsWith('/profile')) return;
+  window.location.replace(appUrl('/profile#password'));
 }
 
 async function bootstrapSession(): Promise<void> {
-  if (window.location.pathname.startsWith('/auth')) return;
+  if (appPathname().startsWith('/auth')) return;
 
   // Run BEFORE validateSession so a freshly-handed-off token is the one
   // we check against the backend.
@@ -351,6 +373,7 @@ async function bootstrapSession(): Promise<void> {
 
   const localValid = await validateSession();
   let status;
+  const probeStartedAt = Date.now();
   try {
     status = await fetchAuthStatus();
   } catch (err) {
@@ -361,6 +384,7 @@ async function bootstrapSession(): Promise<void> {
 
   // Has a local token AND backend resolved a user → session is good.
   if (localValid && status.user) {
+    primeAuthStatus(status, probeStartedAt);
     redirectToPasswordChangeIfRequired(status.user);
     return;
   }
@@ -389,7 +413,12 @@ async function bootstrapSession(): Promise<void> {
       persistSession(session);
       return;
     }
-    // Standard mode, no valid session — send to login.
+    // Standard mode, no valid session. A visitor who chose to browse
+    // read-only from an internal network (#1526) carries on while the server
+    // still offers it to this request; anyone else goes to the sign-in page,
+    // which offers that choice whenever it stands.
+    if (status.internal_readonly?.available && isInternalReadonly()) return;
+    leaveInternalReadonly();
     redirectToAuth();
   } catch (err) {
     console.error('Auth bootstrap failed:', err);
@@ -430,7 +459,7 @@ function bootstrapPublicConfig(): void {
 // `/dashboard`, `/dashboard/`) to the list page; if the visitor
 // isn't logged in, `bootstrapSession` on the next load routes them through
 // `/auth`, and `AuthApp.POST_AUTH_REDIRECT` brings them back here.
-const isBareRoot = /^\/(dashboard\/?)?$/.test(window.location.pathname);
+const isBareRoot = /^\/(dashboard\/?)?$/.test(appPathname());
 if (STANDALONE_BUILDER) {
   // No session, public config or keep-alive: the standalone server has no
   // auth, and every route (`/` included) renders the builder.
@@ -441,7 +470,7 @@ if (STANDALONE_BUILDER) {
   );
 } else if (isBareRoot) {
   // The query rides along so a `?chrome=` look-and-feel pick survives the hop.
-  window.location.replace(`/dashboards${window.location.search}`);
+  window.location.replace(appUrl(`/dashboards${window.location.search}`));
 } else {
   bootstrapPublicConfig();
   bootstrapSession().finally(() => {
@@ -449,6 +478,8 @@ if (STANDALONE_BUILDER) {
     // long-open view (dashboard filters, admin monitoring) outlives the 1h
     // token and every subsequent request 401s with "Invalid token".
     startSessionKeepAlive();
+    // After the session exists, so the visit is tied to the signed-in user.
+    trackPageView();
     ReactDOM.createRoot(document.getElementById('root')!).render(
       <React.StrictMode>
         <ThemeRoot>{resolveTree()}</ThemeRoot>

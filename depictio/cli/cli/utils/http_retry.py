@@ -42,6 +42,7 @@ from typing import Any
 
 import httpx
 
+from depictio.cli.cli.utils.abort import raise_if_aborted
 from depictio.cli.cli_logging import logger
 
 #: Statuses worth another attempt: transient overload, upstream hiccups, and the
@@ -117,8 +118,13 @@ def request_with_retry(
     from depictio.cli.cli.utils.common import get_http_client
 
     http_client = client or get_http_client()
+    changes_state = method.upper() not in {"GET", "HEAD", "OPTIONS"}
 
     for attempt in range(retries + 1):
+        if changes_state:
+            # A step the server gave up on must not register files or aggregations
+            # a later run now owns (#1402); a no-op outside a server-run ingestion.
+            raise_if_aborted(f"{method} {url}")
         is_last = attempt == retries
         try:
             response = http_client.request(method, url, timeout=timeout, **kwargs)

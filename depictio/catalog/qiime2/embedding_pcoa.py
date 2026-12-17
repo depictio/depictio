@@ -22,6 +22,7 @@ import polars as pl
 
 from depictio.models.models.transforms import RecipeSource
 from depictio.recipes.lib.dimreduction import run_pcoa
+from depictio.recipes.lib.group_column import group_column_of
 
 # INPUT SCHEMA: the columns each source must contain, checked before transform().
 SOURCES: list[RecipeSource] = [
@@ -45,7 +46,7 @@ OPTIONAL_OUTPUT_SCHEMA: dict[str, type[pl.DataType]] = {}
 _METADATA_ID_COL = "ID"
 
 
-def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
+def transform(sources: dict[str, pl.DataFrame], params: dict | None = None) -> pl.DataFrame:
     """Drop ID columns, transpose to samples×features, then PCoA on Bray-Curtis."""
     df = sources["taxonomy_heatmap"]
 
@@ -76,10 +77,14 @@ def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
         sample_id_col = next((c for c in (_METADATA_ID_COL, "sample") if c in cols), None)
         if sample_id_col is None and cols:
             sample_id_col = cols[0]
-        # GROUP_COL = first annotation column (first non-ID column), matching the
-        # CLI's _auto_detect_metadata_columns convention. Keep its real name so the
-        # dashboard's `color_col: '{GROUP_COL}'` resolves against it.
-        group_col = next((c for c in cols if c != sample_id_col), None)
+        # The dashboard's GROUP_COL, handed over as `params.group_col`; else the
+        # rule the CLI resolves it with. Its real name is kept so the dashboard's
+        # `color_col: '{GROUP_COL}'` resolves against it.
+        group_col = (
+            group_column_of(metadata, sample_id_col, (params or {}).get("group_col"))
+            if sample_id_col is not None
+            else None
+        )
         if sample_id_col is not None and group_col is not None:
             meta_slim = (
                 metadata.select(sample_id_col, group_col)

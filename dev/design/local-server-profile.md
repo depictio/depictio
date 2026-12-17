@@ -112,6 +112,20 @@ the binaries, one directory per service, `logs/`, and three small files. The hom
   variables and with its telemetry off.
 - **Data.** Kept from one `up` to the next; `wipe` deletes it and keeps the binaries.
 
+### One stack per PR (worktrees, #1502)
+
+- `depictio local dev [WORKTREE]` (default: the git toplevel here) runs a worktree in its
+  own home, `~/.depictio/local-<branch slug>` (`--home` to pick another), via `up --code
+  <worktree> --reload` (`--no-reload`; without watchfiles it starts without reload, with a
+  warning). It ends with the home, the URL and its `DEPICTIO_LOCAL_HOME=<home> depictio local down` line.
+- A new home is cloned from a **reference home** so it has data without ingesting again:
+  `--from`, else `$DEPICTIO_LOCAL_REFERENCE_HOME`, else `~/.depictio/local-ref`. Make one once:
+  ingest into a home, stop it, `depictio local clone <that home> ~/.depictio/local-ref`. A
+  running reference is refused (cloning needs it stopped); `--fresh` starts empty instead.
+- Cleanup: `python scripts/prune_worktrees.py [--yes]` removes merged worktrees with their
+  stopped homes, `depictio local prune` old homes, `depictio local cache prune` old viewer bundles
+  and services envs from the shared caches.
+
 ## Hand-over to Docker Compose
 
 `depictio local export --out DIR` turns a local server into a Compose stack

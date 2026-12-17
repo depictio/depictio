@@ -20,24 +20,15 @@ import re
 from typing import Any
 
 from depictio.api.v1.services.advanced_viz.figure_registry import register
+from depictio.api.v1.services.advanced_viz.palette import significance_colors
+from depictio.models import palettes
 
-#: GWAS-style alternating chromosome palette, mirroring ``_palette`` in the TSX.
-_CHR_PALETTE: tuple[str, ...] = (
-    "#1c7ed6",
-    "#495057",
-    "#0ca678",
-    "#e8590c",
-    "#7048e8",
-    "#c2255c",
-    "#1098ad",
-    "#5c940d",
-)
 
-#: Tier colours when a threshold splits the points. Match the Volcano/MA scheme.
-_COLOR_ABOVE = "#0ca678"
-_COLOR_BELOW = "#e8590c"
-_COLOR_DIM = "rgba(160,160,160,0.45)"
-_COLOR_INACTIVE = "rgba(200,200,200,0.3)"
+def _rgba(colour: str, alpha: float) -> str:
+    """``colour`` (``#rrggbb``) as an ``rgba()`` string at ``alpha``."""
+    r, g, b = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha})"
+
 
 #: Score kinds bounded to [0, 1]. Plotly's autorange over-pads when top-N labels
 #: sit at the ceiling, so these get an explicit range — same test as the TSX.
@@ -91,6 +82,20 @@ def build(
 
     threshold = controls.get("score_threshold", config.get("score_threshold"))
     threshold = _as_float(threshold) if threshold is not None else None
+    threshold_label: str | None = None
+    threshold_stat = controls.get("score_threshold_stat", config.get("score_threshold_stat"))
+    if threshold is None and threshold_stat:
+        # A threshold named as a statistic of the score column (RULES §17: a
+        # data-defined reference is allowed when it is called that). Taken on
+        # the rows handed to the export, which are the filtered rows.
+        from depictio.api.v1.services.advanced_viz.reference_stats import (
+            compute_stat,
+            reference_label,
+        )
+
+        threshold = compute_stat(list(rows.get(score_col) or []), str(threshold_stat))
+        if threshold is not None:
+            threshold_label = reference_label(str(threshold_stat))
     top_n = int(controls.get("top_n_labels", config.get("top_n_labels", 8)))
     highlight = str(controls.get("highlight", config.get("highlight", "above")))
     size_above = float(controls.get("marker_size_above", config.get("marker_size_above", 6)))
@@ -139,19 +144,26 @@ def build(
     if threshold is not None:
         tiers = ["ABOVE" if (s is not None and s >= threshold) else "BELOW" for s in scores]
 
-    chr_colors = {name: _CHR_PALETTE[i % len(_CHR_PALETTE)] for i, name in enumerate(all_chrs)}
+    # Chromosomes cycle the default categorical palette. With a threshold the
+    # two tiers use the volcano / MA scheme (above = up, below = down), and the
+    # points the highlight dims fall back to the NS grey.
+    chr_palette = palettes.categorical(None, theme)
+    chr_colors = {name: chr_palette[i % len(chr_palette)] for i, name in enumerate(all_chrs)}
+    color_above, color_below, color_ns = significance_colors(theme)
+    color_dim = _rgba(color_ns, 0.8)
+    color_inactive = _rgba(color_ns, 0.4)
 
     def point_color(index: int, name: str) -> str:
         if name not in active:
-            return _COLOR_INACTIVE
+            return color_inactive
         if tiers and highlight != "none":
             is_above = tiers[index] == "ABOVE"
             highlighted = is_above if highlight == "above" else not is_above
             if not highlighted:
-                return _COLOR_DIM
+                return color_dim
         if tiers:
-            return _COLOR_ABOVE if tiers[index] == "ABOVE" else _COLOR_BELOW
-        return chr_colors.get(name, "#777")
+            return color_above if tiers[index] == "ABOVE" else color_below
+        return chr_colors.get(name, palettes.semantic("unclassified", theme))
 
     colors = [point_color(i, name) for i, name in enumerate(chrs)]
 
@@ -204,6 +216,19 @@ def build(
         )
 
     annotations: list[dict[str, Any]] = []
+    if threshold is not None and threshold_label:
+        annotations.append(
+            {
+                "xref": "paper",
+                "x": 1,
+                "y": threshold,
+                "text": threshold_label,
+                "showarrow": False,
+                "xanchor": "right",
+                "yanchor": "bottom",
+                "font": {"size": 10},
+            }
+        )
     if top_n > 0:
         candidates = []
         for i, name in enumerate(chrs):

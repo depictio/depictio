@@ -16,10 +16,14 @@ import {
   BUILDER_HANDOFF_KEY,
   baseEditCounts,
   collectionFolderStatus,
+  collectionMatchSummary,
+  baseCollectionDraft,
+  templateFileClaims,
   folderStatusOf,
   scopeRemovals,
   blockingIssues,
   builderDcColumns,
+  builderWildcardValues,
   builderDraftKey,
   builderReducer,
   clearBuilderDraft,
@@ -27,6 +31,8 @@ import {
   dcTypeAvailability,
   defaultDcProps,
   fallbackBuilderCapabilities,
+  acceptsRunsDefault,
+  globIssue,
   globToRegex,
   initialBuilderState,
   isTagTaken,
@@ -407,6 +413,41 @@ describe('glob and regex', () => {
     expect(regexToGlob('counts\\.tsv')).toBe('counts.tsv*');
   });
 
+  it('reads a {name} wildcard placeholder as * and keeps it when the glob is typed', () => {
+    expect(regexToGlob('^variants/nextclade/{sample}\\.csv$')).toBe('variants/nextclade/*.csv');
+    expect(globToRegex('variants/{sample}.csv', ['sample'])).toBe('variants/{sample}\\.csv$');
+    // Not a declared wildcard: brace alternatives, as before.
+    expect(globToRegex('a.{csv,tsv}', ['sample'])).toBe('a\\.(?:csv|tsv)$');
+  });
+
+  it('refuses glob text that is regex, instead of escaping it into a regex matching nothing', () => {
+    expect(globIssue('SAMPLE{[\\d.]+}_PE.csv')).toMatch(/looks like a regex/);
+    expect(globIssue('SAMPLE(\\d+)_PE.csv')).toMatch(/looks like a regex/);
+    expect(globIssue('n/{sample}.csv')).toMatch(/wildcard placeholder/);
+    expect(globIssue('n/{sample}.csv', ['sample'])).toBeNull();
+    expect(globIssue('sample_?.{csv,tsv}')).toBeNull();
+    expect(globIssue('[!.]*.txt')).toBeNull();
+    expect(globIssue('')).toBeNull();
+  });
+
+  it('starts the first workflow as sequencing runs only for numbered, look-alike run folders', () => {
+    const found = (runs: string[], folders = runs.length) => ({
+      regex: '^x$',
+      runs,
+      folders,
+      skipped: [],
+      truncated: false,
+    });
+    expect(acceptsRunsDefault(found(['run_2026-11-03', 'run_2026-11-10']))).toBe(true);
+    expect(acceptsRunsDefault(found(['run_1', 'run_2'], 3))).toBe(true);
+    // Two look-alike names are no runs: fastqc/multiqc, a single run, a few runs among many folders.
+    expect(acceptsRunsDefault(found(['fastqc', 'multiqc']))).toBe(false);
+    expect(acceptsRunsDefault(found(['run_1']))).toBe(false);
+    expect(acceptsRunsDefault(found(['run_1', 'run_2'], 9))).toBe(false);
+    expect(acceptsRunsDefault({ ...found(['run_1', 'run_2']), regex: null })).toBe(false);
+    expect(acceptsRunsDefault(null)).toBe(false);
+  });
+
   it('gives up on regexes a glob cannot say', () => {
     expect(regexToGlob('sample_\\d+\\.csv$')).toBeNull();
     expect(regexToGlob('(?P<sample>[^_]+)_R1\\.fastq$')).toBeNull();
@@ -531,6 +572,50 @@ describe('scopeRemovals: what "Only the found" takes out', () => {
     expect(folderStatusOf(status, 'cond')).toBe('absent');
     expect(folderStatusOf(new Map(), 'cond')).toBeNull();
     expect(scopeRemovals(template, new Map())).toEqual([]);
+  });
+
+  it('says what a collection reads instead of an empty file list', () => {
+    const recipe = { kind: 'recipe' as const, needs: ['a'] };
+    const scan = { kind: 'scan' as const, needs: [] };
+    const plan = (kind: 'scan' | 'recipe', matched: number, status: string, sources: Array<{ kind: 'file' | 'collection' | 'url'; matched: number }> = []) => ({
+      kind,
+      matched,
+      status,
+      recipe: kind === 'recipe' ? { sources } : null,
+    });
+    expect(collectionMatchSummary(scan, plan('scan', 3, 'ok'))).toBe('3 files');
+    expect(collectionMatchSummary(scan, plan('scan', 1, 'ok'))).toBe('1 file');
+    expect(collectionMatchSummary(scan, plan('scan', 0, 'empty'))).toBe('No file found yet');
+    expect(collectionMatchSummary(scan, plan('scan', 0, 'pruned'))).toBe('Left out: not in this run');
+    expect(collectionMatchSummary(scan, null)).toBeNull();
+    // A table built from another collection's table has no file of its own.
+    expect(collectionMatchSummary(recipe, plan('recipe', 1, 'ok', [{ kind: 'collection', matched: 0 }]))).toBe(
+      'Built from other collections, no file of its own',
+    );
+    expect(collectionMatchSummary(recipe, plan('recipe', 2, 'ok', [{ kind: 'file', matched: 2 }, { kind: 'collection', matched: 0 }]))).toBe(
+      'Built from 2 files',
+    );
+    expect(collectionMatchSummary(recipe, null)).toBe('Built from other collections, no file of its own');
+  });
+
+  it('turns an edited file or scan into a draft to match, unless a variable remains', () => {
+    const file = { ...col('samplesheet'), kind: 'file' as const, edit: 'path' as const };
+    const scan = {
+      ...col('counts'),
+      kind: 'scan' as const,
+      edit: 'regex' as const,
+      wildcards: ['sample'],
+      wildcard_defs: [{ name: 'sample', regex: '[A-Za-z0-9]+' }],
+    };
+    expect(baseCollectionDraft(file, 'input/sheet.tsv')).toMatchObject({ mode: 'single', path: 'input/sheet.tsv' });
+    expect(baseCollectionDraft(scan, '.*/{sample}\\.tsv')).toMatchObject({
+      mode: 'recursive',
+      regex: '.*/{sample}\\.tsv',
+      wildcards: [{ name: 'sample', regex: '[A-Za-z0-9]+' }],
+    });
+    expect(baseCollectionDraft(file, '{SAMPLESHEET_FILE}')).toBeNull();
+    expect(baseCollectionDraft(file, '  ')).toBeNull();
+    expect(baseCollectionDraft({ ...col('r'), kind: 'recipe' as const }, 'x')).toBeNull();
   });
 
   it('reads the status from a plan', () => {
@@ -820,6 +905,9 @@ describe('builder calls', () => {
 
     await builderTemplate({ name: 'P', workflows: [] }, true);
     expect(body(2)).toEqual({ draft: { name: 'P', workflows: [] }, remote: true });
+
+    await builderTemplate({ name: 'P', workflows: [] }, true, {}, null, 's3://b/p');
+    expect(body(3)).toEqual({ draft: { name: 'P', workflows: [] }, remote: true, data_root: 's3://b/p' });
   });
 
   it('sends an inline template to from_run instead of a template id', async () => {
@@ -1117,6 +1205,30 @@ describe('table options', () => {
       reader: { skip_rows: 2 },
     });
     expect(normalizeDcDraft(csv, { capabilities: fallbackBuilderCapabilities() }).props).not.toHaveProperty('reader');
+  });
+
+  it('sends the sheet of a workbook, and no text option with it', () => {
+    const workbook = (format: string, reader: object): BuilderDcDraft => ({
+      ...table('t'),
+      props: { kind: 'table', format, reader } as BuilderDcDraft['props'],
+    });
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: ' Funders ', skip_rows: 3 })).props).toEqual({
+      kind: 'table',
+      format: 'xlsx',
+      reader: { sheet_name: 'Funders' },
+    });
+    expect(normalizeDcDraft(workbook('xls', { sheet_name: 'Old' })).props).toMatchObject({
+      reader: { sheet_name: 'Old' },
+    });
+    // No sheet named: the workbook's first, nothing to send.
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: ' ' })).props).not.toHaveProperty('reader');
+    // A csv has no sheets; a server that does not list the option gets none.
+    expect(normalizeDcDraft(workbook('csv', { sheet_name: 'x' })).props).not.toHaveProperty('reader');
+    const limited = capabilities({ reader_options: ['separator'] });
+    expect(normalizeDcDraft(workbook('xlsx', { sheet_name: 'x' }), { capabilities: limited }).props).not.toHaveProperty(
+      'reader',
+    );
+    expect(fallbackBuilderCapabilities().table_formats).toContain('xls');
   });
 
   it('sends a SpatialData table with its store elements and nothing a text table has', () => {
@@ -1571,5 +1683,63 @@ describe('v2 builder calls', () => {
     expect(body(3)).toEqual({ name: 'coverage_manifest', tsv: 'uri\nbw/S1.bw\n' });
     await builderWriteManifest('coverage_manifest', 'x', true);
     expect(body(4).overwrite).toBe(true);
+  });
+});
+
+describe('templateFileClaims', () => {
+  const root = '/data/megatest';
+  it('maps each file under the root to the collection that reads it, recipes by their inputs', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'multiqc_data', samples: ['/data/megatest/multiqc/multiqc_data/multiqc.parquet'] },
+        {
+          data_collection_tag: 'embedding_pcoa',
+          samples: [],
+          recipe: {
+            sources: [
+              { kind: 'file', samples: ['/data/megatest/qiime2/diversity/bray_curtis.tsv'] },
+              { kind: 'collection', samples: [] },
+            ],
+          },
+        },
+      ],
+      root + '/',
+    );
+    expect([...claims]).toEqual([
+      ['multiqc/multiqc_data/multiqc.parquet', 'multiqc_data'],
+      ['qiime2/diversity/bray_curtis.tsv', 'embedding_pcoa'],
+    ]);
+  });
+  it('keeps the first collection to name a file and drops files outside the tree', () => {
+    const claims = templateFileClaims(
+      [
+        { data_collection_tag: 'a', samples: ['/data/megatest/x.tsv', '/elsewhere/y.tsv'] },
+        { data_collection_tag: 'b', samples: ['/data/megatest/x.tsv'] },
+      ],
+      root,
+    );
+    expect([...claims]).toEqual([['x.tsv', 'a']]);
+  });
+  it('works for s3 roots', () => {
+    const claims = templateFileClaims(
+      [{ data_collection_tag: 'm', samples: ['s3://b/run/multiqc/m.parquet'] }],
+      's3://b/run',
+    );
+    expect(claims.get('multiqc/m.parquet')).toBe('m');
+  });
+});
+
+describe('builderWildcardValues', () => {
+  const sample = [{ name: 'sample', regex: '[A-Za-z0-9_]+' }];
+  it('reads a wildcard from the folder or the name of the file', () => {
+    expect(builderWildcardValues('{sample}/variants.csv', sample, 'runs/SAMPLE1_PE/variants.csv')).toEqual({
+      sample: 'SAMPLE1_PE',
+    });
+    expect(builderWildcardValues('{sample}\\.tsv', sample, 'a/b/S2.tsv')).toEqual({ sample: 'S2' });
+  });
+  it('gives nothing when the pattern does not match or declares no wildcard', () => {
+    expect(builderWildcardValues('{sample}/x.csv', sample, 'a/y.csv')).toEqual({});
+    expect(builderWildcardValues('x.csv', sample, 'a/x.csv')).toEqual({});
+    expect(builderWildcardValues('{sample}/x.csv', [], 'a/S1/x.csv')).toEqual({});
   });
 });

@@ -66,6 +66,9 @@ export interface AdvancedVizExtrasPayload {
   /** Column of `data.rows` identifying a drawn point, when the tile's plot and
    *  table share a highlight (see `highlight/`). */
   highlightColumn?: string;
+  /** The renderer drew nothing: the filters leave it no data. A split hides
+   *  such a panel (an empty "Other" says nothing) unless every panel is. */
+  empty?: boolean;
   /** The frame shows the controls docked beside or above the plot, so the
    *  chrome row offers a toggle for them rather than a popover. */
   docked?: boolean;

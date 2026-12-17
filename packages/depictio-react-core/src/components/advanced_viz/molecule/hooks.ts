@@ -16,6 +16,7 @@ import {
   structureCacheKey,
   type LoadedStructure,
 } from './structureText';
+import { appUrl } from '../../../basePath';
 
 /** Message of the catalog preview's 3dmol stub; shown as the empty state. */
 export const PREVIEW_UNAVAILABLE = '3D preview unavailable in the catalog';
@@ -36,7 +37,17 @@ export function useThreeDmolStatus(): ThreeDmolStatus {
     import('3dmol')
       .then((mod) => {
         if (cancelled) return;
-        const stub = (mod as unknown as { CATALOG_PREVIEW_STUB?: boolean }).CATALOG_PREVIEW_STUB;
+        // `isCatalogPreviewStub()` when the module offers it: the static
+        // runtime's add-on forwarder asks at mount time, since the add-on's
+        // script may come after the runtime's in the page.
+        const m = mod as unknown as {
+          CATALOG_PREVIEW_STUB?: boolean;
+          isCatalogPreviewStub?: () => boolean;
+        };
+        const stub =
+          typeof m.isCatalogPreviewStub === 'function'
+            ? m.isCatalogPreviewStub()
+            : m.CATALOG_PREVIEW_STUB;
         setStatus(stub ? 'unavailable' : 'ready');
       })
       .catch(() => {
@@ -61,7 +72,7 @@ export function errorMessage(err: unknown): string {
 
 /** First structure object per sample of an indexed_file DC. */
 async function readManifest(dcId: string): Promise<Map<string, IndexedFileEntry>> {
-  const res = await authFetch(`/depictio/api/v1/files/indexed/${dcId}`);
+  const res = await authFetch(appUrl(`/depictio/api/v1/files/indexed/${dcId}`));
   if (!res.ok) throw new Error(`Structure files unavailable (${res.status})`);
   const body = (await res.json()) as { files?: IndexedFileEntry[] };
   const bySample = new Map<string, IndexedFileEntry>();

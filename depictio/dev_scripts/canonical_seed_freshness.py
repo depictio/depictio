@@ -39,7 +39,7 @@ from typing import Any
 
 import polars as pl
 
-from depictio.cli.cli.utils.templates import latest_template_version
+from depictio.api.v1.db_init_reference_datasets import ReferenceDatasetRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _AMPLISEQ_DIR = REPO_ROOT / "depictio/projects/nf-core/ampliseq"
@@ -66,8 +66,10 @@ class ProjectSeeds:
 PROJECTS: tuple[ProjectSeeds, ...] = (
     ProjectSeeds(
         name="ampliseq",
-        # The bundle db_init actually seeds: the highest shipped template version.
-        data_root=_AMPLISEQ_DIR / (latest_template_version(_AMPLISEQ_DIR) or ""),
+        # The bundle db_init actually seeds (pinned version, else the highest).
+        data_root=REPO_ROOT
+        / "depictio/projects"
+        / ReferenceDatasetRegistry.resolve_dataset_rel_path("ampliseq"),
         recipe_dirs=(
             _AMPLISEQ_DIR / "recipes",
             REPO_ROOT / "depictio/catalog",

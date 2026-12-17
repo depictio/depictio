@@ -4,6 +4,7 @@ Route functions are exercised directly with a mongomock-backed Beanie and a
 fake dashboards collection, as in ``test_filter_state_routes.py``.
 """
 
+import copy
 import functools
 from typing import cast
 
@@ -246,6 +247,36 @@ class TestTables:
         assert tables["samplesheet"]["eligible"] is True
         assert tables["samplesheet"]["key_columns"] == ["sample"]
         assert tables["stats"]["code"] == "not_metadata"
+
+    @beanie_setup
+    async def test_a_link_declared_by_tag_makes_its_source_eligible(self, monkeypatch):
+        # A project file names the two ends by tag, and the server stores them so.
+        by_tag = {
+            **_FakeProjects.doc,
+            "links": [
+                {
+                    "source_dc_id": "",
+                    "source_dc_tag": "samplesheet",
+                    "source_column": "sample",
+                    "target_dc_id": "",
+                    "target_dc_tag": "stats",
+                }
+            ],
+        }
+        monkeypatch.setattr(
+            annotation_routes.projects_collection,
+            "find_one",
+            lambda query, projection=None: copy.deepcopy(by_tag),
+        )
+
+        out = await get_annotation_tables(MAIN_ID, None, _user())
+
+        sheet = next(t for t in out["tables"] if t["tag"] == "samplesheet")
+        assert sheet["eligible"] is True
+        assert sheet["key_columns"] == ["sample"]
+        # The save path reads the project the same way.
+        await put_annotations(MAIN_ID, _payload(), _user())
+        assert await DashboardAnnotationsBeanie.find_all().count() == 1
 
     @beanie_setup
     async def test_open_to_a_temporary_account(self):

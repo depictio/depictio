@@ -2,7 +2,16 @@ from datetime import datetime
 from typing import Any
 
 from beanie import Document, PydanticObjectId
-from pydantic import BaseModel, EmailStr, Field, field_serializer, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    SerializationInfo,
+    field_serializer,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pymongo import IndexModel
 
 # from depictio.models.models.s3 import S3DepictioCLIConfig
@@ -109,6 +118,13 @@ class TokenBase(MongoModel):
     created_at: datetime = Field(default_factory=datetime.now)
     model_config = {"arbitrary_types_allowed": True}
     logged_in: bool = False
+    # Refresh-token rotation bookkeeping (see /auth/refresh): the refresh token
+    # that was valid *before* the last rotation, stored hashed only, plus when
+    # it was rotated. Presenting it again inside the grace window is a second
+    # tab racing the same refresh; past the window it is reuse and the whole
+    # session is revoked.
+    previous_refresh_token_hash: str | None = None
+    previous_refresh_rotated_at: datetime | None = None
 
     # Field serializers for Pydantic v2
     @field_serializer("id")
@@ -164,6 +180,9 @@ class MagicLinkTicket(MongoModel):
     expire_datetime: datetime
     used: bool = False
     created_at: datetime = Field(default_factory=datetime.now)
+    #: What the redemption counts as in the usage statistics: ``magic_link``
+    #: for a mailed/admin link, ``oidc:<provider>`` when SSO minted it.
+    login_method: str = "magic_link"
 
     @field_serializer("user_id")
     def serialize_user_id(self, user_id: PydanticObjectId) -> str:
@@ -316,10 +335,33 @@ class UserBaseUI(UserBase):
     # Set when an admin created the account with a password the person did not
     # choose; cleared by the first password change.
     must_change_password: bool = False
+    # True once someone chose this account's credentials: seeded from
+    # DEPICTIO_BOOTSTRAP_ADMIN_*, or claimed in single-user mode. The
+    # zero-config default admin (admin@example.com, random password) starts
+    # False, so its owner can claim it once without a current password.
+    credentials_claimed: bool = False
 
 
 class User(UserBaseUI):
     password: str
+
+    @model_serializer(mode="wrap")
+    def _serialize_without_password(self, handler, info: SerializationInfo):
+        """Never let the bcrypt hash leave the process through JSON.
+
+        Every path that turns a user into an API response serializes in JSON
+        mode — FastAPI response models (``FieldInfo.serialize``), FastAPI's
+        ``jsonable_encoder`` (``model_dump(mode="json")``), and the app's
+        ``CustomJSONResponse`` — so the hash is dropped from any response,
+        however deeply the ``User`` is nested. Python-mode dumps
+        (``model_dump()``) and Beanie's own BSON encoder — which iterates the
+        model's fields directly and never runs pydantic serializers — keep it,
+        so password checks (login, edit_password) and DB saves still work.
+        """
+        data = handler(self)
+        if info.mode == "json" and isinstance(data, dict):
+            data.pop("password", None)
+        return data
 
     @field_validator("password", mode="before")
     def hash_password(cls, v):
@@ -342,6 +384,7 @@ class User(UserBaseUI):
             display_name=self.display_name,
             sso_provider=self.sso_provider,
             must_change_password=self.must_change_password,
+            credentials_claimed=self.credentials_claimed,
         )
         return userbaseui
 
@@ -519,6 +562,31 @@ class RequestAdminCreateUser(BaseModel):
     def reject_hashed_password(cls, v):
         if v.startswith("$2b$"):
             raise ValueError("Password must be sent in plaintext, not pre-hashed")
+        return v
+
+
+class RequestAdminCredentials(BaseModel):
+    """Single-user mode: the owner names the default admin's email and password.
+
+    ``current_password`` is only needed once the credentials were claimed: the
+    zero-config admin's password is random, so nobody could supply it.
+    """
+
+    email: EmailStr
+    new_password: str = Field(min_length=8)
+    current_password: str | None = Field(default=None, max_length=128)
+
+    @field_validator("new_password", "current_password")
+    def reject_hashed_password(cls, v):
+        if v is not None and v.startswith("$2b$"):
+            raise ValueError("Password must be sent in plaintext, not pre-hashed")
+        return v
+
+    @field_validator("new_password")
+    def fits_bcrypt(cls, v):
+        # bcrypt refuses more than 72 bytes; counted in bytes, not characters.
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes long")
         return v
 
 

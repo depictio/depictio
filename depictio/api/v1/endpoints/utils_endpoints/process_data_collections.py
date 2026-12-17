@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -6,7 +7,7 @@ import pymongo
 from bson import ObjectId
 
 from depictio.api.v1.configs.config import MONGODB_URL, settings
-from depictio.api.v1.configs.logging_init import format_pydantic, logger
+from depictio.api.v1.configs.logging_init import logger
 from depictio.cli.cli.utils.helpers import process_data_collection_helper
 from depictio.models.models.cli import CLIConfig, UserBaseCLIConfig
 from depictio.models.models.projects import ProjectResponse
@@ -85,13 +86,19 @@ def sync_process_initial_data_collections() -> dict[str, Any]:
     projects_collection = db["projects"]
 
     # Get the admin user
-    admin_user = users_collection.find_one({"is_admin": True})
+    # The default admin, as `_default_admin()` resolves it (oldest by _id).
+    admin_user = users_collection.find_one(
+        {"is_admin": True, "is_anonymous": {"$ne": True}}, sort=[("_id", 1)]
+    )
     if not admin_user:
         logger.error("No admin user found in the database")
         return {"success": False, "message": "No admin user found in the database"}
 
     # Get the admin token
-    token = tokens_collection.find_one({"user_id": admin_user["_id"]})
+    token = tokens_collection.find_one(
+        {"user_id": admin_user["_id"], "expire_datetime": {"$gt": datetime.now()}},
+        sort=[("expire_datetime", -1)],
+    )
     if not token:
         logger.error(f"No token found for admin user {admin_user['email']}")
         return {
@@ -130,8 +137,7 @@ def sync_process_initial_data_collections() -> dict[str, Any]:
         **cli_storage_fields(settings),
     )
 
-    logger.debug(f"CLI config: {format_pydantic(cli_config)}")
-    logger.debug(f"CLI Config model dump: {cli_config.model_dump()}")
+    # SECURITY: never log the CLI config — it holds the admin access token.
 
     wf = project.workflows[0]
     dc_id = str(project.workflows[0].data_collections[0].id)

@@ -15,7 +15,7 @@
  * selections, and the single-render case is precisely the one where nothing else
  * on the band says what the offer will land on the dashboard as.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Anchor,
@@ -37,14 +37,19 @@ import type {
   CatalogOutputMatch,
   CatalogRender,
 } from 'depictio-react-core';
-import { catalogToolUrl, componentTypeVisual, defaultLayoutForType } from 'depictio-react-core';
+import { catalogToolUrl, componentTypeVisual, defaultLayoutForType, appUrl } from 'depictio-react-core';
+import { figureKindLabel } from '../../catalog-shared/renderKind';
 import {
   buildTileSnippet,
+  catalogRenderId,
   snippetNeedsBinding,
 } from '../../catalog-shared/tileSnippet';
 import PreviewLoading from '../shared/PreviewLoading';
 import DataPreviewTable from '../data/DataPreviewTable';
 import { useCatalogGlass } from './useCatalogGlass';
+import RenderSwitcher from '../../catalog-shared/RenderSwitcher';
+import type { SwitcherRender } from '../../catalog-shared/RenderSwitcher';
+import { firstRender } from '../../catalog-preview/renderGroups';
 
 export type VizKinds = Map<string, AdvancedVizKindDescriptor>;
 
@@ -61,7 +66,7 @@ interface CatalogPreviewPanelProps {
 /** What distinguishes one render of an output from its siblings. */
 export function renderVariant(render: CatalogRender, vizKinds: VizKinds): string {
   if (render.kind) return vizKinds.get(render.kind)?.label ?? render.kind.replace(/_/g, ' ');
-  if (render.visu_type) return render.visu_type;
+  if (render.visu_type) return figureKindLabel(render);
   if (render.aggregation)
     return render.column ? `${render.aggregation} · ${render.column}` : render.aggregation;
   if (render.code) return 'custom code';
@@ -89,19 +94,19 @@ export function matchTitle(match: CatalogOutputMatch): string {
   return match.origin_tool ? `${name} (${match.origin_tool})` : name;
 }
 
-const PREVIEW_BASE = '/depictio/api/v1/catalog/output';
+const PREVIEW_BASE = appUrl('/depictio/api/v1/catalog/output');
 
 // DashboardGrid's lg-breakpoint geometry (see DashboardGrid.tsx). Mirrored here
 // so the preview frame is the same box the component gets on the dashboard.
 const GRID_COLS = 8;
 const GRID_ROW_HEIGHT = 100;
 const GRID_MARGIN_X = 12;
-const GRID_MARGIN_Y = 4;
+const GRID_MARGIN_Y = 12;
 // Empty room left below a card's tile inside the iframe.
 //
 // An iframe clips at its viewport edge no matter the z-index, and a metric
 // strip's tooltip (the Tukey five-number summary, a top-N breakdown) is taller
-// than the 204px a 2x2 card tile gets — so framed at exactly the tile size the
+// than the 212px a 2x2 card tile gets — so framed at exactly the tile size the
 // tooltip was cut in half with no way to reach the rest of it. The tile keeps
 // its real size; the headroom is transparent and only exists for what the tile
 // raises above itself.
@@ -182,7 +187,7 @@ const OutLink: React.FC<{ href: string; icon: string; label: string }> = ({
   icon,
   label,
 }) => (
-  <Anchor href={href} target="_blank" rel="noreferrer" size="xs" title={href}>
+  <Anchor href={appUrl(href)} target="_blank" rel="noreferrer" size="xs" title={href}>
     <Group gap={4} wrap="nowrap" component="span" display="inline-flex">
       <Icon icon={icon} width={13} />
       <Text span>{label}</Text>
@@ -218,7 +223,9 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   onDirectAdd,
 }) => {
   const { tone } = useCatalogGlass();
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState(() =>
+    firstRender(match.renders_as.map((r) => r.component)),
+  );
   const [copied, setCopied] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   // Each selection reloads the whole single-file preview bundle, which is not
@@ -234,11 +241,23 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   // in-process draft context the builder's own preview uses.
   const [previewOverrides, setPreviewOverrides] = useState<Record<string, unknown> | null>(null);
   const renders = match.renders_as;
+  // Same switcher as the catalog site: kinds first, then the kind's renders.
+  const switcherRenders = useMemo<SwitcherRender[]>(
+    () =>
+      renders.map((r) => ({
+        type: r.component,
+        kind: renderVariant(r, vizKinds) || componentTypeVisual(r.component).label,
+        title: r.title,
+        hint: r.kind ? renderHint(r, vizKinds) : undefined,
+      })),
+    [renders, vizKinds],
+  );
 
   // A newly selected output may offer fewer renders than the previous one, and
   // its source data is a different collection.
   useEffect(() => {
-    setSelectedIdx(0);
+    // Opens on the first plot, whatever the authored order put first.
+    setSelectedIdx(firstRender(match.renders_as.map((r) => r.component)));
     setSourceOpen(false);
     setPreviewOverrides(null);
   }, [match.output_id, match.dc_id]);
@@ -272,7 +291,9 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   }, [viewportEl]);
 
   const current = renders[selectedIdx] ?? renders[0];
-  const renderId = `${match.output_id}-${selectedIdx}`;
+  // The bundle numbers renders over the output's full list; a columns match
+  // offers only some, so use the position the server sent, not the tab's.
+  const renderId = catalogRenderId(match.output_id, current, selectedIdx);
   const tileBox = defaultLayoutForType(current?.component ?? '', 'right', 0);
   const box = { ...tileBox, ...(PREVIEW_BOX[current?.component ?? ''] ?? {}) };
   const tileHeight = box.h * GRID_ROW_HEIGHT + (box.h - 1) * GRID_MARGIN_Y;
@@ -370,7 +391,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
         className="bgl-cat-bar"
         style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
       >
-        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: '1 1 0' }}>
           <Badge variant="dot" color={tone} size="sm" style={{ flexShrink: 0 }}>
             {toolName}
           </Badge>
@@ -386,7 +407,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
             </Code>
           </Tooltip>
           {match.description && (
-            <Text size="xs" c="dimmed" lineClamp={1} style={{ minWidth: 0 }}>
+            <Text size="xs" c="dimmed" truncate="end" style={{ minWidth: 0, flex: '1 1 0' }}>
               {match.description}
             </Text>
           )}
@@ -474,8 +495,10 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                   </ActionIcon>
                 </Tooltip>
               </Popover.Target>
-              <Popover.Dropdown p="sm">
-                <Stack gap={6}>
+              {/* Bounded: a long line scrolls inside the box, the popover never
+                  widens past the viewport. */}
+              <Popover.Dropdown p="sm" style={{ maxWidth: 'min(640px, calc(100vw - 32px))' }}>
+                <Stack gap={6} style={{ minWidth: 0 }}>
                   <Group justify="space-between" wrap="nowrap" gap="xs">
                     <Text size="xs" c="dimmed">
                       Paste under a dashboard&rsquo;s <Code fz={10}>components:</Code>
@@ -492,7 +515,16 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                       </ActionIcon>
                     </Tooltip>
                   </Group>
-                  <Code block fz={11} style={{ whiteSpace: 'pre', overflowX: 'auto' }}>
+                  <Code
+                    block
+                    fz={11}
+                    style={{
+                      whiteSpace: 'pre',
+                      overflow: 'auto',
+                      maxWidth: '100%',
+                      maxHeight: 'min(60vh, 420px)',
+                    }}
+                  >
                     {useSnippet}
                   </Code>
                   {snippetUnbound ? (
@@ -537,48 +569,13 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
       </Group>
 
       {/* Render switcher — see the file header for why it is unconditional. */}
-      <Group
-        px="lg"
-        py={6}
-        gap={4}
-        wrap="wrap"
+      <RenderSwitcher
         className="bgl-cat-tabs"
-        style={{
-          borderBottom: '1px solid var(--mantine-color-default-border)',
-          flexShrink: 0,
-        }}
-      >
-        {renders.map((r, i) => {
-          const visual = componentTypeVisual(r.component);
-          const variant = renderVariant(r, vizKinds);
-          const hint = renderHint(r, vizKinds);
-          const active = selectedIdx === i;
-          return (
-            <Tooltip key={i} label={hint} withArrow multiline maw={300} disabled={!hint}>
-              <Button
-                size="xs"
-                variant={active ? 'light' : 'subtle'}
-                color={visual.color}
-                leftSection={<Icon icon={visual.icon} width={13} />}
-                data-testid="catalog-render-tab"
-                data-render-index={i}
-                data-component={r.component}
-                onClick={() => setSelectedIdx(i)}
-                // Mantine's button label is `overflow: hidden` on a line box the
-                // same height as the font, so descenders (the g in "coverage",
-                // "average") are cut off. Giving the label real leading and
-                // letting it overflow removes the whole class of clipping.
-                styles={{
-                  root: { fontWeight: active ? 600 : 400, flexShrink: 0 },
-                  label: { lineHeight: 1.5, overflow: 'visible' },
-                }}
-              >
-                {variant || visual.label}
-              </Button>
-            </Tooltip>
-          );
-        })}
-      </Group>
+        renders={switcherRenders}
+        selectedIdx={selectedIdx}
+        onSelect={setSelectedIdx}
+        tabsColor={tone}
+      />
 
       {/* Preview framed at the box the component will actually get.
         *
@@ -587,7 +584,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
         * dashboard, not a banner. The frame reuses `defaultLayoutForType` —
         * the same function that writes the layout entry on add — and the
         * DashboardGrid geometry it is expressed in (cols=8, rowHeight=100,
-        * margin=[12, 4] at lg), so the box is arithmetic rather than a guess
+        * margin=[12, 12] at lg), so the box is arithmetic rather than a guess
         * and cannot drift from what lands on the grid.
         *
         * Width is CSS rather than a measured container: one column is
@@ -627,7 +624,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
           {previewLoading && <PreviewLoading label="Loading preview…" />}
           <iframe
             key={previewUrl}
-            src={previewUrl}
+            src={appUrl(previewUrl)}
             onLoad={() => setLoadedUrl(previewUrl)}
             style={{
               width: '100%',

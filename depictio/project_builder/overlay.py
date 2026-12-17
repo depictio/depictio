@@ -301,6 +301,20 @@ def _scan_location(dc: dict[str, Any]) -> tuple[str | None, list[str]]:
     return None, []
 
 
+def _wildcard_defs(dc: dict[str, Any]) -> list[dict[str, str]]:
+    """``[{name, regex}]`` of a scan's wildcards: what each ``{name}`` of the pattern
+    matches, so the builder can match an edited pattern the way the scan reads it."""
+    scan = _config(dc).get("scan")
+    parameters = (scan.get("scan_parameters") if isinstance(scan, dict) else None) or {}
+    regex_config = parameters.get("regex_config") if isinstance(parameters, dict) else None
+    wildcards = regex_config.get("wildcards") if isinstance(regex_config, dict) else None
+    return [
+        {"name": str(w["name"]), "regex": str(w["wildcard_regex"])}
+        for w in wildcards or []
+        if isinstance(w, dict) and w.get("name") and w.get("wildcard_regex")
+    ]
+
+
 def _variable_names(raw: dict[str, Any]) -> set[str]:
     variables = _section(raw).get("variables")
     return {
@@ -350,6 +364,7 @@ def _describe_collection(dc: dict[str, Any], version: str | None) -> dict[str, A
         "kind": kind,
         "location": location,
         "wildcards": wildcards,
+        "wildcard_defs": _wildcard_defs(dc) if kind == "scan" else [],
         "variables": variables,
         "edit": edit,
         "recipe": (_config(dc).get("transform") or {}).get("recipe") if kind == "recipe" else None,

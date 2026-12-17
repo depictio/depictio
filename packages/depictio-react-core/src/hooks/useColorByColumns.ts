@@ -1,7 +1,8 @@
+import { useComputedColorScheme, useMantineTheme } from '@mantine/core';
 import { useEffect, useMemo, useState } from 'react';
 
 import { fetchUniqueValues, type StoredMetadata } from '../api';
-import { stableColorMap } from '../colors';
+import { plotOverflow, stableColorMap } from '../colors';
 import { fetchSpecsCached, multiqcDcIds } from '../dcSpecs';
 import type { ColorByState } from '../selectionGroups';
 
@@ -98,6 +99,8 @@ export function useCategoricalColumns(
 export interface ColorByColumnRender {
   columnName: string;
   colorMap?: Record<string, string>;
+  /** The collection the palette was read from (first one carrying the column). */
+  dcId?: string;
 }
 
 /**
@@ -109,6 +112,9 @@ export function useColorByColumnRender(
   colorBy: ColorByState,
   columns: ColorByColumn[],
 ): ColorByColumnRender | undefined {
+  const theme = useMantineTheme();
+  const overflow = plotOverflow(theme);
+  const scheme = useComputedColorScheme('light');
   const columnName = colorBy.kind === 'column' ? colorBy.columnName : null;
   const dcId = useMemo(() => {
     if (!columnName) return null;
@@ -125,15 +131,16 @@ export function useColorByColumnRender(
     }
     // Column selected but universe still unknown: color without a map rather
     // than blocking the recolor on the values request.
-    setRender({ columnName });
+    setRender({ columnName, ...(dcId ? { dcId } : {}) });
     if (!dcId) return;
     fetchUniqueValues(dcId, columnName)
       .then((values) => {
         if (cancelled || values.length === 0) return;
-        const stable = stableColorMap(values);
+        const stable = stableColorMap(values, null, null, scheme, overflow);
         setRender({
           columnName,
           colorMap: Object.fromEntries(stable.universe.map((v) => [v, stable.get(v)])),
+          dcId,
         });
       })
       .catch(() => {
@@ -142,7 +149,7 @@ export function useColorByColumnRender(
     return () => {
       cancelled = true;
     };
-  }, [columnName, dcId]);
+  }, [columnName, dcId, overflow, scheme]);
 
   return render;
 }

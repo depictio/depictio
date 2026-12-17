@@ -3,6 +3,1158 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.25.1
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.1</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: accept DBRef group members; S3 pre-check tolerates denied ListBuckets ([#1596](https://github.com/depictio/depictio/pull/1596)) [bd6f9bbfa]
+
+#### Other Changes 📝
+
+* Bump version: 1.25.0 → 1.25.1 [962132266]
+* perf(viewer): faster tab switch and dashboard boot ([#1612](https://github.com/depictio/depictio/pull/1612)) [6ae97f22c]
+* fix(viewer): keep ?before_run across tabs and name the compare baseline ([#1593](https://github.com/depictio/depictio/pull/1593)) [0bfb539b5]
+* fix(viewer): read component type colours from the shared palette ([#1589](https://github.com/depictio/depictio/pull/1589)) [4bd88a39e]
+* fix(advanced-viz): serve only the lead entity of a large molecule_3d table ([#1594](https://github.com/depictio/depictio/pull/1594)) [d6aa9cbf9]
+* fix(report): record card, ranked table and 3D structure follow the exported state in the PDF ([#1610](https://github.com/depictio/depictio/pull/1610)) [a5234920a]
+* fix(ingest): drop files removed from a run; deadline for hung ingestion steps ([#1611](https://github.com/depictio/depictio/pull/1611)) [b2d3aaea5]
+* fix(code-mode): offline to_pandas without pyarrow, memory budget default from cgroup ([#1607](https://github.com/depictio/depictio/pull/1607)) [7f8b7bfc0]
+* fix(nf-core): do not report a release a person already reviewed ([#1602](https://github.com/depictio/depictio/pull/1602)) [6315d13d7]
+* fix(api): run index setup and migration recovery on every boot ([#1600](https://github.com/depictio/depictio/pull/1600)) [ab802ef6b]
+* Log ingestion progress at INFO in Celery workers; emit template/params notices once ([#1580](https://github.com/depictio/depictio/pull/1580)) [183f8d9bc]
+* Figure builder: name the bad size or column parameter instead of a generic error ([#1579](https://github.com/depictio/depictio/pull/1579)) [6985caa97]
+* render_figure: answer an unavailable Delta table with a 404 instead of a 500 ([#1578](https://github.com/depictio/depictio/pull/1578)) [b4018f263]
+* fix(screenshots): dual-theme screenshots failed with "datetime is not JSON serializable" after token rotation ([#1577](https://github.com/depictio/depictio/pull/1577)) [ba7a37860]
+* fix(cli): refresh drops the MultiQC reports of a removed run; lighter local viewer builds ([#1576](https://github.com/depictio/depictio/pull/1576)) [7069b3668]
+* Login rate limit: real client address, count wrong passwords only, configurable ([#1588](https://github.com/depictio/depictio/pull/1588)) [b06e6c0d3]
+* Figure code: only editors (or admins) can add new code when saving a dashboard ([#1586](https://github.com/depictio/depictio/pull/1586)) [c9fd3544d]
+* fix(viewer): Split/Overlay by a metadata column now reaches MultiQC tiles ([#1581](https://github.com/depictio/depictio/pull/1581)) [4513101d6]
+* fix(split): a group drawn on a leaf of the link graph splits its siblings ([#1585](https://github.com/depictio/depictio/pull/1585)) [51fadba57]
+* Update CHANGELOG.md for v1.25.0 [49d247c56]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.25.0
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.0</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.15 → 1.25.0 [6758207cf]
+* feat(data): multi-sheet Excel upload, sheet picker and one table per sheet ([#1525](https://github.com/depictio/depictio/pull/1525)) ([#1528](https://github.com/depictio/depictio/pull/1528)) [af3a03fdb]
+* feat(auth): internal read-only access and project visibility in three positions ([#1526](https://github.com/depictio/depictio/pull/1526)) ([#1532](https://github.com/depictio/depictio/pull/1532)) [350b84cda]
+* fix(ui): dashboard polish, even grid gaps, slider labels, sankey sort, donut, table headers ([#1536](https://github.com/depictio/depictio/pull/1536)) [102baf7b9]
+* feat(ui): Inter everywhere and centralised, slightly larger chart font sizes ([#1535](https://github.com/depictio/depictio/pull/1535)) [a7bcf0889]
+* feat(figures): several Y columns, secondary axis, sunburst and treemap ([#1522](https://github.com/depictio/depictio/pull/1522)) ([#1531](https://github.com/depictio/depictio/pull/1531)) [dec95a17e]
+* feat(figures): guided shapes for Sankey and ComplexHeatmap (long list, flow weight, per-axis clustering) ([#1530](https://github.com/depictio/depictio/pull/1530)) [5ea8aa720]
+* feat(map): country-level world map without GeoJSON ([#1523](https://github.com/depictio/depictio/pull/1523)) ([#1529](https://github.com/depictio/depictio/pull/1529)) [e2d39337f]
+* feat(cli): export a dashboard to qmd, HTML, PDF or offline HTML ([#1517](https://github.com/depictio/depictio/pull/1517)) [e1cdfc854]
+* Update CHANGELOG.md for v1.24.15 [61129b5e6]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.15
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.15</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.14 → 1.24.15 [897223229]
+* ci(security): daily CVE watch and security-only dependency fixes ([#1556](https://github.com/depictio/depictio/pull/1556)) [965d0bd9e]
+* fix(report): open the HTML report in light, keep Dashboard/Code icons in the sticky bar ([#1520](https://github.com/depictio/depictio/pull/1520)) [96c76c338]
+* fix(helm): forward the offline export flags to the API and the worker ([#1519](https://github.com/depictio/depictio/pull/1519)) [4e75757d1]
+* fix(api): enforce project access on deprecated /dashboards/{id}/yaml/family ([#1534](https://github.com/depictio/depictio/pull/1534)) [8e15ede2f]
+* Update CHANGELOG.md for v1.24.14 [45a2ae4c7]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.14
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.14</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.13 → 1.24.14 [2f3ddb217]
+* fix(manhattan): categories are coloured when no colorway is set ([#1573](https://github.com/depictio/depictio/pull/1573)) [5dd4ef586]
+* fix(builder): link check shows how many more values it counts ([#1571](https://github.com/depictio/depictio/pull/1571)) [012b5c14b]
+* fix(structure): temporary users read the structure cache only ([#1568](https://github.com/depictio/depictio/pull/1568)) [9a931ee29]
+* fix(catalog): the preview iframe loads on instances that require sign-in ([#1572](https://github.com/depictio/depictio/pull/1572)) [c2f08cbe2]
+* Update CHANGELOG.md for v1.24.13 [0547d78d0]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.13
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.13</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: refreshing an unchanged MultiQC collection succeeds; seed the UpSet note ([#1570](https://github.com/depictio/depictio/pull/1570)) [00d8d7bbb]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.12 → 1.24.13 [c10131710]
+* feat(local): serve depictio under a proxy path prefix (JupyterHub) ([#1565](https://github.com/depictio/depictio/pull/1565)) [6c2dbd185]
+* fix(scan): store the run of a flat S3 prefix, with what each scan found ([#1569](https://github.com/depictio/depictio/pull/1569)) [836e59214]
+* fix(projects): show what a recipe collection was built from ([#1567](https://github.com/depictio/depictio/pull/1567)) [7d1861a75]
+* fix(ampliseq): regenerate the reference dashboards after the UpSet note ([#1566](https://github.com/depictio/depictio/pull/1566)) [bab2ed452]
+* Update CHANGELOG.md for v1.24.12 [aa2283209]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.12
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.12</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.11 → 1.24.12 [11e0ed8b7]
+* docs(ampliseq): the UpSet tile says it follows the group filter, not a sample pick ([#1562](https://github.com/depictio/depictio/pull/1562)) [94ecfcb0b]
+* fix(viewer): active-filter clear cross stays under the pointer; builder shows the workflow picker ([#1561](https://github.com/depictio/depictio/pull/1561)) [64c689cf6]
+* Codespace workshop-cli: DEPICTIO_VERSION 1.24.11, the version the workshop server runs ([#1559](https://github.com/depictio/depictio/pull/1559)) [9ff021fe2]
+* Update CHANGELOG.md for v1.24.11 [b0d1c98d4]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.11
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.11</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.10 → 1.24.11 [60dc5bb3e]
+* MultiQC: dedupe build_multiqc_prerender enqueue, prewarm skips S3-prerendered DCs and DCs under build ([#1558](https://github.com/depictio/depictio/pull/1558)) [d53c06ad1]
+* Builder links check: read a wildcard column from every file name, mark sampled counts as partial ([#1557](https://github.com/depictio/depictio/pull/1557)) [6fd5b7594]
+* Export: one modal for every output, the dashboard alone included ([#1555](https://github.com/depictio/depictio/pull/1555)) [b1c6976df]
+* Update CHANGELOG.md for v1.24.10 [a4c401b53]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.10
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.10</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.9 → 1.24.10 [13d6cc2d6]
+* Project builder and catalog: the Day 2 builder flow (feat/builder-project-file) ([#1550](https://github.com/depictio/depictio/pull/1550)) [675ba0323]
+* Update CHANGELOG.md for v1.24.9 [53a8d1f9e]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.9
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.9</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.8 → 1.24.9 [eb9b97c0d]
+* fix(upset): annotation tracks keep their category colours under per-set intersection colouring ([#1553](https://github.com/depictio/depictio/pull/1553)) [309756c9d]
+* Update CHANGELOG.md for v1.24.8 [4f43a15e8]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.8
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.8</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.7 → 1.24.8 [76f4c3da3]
+* test(ampliseq): guard the shared filter panel of the reference seeds ([#1551](https://github.com/depictio/depictio/pull/1551)) [64db413c3]
+* ampliseq: habitat colours as on showcases, phylum colour on the Overview tree ([#1549](https://github.com/depictio/depictio/pull/1549)) [fec066d51]
+* fix(figure): cap glibc malloc arenas so the code-mode RLIMIT_AS cap holds on many-core hosts ([#1548](https://github.com/depictio/depictio/pull/1548)) [4d4ee8498]
+* Update CHANGELOG.md for v1.24.7 [c1e03d318]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.7
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.7</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: https METADATA_FILE from a run, and columns after a UI table replace ([#1538](https://github.com/depictio/depictio/pull/1538)) [95ad2e209]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.6 → 1.24.7 [fd795420f]
+* fix(dashboards): hide the genome browser and seed tiles bound to a collection the project does not hold ([#1544](https://github.com/depictio/depictio/pull/1544)) [4d1a8488e]
+* viralrecon 3.0.0 template 2.6.0: optional sample metadata, group colours, tracks optional ([#1547](https://github.com/depictio/depictio/pull/1547)) [d93a8db1a]
+* Seed: pin the ampliseq reference project and dashboards to template 2.18.0 ([#1546](https://github.com/depictio/depictio/pull/1546)) [b08248f6b]
+* fix(ampliseq 3.1.0): text tiles read primer_fwd / primer_rev, not FW_primer / RV_primer ([#1545](https://github.com/depictio/depictio/pull/1545)) [75f2962ad]
+* Catalog CLI and site: remote fallback, readable info, preview fixes ([#1518](https://github.com/depictio/depictio/pull/1518)) [1c71206e4]
+* fix(viewer): keep the coach card's arrow on the card's edge ([#1537](https://github.com/depictio/depictio/pull/1537)) [fbb5df07c]
+* fix(annotations): a link declared by tag makes its table eligible for Metadata ([#1521](https://github.com/depictio/depictio/pull/1521)) [18db4f3e5]
+* fix(cli): a project ingested from a template is Private unless --public ([#1516](https://github.com/depictio/depictio/pull/1516)) [733f94b9a]
+* feat(project-builder): the CLI builder writes project.yaml next to the data ([#1512](https://github.com/depictio/depictio/pull/1512)) [50449762b]
+* Update CHANGELOG.md for v1.24.6 [473b63703]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.6
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.6</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.5 → 1.24.6 [2872d1640]
+* fix(project-builder): open behind code-server, Codespaces and JupyterHub proxies [ff62e67f9]
+* Update CHANGELOG.md for v1.24.5 [8ee03b227]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.5
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.5</summary>
+
+### Changes 📜
+
+#### Chores 🧹
+
+* ci: install an exact CLI version and expect Python 3.14 to be refused [44de00a52]
+* ci: test the CLI install on learners' systems, and a CLI-only workshop codespace [468f61a0c]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.4 → 1.24.5 [dec988213]
+* feat(project-builder): --base-url to run behind a JupyterHub proxy [710a5569f]
+* fix(local): up's Stop hint names the home when DEPICTIO_LOCAL_HOME is set [5788834de]
+* feat(local): depictio local dev starts a worktree's stack in one command (refs #1502) [903d6fd26]
+* chore(deps): lock watchfiles for the local extra [3c237ac89]
+* feat(local): up --code runs a worktree's code; --reload on native fs events (refs #1502) [3616351bd]
+* fix(local): listing the viewer cache no longer marks every entry as used [632a366e6]
+* feat(local): depictio local cache list/prune for shared env and viewer caches (refs #1502, #1486) [5bfcbac95]
+* chore(pnpm): pin pnpm 10.34.9 via packageManager (refs #1502) [d964bd763]
+* feat(local): homes record their code; worktree prune script (refs #1502) [eba1b335f]
+* feat(local): one shared native env for every local home (refs #1502) [c421e69ae]
+* feat(local): share viewer builds across worktrees by source hash (refs #1486, #1502) [83933046e]
+* feat(local): depictio local clone forks an ingested home copy-on-write (refs #1502) [2d9de6175]
+* chore(tool-studio): regenerate figure modules snapshot [98a028f22]
+* fix(figure): grouped legends never show __depictio_group__ ([#1430](https://github.com/depictio/depictio/pull/1430)) [6e5ccd4a3]
+* feat(cli): depictio local list / prune for stale homes (refs #1502) [576e79d55]
+* fix(figure): box plot honours Color by ([#1503](https://github.com/depictio/depictio/pull/1503)) [63d220205]
+* fix(card): grouped gauges fit the card ([#1431](https://github.com/depictio/depictio/pull/1431)) [d55c657a1]
+* Update CHANGELOG.md for v1.24.4 [0679241da]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.4
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.4</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: catalog recipe links from the package folder; regenerate figureParams [8aefb0c13]
+
+#### Chores 🧹
+
+* ci: keep numpy and pandas at their pins when reinstalling polars-lts-cpu [37c193034]
+* chore: regenerate the tool-studio figure module snapshot [b44a96af8]
+* chore: regenerate the tool-studio module snapshots, format the RULES.md example [3378438b2]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.3 → 1.24.4 [895320a48]
+* fix(tests): pin px's polars sort of tied x in the trendline fixture too [a2cf3cb78]
+* fix(tests): pin the trendline fixture to a stable sort of tied x [be40e80e1]
+* fix(cli): the dry run lists only the variables a template declares [7080c0fc3]
+* fix(projects): the collection plan shows a tree as a tree [1e513cf79]
+* feat(catalog): catalog info links each recipe to its source on GitHub [4b955fbad]
+* fix(figure-builder): a parameter field stays in its column [ecf705eb1]
+* fix(project-builder): a file of an S3 run is not a linked file [d4cfd06af]
+* fix(project-builder): the file tree tints a collection's files and goes to them [cfc01226b]
+* fix(project-builder): mark a template's files in the file tree [635434bbf]
+* fix(split): a panel that draws nothing is not shown [ca89d55d3]
+* fix(project-builder): say what each collection kind is in plain words [8b2ea011c]
+* fix(project-builder): list each template collection's files when adjusting a template [2d31135a1]
+* fix(figures): marker symbol picks a column, trendlines survive infinite values [ddc63883d]
+* fix(builder): name the data collection step plainly and put Create component in the footer [babf2204c]
+* fix(dashboards): auto category colours are filled once a from_run ingestion ends [3b855757c]
+* fix(versioning): a copy saved tab by tab is one version [6c18dd699]
+* fix(guide): the Analysis demo gives a split figure the whole row [28f4561f4]
+* fix(ampliseq): the PCoA colour and the UpSet sets use the dashboard's GROUP_COL [1b9c18221]
+* fix(viewer): Split draws once per group every figure the server cannot cut ([#1476](https://github.com/depictio/depictio/pull/1476)) [e1a9e860c]
+* feat(ampliseq): template 1.8.0, code figures facet by group, tiles laid out for Split ([#1476](https://github.com/depictio/depictio/pull/1476)) [f8ad91e37]
+* fix(viewer): one rule for x and Reset on lasso and label groups; Compare arms Analysis ([#1476](https://github.com/depictio/depictio/pull/1476)) [1c8f006ba]
+* fix(viewer): MultiQC plots, General Stats and maps follow Analysis groups ([#1476](https://github.com/depictio/depictio/pull/1476)) [31bd8c425]
+* fix(heatmap): split panels share row order and colour range, an empty panel says so ([#1476](https://github.com/depictio/depictio/pull/1476)) [9a5cf1ce8]
+* fix(viewer): Split adds an "Other" panel, so one Analysis group splits too; phylo policy per view ([#1476](https://github.com/depictio/depictio/pull/1476)) [526c6b443]
+* fix(api): group filters can exclude, so a split draws the samples in no group as "Other" ([#1476](https://github.com/depictio/depictio/pull/1476)) [039d76ae1]
+* fix(helm): cap Redis memory, evicting the cache before anything else [3516922a1]
+* Update CHANGELOG.md for v1.24.3 [c2ad876b3]
+* fix(cli): the dry run of a sequencing-runs template counts what ingestion reads [ed6d4a180]
+* fix(cli): dry run sets apart an optional scan matching no file too ([#1478](https://github.com/depictio/depictio/pull/1478)) [97f052aa3]
+* fix(cli): GROUP_COL prefers the template default and real groups; dry run counts optional absences apart ([#1478](https://github.com/depictio/depictio/pull/1478)) [6e7a33d4b]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.3
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.3</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.2 → 1.24.3 [681f54a56]
+* fix(viewer): the dashboard settings always open on About for a reader [905707f4b]
+* fix(api): a filter aimed at another table is skipped quietly [73962470e]
+* fix(serverless): a failed public report logs the end of its render's log [a10200645]
+* Update CHANGELOG.md for v1.24.2 [f070f96a5]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.2
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.2</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.24.1 → 1.24.2 [580dca406]
+* fix(advanced-viz): an unset control falls back to its default [afa41cbf8]
+* fix(serverless): a public build whose worker dies is delivered again [00ebb959b]
+* fix(viewer): the Export section offers the ready copy first [50cfc31ba]
+* Update CHANGELOG.md for v1.24.1 [e9ec563a3]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.1
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.1</summary>
+
+### Changes 📜
+
+#### Documentation Updates 📚
+
+* docs: add CITATION.cff (GitHub cite button + Zenodo DOI) ([#1484](https://github.com/depictio/depictio/pull/1484)) [91758e031]
+
+#### Other Changes 📝
+
+* Bump version: 1.24.0 → 1.24.1 [a17a1c60f]
+* test(e2e): the builder's template call carries the data root [f246a8049]
+* fix(cli,project-builder): the project file reads a bucket; no // from a root's trailing slash [aac1973a4]
+* fix(project-builder): no legacy project_type in the YAML, icons on the switch [b8121be79]
+* fix(project-builder): download the project file, the template one click away [242de4abb]
+* feat(static-export): offline files for a public dashboard's visitors, ready copies and their own view ([#1480](https://github.com/depictio/depictio/pull/1480)) ([#1487](https://github.com/depictio/depictio/pull/1487)) [355c5f01b]
+* Update CHANGELOG.md for v1.24.0 [87a0e9ed6]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.24.0
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.24.0</summary>
+
+### Changes 📜
+
+#### New Features ✨
+
+* feat: offline exports round two, report layer and report editor ([#1457](https://github.com/depictio/depictio/pull/1457)) ([#1472](https://github.com/depictio/depictio/pull/1472)) [e33a4e8f7]
+* feat: shared depictio palette, automatic figure marks and faithful catalog previews ([#1474](https://github.com/depictio/depictio/pull/1474)) [f73105708]
+
+#### Other Changes 📝
+
+* Bump version: 1.23.1 → 1.24.0 [e203933e6]
+* feat(auth): claim the default admin in single-user mode, admin sign-in in public mode ([#1469](https://github.com/depictio/depictio/pull/1469)) [876f71d4f]
+* fix(auth): seed the default admin in public mode too ([#1435](https://github.com/depictio/depictio/pull/1435)) [e509265fb]
+* dev(docs-shots): capture docs screenshots against depictio local up [6b8d91d87]
+* docs(tool-studio): capture spec for the v1.23 Studio, light and dark, outside the repo [050727b9c]
+* ci(allinone): nf-core pipeline matrix off the build-recipe PR gate [5191f794e]
+* Update CHANGELOG.md for v1.23.1 [bf404d26a]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.23.1
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.23.1</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: close the gaps the review of #1418 found [6ca3452f7]
+
+#### Other Changes 📝
+
+* Bump version: 1.23.0 → 1.23.1 [0f1fa45b0]
+* fix(viewer): a funnel set cut at its limit narrows nothing ([#1418](https://github.com/depictio/depictio/pull/1418)) [86f76d3ee]
+* fix(protein): judge a tile pick against the filters its fetch keeps ([#1418](https://github.com/depictio/depictio/pull/1418)) [d76e22cdc]
+* fix(api): a search past the limit keeps the closest matches ([#1418](https://github.com/depictio/depictio/pull/1418)) [a3fab8958]
+* fix(viewer): find any value of a cut option list, keep picks in scope ([#1418](https://github.com/depictio/depictio/pull/1418)) [6fcb17ede]
+* feat(api): search a column's distinct values on the server ([#1418](https://github.com/depictio/depictio/pull/1418)) [43f155593]
+* fix(cli): leave the dashboards to an ingest of every collection ([#1418](https://github.com/depictio/depictio/pull/1418)) [8278d7516]
+* fix(cli): a tag-scoped ingest no longer records runs in the scan state ([#1418](https://github.com/depictio/depictio/pull/1418)) [43299c454]
+* fix(protein): open the logo on the picked family past 1,000 families ([#1418](https://github.com/depictio/depictio/pull/1418)) [b18a37834]
+* fix(delta): read commit info from deltalake 1.7's history generator ([#1467](https://github.com/depictio/depictio/pull/1467)) [ecb46a142]
+* feat(usage): self-hosted usage statistics replace the legacy analytics ([#1466](https://github.com/depictio/depictio/pull/1466)) [b3ed41785]
+* Update CHANGELOG.md for v1.23.0 [bc3c11de6]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.23.0
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.23.0</summary>
+
+### Changes 📜
+
+#### Chores 🧹
+
+* build: ship the gene tables once, from viewer/dist [1e0ab1674]
+* ci: the combined runtime's byte budget gets the add-on floors' headroom [bc9a4811d]
+* build: ship the report runtime wherever a report is rendered [0a4bf1938]
+
+#### Documentation Updates 📚
+
+* docs: the common trunk — one manifest, one runtime, two hosts [0a648abc3]
+
+#### Other Changes 📝
+
+* Bump version: 1.22.2 → 1.23.0 [76cc03226]
+* feat(catalog-site): landing page, tool grid and one-axis tool categories ([#1461](https://github.com/depictio/depictio/pull/1461)) [bc2aa7cbc]
+* fix(security): pin outbound connections to validated addresses, keep single-user local, slow down access-code guessing [f17912ee2]
+* fix(events): do not open the realtime WebSocket when events are off [3a338a50e]
+* test(e2e): seed the catalog walk's session once per tab [4ac8fed9d]
+* fix(security): keep key files readable by the server's container, run code figures without the resource module [531fe597b]
+* fix(security): rotate refresh tokens, gate figure code and media, harden migration and WebSocket auth [388592f99]
+* fix(security): confine server reads, check data collection access, keep secrets out of logs and listings, harden password sign-in [a7731ed78]
+* fix(auth): never return the password hash in API responses [46cb35ad9]
+* fix(cli): CLI.yaml readable across CLI and server versions [e6979657f]
+* fix(static): offline shims for the project joins API [299a3b04b]
+* feat(joins): create table joins from the web interface [b583d1751]
+* fix(uploads): sign in-process uploads with a token that has not expired [4cd317b34]
+* feat(export): static and notebook exports off by default, hidden in the UI [92058081b]
+* test(e2e): the label export test waits out the label's own autosave [ea48a756f]
+* ci(wheel): a 31 MB cap for main plus both offline runtimes [85a83f804]
+* ci(wheel): a 27 MB cap now that main alone is ~19.2 MB [869b26959]
+* refactor(notebook-export): one palette resolver, one colour normaliser, the funnel figure in the client [4a9acc885]
+* refactor(notebook-export): the report's CSS, JS and typst live in files [d71a2e621]
+* docs(claude-md): the report and the combined file share one runtime [6d8132485]
+* refactor(report-runtime): one static runtime for the report alone and the combined file [21bef18cc]
+* fix(report-runtime): the exported state is authoritative [cf40edb44]
+* fix(static-core): reference statistics and statistic tail cuts in the offline bundle [b3cc75f8c]
+* fix(notebook-export): no broad except of the export's swallows a soft time limit [c4a590a89]
+* fix(notebook-export): the notebook filters rows as the server does [fc0febd9e]
+* fix(notebook-export): headless extraction runs as its requester, bounded and owned [95e1e1cb4]
+* fix(notebook-export): the server render runs no author code, as its requester only [f8bb2a612]
+* refactor(serverless): extract the per-component freeze from both producers [cb697ca02]
+* fix(notebook-export): no request or author text reaches Quarto as a construct [2dacb8e60]
+* refactor(serverless): one public dist_static_dir() for the built static runtime [3d24a4a8f]
+* fix(serverless): only a caller who may export gets the data-reading preflight [f21704586]
+* fix(serverless): freeze each tab at the filter state the bundle opens it on [b75b3e0d1]
+* fix(viewer): offer the static export on the server's rule, never during a version preview [b2a29bf5c]
+* fix(serverless): a bundle ships only its project's collections, under one export rule [e00a98a2e]
+* Update CHANGELOG.md for v1.22.2 [3ef0ad538]
+* fix(serverless): bound BGZF inflation and escape <!-- in the bundle manifest [a4ef11488]
+* fix(serverless): static exports expire, and each one gets its own S3 key [9d9ad1e05]
+* fix(static-core): a run filter keeps the rows with no run, as the server does [3cb59a9e4]
+* feat(tool-studio): nf-core import, diagnostics and landing fixes from manual testing [c6613db7b]
+* feat(tool-studio): the Fixture step as a raw sample → recipe → fixture pipeline [27ddb04ed]
+* fix(viewer): declare OUT where the rose's settle-back animation uses it [fd3eb3013]
+* test(tool-studio): trust e2e no longer needs cached Pyodide wheels [af7866042]
+* test(catalog-conformance): refresh the qiime2_ancombc seed to the updated fixture [295d23b24]
+* fix(tool-studio): address review findings (untrusted code, data leaks, races, lossless import) [1d826da37]
+* feat(tool-studio): depictio's Paper chrome, theme and type, as in the serverless bundle [8715e4f2e]
+* feat(tool-studio): figure previews drawn by depictio's own figure code [0e12b970f]
+* feat(tool-studio): author recipes and run them in the browser (Pyodide + polars from the serverless runtime) [4f73bdc31]
+* fix(catalog): resolve a tool folder's own recipe in `validate --path`; regenerate-free ancombc fixture fix [f1de71c79]
+* fix(catalog-cli): validate loads an output's recipe even when it has a fixture [92e919f4a]
+* feat(tool-studio): CLI-parity validation, agent surface, static-core previews, multi-output entries [3506ec8bf]
+* chore(tool-studio): depend on depictio-static-core and ajv [a430a6bd8]
+* feat(tool-studio): schema coverage and UX fixes (stage 0 of the redesign) [2dc63016b]
+* fix(notebook-export): the theme's script and notes stay out of the runtime's markers [e23dd4d87]
+* feat(notebook-export): the "i" without the runtime, and no data badge on a failed tile [2dce69f30]
+* fix(notebook-export): PDF axis labels, section notes, card values, failed-tile captions [b2b90f46d]
+* style(notebook-export): a chevron for the contents toggle, a denser header bar [41d8b116d]
+* feat(static-runtime): the combined dashboard opens in the report's colour scheme [f17379464]
+* fix(notebook-export): a MultiQC figure is captioned by its plot's readable name [f71787f4c]
+* fix(notebook-export): the chrome opens the body, not the front matter [bb8e10c20]
+* test(static-runtime): open a tile in the dashboard from its own button [de98565b7]
+* test(notebook-export): the report theme's layers, and the Quarto hooks they rely on [3a3677f31]
+* feat(static-runtime): one action row per report tile, its info in sight [a2caf95b6]
+* style(notebook-export): sort the report theme import [085205864]
+* feat(notebook-export): HTML report chrome on Quarto's extension points [8205a07ba]
+* feat(notebook-export): PDF figures in a row drawn at their share of the column; General statistics as a table [dce29c399]
+* fix(notebook-export): the PDF holds the run parameters its links point to [8ab170c8b]
+* test(notebook-export): the PDF's structure; table headers wrap at their separators [57326bf2e]
+* feat(notebook-export): the PDF keeps the dashboard's structure [388aa44a7]
+* fix(notebook-export): no orphan link text, no aside in a printed heading [13de15606]
+* style(notebook-export): format the report chrome tests [af7b82734]
+* feat(notebook-export): a PDF in the report's type, with its own pages [aa0a8325d]
+* fix(notebook-export): one place per name at the top of the report [7aa1fff77]
+* fix(serverless): an add-on runs with AMD hidden [54e71637b]
+* fix(notebook-export): the stepper's marks keep their white icon [99c9afbd9]
+* fix(notebook-export): no 'Other formats' link from a single-file report [824e9b7f4]
+* fix(notebook-export): the title's buttons stay off the printed page [ab5c7d58e]
+* fix(report-runtime): a PDF render embeds no runtime [7f7b7bd4b]
+* test(report-runtime): the report fixture's contents list sits in the margin [a118ad55e]
+* style(notebook-export): indent the export modal's download buttons [81e9c89a7]
+* test(e2e): remove the report and combined fixture files when the worker exits [f8b11dad1]
+* feat(report-runtime): deep links to a tile, scheme-aware tiles, per-tab filters [ae8297384]
+* test(e2e): remove the static-runtime fixture files when the worker exits [6f2f927ff]
+* fix(notebook-export): printing prints every tab [13a58bd1e]
+* fix(export): a non-owner is no longer offered the dashboard-only export [0555ee956]
+* fix(serverless): one MultiQC sample expansion per collection; the soft time limit ends the export [9b5c0577e]
+* feat(notebook-export): the report follows the reader's colour scheme [1c94b25db]
+* feat(notebook-export): an optional PDF beside the HTML report [83e542a58]
+* feat(notebook-export): a report that reads like its dashboard [87eb1b8ab]
+* feat(static-runtime): the bundle's project page is the live one, offline [1761fb7d2]
+* feat(serverless): ship each collection's ingestion facts in the project summary [f9e910e57]
+* feat(notebook-export): render reports by default; the worker image ships Quarto [69580a486]
+* feat(combined): switch views from the chrome, not a floating pill [e9e5d34d6]
+* fix(combined): the report's static maps fall back to a blank basemap offline [be983de84]
+* fix(static-core): the combined host reads a structural window, not the DOM's [55f5a1a12]
+* fix(static-runtime): a one-line sidebar foot, and whole presence badges [90d54c496]
+* fix(serverless): GenomeSpy tiles fetch no font and no gene table offline [15ef511cb]
+* fix(static-core): no hidden trace on an axis Plotly orders by its data [38f72fc9a]
+* fix(static-runtime): an offline basemap survives the map's next render [ed00c7abd]
+* fix(serverless): name why a genome browser has no tracks to ship [de87244ee]
+* fix(serverless): wait for a cold MultiQC pre-render instead of omitting [b92957095]
+* fix(serverless): the preflight assumes the build's Python runtime mode [93fd9fbf8]
+* feat(viewer): export defaults to report + dashboard, separate outputs under Advanced [9fc667cc5]
+* feat(export): the combined report + dashboard file, producer to download [24538edd4]
+* feat(viewer): combined runtime, the report and the dashboard behind one switch [4cb6af0e7]
+* fix(notebook): an exported error never carries the worker's paths [416f386f9]
+* refactor(static-runtime): App host and report host become boot functions [6bedab9a7]
+* feat(static-core): one filter state, deep links and in-page CSS scoping for a combined file [549239b61]
+* test(e2e): public-mode token poll survives a navigation in flight [81f4edb3a]
+* test(serverless): trendline fixture compared to 1e-9, not byte for byte [f4e3aac51]
+* fix(serverless): bundles draw in the family's category colours [628a6dcc3]
+* feat(serverless): the real JBrowse view in static bundles, over shipped files [741980835]
+* docs(serverless): bundle navigation chrome in the RFC's compatibility notes [5831166d0]
+* fix(serverless): frozen maps keep their own basemap, and still draw offline [2263a33b8]
+* fix(static-runtime): open on a resolved colour scheme, not "auto" [a63591fb0]
+* feat(static-runtime): a sidebar foot made for a static file [bd88807ef]
+* feat(static-runtime): a read-only project page inside the bundle [d016c10f2]
+* fix(report): a section bar folded into the panel reads as a filter section [c33828047]
+* fix(notebook): the tree summary's group strip wears the group colours [d2719b726]
+* fix(report): mounted tiles keep the dashboard's colours and basemap, draw lazily [f5dfcbf57]
+* fix(serverless): every MultiQC logo resolves offline in a bundle [377360139]
+* feat(serverless): refit every px trendline kind in the browser [fa3af5b78]
+* fix(notebook-export): report reads like the dashboard, folded to its first tab [22e526348]
+* fix(notebook): native renderers draw in the dashboard's category colours [aa0d79297]
+* feat(serverless): manifest carries the rail's tab fields and a project summary [155194a29]
+* test(e2e): the exported .qmd carries its title in the front matter only [c99935881]
+* fix(report): advanced viz tiles get room to draw under their controls [4175900df]
+* fix(notebook-export): one title per report, legends clear of figure titles [adbc4267d]
+* fix(serverless): offline bundle polish [14fea5027]
+* test(notebook-export): scope the motor-import guard to this checkout's package [04f6bf8db]
+* fix(serverless): MultiQC expansion, frozen maps, region links; Python runtime off by default [c17299b7d]
+* test(notebook-export): skip non-source files in the motor-import guard [17386bf48]
+* fix(notebook-export): open worker MongoDB with pymongo's async client [87cd9b6c8]
+* fix(serverless): an unwritable asset cache no longer fails the export [4008c4113]
+* test(serverless): the report host, offline, from file:// [fc0724565]
+* feat(notebook-export): the rendered report hosts the static runtime [e56020ccb]
+* feat(serverless): the report runtime, a mount-mode host of the static runtime [2e34fb819]
+* feat(serverless): initial_filters in the manifest contract [86d94abc7]
+* fix(static): refuse the notebook export calls the merged viewer reaches [fc11b3e8f]
+* merge: the Quarto export ([#1034](https://github.com/depictio/depictio/pull/1034)) into the serverless bundle ([#963](https://github.com/depictio/depictio/pull/963)) [d3d32d0b4]
+* docs(serverless): §13 compatibility after the structure, compute and Python passes [4d9509d28]
+* feat(serverless): optional Python runtime (Pyodide), and snapshots for every remaining tile [2ac98a93d]
+* docs(rfc-notebook-export): the compatibility table after native renderers, and Paper [304000b04]
+* feat(notebook-export): draw the non-Plotly tiles in the document, from their data [899fe500e]
+* feat(serverless): contact-map windows live, group_compare frozen at its opening pair [cdad65679]
+* feat(serverless): protein kinds render offline, 3Dmol.js as a conditional add-on [c1ab23263]
+* feat(notebook-export): the report in Depictio's Paper look [051260c12]
+* ci(serverless): run the Pages demo deploy by hand only [94aa50129]
+* docs(serverless): component compatibility table, impossible list, bioimage plan [1733d2adf]
+* feat(serverless): bundles draw Paper, the app's default chrome, read-only [854147129]
+* feat(serverless): fold the injected code-mode context so seed figures go live [0d60114ca]
+* fix(serverless): MultiQC sample filters intersect, and a no-match renders empty [f2aa554dd]
+* fix(serverless): highlight tiles and text live values render in the bundle [9267da819]
+* build(serverless): ship the bundle template in the images and the wheel [269fe4472]
+* style(serverless): trailing blank lines in cardLayouts.ts [74a7ba4fa]
+* fix(serverless): bundle the companion tables a live advanced viz reads [8a9f97ff1]
+* fix(serverless): card secondary layouts recompute in the browser [02382ba0b]
+* fix(serverless): one explicit per-kind capability table instead of a deny-list [333eb65bc]
+* docs(rfc-notebook-export): component compatibility table, what cannot be exported, offline-bundle note [ad106d1e1]
+* build(worker): Quarto in the worker image is opt-in [3dd319d82]
+* feat(notebook-export): icons from the viewer's build-time subset, no Iconify on the request path [4d381cb96]
+* fix(serverless): shim every network call the static App reaches, and prove it [4a21ec3d5]
+* feat(notebook-export): funnel stages read depictio_state when the document runs [c5a061b45]
+* feat(notebook-export): data-version pins, end to end [d93ca37d1]
+* feat(notebook-export): tables show every requested row, interactively when itables is there [419b07aa4]
+* fix(cli): name the local worker's queues instead of reading a DEPICTIO_CELERY_ variable [d03ca8669]
+* feat(notebook-export): text tiles print their live values and link within the document [fd288bc3f]
+* fix(serverless): card filter_expr, Slider/TextInput semantics and region scoping [b42419ae2]
+* feat(notebook-export): grouping, colour-by and facet reach every render [1d152bfb9]
+* perf(notebook-export): server-built figures before the browser, and queues of its own [983916245]
+* fix(notebook-export): JBrowse as its session, a snapshot and a link, never a blank frame [90753dfc2]
+* feat(notebook-export): snapshot what is not Plotly, from a real render status [127979cd2]
+* fix(serverless): generate the browser sampling table from sampling.py [87c90b60d]
+* fix(notebook-export): a tile can never break the document, and each kind says what it becomes [f05097309]
+* test(serverless): every prologue comparison tolerates the last float bit [13fb0263a]
+* test(serverless): compare the prologue fixture's floats to within rounding [66e1a0e5b]
+* test(notebook-export): stand in for IPython the way a plain process sees it [57602a98e]
+* fix(viewer): stack the export modal above the settings it opens from [a07fc264f]
+* fix(serverless): leave static_exports out of the backup set [cb47b5fa5]
+* fix(serverless): omit main's two new Celery viz kinds instead of calling them live [afbd223a9]
+* test(e2e): open the dashboard settings and reach the API as main's specs do [669480d0f]
+* fix(serverless): run the static runtime on main's viewer [2c8bf8fb4]
+* fix(serverless): follow main's sample matcher, lock classification and seeds [56276aa20]
+* fix(notebook-export): send card icons only when they are asked for [59c14d3fc]
+* refactor(notebook-export): one Quarto document, nothing else [973dbac00]
+* fix(notebook-export): follow main after the rebase [420cfb408]
+* fix(serverless): name a cold MultiQC pre-render instead of leaking a validation error [aa00f03f9]
+* docs(serverless): schemas and screenshots for the review [38b01348f]
+* docs(serverless): measure the size envelope of a single-file bundle [35b16a98e]
+* feat(viewer): export sits in the settings, and the modal sizes the file [2fbf49c37]
+* feat(serverless): the preflight decides instead of guessing [579cd410b]
+* feat(serverless): stop freezing what the browser can do itself [998e889ad]
+* fix(serverless): hand renderers numbers, not BigInts [1b190774f]
+* feat(serverless): one bundle per dashboard, not per tab [10ea26258]
+* feat(serverless): switch tabs inside the bundle, and say where it came from [630f95fb5]
+* feat(serverless): compute box_plot_stats offline [40a0d3a61]
+* fix(serverless): bind figures whose grouping column holds nulls [cc11369ea]
+* feat(serverless): manifest carries a tab family and export provenance [532038bc0]
+* fix(serverless): carry the static runtime onto the post-rebase viewer [261c13761]
+* feat(serverless): producer C - static-export API endpoints + Celery job (phase 8) [79f005425]
+* feat(serverless): owner-gated Export static button in the viewer (phase 8) [30d16e7a8]
+* test(serverless): e2e spec for the static-export API + CI template build (phase 8) [f9982470c]
+* feat(serverless): cross-DC link filtering live in the bundle + two-DC linked demo (phase 7) [4179ff8c3]
+* feat(serverless): producers emit DC link configs and tier-B tables (phase 7) [2f30f24bc]
+* feat(serverless): advanced_viz data path goes live in the static runtime (phase 4) [fcfd73bee]
+* feat(serverless): producers classify data-path advanced_viz as LIVE (phase 4) [a764a6432]
+* feat(serverless): browser-side advanced_viz sampling policy (phase 4) [349651ab0]
+* feat(serverless): browser-side DC link resolution core (phase 7) [b76ca0eb8]
+* feat(serverless): manifest carries the instance's sampling ceilings (RuntimeLimits) [160ecc535]
+* chore(demo): name demo pages after their content, not a phase number [e93e2ecd2]
+* test(serverless): refill integration follows the demo manifest into phase 6 [6cd4f8acb]
+* feat(serverless): producers emit code-mode prologues — figures go live end-to-end (phase 6 complete) [4388b01b8]
+* fix(figures): referenced_columns missed text= and other column-bearing px params [160d4f8d0]
+* feat(serverless): static runtime executes code-mode prologues (phase 6 runtime) [174c40b23]
+* feat(serverless): len aggregation in the prologue IR (group size) [102cd7673]
+* feat(serverless): code-mode prologue transpiler + polars fixture (phase 6, Python half) [a4d8be21a]
+* feat(serverless): prologue interpreter — code-mode IR runtime (phase 6, TS half) [e60be382f]
+* feat(serverless): live tables in static bundles (phase 3 complete) [26cef2ee2]
+* feat(serverless): producer A figures go live via bind-and-refill [12e08e52a]
+* feat(serverless): binding builder — ui-mode figures go live (phase 5 complete) [cfdc70af8]
+* feat(serverless): producer A — full-fidelity export from a running instance (phase 2) [e0256d5d6]
+* feat(serverless): refill runtime + sortSlice kernel (phases 5b + 3 engine side) [83387e2fb]
+* feat(serverless): live cards + filters in the bundle — phase 1 complete [0fab7b033]
+* feat(serverless): hyparquet QueryEngine + kernels with pinned Polars semantics [de22dcb7e]
+* fix(serverless): bundle UX — badge placement, inlined logo, themed frozen figures, read-only chrome [69d20fecc]
+* docs(notebook-export): redraw both schemas as pictures, not boxes of prose [c1249441e]
+* docs(notebook-export): the rendered report in the RFC, and two schemas [5ce56556f]
+* feat(notebook-export): render the Quarto report server-side, behind a flag [85fde6752]
+* fix(notebook): retry a poll once before failing the whole render [9c22705be]
+* feat(notebook-export): make the exported document readable on its own [5e5b9ad45]
+* fix(notebook-export): render multi-metric cards through the real card renderer [6e3fb6aad]
+* feat(notebook-export): stop reconstructing UI figures, render them live [e4d004a12]
+* fix(embed): init Beanie in the figure-extraction task, surface real errors [98739c637]
+* test(e2e): notebook export flow from the settings drawer [366498256]
+* docs(notebook-export): RFC, CLAUDE.md pointers and a live verification script [1c753053a]
+* feat(serverless): producer B — build a static bundle from spec + local Parquet [1b37a14e5]
+* feat(viewer): analysis-state builder, notebook export modal and funnel order lift [cf48dd9fd]
+* feat(serverless): shared predicate semantics + companion codebooks (phase 1) [0c79459b3]
+* feat(serverless): per-phase demo deliverables — local site, CI artifact, GH Pages [39d76596d]
+* docs(serverless): phase-0.5 engine spike — hyparquet confirmed, DuckDB-WASM rejected [d85808865]
+* ci(serverless): dedicated workflow + first bundle byte-budget guard [5c84c4c7c]
+* feat(serverless): static-bundle runtime — real viewer offline via module shims [7cd06b97a]
+* feat(embed): single-component embed route and headless Plotly figure extraction [0a4d2bb18]
+* feat(api): notebook export endpoints with the funnel_values row-count oracle [24f0232c7]
+* feat(serverless): bundle-manifest contract (Python + TS) with schema pinning [dd5cbf298]
+* feat(notebook): marimo generator, Parquet data endpoint and the depictio.notebook client [578eda5bd]
+* feat(models): AnalysisState contract, notebook-export settings and marimo/nbformat deps [87e43f8a8]
+* docs(design): add serverless RFC errata vs main v1.3.1 [186b1f034]
+* docs(design): reframe RFC as serverless deployment, not export [b442df7ad]
+* docs(design): RFC for static dashboard export (serverless viewing) [3b50ba795]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.22.2
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.22.2</summary>
+
+### Changes 📜
+
+#### Chores 🧹
+
+* ci: retrigger to check that superseded runs are cancelled [bee17c06e]
+* ci: cancel superseded runs on PRs and branch pushes [a8fe1a48e]
+
+#### Documentation Updates 📚
+
+* docs: agent skills config (issue tracker, triage labels, domain docs) [5bcfeed77]
+
+#### Other Changes 📝
+
+* Bump version: 1.22.1 → 1.22.2 [b38a5b176]
+* fix(catalog-site): header polish — theme switch, live rose, readable release picker [f286341d6]
+* fix(cli): the recipe preview reads a raw text scan in file order too [d7a35a4c2]
+* Update CHANGELOG.md for v1.22.1 [ef1773d8d]
+* feat(recipes): read a raw text scan back in each file's line order [aff7d6823]
+* refactor(cli): one export per streamed frame, writes refused before any row is read [461551034]
+* fix(cli): keep a table's row order when it is written to Delta [c921d7665]
+* chore(tool-studio): refresh the catalog.json snapshot for AGAT's versions [1be24eaf8]
+* feat(catalog-preview): Paper chrome, Tool Studio header, resizable list, version chip [2a398b253]
+* feat(catalog): render-conformance audit, honest figures, finer versions [9faa86ade]
+* fix(helm): offsite backup CronJob passes EMBL Capsule admission [7f1a31d0f]
+* chore(tool-studio): refresh the catalog.json snapshot for the ancombc fixture [44496a824]
+* test(catalog-conformance): refresh the qiime2_ancombc seed to the updated fixture [62af7f4f6]
+* fix(catalog): resolve a tool folder's own recipe in `validate --path`; regenerate-free ancombc fixture fix [606adf752]
+* fix(catalog-cli): validate loads an output's recipe even when it has a fixture [2c39ef574]
+* fix(catalog): deterministic export, strict render errors, safer publisher [f8563e9bc]
+* fix(viewer): catalog versions review follow-ups [8a2c0a8f0]
+* feat(viewer): catalog module versions, history, YAML diff, release switcher [ec414bfa8]
+* feat(catalog): keep every release, dedupe the site tree, module history [f134dd56b]
+* feat(catalog): carry each module's version in the gallery and site index [04d5b5cda]
+* docs(design): catalog site tree, module history and hosting contract [cbba1444a]
+* fix(catalog): inline the MultiQC logos in the gallery and the site [3a7b49674]
+* fix(viewer): catalog site retry, chunk-error boundary, boot-path guard [b04a79efa]
+* fix(catalog): harden the catalog site deploy [1297b8fc3]
+* feat(viewer): multi-file catalog site build, outputs fetched on demand [5a94c90b8]
+* feat(catalog): static catalog site export, payload injected once [f82b2d2ed]
+* chore(dev): script listing the depictio local instances on this machine [f60424631]
+* test(auth): EMBL realm claim shape for SSO login provisioning [6fc98482c]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.22.1
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.22.1</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.22.0 → 1.22.1 [c6f46238f]
+* fix(local): build the viewer with pnpm 10, through corepack when PATH has an older pnpm [df02ea0c6]
+* fix(links): non-admin owners and editors refused by the links API [9c6cca9ac]
+* feat(helm): nightly off-cluster copy of backups and S3 data (rclone CronJob) [c1029fa6b]
+* chore(helm): EMBL internal prod backups volume 50Gi [3ebe5c397]
+* chore(helm): size the EMBL internal prod backups volume for real use (20Gi) [85a1c3565]
+* feat(helm): backups volume and scheduled MongoDB backups [698866554]
+* Update CHANGELOG.md for v1.22.0 [513ef4884]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
+ghcr.io/depictio/depictio:1.22.0
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.22.0</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.21.0 → 1.22.0 [6a1da2d4c]
+* fix(cli): `depictio template check --run` finds a YAML/JSON samplesheet [fd0645802]
+* Revert "ci(images): publish each PR's all-in-one image" [085f27caf]
+* ci(images): publish each PR's all-in-one image, to try the module before a release [cf8c8171b]
+* fix(eager 2.5.3): the Genotype step cites its collection [a3b028232]
+* feat(cli): read a YAML/JSON samplesheet exactly as the same CSV [4905f13f1]
+* fix(recipes): name a missing samplesheet field a key in a YAML/JSON sheet [b6028c8c6]
+* chore(ampliseq 3.1.0): template version 3.0.0 for the samplesheet column [e96287f7d]
+* fix(rnaseq): pct_trimmed from MultiQC's trim_galore data [78e077dc1]
+* docs(files): diagram of the presigned and proxy modes for indexed files [28cb8f8fe]
+* perf(recipes): write a recipe's table a batch at a time [db48b418b]
+* fix(nfcore_drift): a lost output column is an error while the template names it [87e0bdb22]
+* fix(ampliseq 3.1.0): the samplesheet's sample id is `sample` [c8435eaff]
+* fix(cli): read a sheet column of mixed YAML types as text [cd746a702]
+* test(delta): compare a partitioned table read back in the frame's column order [82ef86555]
+* fix(files): stream indexed files through the API when S3 is internal [837b5512b]
+* perf(hmmer): hold hmm_profile's text columns as Categorical [6a0aed807]
+* feat(helm): let backend and worker pods reach the internet on Serve [90f0c2f00]
+* chore(catalog): refresh the hmmer lock for its unreleased 1.1.0 [d22cc73ba]
+* fix(delta): hand deltalake the frame a slice at a time ([#1418](https://github.com/depictio/depictio/pull/1418)) [bc8600286]
+* fix(runs): say when the shared-samples check read only some reports ([#1400](https://github.com/depictio/depictio/pull/1400)) [913e9955b]
+* fix(hmmer): read family alignments and models one file at a time ([#1418](https://github.com/depictio/depictio/pull/1418)) [53365fab5]
+* fix(runs): two workflows sharing a run tag keep their files apart ([#1401](https://github.com/depictio/depictio/pull/1401)) [7326b3bd6]
+* feat(viewer): onboarding coach, landing news and Guide parts for Metadata and What's new [a62e285f6]
+* fix(migrate): say where a target redirects instead of "not JSON" [be5b0c169]
+* fix(map): read GeoJSON collections with the shared S3 client [3077883c1]
+* fix(migrate): carry indexed_file objects in project bundles [4a47a272c]
+* fix(seed): genome tracks showcase is opt-in [14d2148ad]
+* Update CHANGELOG.md for v1.21.0 [7563e47ed]
+* feat(nfcore): compare a version a pull request adds with its predecessor [9eeb414fd]
+* feat(nfcore): deterministic drift detection between two releases' runs [5975cc54e]
+* chore(templates): refresh the lock after formatting [c3fafa0d5]
+* feat(templates): nf-core quantms 1.2.0 [838aa3a23]
+* docs(eager 2.5.3): the pinned megatest is the 2.4.5 run [aaaeb62b5]
+* feat(templates): nf-core eager 2.5.3 [301319efb]
+* feat(templates): nf-core rnasplice 2.0.0 [522c2770b]
+* feat(templates): nf-core proteinfamilies 2.6.0 [d18630ffc]
+* feat(templates): nf-core ampliseq 3.1.0 [e40688d24]
+* feat(templates): nf-core mhcquant 3.3.0, variantbenchmarking 1.6.1, rnaseq 3.28.0, sarek 3.12.0 [438669d8b]
+* feat(templates): what a new pipeline release changes for the rules [b27aebd25]
+* docs(nextflow): exact commands and params in the flow schema [e6311dd8b]
+* feat(cli): depictio template check, and a doc for pipeline developers [7e6d63fcf]
+* docs(templates): illustrated from_params schema with the rnaseq example and CI [5eced692e]
+* docs(nextflow): illustrated schemas with logos, and the shared-node schema [3b063c117]
+* refactor(nextflow): simplify after review [3801291aa]
+* docs(templates): schema counts after the review [2cda6f447]
+* fix(templates): review of from_params rules [815d00190]
+* fix(nextflow): publish runs that skipped their report, skip old artifacts, quote paths [1ec0cf85a]
+* docs(templates): from_params rules, with a hand-drawn schema [b56d5a2fb]
+* docs(nextflow): hand-drawn schemas of the module's flow and of what CI runs [04864d2d4]
+* ci(allinone): run viralrecon without pangolin's GitHub-API database update [35f75e8b2]
+* ci(allinone): retry an nf-core release that the strict parser rejects with the old one [2940a025b]
+* ci(allinone): drop scrnaseq from the template matrix [757fa4590]
+* ci(allinone): run the nf-core pipelines with Nextflow's default parser [d97dbadf5]
+* refactor(nextflow): depictio/publish takes its settings as inputs, not params [4d1890431]
+* ci(allinone): clone nf-core pipelines with git, not through GitHub's API [abe1fe8b2]
+* feat(nextflow): depictio/publish subworkflow, one integration for every pipeline [bd9b15fd3]
+* feat(templates): derive route variables from the run's params.json, per template [8f0fee899]
+* ci(allinone): Apptainer, cli_config and eight more nf-core templates [9425670b7]
+* ci(allinone): run a real nf-core/rnaseq through the module in the image [e22b72568]
+* ci(allinone): override the module's container with withName, not process.container [70adff885]
+* feat(nextflow): run the depictio/ingest module in the all-in-one image [b499f33e5]
+* fix(cli): keep CSV reads of JSON reports that recipes and DCs declare [a8d381cc2]
+* feat(cli): accept YAML and JSON samplesheets [37811b76f]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.21.0
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable

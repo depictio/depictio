@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  capUpsetLegend,
   colourUpsetSets,
+  MAX_LEGEND_ENTRIES,
+  MAX_LEGEND_ROWS,
   inkUpsetForDark,
   resolveUpsetSetColors,
   scaleUpsetDots,
@@ -160,6 +163,39 @@ describe('colourUpsetSets', () => {
     expect(two).toBe(degree);
   });
 
+  it('colours a one-colour figure bar by bar when the component asks for per-set colours', () => {
+    const single = { ...intersectionBars, marker: { color: '#333333' } };
+    const [one] = colourUpsetSets([single, filledDots], layout, SITES, true);
+    expect(colorOf(one)).toEqual(['#333333', '#f5a11b', '#1a4f8f', '#333333']);
+  });
+
+  it('never gives a set colour to the annotation tracks, whatever the colouring mode', () => {
+    // The Kingdom track: one stacked-bar trace per category, drawn on its own
+    // axes below the intersection bars, a single colour per trace.
+    const bacteria = {
+      type: 'bar',
+      name: 'Kingdom: Bacteria',
+      legendgroup: 'Kingdom',
+      x: [0, 1, 2, 3],
+      y: [1, 0.8, 0.9, 1],
+      marker: { color: '#925FC4' },
+      xaxis: 'x4',
+      yaxis: 'y4',
+    };
+    const archaea = { ...bacteria, name: 'Kingdom: Archaea', y: [0, 0.2, 0.1, 0], marker: { color: '#EBD244' } };
+    const single = { ...intersectionBars, marker: { color: '#333333' } };
+    for (const perSet of [true, false]) {
+      for (const bars of [intersectionBars, single]) {
+        const [, kingdom, , size] = colourUpsetSets([bars, bacteria, archaea, setSizes], layout, SITES, perSet);
+        expect(kingdom).toBe(bacteria);
+        expect(colorOf(kingdom)).toBe('#925FC4');
+        expect(colorOf(size)).toEqual(['#1a4f8f', '#f5a11b', '#00a550']);
+      }
+    }
+    const [, , second] = colourUpsetSets([single, bacteria, archaea], layout, SITES, true);
+    expect(colorOf(second)).toBe('#EBD244');
+  });
+
   it('returns the figure unchanged without colours, and never mutates it', () => {
     expect(colourUpsetSets(figure, layout, null)).toBe(figure);
     expect(setSizes.marker.color).toBe('#333333');
@@ -251,6 +287,20 @@ describe('upset responsive layout', () => {
     expect(upsetLegendRows(labels, 300, 10)).toBeGreaterThan(upsetLegendRows(labels, 900, 10));
   });
 
+  it('lays a grouped track legend out in rows, under the group title', () => {
+    // One legend group (an annotation track) would stack in a column down the
+    // plot even in a horizontal legend.
+    const grouped = Array.from({ length: 12 }, (_, i) => ({
+      type: 'bar',
+      name: `Phylum: P${i}`,
+      showlegend: true,
+      legendgroup: 'Phylum',
+      legendgrouptitle: { text: 'Phylum' },
+    }));
+    const legend = withUpsetResponsiveLayout(base, grouped, { width: 720 }).legend as Record<string, unknown>;
+    expect(legend.traceorder).toBe('normal');
+  });
+
   it('puts the legend above the plot, horizontal, anchored on its bottom edge', () => {
     const out = withUpsetResponsiveLayout(base, few, { width: 720 });
     const legend = out.legend as Record<string, unknown>;
@@ -316,5 +366,28 @@ describe('upset responsive layout', () => {
     expect(narrow[1]).toBe(bars);
     const wide = scaleUpsetDots([dots, bars], matrix, 1000);
     expect(wide[0]).toBe(dots);
+  });
+});
+
+describe('legend cap', () => {
+  const entry = (i: number) => ({ type: 'bar', name: `Kingdom: value number ${i}`, legendgroup: 'Kingdom', showlegend: true });
+  const flood = Array.from({ length: 80 }, (_, i) => entry(i));
+  const bare = { margin: { l: 90, r: 20, t: 30, b: 50 }, legend: { font: { size: 10 } } };
+
+  it('never takes more than MAX_LEGEND_ROWS rows, however long the legend', () => {
+    const top = (withUpsetResponsiveLayout(bare, flood, { width: 500 }).margin as { t: number }).t;
+    const rowHeight = Math.round(10 * 1.4) + 4;
+    expect(top).toBeLessThanOrEqual(MAX_LEGEND_ROWS * rowHeight + 8 + 20 + 50 + 20);
+    expect(top).toBe(
+      (withUpsetResponsiveLayout(bare, [...flood, entry(99)], { width: 500 }).margin as { t: number }).t,
+    );
+  });
+
+  it('lists at most MAX_LEGEND_ENTRIES and keeps every trace', () => {
+    const out = capUpsetLegend([{ type: 'bar', name: 'Intersection Size', showlegend: false }, ...flood]);
+    expect(out).toHaveLength(81);
+    expect(out.filter((t) => t.showlegend === true)).toHaveLength(MAX_LEGEND_ENTRIES);
+    expect(out[0].showlegend).toBe(false);
+    expect(flood[79].showlegend).toBe(true);
   });
 });

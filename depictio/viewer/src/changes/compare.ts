@@ -41,12 +41,27 @@ const hasDelta = (diff: ComponentDiff | null | undefined): diff is ComponentDiff
  *  - advanced viz: its renderers fetch their data without a version, so the
  *    pane is not drawn; the rows table below says what changed.
  */
+/** What the Before side stands for: the reader's last visit, or in a
+ *  `?before_run=` / `?since=` view the moment that view compares with. */
+export type BeforeSource = { since: string | null; beforeRun: string | null };
+
+const lastVisit: BeforeSource = { since: null, beforeRun: null };
+
+/** Where the Before side comes from, in words. */
+const sourceWords = (source: BeforeSource): string =>
+  source.beforeRun ? 'the moment just before this ingestion' : source.since ? 'the chosen date' : 'your last visit';
+
+export const beforeLabel = (source: BeforeSource = lastVisit): string =>
+  `Before (${source.beforeRun ? 'just before this ingestion' : source.since ? 'at the chosen date' : 'your last visit'})`;
+
 export function beforePane(
   componentType: string | undefined,
   dcId: string | null | undefined,
   diff: ComponentDiff | null | undefined,
   baselineVersionId: string | null | undefined,
+  source: BeforeSource = lastVisit,
 ): BeforePane {
+  const words = sourceWords(source);
   if (componentType === 'advanced_viz') {
     return {
       kind: 'unavailable',
@@ -71,13 +86,13 @@ export function beforePane(
     return {
       kind: 'render',
       state: { reportSets: { [dcId]: diff.report_ids_before }, definitionVersionId },
-      note: 'The reports you saw at your last visit.',
+      note: source.beforeRun || source.since ? `The reports of ${words}.` : 'The reports you saw at your last visit.',
     };
   }
   if (!definitionVersionId) {
     return {
       kind: 'unavailable',
-      note: 'No earlier version of this dashboard is stored for your last visit.',
+      note: `No earlier version of this dashboard is stored for ${words}.`,
     };
   }
   return {
@@ -85,8 +100,8 @@ export function beforePane(
     state: { asOfVersionId: definitionVersionId, definitionVersionId },
     note:
       componentType === 'multiqc'
-        ? 'The reports shown follow the dashboard version of your last visit.'
-        : 'The data shown follows the dashboard version of your last visit.',
+        ? `The reports shown follow the dashboard version of ${words}.`
+        : `The data shown follows the dashboard version of ${words}.`,
   };
 }
 

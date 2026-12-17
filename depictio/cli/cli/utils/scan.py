@@ -665,25 +665,26 @@ def scan_run_for_multiple_data_collections(
                             "Files are only partially registered: re-run the scan."
                         )
 
-            # Handle missing files
-            missing_files = [
-                str(existing_files_for_dc[file_location]["_id"])
-                for file_location in missing_files_location
-            ]
-
-            if missing_files and remove_missing:
-                logger.info(f"Files to remove for DC {dc.data_collection_tag}: {missing_files}")
-                if dry_run:
-                    rich_print_checked_statement(
-                        f"[dry-run] Would remove {len(missing_files)} stale file(s) "
-                        f"from {escape(dc.data_collection_tag)}",
-                        "info",
-                    )
-                else:
-                    api_delete_files(missing_files, CLI_config, concurrency=concurrency)
-
             # Collect all files for this run
             all_processed_files.extend(files_to_upload)
+
+        # Handle missing files: also when nothing matched, the case where the last
+        # file of the collection left this run (#1381).
+        missing_files = [
+            str(existing_files_for_dc[file_location]["_id"])
+            for file_location in missing_files_location
+        ]
+
+        if missing_files and remove_missing:
+            logger.info(f"Files to remove for DC {dc.data_collection_tag}: {missing_files}")
+            if dry_run:
+                rich_print_checked_statement(
+                    f"[dry-run] Would remove {len(missing_files)} stale file(s) "
+                    f"from {escape(dc.data_collection_tag)}",
+                    "info",
+                )
+            else:
+                api_delete_files(missing_files, CLI_config, concurrency=concurrency)
 
         # Store file IDs for this data collection. ``changed_files`` is worth
         # persisting because it is small and actionable; ``unchanged_files`` is
@@ -1307,9 +1308,25 @@ def scan_files_for_workflow(
                     f"(HTTP {response.status_code}): {response.text[:300]}"
                 )
 
+    # The signature recorded below covers the run's whole tree, but this call
+    # only scanned the collections it was handed. A --data-collection-tag
+    # ingest narrows those to a subset of the workflow's recursive
+    # collections, and a signature from such a scan would let the next full
+    # ingest skip runs for collections this one never looked at. A partial
+    # scan therefore still benefits from earlier signatures (unchanged runs
+    # are skipped as before) but records none of its own.
+    all_recursive_tags = {
+        dc.data_collection_tag
+        for dc in workflow.data_collections
+        if dc.config.scan and dc.config.scan.mode.lower() == "recursive"
+    }
+    covers_every_collection = all_recursive_tags <= {
+        dc.data_collection_tag for dc in data_collections
+    }
+
     # Only record state for work that actually reached the server. A dry run
     # must not convince the next invocation that these runs are up to date.
-    if state is not None and not dry_run:
+    if state is not None and not dry_run and covers_every_collection:
         for run in all_workflow_runs:
             signature = getattr(run, "_scan_signature", None)
             if not signature:
@@ -1736,6 +1753,36 @@ def list_s3_prefix(
     return matches
 
 
+def _add_collection_scan(
+    run: WorkflowRun,
+    dc_tag: str,
+    workflow_dc_tags: set[str],
+    files_id: dict[str, list],
+    file_changes: dict[str, dict[str, list]],
+) -> None:
+    """Append one collection's scan of ``run`` to its history.
+
+    The Runs tab and the ingestion report read the latest scan only, so it keeps
+    the ``dc_stats`` the scan before held for the other collections of the run.
+    """
+    previous = (run.scan_results[-1].dc_stats or {}) if run.scan_results else {}
+    dc_stats = {tag: stats for tag, stats in previous.items() if tag in workflow_dc_tags}
+    own = {key: len(files_id.get(key, [])) for key in SCAN_STAT_KEYS}
+    own["total_files"] = sum(
+        own[key] for key in ("new_files", "changed_files", "updated_files", "skipped_files")
+    )
+    own["unchanged_files"] = own["skipped_files"]
+    own["vanished_files"] = own["deleted_files"]
+    dc_stats[dc_tag] = own
+    scan = WorkflowRunScan(
+        stats={key: sum(st.get(key, 0) for st in dc_stats.values()) for key in SCAN_STAT_KEYS},
+        files_id={bucket: files_id.get(bucket, []) for bucket in SCAN_FILE_ID_BUCKETS},
+        dc_stats=dc_stats,
+        file_changes=file_changes or None,
+    )
+    run.scan_results = [*(run.scan_results or []), scan]
+
+
 def scan_s3_prefix_for_data_collection(
     workflow: Workflow,
     data_collection: "DataCollection",
@@ -1750,13 +1797,17 @@ def scan_s3_prefix_for_data_collection(
     a re-uploaded object changes its ETag and is picked up as "updated".
 
     The workflow's own ``data_location.structure`` decides how the objects are
-    grouped. A ``flat`` prefix is one run, as it has always been. A
+    grouped. A ``flat`` prefix is one run of the whole workflow, shared by its
+    collections and named after its location, as a local one is. A
     ``sequencing-runs`` prefix has one run per first-level "directory" matching
     ``runs_regex``, exactly like the local walk: the run segment becomes the
     File's ``run_tag`` (and so the ``depictio_run_id`` column), and the DC's
     pattern is matched against what is left of the key once that segment is
     stripped, because a template's patterns are written relative to a run
     directory and not to the data root.
+
+    The runs are stored with a scan of this collection, as the local walk stores
+    them, and a re-scan reuses them.
     """
     import time
 
@@ -1834,8 +1885,19 @@ def scan_s3_prefix_for_data_collection(
 
     compiled_id = re.compile(id_regex) if id_regex else None
 
+    # The runs already stored, looked up before anything is changed: without
+    # them the files would be moved to a run the upsert never writes.
+    runs_response = api_get_runs_by_wf_id(wf_id=str(workflow.id), CLI_config=CLI_config)
+    if runs_response.status_code != 200:
+        raise RuntimeError(
+            f"Retrieving the runs of workflow {workflow.id} failed "
+            f"(HTTP {runs_response.status_code})"
+        )
+    known_runs = {run["run_tag"]: run for run in runs_response.json() or []}
+
     # Stale cleanup: registered locations no longer present under the prefix.
     current_urls = {obj["url"] for obj in objects}
+    deleted: dict[str, str] = {}  # location -> file id
     response = api_get_files_by_dc_id(dc_id=str(data_collection.id), CLI_config=CLI_config)
     existing_files: dict[str, dict] = {}
     if response.status_code == 200:
@@ -1846,6 +1908,7 @@ def scan_s3_prefix_for_data_collection(
                 if stale_id:
                     logger.info(f"Removing stale file {location} (absent from {prefix})")
                     api_delete_file(str(stale_id), CLI_config)
+                    deleted[location] = str(stale_id)
             else:
                 existing_files[location] = existing_file
     else:
@@ -1858,9 +1921,11 @@ def scan_s3_prefix_for_data_collection(
         PyObjectId(workflow.config.id) if workflow.config and workflow.config.id else PyObjectId()
     )
 
-    def _new_run(run_tag: str, run_location: str, run_id: str | None = None) -> WorkflowRun:
+    def _run(run_tag: str, run_location: str) -> WorkflowRun:
+        """The stored run of that tag, or a new one."""
+        if run_tag in known_runs:
+            return WorkflowRun.from_mongo(known_runs[run_tag])
         return WorkflowRun(
-            id=PyObjectId(run_id) if run_id else PyObjectId(),
             workflow_id=PyObjectId(workflow.id),
             run_tag=run_tag,
             files_id=[],
@@ -1872,87 +1937,123 @@ def scan_s3_prefix_for_data_collection(
             permissions=permissions,
         )
 
-    if per_run:
-        # One run per matched run directory, keyed by its segment. Re-using the
-        # id of a run already registered under this workflow matters: the upsert
-        # endpoint matches on ``_id``, so a fresh id for a known run_tag would
-        # leave the files pointing at a run document that is never written.
-        existing_run_ids: dict[str, str] = {}
-        runs_response = api_get_runs_by_wf_id(wf_id=str(workflow.id), CLI_config=CLI_config)
-        if runs_response.status_code == 200:
-            for known_run in runs_response.json() or []:
-                known_id = known_run.get("_id") or known_run.get("id")
-                if known_id:
-                    existing_run_ids[known_run["run_tag"]] = str(known_id)
-        else:
-            logger.warning(f"Failed to retrieve existing runs for workflow {workflow.id}.")
+    def _run_key(relative: str) -> str:
+        """The run directory of an object; a flat prefix is one run, keyed ""."""
+        return relative.partition("/")[0] if per_run else ""
 
-        runs_by_tag = {
-            tag: _new_run(tag, f"{prefix.rstrip('/')}/{tag}", existing_run_ids.get(tag))
-            for tag in sorted({obj["relative"].partition("/")[0] for obj in objects})
-        }
+    base = prefix.rstrip("/") + "/"
+    deleted_by_run: defaultdict[str, list[str]] = defaultdict(list)
+    for location, file_id in deleted.items():
+        deleted_by_run[_run_key(location.removeprefix(base))].append(file_id)
+
+    if per_run:
+        # One run per matched run directory, keyed by its segment, plus the
+        # stored ones that lost every file of this collection.
+        keys = {_run_key(obj["relative"]) for obj in objects}
+        keys |= deleted_by_run.keys() & known_runs.keys()
+        runs_by_key = {key: _run(key, f"{base}{key}") for key in sorted(keys)}
     else:
-        # A flat prefix has no run dimension: one synthetic run, keyed by "" so
-        # the loop below can look it up the same way it looks up a real one.
-        runs_by_tag = {
-            "": _new_run(f"{data_collection.data_collection_tag}-s3-prefix-scan", prefix)
-        }
+        locations = workflow.data_location.locations
+        location = str(locations[0]) if locations else prefix
+        runs_by_key = {"": _run(flat_run_tag(location), location)}
 
     to_add: list[File] = []
     to_update: list[File] = []
+    # Unchanged, but registered under another run: a flat prefix scanned before
+    # its run was stored named a run that does not exist.
+    to_move: list[File] = []
+    found: defaultdict[str, defaultdict[str, list]] = defaultdict(lambda: defaultdict(list))
+    file_changes: defaultdict[str, dict[str, dict[str, list]]] = defaultdict(dict)
     skipped = 0
     unmatched_id = 0
     for obj in objects:
         url = obj["url"]
         file_hash = hashlib.sha256(f"{url}|{obj['etag']}".encode()).hexdigest()
         existing = existing_files.get(url)
-        if existing and existing.get("file_hash") == file_hash and not update_files:
-            skipped += 1
-            continue
-
-        entity_id = None
-        if compiled_id:
-            found = compiled_id.search(obj["relative"]) or compiled_id.search(
-                os.path.basename(obj["key"])
-            )
-            if found:
-                entity_id = found.group(1)
-            else:
-                unmatched_id += 1
-
+        key = _run_key(obj["relative"])
+        run = runs_by_key[key]
+        file_id = PyObjectId(existing["_id"]) if existing else PyObjectId()
         modified = obj.get("last_modified")
         modified_iso = format_timestamp(modified.timestamp()) if modified else now_iso
 
-        run = runs_by_tag[obj["relative"].partition("/")[0] if per_run else ""]
-        # ``run_tag`` becomes the depictio_run_id column. A per-run scan records
-        # the run it came from; a flat one keeps the constant it always used.
-        file_run_tag = run.run_tag if per_run else "remote"
+        if not existing:
+            bucket, batch = "new_files", to_add
+        elif existing.get("file_hash") != file_hash:
+            bucket, batch = "changed_files", to_update
+            file_changes[key][str(file_id)] = {
+                "size": [existing.get("filesize"), obj.get("size", -1)],
+                "modified": [existing.get("modification_time"), modified_iso],
+            }
+        elif update_files:
+            bucket, batch = "updated_files", to_update
+        else:
+            bucket, batch = "skipped_files", to_move
+        found[key][bucket].append(file_id)
+        if bucket == "skipped_files":
+            skipped += 1
+            if str(existing.get("run_id") or run.id) == str(run.id):
+                continue
 
-        file_instance = File(
-            id=PyObjectId(existing["_id"]) if existing else PyObjectId(),
-            filename=os.path.basename(obj["key"]) or "remote-file",
-            file_location=url,
-            creation_time=modified_iso,
-            modification_time=modified_iso,
-            file_hash=file_hash,
-            filesize=obj.get("size", -1),
-            data_collection_id=data_collection.id,
-            run_id=run.id,
-            run_tag=file_run_tag,
-            permissions=permissions,
-            manifest_id=entity_id,
+        entity_id = None
+        if compiled_id:
+            match = compiled_id.search(obj["relative"]) or compiled_id.search(
+                os.path.basename(obj["key"])
+            )
+            if match:
+                entity_id = match.group(1)
+            else:
+                unmatched_id += 1
+
+        batch.append(
+            File(
+                id=file_id,
+                filename=os.path.basename(obj["key"]) or "remote-file",
+                file_location=url,
+                creation_time=modified_iso,
+                modification_time=modified_iso,
+                file_hash=file_hash,
+                filesize=obj.get("size", -1),
+                data_collection_id=data_collection.id,
+                run_id=run.id,
+                # ``run_tag`` becomes the depictio_run_id column. A per-run scan
+                # records the run it came from; a flat one keeps the constant it
+                # always used.
+                run_tag=run.run_tag if per_run else "remote",
+                permissions=permissions,
+                manifest_id=entity_id,
+            )
         )
-        (to_update if existing else to_add).append(file_instance)
 
     if to_add:
         api_create_files(files=to_add, CLI_config=CLI_config, update=False)
-    if to_update:
-        api_create_files(files=to_update, CLI_config=CLI_config, update=True)
+    # In batches: a move holds every file of the collection, more than the server
+    # takes in one request.
+    updates = to_update + to_move
+    for start in range(0, len(updates), 1000):
+        api_create_files(files=updates[start : start + 1000], CLI_config=CLI_config, update=True)
 
-    if per_run:
-        # The files reference these runs, so they have to exist server-side.
-        # Same upsert the local walk ends on in scan_files_for_workflow.
-        api_upsert_runs_batch(list(runs_by_tag.values()), CLI_config, update_files)
+    workflow_dc_tags = {dc.data_collection_tag for dc in workflow.data_collections}
+    for key, run in runs_by_key.items():
+        files_id = found[key]
+        files_id["deleted_files"] = deleted_by_run.get(key, [])
+        _add_collection_scan(
+            run,
+            data_collection.data_collection_tag,
+            workflow_dc_tags,
+            files_id,
+            file_changes[key],
+        )
+        pushed = [*files_id["new_files"], *files_id["changed_files"], *files_id["updated_files"]]
+        run.files_id = list(dict.fromkeys([*run.files_id, *pushed]))
+
+    # The files reference these runs, so they have to exist server-side. Always
+    # an update: every listing is a re-scan of the runs already stored.
+    response = api_upsert_runs_batch(list(runs_by_key.values()), CLI_config, True)
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Registering the runs of {data_collection.data_collection_tag} failed "
+            f"(HTTP {response.status_code}): {response.text[:300]}"
+        )
 
     if unmatched_id:
         # Silent None ids would break cross-DC joins at render time, not here.
@@ -1964,7 +2065,7 @@ def scan_s3_prefix_for_data_collection(
 
     # Name the runs that were detected: with a per-run prefix the run set is
     # the part of the scan a reader cannot infer from the file counts.
-    runs_summary = f" across runs {', '.join(sorted(runs_by_tag))}" if per_run else ""
+    runs_summary = f" across runs {', '.join(sorted(runs_by_key))}" if per_run else ""
     rich_print_checked_statement(
         f"S3 prefix scan for {data_collection.data_collection_tag}: "
         f"{len(to_add)} added, {len(to_update)} updated, {skipped} unchanged{runs_summary}",

@@ -54,7 +54,17 @@ _COLUMN_FIELDS: tuple[str, ...] = (
 _COLUMN_LIST_FIELDS: tuple[str, ...] = ("columns", "hover_columns")
 
 #: Keys inside a figure's ``dict_kwargs`` that name columns.
-_FIGURE_KWARG_FIELDS: tuple[str, ...] = ("x", "y", "color", "size", "symbol", "hover_name")
+_FIGURE_KWARG_FIELDS: tuple[str, ...] = (
+    "x",
+    "y",
+    "y2",
+    "color",
+    "size",
+    "symbol",
+    "hover_name",
+    "values",
+    "path",
+)
 
 
 def generate_schema_hash(columns: list[dict[str, str]]) -> str:
@@ -125,6 +135,8 @@ def referenced_columns(component: dict[str, Any]) -> set[str]:
             value = kwargs.get(field)
             if isinstance(value, str) and value:
                 columns.add(value)
+            elif isinstance(value, list):  # several y columns, a sunburst path
+                columns.update(v for v in value if isinstance(v, str) and v)
 
     config = component.get("config")
     if isinstance(config, dict):

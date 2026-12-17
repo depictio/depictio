@@ -7,9 +7,15 @@
   "scripts": {
     "icons": "node scripts/generate-icon-subset.mjs",
     "check:icons": "node scripts/check-icons.mjs",
+    "check:type-colours": "node scripts/check-type-colours.mjs",
+    "check:static-shim": "node scripts/check-static-shim.mjs",
     "dev": "pnpm run icons && vite",
     "build": "pnpm run icons && tsc && vite build",
     "build:catalog-preview": "pnpm run icons && vite build --config vite.catalog-preview.config.ts",
+    "build:static": "pnpm run icons && node scripts/clean-dist-static.mjs && vite build --config vite.combined.config.ts && vite build --config vite.static-jbrowse.config.ts && node scripts/build-static-addons.mjs",
+    "build:combined": "vite build --config vite.combined.config.ts",
+    "demo:static": "pnpm run build:static && node scripts/build-demo.mjs",
+    "build:catalog-site": "pnpm run icons && NODE_OPTIONS=--max-old-space-size=4096 vite build --config vite.catalog-site.config.ts",
     "build:embed": "pnpm run icons && vite build --config vite.embed.config.ts",
     "preview": "vite preview",
     "check:preview": "node dev/run_check.mjs dev/preview_contract_check.mjs",
@@ -18,7 +24,9 @@
     "check:renderkey": "node dev/run_check.mjs dev/render_key_check.mjs",
     "check:dataversionstatus": "node dev/run_check.mjs dev/data_version_status_check.mjs",
     "check:proteinkinds": "node dev/run_check.mjs dev/protein_kinds_check.mjs",
-    "check:changes": "node dev/run_check.mjs dev/changes_check.mjs"
+    "check:catalog-site": "node dev/run_check.mjs dev/catalog_site_check.mjs",
+    "check:changes": "node dev/run_check.mjs dev/changes_check.mjs",
+    "check:visibility": "node dev/run_check.mjs dev/visibility_check.mjs"
   },
   "dependencies": {
     "3dmol": "^2.5.5",
@@ -43,6 +51,7 @@
     "dayjs": "^1.11.10",
     "depictio-components": "file:../../packages/depictio-components",
     "depictio-react-core": "file:../../packages/depictio-react-core",
+    "depictio-static-core": "file:../../packages/depictio-static-core",
     "embla-carousel": "^8.0.0",
     "embla-carousel-react": "^8.0.0",
     "js-yaml": "^4.1.0",
@@ -82,5 +91,5 @@
     "vite": "^5.4.0",
     "vite-plugin-singlefile": "^2.0.3"
   },
-  "packageManager": "pnpm@9.15.9+sha512.68046141893c66fad01c079231128e9afb89ef87e2691d69e4d40eee228988295fd4682181bae55b58418c3a253bde65a505ec7c5f9403ece5cc3cd37dcf2531"
+  "packageManager": "pnpm@10.34.9"
 }

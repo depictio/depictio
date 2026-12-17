@@ -1,4 +1,6 @@
 import hashlib
+import re
+import secrets
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -17,6 +19,11 @@ from depictio.api.v1.endpoints.groups_endpoints.pending_pi import (
 )
 from depictio.api.v1.endpoints.projects_endpoints.pending_owner import (
     claim_pending_project_ownership_quietly,
+)
+from depictio.api.v1.endpoints.user_endpoints.rate_limit import (
+    clear_account_failures,
+    enforce_account_lockout,
+    record_account_failure,
 )
 from depictio.api.v1.endpoints.user_endpoints.utils import create_access_token
 from depictio.api.v1.key_utils import get_public_key
@@ -102,6 +109,23 @@ async def _create_anonymous_user() -> UserBeanie:
             f"(single_user_mode={settings.auth.is_single_user_mode})"
         )
     return payload["user"] if payload else None  # type: ignore[invalid-return-type]
+
+
+async def _demote_anonymous_user_admin() -> bool:
+    """Strip admin rights from a leftover anonymous user; True when changed.
+
+    Called at startup when the instance no longer needs the anonymous user
+    (multi-user mode). A deployment that once ran in single-user mode keeps
+    its anonymous user with ``is_admin=True`` in the database; after the mode
+    switch that account must not stay admin.
+    """
+    user = await UserBeanie.find_one({"email": settings.auth.anonymous_user_email})
+    if not user or not user.is_admin:
+        return False
+    user.is_admin = False
+    await user.save()
+    logger.info("Demoted the leftover anonymous user to non-admin (multi-user mode).")
+    return True
 
 
 async def _create_temporary_user(
@@ -588,6 +612,92 @@ async def _list_tokens(
     return await TokenBeanie.find_many(query).to_list()
 
 
+async def _default_admin() -> UserBeanie | None:
+    """The instance's default admin: the oldest non-anonymous admin.
+
+    Single-user mode signs everyone in as this account, and bootstrap checks it
+    exists. Sorted on ``_id`` so a second admin never makes the answer depend on
+    natural order: the seeded admin (static, oldest id) stays the default.
+    """
+    return (
+        await UserBeanie.find({"is_admin": True, "is_anonymous": {"$ne": True}})
+        .sort("+_id")
+        .first_or_none()
+    )
+
+
+_PERMISSION_ROLES = ("owners", "editors", "viewers")
+
+
+def _rename_embedded_user_email(user_id: Any, email: str) -> int:
+    """Refresh the email copy embedded in project and dashboard permissions.
+
+    Permissions are keyed on the user id, but each entry also carries the email
+    it had when it was written, which is what lists and share dialogs show.
+    Returns how many documents were rewritten.
+    """
+    from depictio.api.v1.db import dashboards_collection, projects_collection
+
+    query = {"$or": [{f"permissions.{role}._id": user_id} for role in _PERMISSION_ROLES]}
+    rewritten = 0
+    for collection in (projects_collection, dashboards_collection):
+        for doc in collection.find(query, {"permissions": 1}):
+            permissions = doc.get("permissions") or {}
+            for role in _PERMISSION_ROLES:
+                for entry in permissions.get(role) or []:
+                    if isinstance(entry, dict) and entry.get("_id") == user_id:
+                        entry["email"] = email
+            collection.update_one({"_id": doc["_id"]}, {"$set": {"permissions": permissions}})
+            rewritten += 1
+    return rewritten
+
+
+async def _set_default_admin_credentials(
+    email: str, new_password: str, current_password: str | None
+) -> UserBeanie:
+    """Single-user mode: name the default admin's email and password, in place.
+
+    The account keeps its id, so everything it owns stays its own. The first
+    claim needs no current password: the zero-config admin's is random and was
+    never shown to anyone. Once claimed, the current one is required, so the
+    credentials that work after a switch to public mode cannot be replaced
+    silently. Raises HTTPException on refusal.
+    """
+    admin = await _default_admin()
+    if admin is None:
+        raise HTTPException(status_code=404, detail="No admin account on this instance.")
+
+    if admin.credentials_claimed:
+        # The same per-account count as the public sign-in form: this password
+        # is the one that form accepts, so guessing it here must cost the same.
+        enforce_account_lockout(admin.email)
+        if not current_password or not await _check_password(admin.email, current_password):
+            record_account_failure(admin.email)
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        clear_account_failures(admin.email)
+
+    email = email.strip().lower()
+    if email == settings.auth.anonymous_user_email.lower() or email.endswith("@depictio.temp"):
+        raise HTTPException(status_code=400, detail="This email address is reserved.")
+    # Case-insensitive: stored emails keep the case they were registered with.
+    other = await UserBeanie.find_one(
+        {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}, "_id": {"$ne": admin.id}}
+    )
+    if other is not None:
+        raise HTTPException(status_code=409, detail="Another account already uses this email.")
+
+    email_changed = email != admin.email
+    admin.email = email
+    admin.password = _hash_password(new_password)
+    admin.credentials_claimed = True
+    admin.must_change_password = False
+    await admin.save()
+    if email_changed:
+        _rename_embedded_user_email(admin.id, email)
+    logger.info("Default admin credentials set (email changed: %s).", email_changed)
+    return admin
+
+
 @validate_call(validate_return=True)
 async def _get_anonymous_user_session() -> dict:
     """Auto-login session for single-user mode (returns the admin user).
@@ -596,7 +706,7 @@ async def _get_anonymous_user_session() -> dict:
     via ``_create_temporary_user_session`` instead.
     """
     if settings.auth.is_single_user_mode:
-        admin_user = await UserBeanie.find_one({"is_admin": True, "is_anonymous": {"$ne": True}})
+        admin_user = await _default_admin()
         if not admin_user:
             # Admin user doesn't exist yet — try the env-driven bootstrap.
             # This handles race conditions during startup and database wipes.
@@ -762,8 +872,14 @@ async def _add_token(token_data: TokenData) -> TokenBeanie:
 
 @validate_call(validate_return=True)
 def _verify_password(stored_hash: str, password: str) -> bool:
-    """Verify the password against the stored hash."""
-    return bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+    """Verify the password against the stored hash.
+
+    An unusable stored value (not a valid bcrypt hash) verifies nothing.
+    """
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 @validate_call(validate_return=True)
@@ -777,11 +893,20 @@ async def _check_password(email: str, password: str) -> bool:
 
     Returns:
         bool: True if the password matches, False otherwise.
+
+    Security rules:
+        - An empty password never authenticates. Legacy passwordless accounts
+          were created with ``bcrypt("")`` stored, so an empty string would
+          otherwise sign in as any of them.
+        - The anonymous user never authenticates by password: it has no usable
+          password (see ``_create_user_in_db``).
     """
     user = await _async_fetch_user_from_email(email)
-    if user and _verify_password(user.password, password):
-        return True
-    return False
+    if not user:
+        return False
+    if not password or getattr(user, "is_anonymous", False):
+        return False
+    return _verify_password(user.password, password)
 
 
 @validate_call(validate_return=True)
@@ -801,6 +926,7 @@ async def _create_user_in_db(
     id: PyObjectId = None,  # type: ignore[invalid-parameter-default]
     group: str | None = None,
     claim_pending_owner: bool = False,
+    credentials_claimed: bool = False,
 ) -> dict[str, bool | str | UserBeanie | None] | None:
     """
     Helper function to create a user in the database using Beanie.
@@ -812,6 +938,8 @@ async def _create_user_in_db(
         is_admin: Whether user is admin
         claim_pending_owner: Hand over projects parked on this email (#1303). Only
             for accounts an admin creates: a self-registered address is unverified.
+        credentials_claimed: Someone chose these credentials (an operator's
+            DEPICTIO_BOOTSTRAP_ADMIN_*), as opposed to the random default admin.
 
     Returns:
         The created UserBeanie object if successful
@@ -828,7 +956,14 @@ async def _create_user_in_db(
             "user": existing_user,
         }
 
-    hashed_password = _hash_password(password)
+    if password:
+        hashed_password = _hash_password(password)
+    else:
+        # Passwordless account (anonymous user, pipeline-provisioned user).
+        # Store the hash of a random secret nobody knows rather than
+        # ``bcrypt("")`` — an account with no password must not be one empty
+        # string away from signing in.
+        hashed_password = _hash_password(secrets.token_urlsafe(32))
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     user_beanie = UserBeanie(
@@ -839,6 +974,7 @@ async def _create_user_in_db(
         is_anonymous=is_anonymous,
         registration_date=current_time,
         last_login=current_time,
+        credentials_claimed=credentials_claimed,
     )
 
     try:
@@ -934,6 +1070,7 @@ async def _provision_user(email: EmailStr) -> dict:
 async def _create_magic_link_ticket(
     user_id: PydanticObjectId,
     expiry_minutes: int = 15,
+    login_method: str = "magic_link",
 ) -> MagicLinkTicketBeanie:
     """Create a short-lived, single-use magic-link ticket for ``user_id``.
 
@@ -946,6 +1083,7 @@ async def _create_magic_link_ticket(
         ticket=secrets.token_urlsafe(32),
         user_id=user_id,
         expire_datetime=datetime.now() + timedelta(minutes=expiry_minutes),
+        login_method=login_method,
     )
     await ticket.save()
     return ticket
@@ -984,6 +1122,10 @@ async def _redeem_magic_link_ticket(ticket_secret: str) -> dict:
     token = await _add_token(token_data)
     if token is None:
         raise HTTPException(status_code=500, detail="Failed to issue session token")
+
+    from depictio.api.v1.services.usage_stats import record_login
+
+    await record_login(user, ticket_doc.login_method)
 
     return {
         "logged_in": True,

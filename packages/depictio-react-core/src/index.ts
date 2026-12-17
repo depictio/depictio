@@ -75,10 +75,28 @@ export { default as FigureRenderer } from './components/FigureRenderer';
 export { default as TableRenderer } from './components/TableRenderer';
 export { default as ImageRenderer } from './components/ImageRenderer';
 export { default as PhylogeneticRenderer } from './components/advanced_viz/PhylogeneticRenderer';
-export { imageServeUrl } from './components/advanced_viz/spatial_cells/spatialLayout';
+export { imageS3Path, imageServeUrl } from './components/advanced_viz/spatial_cells/spatialLayout';
 export { default as MapRenderer } from './components/MapRenderer';
 export { default as TextRenderer } from './components/TextRenderer';
-export { default as Glyph, glyphColorVar, isImagePath, isMultiqcIcon, themedIconSrc } from './components/Glyph';
+export {
+  default as Glyph,
+  glyphColorVar,
+  isImagePath,
+  isMultiqcIcon,
+  multiqcLogoOverride,
+  multiqcLogoSrc,
+  setMultiqcLogoSources,
+  themedIconSrc,
+} from './components/Glyph';
+export type { MultiqcLogoSources, MultiqcLogoVariant } from './components/Glyph';
+// Offline hosts (the static bundle): GenomeSpy fonts and gene tables without a
+// network (components/advanced_viz/genomespy/offlineAssets.ts).
+export {
+  setGeneAssetSource,
+  setGenomeSpyFontsEmbeddedOnly,
+  withEmbeddedFonts,
+} from './components/advanced_viz/genomespy/offlineAssets';
+export type { GeneAssetSource } from './components/advanced_viz/genomespy/offlineAssets';
 export {
   DEFAULT_PALETTE_SHADE,
   paletteHex,
@@ -90,6 +108,8 @@ export {
 export type { ParsedPalette } from './paletteColor';
 export { TabColorContext, tabHueHex, useTabHue } from './tabColor';
 export { tintSingleSeries } from './figureTint';
+export { applyMarksOff } from './figureMarks';
+export type { MarksOffPatch } from './figureMarks';
 export { TabLinkContext, tabLinkKey, useTabLinkResolver } from './components/tabLinks';
 export type { TabLinkResolver, TabLinkTarget } from './components/tabLinks';
 export { GenomeBrowserTargetContext, useGenomeBrowserTarget } from './components/jbrowse/browserTarget';
@@ -431,6 +451,9 @@ export {
   FULLSCREEN_EXIT_ICON,
   LOAD_ALL_ACTIVE_ICON,
   TILE_ACTION_STYLE,
+  StaticBadgeProvider,
+  StaticTierBadge,
+  useIsStaticBundle,
 } from './components/chrome';
 export type {
   ComponentChromeProps,
@@ -445,7 +468,18 @@ export type {
   TileActionStyle,
   TileActionStyleKey,
   WrapWithChromeOpts,
+  StaticTierEntry,
+  StaticTierMap,
 } from './components/chrome';
+// Tier badge vocabulary — shared between the in-bundle StaticTierBadge and the
+// viewer's Export-static preflight modal. Aliased to avoid generic names in
+// the package namespace. Note 'live' is absent (see StaticBadgeContext).
+export {
+  BADGE_LABEL as STATIC_TIER_BADGE_LABEL,
+  BADGE_COLOR as STATIC_TIER_BADGE_COLOR,
+  // Curated per-verdict sentence — the modal promises what the badge will say.
+  staticTierExplanation,
+} from './components/chrome/StaticBadgeContext';
 
 // Component comments & annotation threads (/comments API).
 export {
@@ -461,7 +495,11 @@ export {
   reviewCommentThread,
   deleteCommentThread,
   fetchPublishedAnnotations,
+  signServeImageUrls,
+  signDashboardLogoUrls,
+  dashboardLogoIdFromUrl,
 } from './api';
+export { useSignedDashboardLogoUrl } from './useSignedDashboardLogoUrl';
 export type {
   CommentThreadStatus,
   CommentViewState,
@@ -586,6 +624,12 @@ export {
   exchangeMagicToken,
   persistSession,
   clearSession,
+  internalReadonlySession,
+  isInternalReadonly,
+  enterInternalReadonly,
+  readonlyScope,
+  leaveInternalReadonly,
+  INTERNAL_SESSION_HEADER,
   AUTH_SESSION_EVENT,
   currentSessionId,
   validateSession,
@@ -604,6 +648,18 @@ export {
   importDashboardYaml,
   validateDashboardJson,
   exportDashboardJson,
+  // Serverless static export
+  preflightStaticExport,
+  dispatchStaticExport,
+  pollStaticExport,
+  downloadStaticExport,
+  canExportStatic,
+  getStaticExportAccess,
+  bundleOpeningFilters,
+  getPublicBundleStatus,
+  publicBundleDownloadUrl,
+  setPublicOfflineDownload,
+  setInternalAnonymousRead,
   // Project management
   fetchProject,
   fetchIngestionReport,
@@ -629,6 +685,7 @@ export {
   builderRunsRegex,
   builderRunsOverview,
   builderMatch,
+  builderLinksCheck,
   builderTemplate,
   builderFromTemplate,
   builderMetadata,
@@ -665,6 +722,7 @@ export {
   revokeMigrationInvite,
   retryMigrationRequest,
   toggleProjectVisibility,
+  setProjectVisibility,
   updateProjectPermissions,
   getProjectStorage,
   setProjectStorage,
@@ -678,6 +736,7 @@ export {
   renameDataCollection,
   deleteDataCollection,
   createDataCollectionFromUpload,
+  previewExcelSheets,
   createDataCollectionFromUrl,
   fetchTableEditStatus,
   setTableEditLock,
@@ -740,6 +799,7 @@ export {
   // Profile + CLI tokens
   fetchCurrentUserFull,
   editPassword,
+  setAdminCredentials,
   adminCreateUser,
   fetchMyAvatarBlob,
   uploadMyAvatar,
@@ -757,8 +817,24 @@ export {
   fetchLinkSuggestions,
   fetchMultiQCSampleMappings,
   fetchLinkMappingPreview,
+  // Table joins
+  listProjectJoins,
+  previewProjectJoin,
+  createProjectJoin,
+  deleteProjectJoin,
   // Funnel filtering (issue #939)
   fetchFunnelValues,
+  fetchNotebookPreflight,
+  exportNotebook,
+  startNotebookRender,
+  fetchNotebookRenderStatus,
+  downloadNotebookRender,
+  fetchNotebookRenderBlob,
+  ReportLayerConflict,
+  fetchReportLayer,
+  saveReportLayer,
+  fetchReportOutline,
+  startReportPreview,
   // MultiQC management (multipart uploads)
   createAssetDataCollection,
   createMultiQCDataCollection,
@@ -815,6 +891,8 @@ export type {
   VizSuggestionMatch,
   VizSuggestionsResponse,
   CatalogRender,
+  FigureReferenceLine,
+  FigureAnnotations,
   CatalogOutputMatch,
   CatalogModule,
   CatalogComposeResponse,
@@ -860,6 +938,22 @@ export type { GenomeRegionSelection } from './selection';
 // need this too — plotly leaves every map's basemap credit expanded on first
 // paint. See the helper's own docstring.
 export { collapseMapAttribution } from './components/map/collapseMapAttribution';
+export { ensureGeoTopojson } from './components/map/geoAssets';
+export {
+  GEO_FRAMES,
+  GEO_PROJECTIONS,
+  GEO_RESOLUTION,
+  categoriesByCount,
+  categoryChip,
+  countryCategoryLegend,
+  countryColorscale,
+  countryGeoLayout,
+  countryScaleLegend,
+  geoFrame,
+  noDataColor,
+  noDataLegendTrace,
+  valueTicks,
+} from './components/map/countryMapStyle';
 export { default as MapPanelControl } from './components/mapPanel/MapPanelControl';
 export type { MapPanelControlProps } from './components/mapPanel/MapPanelControl';
 export { default as MapPanelSurface } from './components/mapPanel/MapPanelSurface';
@@ -944,6 +1038,7 @@ export {
 export type { GroupStatusEntry, GroupStatusSummary } from './groupStatus';
 export { useSelectionGroups } from './hooks/useSelectionGroups';
 export type { SelectionGroupsApi } from './hooks/useSelectionGroups';
+export { useArmAnalysisOnCompare } from './hooks/useArmAnalysisOnCompare';
 export {
   annotationsProblem,
   emptyAnnotations,
@@ -1038,7 +1133,12 @@ export { renderDefinitionKey } from './renderKey';
 export type { DataVersionPins, DataVersionState } from './dataVersions';
 
 // Real-time event subscription (WebSocket /events/ws)
-export { useDataCollectionUpdates, useMonitoringEvents, ADMIN_MONITORING_CHANNEL } from './realtime';
+export {
+  useDataCollectionUpdates,
+  useMonitoringEvents,
+  ADMIN_MONITORING_CHANNEL,
+  realtimeAvailable,
+} from './realtime';
 export type {
   RealtimeStatus,
   RealtimeMode,
@@ -1195,6 +1295,8 @@ export type {
   DashboardPermissions,
   DashboardPermissionsUser,
   ProjectListEntry,
+  ProjectVisibility,
+  ReadonlyScope,
   DataOrigin,
   FolderTableFile,
   FolderTableCreated,
@@ -1208,6 +1310,21 @@ export type {
   EditDashboardInput,
   ImportDashboardOptions,
   ImportDashboardResult,
+  // Serverless static export types
+  StaticExportTierRow,
+  StaticExportLinkRow,
+  StaticExportSizeEstimate,
+  StaticExportPreflight,
+  StaticExportCollection,
+  PublicBundleStatus,
+  PublicReportStatus,
+  PublicCopyFile,
+  StaticExportAccess,
+  StaticExportTab,
+  StaticExportPythonRuntime,
+  PythonRuntimeMode,
+  StaticExportResult,
+  StaticExportJob,
   // Project management types
   CreateProjectInput,
   CreateProjectResult,
@@ -1216,6 +1333,7 @@ export type {
   FromRunRequest,
   FromRunReport,
   SharedRunSamples,
+  SamplesCheckGap,
   FromRunDCPreview,
   FromRunRecipePreview,
   FromRunRecipeSource,
@@ -1245,8 +1363,15 @@ export type {
   BuilderSuggestion,
   BuilderRunsRegex,
   BuilderRunsOverview,
+  BuilderRunsShape,
   BuilderSchemaMismatch,
   BuilderMatchResult,
+  BuilderColumnInfo,
+  BuilderColumnPair,
+  BuilderLinkCheck,
+  BuilderLinkCheckRef,
+  BuilderLinkSuggestion,
+  BuilderLinksCheck,
   BuilderTemplateResult,
   BuilderBaseCollection,
   BuilderBaseCollectionKind,
@@ -1281,6 +1406,8 @@ export type {
   MultiQCReportSummary,
   MultiQCReportsList,
   CreateDataCollectionUploadInput,
+  ExcelSheetPreview,
+  ExcelSheetsResponse,
   CreateDataCollectionResult,
   TableEditStatus,
   TableCoordinates,
@@ -1337,10 +1464,25 @@ export type {
   ResolverInfo,
   LinkMappingPreviewRow,
   LinkMappingPreviewResponse,
+  // Table join types
+  JoinType,
+  ProjectJoinEntry,
+  ProjectJoinsResponse,
+  JoinInput,
+  JoinSideSummary,
+  JoinPreview,
+  CreateJoinResult,
+  DeleteJoinResult,
+  JoinDashboardRef,
+  JoinRebuildOutcome,
+  JoinRenamedColumn,
   // Funnel filtering types (issue #939)
   FunnelTargetResult,
   FunnelStage,
   FunnelValuesResponse,
+  NotebookInclusion,
+  NotebookPreflight,
+  NotebookPreflightComponent,
   // Server-to-server push types
   MigrationRequestStatus,
   MigrationTransferMode,
@@ -1361,6 +1503,23 @@ export type {
   MigrationInviteState,
   MigrationInviteDefaults,
   MigrationInviteList,
+  NotebookRenderStatus,
+  NotebookPdfStyle,
+  NotebookTheme,
+  NotebookRenderOutput,
+  CombinedDefaultView,
+  ReportDoc,
+  ReportCover,
+  ReportOrientation,
+  ReportTabPlacement,
+  ReportTile,
+  ReportTab,
+  ReportLayer,
+  ReportSettings,
+  ReportOutlineEntry,
+  ReportOutlineTab,
+  ReportOutline,
+  ReportLayerConflictDetail,
   // MultiQC management types
   CreateMultiQCDCInput,
   MultiQCMutationResult,
@@ -1368,6 +1527,8 @@ export type {
   // Advanced viz types
   AdvancedVizKind,
   AdvancedVizKindDescriptor,
+  KindExampleTable,
+  KindExpectedShape,
   AdvancedVizDataResponse,
 } from './api';
 
@@ -1387,6 +1548,7 @@ export {
   componentKindLabel,
   componentTitle,
   groupSpotlightHits,
+  humanizeKind,
   searchSpotlight,
   stripMarkdown,
   SPOTLIGHT_PER_TAB,
@@ -1501,6 +1663,7 @@ export {
   LINK_SOURCE_TYPES,
   METATYPE_DC_TYPES,
   READER_FORMATS,
+  EXCEL_FORMATS,
   SINGLE_FILE_DC_TYPES,
   SPATIALDATA_FORMAT,
   TRACK_COLUMN_FIELDS,
@@ -1519,9 +1682,12 @@ export {
   defaultDcProps,
   defaultLinkResolver,
   builderDcColumns,
+  builderWildcardValues,
+  acceptsRunsDefault,
   defaultLinkTargetField,
   fallbackBuilderCapabilities,
   findBuilderDc,
+  globIssue,
   globToRegex,
   initialBuilderState,
   isStorePath,
@@ -1535,6 +1701,7 @@ export {
   loadBuilderDraft,
   newLinkDraft,
   normalizeDcDraft,
+  normalizeReaderOptions,
   offeredDcTypes,
   parseBuilderState,
   regexToGlob,
@@ -1547,6 +1714,9 @@ export {
   baseCollections,
   baseDependants,
   collectionFolderStatus,
+  collectionMatchSummary,
+  templateFileClaims,
+  baseCollectionDraft,
   folderStatusOf,
   scopeRemovals,
   baseEditCounts,
@@ -1567,6 +1737,7 @@ export {
 export type {
   WorkflowEditKey,
   CollectionFolderStatus,
+  CollectionPlanRow,
   BuilderAction,
   BuilderBioimageFormat,
   BuilderBioimageProps,
@@ -1736,6 +1907,27 @@ export {
   isResidueFilter,
 } from './selection';
 
+export {
+  ANALYSIS_STATE_VERSION,
+  buildAnalysisState,
+  toAnalysisFilter,
+  toAnalysisGroup,
+  toAnalysisColorBy,
+} from './analysisState';
+export type {
+  AnalysisState,
+  AnalysisFilter,
+  AnalysisFilterMetadata,
+  AnalysisGroup,
+  AnalysisColorBy,
+  AnalysisFunnel,
+  AnalysisSplitPanel,
+  AnalysisContext,
+  BuildAnalysisStateInput,
+} from './analysisState';
+
+export { panelsForGrouping } from './splitPanels';
+
 // What changed since the reader's last visit (#1397).
 export {
   fetchDashboardChanges,
@@ -1825,3 +2017,44 @@ export {
   writeLocalMode,
 } from './changesStore';
 export type { LocalReaderState } from './changesStore';
+export {
+  fetchUsageReport,
+  fetchUsageCsv,
+  isUsageOptedOut,
+  sendUsageHit,
+  setUsageOptOut,
+} from './api';
+export type { UsageGranularity, UsagePoint, UsageQuery, UsageReport } from './api';
+export { CARD_FRAME, CARD_RULE } from './components/cardFrame';
+
+// Shared plot palettes and chrome tokens (one source with the Python side).
+export {
+  PLOT_FONT_FAMILY,
+  PLOT_FONT_SIZES,
+} from './palettes.generated';
+export type { PlotFontSizes } from './palettes.generated';
+export {
+  DEFAULT_PALETTE_ID,
+  PALETTE_IDS,
+  annotationInk,
+  assignColors,
+  categoricalPalette,
+  divergingPalette,
+  orderWithRemainderLast,
+  plotChrome,
+  reservedKind,
+  semanticColor,
+  sequentialPalette,
+  toColorscale,
+} from './palettes';
+export type { ChromeTokens, ColorScheme, PaletteId, ReservedKind } from './palettes';
+export {
+  brandColorway,
+  defaultCategorical,
+  resolveCategoricalPalette,
+  stableColorMap,
+} from './colors';
+// How a table draws a coloured value: the dashboard's dot, or a report's chip.
+export { CategoryCellStyleContext } from './components/tableCategoryCell';
+export type { CategoryCellStyle } from './components/tableCategoryCell';
+export { appPathname, appUrl, BASE_PATH, stripBasePath, withBasePath } from './basePath';

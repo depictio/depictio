@@ -26,6 +26,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR or branch supersedes its runs still queued or in progress.
+# Tag, schedule, dispatch and workflow_run events are grouped by commit and never
+# cancelled, so a release build cannot stop halfway through.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -44,8 +51,6 @@ jobs:
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -59,6 +64,8 @@ jobs:
           pnpm install --frozen-lockfile
           cd depictio/viewer
           VITE_NO_SOURCEMAP=true NODE_OPTIONS="--max-old-space-size=4096" pnpm run build
+          # The serverless bundle template the wheel ships (producer B, `depictio build-static`).
+          VITE_NO_SOURCEMAP=true NODE_OPTIONS="--max-old-space-size=4096" pnpm run build:static
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7

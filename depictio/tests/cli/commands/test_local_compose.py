@@ -206,6 +206,9 @@ def test_release_version_names_only_published_releases(monkeypatch, installed, e
 
 def test_export_compose_runs_as_the_image_user_off_linux(paths, tmp_path, monkeypatch, source):
     _fake_local_server(paths)
+    # The shared services env is keyed by the conda platform, which sys.platform
+    # would change: keep the one the fake server was installed for.
+    monkeypatch.setattr(local_stack, "conda_platform", lambda p=local_stack.conda_platform(): p)
     monkeypatch.setattr(local_compose.sys, "platform", "darwin")
     _export(paths, tmp_path / "export")
     assert "user:" not in (tmp_path / "export" / "docker-compose.override.yaml").read_text()

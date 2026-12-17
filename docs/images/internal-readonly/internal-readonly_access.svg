@@ -1,0 +1,503 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1390" viewBox="0 0 1640 1390">
+  <rect width="1640" height="1390" fill="#ffffff"/>
+  <text x="50.0" y="58.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="25" fill="#1e1e1e" text-anchor="start" font-weight="normal">Internal read-only access on an instance behind sign-in (#1526)</text>
+  <text x="50.0" y="84.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#5c5c5c" text-anchor="start" font-weight="normal">Three human decisions, then a chain of checks on every request. The first “no” keeps the 401 of before.</text>
+  <rect x="80.0" y="120.0" width="420.0" height="107.0" rx="6" fill="#fff9db"/>
+  <path d="M80.0,120.1 C219.8,120.2 361.4,119.9 499.5,120.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M79.3,120.5 C220.4,120.9 358.7,119.4 500.3,119.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M499.5,119.2 C501.5,157.2 500.5,191.7 500.0,226.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M499.9,120.5 C499.0,154.8 498.5,191.2 500.0,227.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M500.8,227.8 C360.0,227.5 219.9,226.3 80.5,227.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M500.4,226.8 C359.4,226.1 219.3,225.6 80.6,226.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M80.7,227.0 C81.5,192.4 78.4,154.7 80.8,119.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M79.3,226.7 C78.6,191.7 80.9,154.9 80.7,120.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="290.0" y="147.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">The admin turns it on</text>
+  <text x="290.0" y="171.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">networks, trusted proxies,</text>
+  <text x="290.0" y="192.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">host names (required),</text>
+  <text x="290.0" y="213.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">exports optional</text>
+  <path d="M95.0,120.0 L94.6,123.3 L93.5,126.5 L91.7,129.4 L89.4,131.7 L86.5,133.5 L83.3,134.6 L80.0,135.0 L76.7,134.6 L73.5,133.5 L70.6,131.7 L68.3,129.4 L66.5,126.5 L65.4,123.3 L65.0,120.0 L65.4,116.7 L66.5,113.5 L68.3,110.6 L70.6,108.3 L73.5,106.5 L76.7,105.4 L80.0,105.0 L83.3,105.4 L86.5,106.5 L89.4,108.3 L91.7,110.6 L93.5,113.5 L94.6,116.7 Z" fill="#ffe8cc" stroke="none"/>
+  <path d="M95.2,119.7 C94.3,120.7 94.1,121.5 94.7,123.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M94.7,119.9 C94.4,121.5 94.2,122.5 94.4,123.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M94.4,123.3 C95.0,124.9 93.6,126.1 93.8,126.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M94.8,123.2 C93.6,125.2 93.4,125.1 93.4,126.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M93.4,126.5 C92.3,127.6 91.9,128.6 92.1,129.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M93.8,126.8 C93.0,128.0 91.8,127.9 91.5,129.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M92.0,129.4 C91.3,130.8 89.7,131.7 89.3,131.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M91.5,129.6 C90.2,130.9 89.7,131.3 89.4,131.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M89.4,132.0 C87.9,132.7 86.8,132.5 86.6,133.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M89.3,131.4 C89.1,131.8 86.7,132.5 86.2,133.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M86.9,133.6 C85.6,133.3 84.2,134.9 83.5,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M86.7,133.9 C84.9,133.1 83.6,134.9 83.0,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M83.0,134.7 C82.2,135.1 80.8,135.7 80.2,135.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M83.2,134.8 C82.6,135.1 81.6,135.5 80.3,135.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M80.1,134.9 C78.8,135.3 78.4,134.9 76.7,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M80.2,134.9 C78.2,135.1 78.6,135.4 76.9,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M76.3,134.7 C75.5,134.8 73.9,134.3 73.5,133.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M76.5,134.2 C75.9,134.2 74.7,134.6 73.3,133.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M73.4,133.8 C72.1,132.4 72.2,132.6 70.5,131.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M73.8,133.4 C72.1,132.8 72.1,133.0 70.7,131.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M70.8,132.1 C69.3,130.9 69.6,130.7 68.1,129.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M70.7,131.7 C69.8,130.6 68.6,130.0 68.1,129.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M68.6,129.0 C68.4,128.3 66.4,126.7 66.7,126.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M68.2,129.0 C67.4,128.9 66.3,126.9 66.7,126.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M66.6,126.6 C65.5,124.7 66.0,124.3 65.6,123.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M66.1,126.5 C66.4,125.0 65.7,123.9 65.5,123.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M65.5,123.5 C64.9,122.0 65.4,121.1 64.9,120.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M65.1,123.3 C65.9,121.6 65.8,121.5 65.1,120.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M65.4,120.0 C64.9,119.0 65.9,118.2 65.5,116.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M64.8,120.3 C65.5,119.4 65.5,118.1 65.8,117.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M65.7,116.5 C65.8,116.1 65.8,115.2 66.2,113.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M65.6,116.3 C65.8,116.0 66.1,113.8 66.7,113.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M66.5,113.7 C66.8,113.0 67.1,111.0 68.5,110.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M66.3,113.5 C67.8,112.5 68.4,110.9 68.1,110.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M68.1,110.6 C69.3,109.9 70.4,109.2 70.9,108.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M68.3,110.4 C68.6,110.4 70.6,109.1 70.7,108.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M70.6,108.5 C71.8,106.9 73.3,107.1 73.5,106.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M71.0,108.6 C71.9,107.0 72.6,106.9 73.3,106.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M73.5,106.3 C74.0,106.0 76.1,106.4 76.4,105.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M73.2,106.3 C75.2,105.5 76.1,105.0 76.8,105.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M76.4,105.4 C77.5,105.4 78.3,105.5 79.8,104.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M76.7,105.1 C77.8,105.1 78.7,105.0 79.8,105.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M80.3,104.8 C81.3,105.2 82.8,105.4 83.5,105.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M79.8,105.4 C81.8,104.8 81.9,105.9 83.6,105.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M83.6,105.3 C84.0,106.1 85.1,105.5 86.7,106.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M83.5,105.7 C84.2,106.0 84.7,105.6 86.9,106.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M86.3,106.1 C87.5,107.5 88.4,108.0 89.0,107.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M86.3,106.2 C87.5,107.1 88.5,107.1 89.6,108.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M89.3,108.5 C90.8,108.4 90.2,110.6 91.6,110.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M89.5,108.5 C90.2,109.0 91.1,109.1 91.5,110.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M91.7,110.3 C92.7,111.4 92.4,112.0 93.8,113.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M91.8,110.7 C92.7,112.2 93.1,112.4 93.9,113.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M93.8,113.4 C93.5,115.2 94.6,116.1 94.9,117.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M93.7,113.1 C94.2,115.0 94.7,115.5 94.5,116.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M94.4,117.0 C94.0,117.5 95.1,119.1 95.1,119.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M95.0,116.8 C95.0,117.9 94.9,118.7 95.2,120.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="80.0" y="126.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="17" fill="#1e1e1e" text-anchor="middle" font-weight="bold">1</text>
+  <path d="M513.5,173.3 C543.3,171.6 569.1,174.5 595.1,172.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M514.1,173.5 C540.8,171.9 567.7,175.1 596.9,173.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.1,173.8 C592.9,171.6 588.4,168.3 583.2,167.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.1,173.1 C591.2,175.6 587.1,177.9 584.1,180.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="610.0" y="120.0" width="420.0" height="107.0" rx="6" fill="#fff9db"/>
+  <path d="M610.2,120.1 C750.1,120.3 889.6,119.3 1029.7,120.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M609.5,120.4 C749.3,118.4 889.2,118.5 1029.8,120.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1029.3,120.6 C1030.8,154.2 1031.6,192.8 1029.9,227.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1030.4,119.9 C1031.5,154.8 1030.1,192.7 1030.8,227.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1029.5,226.3 C890.3,225.8 750.4,226.9 610.0,226.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1030.1,226.9 C889.8,227.5 749.9,226.2 610.4,227.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M609.4,227.6 C611.6,192.8 610.7,154.8 610.5,120.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M610.1,227.2 C609.5,190.6 610.6,155.9 610.4,119.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="820.0" y="147.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">The owner opens a project</text>
+  <text x="820.0" y="171.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">switch on its Permissions page</text>
+  <text x="820.0" y="192.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">+ acknowledgement</text>
+  <text x="820.0" y="213.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">internal_anonymous_read</tspan></text>
+  <path d="M625.0,120.0 L624.6,123.3 L623.5,126.5 L621.7,129.4 L619.4,131.7 L616.5,133.5 L613.3,134.6 L610.0,135.0 L606.7,134.6 L603.5,133.5 L600.6,131.7 L598.3,129.4 L596.5,126.5 L595.4,123.3 L595.0,120.0 L595.4,116.7 L596.5,113.5 L598.3,110.6 L600.6,108.3 L603.5,106.5 L606.7,105.4 L610.0,105.0 L613.3,105.4 L616.5,106.5 L619.4,108.3 L621.7,110.6 L623.5,113.5 L624.6,116.7 Z" fill="#ffe8cc" stroke="none"/>
+  <path d="M624.6,119.6 C624.5,121.9 625.4,122.8 624.4,123.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M624.7,120.1 C625.1,120.5 624.8,121.5 624.7,123.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M624.8,123.6 C624.1,124.4 623.4,125.2 623.2,126.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M624.6,123.1 C624.7,124.6 624.3,125.0 623.8,126.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M623.7,126.8 C623.2,128.2 622.0,128.5 621.7,129.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M623.6,126.5 C622.3,128.1 621.6,127.7 621.9,129.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M621.4,129.2 C621.4,129.5 619.7,131.2 619.5,131.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M621.6,129.0 C620.6,129.6 619.9,131.3 619.5,131.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.6,131.6 C619.1,133.0 618.1,132.8 616.4,133.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.2,131.6 C619.1,133.0 617.1,132.7 616.4,133.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M616.8,133.6 C615.0,134.0 614.9,134.3 613.1,134.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M616.5,133.6 C616.1,133.5 613.6,134.3 613.7,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M613.0,134.3 C612.7,134.1 611.2,135.3 610.2,135.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M613.5,134.4 C611.6,135.0 610.5,135.3 609.8,135.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M610.4,135.1 C608.9,135.3 607.6,134.5 606.7,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M610.3,135.1 C609.2,135.2 608.4,134.6 606.9,134.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M606.7,134.8 C606.1,134.9 605.3,134.1 603.7,133.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M606.6,134.4 C605.5,133.7 604.9,134.7 603.3,133.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M603.2,133.6 C602.2,133.7 600.9,132.0 600.9,131.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M603.1,133.2 C601.8,132.9 601.7,133.0 600.4,131.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M600.4,131.6 C599.4,131.3 599.2,129.7 598.0,129.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M600.5,132.0 C599.6,131.0 599.6,130.1 598.6,129.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M597.9,129.7 C597.8,129.1 597.1,127.0 596.7,126.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M598.4,129.1 C597.7,128.4 596.7,128.2 596.1,126.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.2,126.2 C595.9,125.9 596.1,124.6 595.2,123.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.3,126.5 C596.7,125.5 596.0,125.2 595.1,123.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.0,123.2 C594.5,122.7 595.7,121.6 595.2,119.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.7,123.2 C595.2,122.2 595.9,121.3 595.2,119.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.0,120.0 C595.8,118.2 595.8,117.3 595.1,116.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.0,120.2 C594.8,118.6 594.6,117.5 595.3,116.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.6,116.8 C595.1,115.4 596.1,115.3 596.1,113.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M595.0,117.1 C596.1,115.2 596.2,114.5 596.7,113.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.3,113.4 C597.3,112.2 597.5,111.7 598.2,110.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M596.8,113.5 C596.7,112.1 598.0,111.3 598.5,110.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M598.4,110.8 C599.6,109.2 599.3,108.4 600.4,108.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M598.0,110.3 C599.6,110.0 599.2,108.6 600.6,107.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M600.9,108.5 C602.3,107.6 602.6,107.3 603.4,106.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M601.0,108.5 C601.5,106.9 602.4,107.4 603.6,106.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M603.2,106.4 C603.8,105.8 605.4,106.0 606.7,105.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M603.8,106.5 C605.1,106.3 605.1,106.2 606.5,105.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M606.8,105.6 C607.2,105.6 609.7,105.2 609.8,105.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M606.7,105.5 C608.0,104.8 608.2,104.7 609.9,105.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M609.7,105.3 C610.9,105.1 611.6,106.0 613.4,105.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M610.3,105.1 C611.2,104.7 612.9,106.0 613.0,105.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M613.6,105.1 C614.1,106.4 615.0,106.2 616.5,106.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M613.5,105.2 C613.6,105.2 616.2,106.8 616.6,106.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M616.3,106.5 C617.3,107.2 618.9,106.9 619.1,108.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M616.6,106.4 C617.6,106.6 618.4,107.3 619.5,107.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.3,108.2 C620.4,108.5 621.7,110.0 621.8,110.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M619.6,108.6 C620.6,109.5 620.9,110.6 621.7,110.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M621.7,111.0 C622.4,112.2 623.0,112.6 623.4,113.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M621.9,110.5 C622.7,112.2 623.3,112.7 623.6,113.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M623.2,113.6 C623.3,114.5 624.3,115.4 624.6,116.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M623.8,113.9 C623.6,114.4 623.8,114.9 624.8,117.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M624.7,117.0 C624.6,118.3 624.4,119.3 624.7,120.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M624.4,116.5 C624.1,117.8 625.6,118.1 624.9,119.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="610.0" y="126.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="17" fill="#1e1e1e" text-anchor="middle" font-weight="bold">2</text>
+  <path d="M1044.2,172.6 C1072.9,174.8 1098.3,172.9 1125.1,174.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1043.9,172.9 C1070.6,173.5 1100.4,175.4 1125.6,174.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1126.0,173.2 C1122.7,170.7 1118.4,168.8 1114.0,167.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1125.6,173.1 C1121.3,176.0 1117.1,178.6 1113.9,179.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="1140.0" y="120.0" width="420.0" height="107.0" rx="6" fill="#fff9db"/>
+  <path d="M1140.3,120.7 C1281.3,121.2 1420.7,118.8 1559.9,119.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1139.5,119.6 C1279.1,119.4 1420.7,119.0 1560.3,120.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1559.6,119.7 C1559.6,156.2 1561.2,191.6 1560.7,227.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1559.9,120.0 C1559.3,156.1 1558.7,192.9 1560.0,226.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1559.3,226.7 C1420.3,226.3 1279.2,228.0 1140.4,226.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1560.8,226.3 C1419.3,227.2 1279.0,228.3 1139.9,227.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1140.1,227.2 C1139.6,192.7 1140.0,154.6 1139.8,120.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1140.3,227.0 C1140.9,191.4 1140.0,156.8 1140.7,119.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1350.0" y="147.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">The visitor chooses</text>
+  <text x="1350.0" y="171.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">“Browse read-only”</text>
+  <text x="1350.0" y="192.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">on the sign-in page;</text>
+  <text x="1350.0" y="213.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">Sign in stays available</text>
+  <path d="M1155.0,120.0 L1154.6,123.3 L1153.5,126.5 L1151.7,129.4 L1149.4,131.7 L1146.5,133.5 L1143.3,134.6 L1140.0,135.0 L1136.7,134.6 L1133.5,133.5 L1130.6,131.7 L1128.3,129.4 L1126.5,126.5 L1125.4,123.3 L1125.0,120.0 L1125.4,116.7 L1126.5,113.5 L1128.3,110.6 L1130.6,108.3 L1133.5,106.5 L1136.7,105.4 L1140.0,105.0 L1143.3,105.4 L1146.5,106.5 L1149.4,108.3 L1151.7,110.6 L1153.5,113.5 L1154.6,116.7 Z" fill="#ffe8cc" stroke="none"/>
+  <path d="M1155.0,120.2 C1155.3,120.6 1154.9,121.8 1154.9,123.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1155.0,119.6 C1154.5,121.1 1154.3,122.4 1154.7,123.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1154.2,123.3 C1154.4,125.0 1153.4,124.9 1153.5,126.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1154.7,123.4 C1153.9,124.9 1153.2,126.1 1153.7,126.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1153.6,126.5 C1152.4,127.2 1151.6,128.1 1151.5,129.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1153.2,126.7 C1152.3,128.0 1151.8,128.0 1152.0,129.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1152.1,129.0 C1150.2,130.0 1149.9,130.5 1149.3,131.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1151.4,129.1 C1151.7,129.6 1150.1,131.3 1149.7,131.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1149.0,132.1 C1148.2,132.0 1147.3,132.2 1146.7,133.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1149.3,132.1 C1148.0,131.9 1147.5,132.5 1146.4,133.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1146.6,133.2 C1146.2,134.1 1143.7,134.1 1143.2,134.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1146.4,133.8 C1146.0,134.0 1145.0,134.2 1143.2,134.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1143.1,134.4 C1141.8,134.5 1140.6,135.0 1139.8,135.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1143.6,134.4 C1141.9,134.7 1141.9,135.2 1139.9,134.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1139.7,134.8 C1139.2,134.7 1137.4,134.0 1136.6,135.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1140.3,134.9 C1139.2,134.5 1137.6,134.2 1136.9,134.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1136.3,134.9 C1136.3,133.5 1134.3,133.7 1133.4,133.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1136.3,134.3 C1135.6,133.5 1134.4,133.5 1133.6,133.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1133.7,133.3 C1132.2,132.8 1131.7,131.7 1130.8,131.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1133.4,133.4 C1132.0,132.4 1131.2,132.7 1130.9,131.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1130.3,131.8 C1129.5,130.7 1128.6,129.4 1128.3,129.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1130.4,131.9 C1130.6,130.6 1129.3,130.8 1128.4,129.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1128.2,129.3 C1128.3,128.0 1127.3,126.8 1126.1,126.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1128.2,129.3 C1127.4,128.4 1126.7,126.9 1126.2,126.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1126.2,126.6 C1125.7,124.8 1125.5,124.3 1125.5,123.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1126.1,126.4 C1126.4,124.7 1125.6,124.2 1125.0,123.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1125.0,123.2 C1125.4,122.2 1124.8,120.7 1125.3,120.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1125.5,123.7 C1124.9,122.5 1124.6,121.1 1124.9,120.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1124.9,119.9 C1125.8,119.3 1125.5,118.0 1125.2,116.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1124.7,120.0 C1125.7,118.7 1125.9,117.0 1125.2,116.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1125.5,116.4 C1126.5,115.0 1125.6,114.1 1126.1,113.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1125.4,116.8 C1125.6,115.2 1126.1,114.8 1126.5,113.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1126.3,113.7 C1127.8,112.3 1127.4,112.2 1128.4,110.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1126.5,113.5 C1127.8,113.1 1127.1,111.8 1128.2,110.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1128.1,110.4 C1129.5,109.9 1129.4,108.7 1130.7,108.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1128.0,110.6 C1128.4,109.2 1129.2,109.4 1130.9,108.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1130.5,108.3 C1131.1,108.3 1133.1,106.4 1133.7,106.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1130.5,108.5 C1131.9,107.3 1132.9,106.8 1133.8,106.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1133.8,106.7 C1134.7,106.0 1135.9,105.9 1136.4,105.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1133.6,106.8 C1134.8,105.7 1135.1,105.0 1137.0,105.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1137.0,105.8 C1138.1,105.1 1139.1,105.0 1139.6,105.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1137.1,105.1 C1137.2,104.5 1138.5,105.5 1139.9,104.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1140.2,105.3 C1141.2,105.1 1142.0,104.9 1143.2,105.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1140.2,105.0 C1141.3,105.5 1143.0,105.1 1143.6,105.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1143.3,105.1 C1143.9,105.1 1146.1,105.7 1146.4,106.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1143.1,105.4 C1144.5,105.2 1145.7,105.8 1146.4,106.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1146.2,106.2 C1146.7,106.4 1149.0,107.4 1149.3,108.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1146.8,106.4 C1147.0,107.7 1148.4,107.5 1149.0,108.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1149.6,108.7 C1150.4,109.3 1150.6,110.6 1151.7,110.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1149.0,107.9 C1150.5,108.5 1150.2,109.3 1151.6,110.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1152.1,110.3 C1152.0,111.6 1152.1,112.1 1153.5,113.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1152.0,110.9 C1152.8,112.0 1152.8,113.0 1153.9,113.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1153.8,113.1 C1154.6,114.4 1154.6,115.2 1154.7,116.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1153.4,113.6 C1153.7,114.3 1154.5,116.1 1154.5,116.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1154.8,116.4 C1155.4,117.5 1154.2,118.6 1155.2,120.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1154.5,116.6 C1155.0,117.3 1154.2,118.3 1154.6,120.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1140.0" y="126.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="17" fill="#1e1e1e" text-anchor="middle" font-weight="bold">3</text>
+  <rect x="70.0" y="330.0" width="300.0" height="190.0" rx="6" fill="#ffffff"/>
+  <path d="M69.5,330.6 C169.7,329.4 270.1,331.4 369.7,330.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M69.6,329.9 C168.7,331.6 269.8,331.5 370.3,329.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M369.5,329.8 C369.3,393.9 371.4,456.1 370.8,519.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M370.2,330.6 C370.4,392.9 370.5,455.7 370.6,520.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M370.3,519.9 C270.0,520.2 168.8,521.1 70.3,519.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M370.0,519.3 C269.6,519.1 170.3,520.2 70.2,519.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M69.9,520.8 C70.3,457.0 71.4,392.2 70.4,329.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M69.4,520.8 C70.8,458.2 69.7,394.5 70.0,329.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M70.2,358.0 C170.5,358.2 270.7,358.5 370.4,357.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="86.0" cy="344.0" r="5" fill="#ff8787"/>
+  <circle cx="102.0" cy="344.0" r="5" fill="#ffd43b"/>
+  <circle cx="118.0" cy="344.0" r="5" fill="#69db7c"/>
+  <text x="220.0" y="400.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="17" fill="#1e1e1e" text-anchor="middle" font-weight="bold">visitor without a token</text>
+  <text x="220.0" y="428.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">office / VPN</text>
+  <text x="220.0" y="456.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#1e1e1e" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11.4">GET /depictio/api/v1/...</tspan></text>
+  <path d="M381.9,425.1 C408.1,405.2 430.3,384.9 456.7,362.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M382.6,425.0 C405.8,404.9 429.6,383.9 455.5,363.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M456.3,362.7 C452.1,364.5 447.0,365.7 442.2,365.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M455.6,362.7 C453.3,367.0 453.2,372.3 450.6,376.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="470.0" y="320.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M469.5,320.2 C710.4,321.3 948.6,321.6 1190.6,320.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.7,319.7 C709.0,320.5 949.8,318.4 1190.2,319.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.3,319.9 C1190.3,349.3 1189.0,376.1 1189.4,405.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.8,320.3 C1191.4,349.0 1189.5,376.4 1190.4,405.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.9,406.5 C949.4,405.7 708.9,406.4 469.9,405.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.6,406.1 C950.0,407.4 709.5,406.7 469.7,406.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.7,405.8 C469.3,378.5 470.6,348.5 470.4,320.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.9,406.7 C469.8,375.9 469.7,348.0 469.7,320.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="354.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">A normal instance behind sign-in?</text>
+  <text x="830.0" y="382.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">public and single-user mode have their own anonymous user</text>
+  <path d="M1202.8,362.5 C1236.0,362.0 1268.3,361.5 1301.8,362.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1201.2,363.8 C1236.6,364.4 1269.0,363.2 1301.2,362.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.4,363.4 C1297.6,361.3 1294.1,358.3 1289.2,356.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.2,363.1 C1297.8,364.9 1293.7,367.0 1290.1,370.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="355.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="340.0" width="250.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1314.3,340.8 C1398.9,339.7 1481.7,340.5 1563.3,339.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.5,339.8 C1397.0,340.5 1479.8,341.6 1563.4,339.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1564.2,340.4 C1564.8,354.0 1562.9,371.1 1563.6,386.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1563.2,340.6 C1564.7,356.2 1562.8,370.6 1564.7,386.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1563.4,386.5 C1479.1,385.5 1397.4,386.1 1313.7,386.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1564.0,385.7 C1479.5,386.2 1396.1,384.7 1314.4,385.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.1,385.9 C1313.7,369.2 1313.1,355.2 1314.6,339.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.9,386.2 C1315.1,369.6 1315.5,355.4 1314.6,340.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.3,355.3 C1335.1,359.2 1339.8,366.4 1345.6,371.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.2,371.4 C1334.2,364.7 1340.2,361.5 1345.5,354.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="369.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">feature inactive</text>
+  <path d="M829.7,410.0 C828.3,415.0 828.4,423.7 830.3,428.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.8,409.6 C831.8,416.3 830.0,423.6 830.5,427.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.9,428.0 C831.9,423.7 834.3,419.5 836.1,416.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.7,427.6 C826.9,423.9 825.7,419.6 823.3,415.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="424.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="432.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M469.2,431.9 C709.9,431.1 950.8,432.0 1190.7,431.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.8,431.7 C710.3,433.5 949.6,432.3 1190.2,432.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.3,431.3 C1189.4,460.7 1190.1,490.1 1189.6,517.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.7,432.3 C1190.9,460.4 1191.2,489.0 1189.3,518.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.5,518.2 C951.1,517.5 709.4,519.0 469.3,518.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.2,517.2 C948.6,518.4 710.2,519.4 470.7,518.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.3,518.8 C470.3,487.8 470.8,460.4 470.7,431.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.9,517.9 C470.9,489.1 470.8,460.3 469.4,431.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="466.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15.8">Host</tspan> in ALLOWED_HOSTS?</text>
+  <text x="830.0" y="494.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">against DNS rebinding; an empty list turns the feature off</text>
+  <path d="M1202.3,475.1 C1236.3,473.3 1267.1,476.3 1301.2,474.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1201.4,474.8 C1234.6,476.8 1268.9,476.7 1302.1,475.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.9,474.9 C1297.1,473.6 1293.7,469.7 1289.8,468.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.6,475.2 C1297.9,477.6 1293.5,479.9 1289.3,481.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="467.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="452.0" width="170.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1314.1,452.0 C1369.7,451.5 1426.3,451.5 1483.8,452.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.8,451.7 C1371.8,451.5 1427.6,451.9 1484.3,451.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.3,452.5 C1483.2,468.1 1484.2,481.9 1483.8,498.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.7,451.9 C1483.8,467.7 1484.2,484.2 1484.0,497.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.3,498.3 C1428.1,496.7 1370.0,499.1 1314.1,498.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.5,497.4 C1426.8,496.9 1372.1,498.8 1314.5,497.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.4,498.1 C1313.0,482.8 1314.4,466.1 1314.6,452.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.7,498.6 C1314.6,482.2 1315.4,468.0 1314.4,451.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.8,466.7 C1334.7,471.2 1340.8,477.1 1345.6,483.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.4,482.6 C1334.8,477.2 1340.1,472.4 1346.4,467.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="481.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">refused</text>
+  <path d="M830.3,522.8 C830.4,528.2 830.9,534.1 830.6,539.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.5,521.9 C828.2,529.7 829.5,535.1 829.7,540.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.7,540.4 C833.1,535.9 834.5,531.5 836.2,528.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.1,539.6 C828.1,535.0 826.4,531.0 823.9,527.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="536.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="544.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M469.2,544.1 C711.2,542.6 950.5,542.6 1190.8,544.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.0,543.5 C711.1,544.9 950.1,542.6 1190.0,543.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.0,543.3 C1190.0,571.7 1190.7,601.1 1190.0,630.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.7,544.3 C1191.5,572.9 1188.8,600.7 1190.7,630.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.2,630.0 C951.4,631.4 711.1,631.4 470.1,630.3" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.0,630.7 C950.4,630.4 711.4,628.7 469.3,629.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.5,630.3 C471.2,602.8 468.5,571.2 470.0,544.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.5,630.8 C470.8,602.3 468.4,571.3 470.5,543.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="578.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">A real address it can trust?</text>
+  <text x="830.0" y="606.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">X-Forwarded-For</tspan> read only from a trusted proxy</text>
+  <path d="M1201.5,587.2 C1234.7,586.4 1266.7,588.1 1302.1,586.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1201.4,586.3 C1236.0,586.8 1267.6,588.5 1301.5,587.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.8,587.0 C1298.4,584.5 1293.2,582.9 1289.4,580.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.2,587.2 C1297.2,588.7 1293.4,591.0 1289.9,593.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="579.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="564.0" width="250.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1313.9,564.8 C1396.0,564.8 1479.8,563.1 1563.8,563.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.5,564.5 C1398.6,565.6 1480.3,562.8 1563.7,564.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1564.0,564.5 C1563.6,578.7 1564.3,595.4 1563.2,610.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1563.5,564.6 C1563.6,577.9 1565.3,593.5 1564.7,610.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1564.7,609.5 C1480.2,611.4 1396.2,610.7 1313.4,610.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1563.8,609.4 C1481.9,610.7 1398.8,609.9 1313.6,610.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.7,609.5 C1312.6,593.7 1313.5,577.9 1313.4,564.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.7,609.3 C1314.1,594.9 1314.8,579.4 1313.6,563.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.6,578.8 C1334.9,585.0 1341.7,589.7 1346.1,594.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.4,595.0 C1336.0,590.8 1340.6,584.6 1345.6,579.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="593.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">refused (proxy left out)</text>
+  <path d="M829.1,633.3 C831.9,638.1 831.1,645.6 829.3,652.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.0,634.3 C828.8,638.1 828.9,647.2 829.9,651.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.1,651.9 C831.2,647.5 833.5,643.3 836.5,639.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.9,652.0 C827.4,647.6 826.4,643.9 823.4,639.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="648.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="656.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M470.6,655.5 C711.3,655.1 951.4,657.1 1190.0,656.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.1,655.5 C709.3,654.9 950.7,655.2 1190.7,655.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.0,656.7 C1188.7,685.3 1189.5,713.5 1190.0,741.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.2,655.9 C1188.4,684.7 1189.3,713.6 1189.3,742.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.9,741.3 C949.9,742.5 711.5,741.3 470.5,741.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.0,741.9 C951.1,743.0 709.2,743.3 470.1,742.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.0,741.7 C470.0,713.3 469.3,685.8 469.5,655.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.3,742.5 C471.1,714.3 471.5,686.0 470.3,656.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="690.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Address in ALLOWED_NETWORKS?</text>
+  <text x="830.0" y="718.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">office ranges, never the infrastructure's</text>
+  <path d="M1201.5,699.8 C1236.5,697.7 1269.9,698.2 1301.0,699.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1202.9,699.3 C1234.7,700.2 1269.1,700.6 1301.1,699.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.7,699.2 C1297.1,697.8 1294.5,694.2 1289.9,692.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.4,699.3 C1298.1,700.4 1294.2,702.5 1289.9,705.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="691.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="676.0" width="170.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1313.8,675.8 C1370.9,677.4 1427.8,676.0 1483.2,675.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.3,676.0 C1371.6,675.1 1427.8,676.9 1483.7,675.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.7,676.7 C1483.0,691.8 1484.6,708.1 1484.7,721.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.7,675.6 C1485.4,691.7 1485.5,707.5 1484.0,722.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.4,721.6 C1425.8,723.2 1370.8,721.9 1313.5,722.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.8,722.0 C1426.5,721.4 1369.3,720.6 1314.7,722.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.7,721.4 C1313.7,706.4 1313.2,691.2 1313.9,676.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.6,721.6 C1314.8,706.8 1314.5,692.7 1314.1,676.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.6,691.1 C1335.4,695.6 1341.3,700.6 1345.7,707.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.2,706.9 C1335.9,701.2 1341.3,696.7 1345.9,690.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="705.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">401</text>
+  <path d="M829.1,745.5 C829.9,753.8 831.6,756.2 830.4,763.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.8,746.3 C828.5,751.7 830.3,759.0 830.4,764.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.0,763.5 C831.3,760.3 833.6,754.9 836.1,751.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.0,764.1 C827.7,759.1 826.5,756.5 823.2,752.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="760.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="768.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M470.0,767.9 C708.8,767.4 949.1,769.2 1189.8,768.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.8,767.9 C709.2,768.9 950.7,767.8 1189.9,767.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.9,768.0 C1190.4,796.4 1189.4,826.2 1190.6,853.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.8,768.3 C1189.6,797.9 1191.5,826.2 1190.4,853.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.9,854.2 C950.7,855.4 710.5,854.5 469.6,854.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.2,853.9 C950.1,855.5 709.5,854.7 470.4,853.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.5,854.7 C470.4,824.4 469.7,798.2 469.3,768.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.3,854.4 C471.0,826.4 469.7,797.0 470.4,768.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="802.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Not a call from another site?</text>
+  <text x="830.0" y="830.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">Sec-Fetch-Site: cross-site / same-site</tspan> refused</text>
+  <path d="M1203.0,810.3 C1234.3,811.8 1268.9,811.2 1302.6,810.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1202.1,811.0 C1236.2,812.8 1267.8,811.3 1301.3,811.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.9,810.6 C1298.7,809.1 1293.3,807.2 1289.7,804.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.9,811.3 C1297.9,814.2 1293.9,816.3 1289.2,817.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="803.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="788.0" width="170.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1313.6,787.8 C1371.3,788.6 1428.4,787.6 1484.1,787.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.6,788.7 C1370.3,788.5 1426.2,787.4 1483.6,787.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.6,788.0 C1482.8,802.0 1484.9,819.4 1484.3,833.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.3,787.7 C1485.0,804.5 1483.1,819.3 1484.6,833.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.1,834.2 C1427.2,833.4 1370.5,835.0 1314.8,833.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.7,833.9 C1426.4,834.4 1369.5,835.5 1313.9,834.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.3,833.5 C1315.3,819.2 1312.9,802.9 1314.6,788.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.3,834.3 C1313.1,818.2 1313.1,804.0 1313.3,788.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.8,803.6 C1335.4,808.5 1339.7,812.6 1346.1,819.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.6,818.7 C1334.3,812.7 1339.5,808.8 1346.2,803.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="817.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">no reader</text>
+  <path d="M829.7,857.7 C829.3,863.9 829.2,870.2 829.5,875.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.5,857.2 C829.0,862.1 829.2,870.4 830.7,875.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.1,876.2 C832.2,871.5 835.2,868.3 836.8,863.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.0,876.0 C827.6,871.7 825.6,867.7 823.7,864.0" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="872.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="880.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M470.5,880.2 C709.1,878.5 949.4,878.5 1189.7,879.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.4,879.9 C711.2,881.1 950.6,880.6 1189.8,880.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.3,879.6 C1191.2,910.2 1191.3,938.4 1190.8,966.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.8,879.3 C1190.0,908.1 1191.2,937.4 1190.8,965.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.1,966.7 C948.9,965.6 710.4,964.8 469.9,966.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.6,966.3 C950.3,966.3 709.0,965.9 469.5,965.9" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M469.2,965.6 C470.1,936.8 470.2,909.1 470.3,879.5" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.1,965.4 C468.6,938.2 469.5,910.1 470.2,879.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="914.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">A read route?</text>
+  <text x="830.0" y="942.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">writes, account, admin, tokens, CLI stay closed</text>
+  <path d="M1201.1,923.6 C1236.6,923.9 1269.7,921.2 1301.3,922.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1201.6,922.5 C1233.5,921.7 1268.6,924.8 1302.7,922.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.1,922.9 C1298.1,921.0 1294.6,917.7 1290.0,916.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.7,922.8 C1298.3,924.6 1293.7,928.3 1290.1,929.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="915.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="900.0" width="170.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1314.6,900.3 C1369.3,899.0 1426.5,899.3 1484.8,900.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.3,900.0 C1371.1,899.6 1428.0,900.0 1483.8,900.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.7,899.4 C1482.6,913.8 1485.5,930.3 1484.1,946.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.1,899.6 C1483.0,915.3 1484.0,931.5 1483.5,946.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.9,946.6 C1426.0,947.2 1369.2,945.0 1314.2,946.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.4,945.5 C1428.2,946.7 1369.2,947.0 1313.3,945.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.6,946.2 C1315.2,930.3 1312.7,913.9 1314.7,899.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.5,946.2 C1312.8,930.0 1313.0,914.1 1313.5,899.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.0,914.9 C1335.4,920.0 1339.8,925.8 1346.0,930.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.5,931.1 C1335.6,924.9 1340.3,919.2 1345.9,915.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="929.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">401</text>
+  <path d="M829.7,970.4 C831.8,974.5 829.5,982.8 830.8,987.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.4,970.8 C829.1,975.2 831.0,983.1 829.4,987.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.2,988.4 C832.9,984.4 833.6,980.7 836.4,975.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.5,988.3 C828.7,984.7 825.8,980.5 823.6,976.1" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="856.0" y="984.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#2f9e44" text-anchor="middle" font-weight="normal">yes</text>
+  <rect x="470.0" y="992.0" width="720.0" height="86.0" rx="6" fill="#e7f5ff"/>
+  <path d="M470.4,991.3 C708.9,991.7 950.2,990.8 1190.2,991.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.6,992.8 C709.4,992.3 949.0,991.8 1189.6,991.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.1,991.7 C1190.6,1019.7 1191.1,1048.4 1189.2,1077.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.2,991.3 C1188.4,1020.1 1189.3,1050.9 1190.3,1077.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1189.9,1077.7 C949.9,1078.7 711.1,1079.4 469.8,1077.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1190.5,1078.7 C950.8,1077.9 710.6,1076.9 469.5,1078.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.4,1078.1 C468.9,1047.8 469.7,1019.7 470.3,992.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M470.5,1078.3 C468.6,1048.0 468.5,1020.5 470.1,992.6" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="1026.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">A project opened to it?</text>
+  <text x="830.0" y="1054.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">its own (<tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">internal_anonymous_read</tspan>) + Public ones; never Instance or <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.3">*</tspan></text>
+  <path d="M1201.5,1034.1 C1234.8,1033.5 1269.2,1033.1 1301.3,1034.1" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1201.7,1034.2 C1235.5,1033.5 1269.1,1036.3 1302.3,1035.5" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1302.2,1035.5 C1298.6,1032.9 1293.9,1031.3 1289.4,1028.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1301.8,1035.1 C1298.1,1037.1 1292.8,1039.3 1289.6,1041.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1252.0" y="1027.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="13" fill="#c92a2a" text-anchor="middle" font-weight="normal">no</text>
+  <rect x="1314.0" y="1012.0" width="170.0" height="46.0" rx="6" fill="#ffe3e3"/>
+  <path d="M1314.8,1012.5 C1369.3,1010.8 1427.7,1012.6 1483.7,1011.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.0,1011.8 C1370.7,1013.0 1427.0,1013.3 1484.0,1011.8" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.3,1011.4 C1485.6,1025.9 1483.7,1041.3 1483.4,1057.9" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1483.8,1012.6 C1484.3,1028.2 1483.8,1042.0 1483.5,1057.2" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.6,1058.4 C1428.6,1057.9 1369.5,1056.8 1313.3,1058.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1484.7,1057.7 C1426.4,1057.8 1371.0,1056.6 1313.4,1058.4" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1314.6,1058.5 C1312.7,1041.2 1314.5,1027.2 1313.5,1011.3" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1313.5,1058.2 C1314.3,1042.6 1313.4,1028.7 1313.3,1012.7" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1330.5,1027.4 C1336.4,1032.6 1340.2,1038.2 1345.4,1043.0" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1329.7,1043.1 C1334.5,1037.8 1341.7,1033.2 1345.8,1026.6" fill="none" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="1358.0" y="1041.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="15" fill="#c92a2a" text-anchor="start" font-weight="normal">invisible</text>
+  <path d="M830.4,1082.5 C831.0,1086.4 829.3,1088.3 829.9,1091.2" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.3,1081.7 C828.4,1084.0 831.3,1088.7 829.7,1091.4" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M830.1,1092.1 C833.1,1088.1 833.6,1084.2 836.8,1079.7" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M829.9,1091.9 C828.6,1088.8 825.4,1084.1 823.3,1079.8" fill="none" stroke="#1e1e1e" stroke-width="1.7" stroke-linecap="round"/>
+  <rect x="430.0" y="1096.0" width="800.0" height="107.0" rx="6" fill="#ebfbee"/>
+  <path d="M430.3,1096.5 C696.2,1095.5 964.4,1097.0 1229.8,1096.2" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M430.7,1095.7 C695.9,1095.4 962.1,1097.0 1229.8,1095.4" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1229.6,1096.4 C1228.9,1132.1 1231.3,1166.0 1229.6,1203.6" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1229.9,1095.6 C1229.5,1131.6 1229.0,1166.7 1230.4,1202.2" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1229.4,1202.3 C963.8,1204.0 696.1,1202.0 430.5,1203.2" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M1229.3,1202.9 C961.8,1202.9 697.0,1202.4 429.8,1203.8" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M429.4,1203.5 C429.6,1168.7 431.2,1131.9 429.3,1096.1" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M430.8,1203.1 C428.7,1166.0 429.7,1130.6 430.6,1096.7" fill="none" stroke="#2f9e44" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="830.0" y="1123.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Read at viewer level</text>
+  <text x="830.0" y="1147.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">dashboards, figures, tables, maps, signed images</text>
+  <text x="830.0" y="1168.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">exports only with EXPORTS_ENABLED: limited per address, no source code</text>
+  <text x="830.0" y="1189.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">“Internal read-only access” marker + Sign in button</text>
+  <path d="M450.3,1117.3 C452.8,1120.7 453.4,1123.4 455.4,1124.2" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M455.9,1125.1 C459.0,1120.5 463.2,1115.1 465.2,1109.3" fill="none" stroke="#2f9e44" stroke-width="2.2" stroke-linecap="round"/>
+  <rect x="70.0" y="1239.0" width="1500.0" height="86.0" rx="6" fill="#f1f3f5"/>
+  <path d="M69.9,1238.9 C568.6,1237.9 1071.5,1238.4 1570.1,1238.6" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M69.2,1239.1 C570.9,1238.5 1071.1,1240.0 1569.3,1239.6" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1570.3,1238.9 C1568.6,1266.9 1570.9,1296.6 1570.0,1324.5" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1569.4,1238.5 C1569.9,1266.9 1570.6,1295.1 1570.1,1325.1" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1569.5,1325.5 C1068.4,1326.6 571.1,1324.6 70.8,1324.5" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M1569.4,1324.5 C1070.8,1326.0 571.4,1324.1 69.6,1325.6" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M69.6,1325.2 C71.3,1296.2 68.8,1267.2 70.4,1239.4" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <path d="M69.9,1325.3 C69.8,1296.2 69.9,1267.3 70.3,1238.7" fill="none" stroke="#5c5c5c" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="9 7"/>
+  <text x="820.0" y="1266.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="18" fill="#1e1e1e" text-anchor="middle" font-weight="bold">Where the instance also opens Public projects (ANONYMOUS_PUBLIC_PROJECTS_ENABLED)</text>
+  <text x="820.0" y="1290.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">a token-less request that fails the network checks (host, proxy, address) is the public reader instead:</text>
+  <text x="820.0" y="1311.0" font-family="Virgil GS, Virgil, Excalifont, Comic Sans MS, Bradley Hand, cursive" font-size="14" fill="#5c5c5c" text-anchor="middle" font-weight="normal">the same principal, Public projects only, no exports. The internal path itself is unchanged.</text>
+</svg>

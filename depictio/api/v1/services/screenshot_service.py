@@ -38,7 +38,7 @@ from depictio.api.v1.services.screenshot_helpers import (
     wait_for_plotly_drawn,
     wait_for_theme_applied,
 )
-from depictio.models.models.users import TokenBeanie, UserBeanie
+from depictio.models.models.users import TokenBeanie
 
 _SCREENSHOTS_DIR = str(settings.performance.screenshots_path)
 
@@ -205,7 +205,9 @@ async def get_admin_auth_token() -> dict[str, str]:
     """
     # Resolve "the admin" by role rather than by hardcoded email so this
     # works under any DEPICTIO_BOOTSTRAP_ADMIN_EMAIL.
-    current_user = await UserBeanie.find_one({"is_admin": True, "is_anonymous": {"$ne": True}})
+    from depictio.api.v1.endpoints.user_endpoints.core_functions import _default_admin
+
+    current_user = await _default_admin()
     if not current_user:
         raise ValueError("Admin user not found")
 
@@ -235,17 +237,18 @@ async def get_admin_auth_token() -> dict[str, str]:
             )
         raise ValueError("Valid token not found for admin user")
 
-    # Prepare token data for localStorage
-    token_data = token.model_dump(exclude_none=True)
+    # Prepare token data for localStorage. ``mode="json"`` turns every datetime
+    # into a string (a rotated token carries ``previous_refresh_rotated_at``,
+    # which has no field serializer); the rotation bookkeeping is server-side
+    # only, so it is not handed to the browser at all.
+    token_data = token.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"previous_refresh_token_hash", "previous_refresh_rotated_at"},
+    )
     token_data["_id"] = str(token_data.pop("id", None))
     token_data["user_id"] = str(token_data["user_id"])
     token_data["logged_in"] = True
-
-    # Serialize datetime fields
-    if isinstance(token_data.get("expire_datetime"), datetime):
-        token_data["expire_datetime"] = token_data["expire_datetime"].strftime("%Y-%m-%d %H:%M:%S")
-    if isinstance(token_data.get("created_at"), datetime):
-        token_data["created_at"] = token_data["created_at"].strftime("%Y-%m-%d %H:%M:%S")
 
     return token_data
 

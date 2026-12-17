@@ -1,6 +1,7 @@
 import type { SsoProvider } from 'depictio-react-core';
 
 import { rememberReturnTo, safePostAuthTarget } from './postAuthTarget';
+import { appUrl } from 'depictio-react-core';
 
 /**
  * Where a public-mode guest signs in.
@@ -16,7 +17,7 @@ export const SIGN_IN_PATH = '/auth/login';
 /** Remember the current page, then open the sign-in form. */
 export function openSignIn(): void {
   rememberReturnTo();
-  window.location.assign(SIGN_IN_PATH);
+  window.location.assign(appUrl(SIGN_IN_PATH));
 }
 
 /** `onClick` for an `<a href={SIGN_IN_PATH}>`: remember the page and let the
@@ -32,6 +33,34 @@ interface GuestSignInState {
   isGuest: boolean;
   providers: SsoProvider[];
 }
+
+interface AdminSignInState extends GuestSignInState {
+  /** `public_admin_sign_in` from the server. */
+  adminSignIn: boolean;
+}
+
+/**
+ * Whether a guest should be offered the password form as an "Admin sign-in"
+ * link: a public instance (not the demo) with no identity provider, where the
+ * deployment kept the link on. Only admins can sign in with a password there,
+ * so this is a door for the instance's admins, not an invitation to guests:
+ * the prompts aimed at guests (comments, the tour, Account settings) keep
+ * following `canGuestSignIn`. With a provider, the ordinary "Sign in" already
+ * leads to the same form.
+ */
+export function canAdminSignIn(s: AdminSignInState): boolean {
+  return (
+    !s.loading &&
+    s.isPublicMode &&
+    !s.isDemoMode &&
+    s.isGuest &&
+    s.adminSignIn &&
+    s.providers.length === 0
+  );
+}
+
+/** The words on a guest's sign-in entry. */
+export const ADMIN_SIGN_IN_LABEL = 'Admin sign-in';
 
 /**
  * Whether a guest should be offered a way to sign in: a public instance (not

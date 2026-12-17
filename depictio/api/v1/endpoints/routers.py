@@ -10,9 +10,6 @@ from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.advanced_viz_endpoints.routes import (
     advanced_viz_endpoint_router,
 )
-from depictio.api.v1.endpoints.analytics_data_endpoints.routes import (
-    router as analytics_data_router,
-)
 from depictio.api.v1.endpoints.analytics_endpoints.routes import router as analytics_router
 from depictio.api.v1.endpoints.auth_endpoints.oidc_routes import oidc_router
 from depictio.api.v1.endpoints.backup_endpoints.routes import backup_endpoint_router
@@ -23,6 +20,7 @@ from depictio.api.v1.endpoints.cli_endpoints.routes import cli_endpoint_router
 from depictio.api.v1.endpoints.comments_endpoints.routes import comments_endpoint_router
 from depictio.api.v1.endpoints.dashboards_endpoints.annotation_routes import annotation_router
 from depictio.api.v1.endpoints.dashboards_endpoints.filter_state_routes import filter_state_router
+from depictio.api.v1.endpoints.dashboards_endpoints.report_layer_routes import report_layer_router
 from depictio.api.v1.endpoints.dashboards_endpoints.routes import dashboards_endpoint_router
 from depictio.api.v1.endpoints.dashboards_endpoints.shared_labels_routes import (
     shared_labels_router,
@@ -41,6 +39,7 @@ from depictio.api.v1.endpoints.files_endpoints.routes import files_endpoint_rout
 from depictio.api.v1.endpoints.groups_endpoints.routes import groups_endpoint_router
 from depictio.api.v1.endpoints.jbrowse_endpoints.routes import jbrowse_endpoints_router
 from depictio.api.v1.endpoints.jobs_endpoints.routes import jobs_endpoint_router
+from depictio.api.v1.endpoints.joins_endpoints.routes import joins_endpoint_router
 from depictio.api.v1.endpoints.links_endpoints.routes import links_endpoint_router
 from depictio.api.v1.endpoints.migrate_endpoints.inbound_routes import inbound_router
 from depictio.api.v1.endpoints.migrate_endpoints.invites_routes import invites_router
@@ -53,6 +52,10 @@ from depictio.api.v1.endpoints.multiqc_endpoints.routes import router as multiqc
 from depictio.api.v1.endpoints.projects_endpoints.builder import builder_endpoint_router
 from depictio.api.v1.endpoints.projects_endpoints.routes import projects_endpoint_router
 from depictio.api.v1.endpoints.runs_endpoints.routes import runs_endpoint_router
+from depictio.api.v1.endpoints.serverless_endpoints.public_bundle_routes import (
+    public_bundle_router,
+)
+from depictio.api.v1.endpoints.serverless_endpoints.routes import serverless_endpoint_router
 from depictio.api.v1.endpoints.user_endpoints.routes import auth_endpoint_router
 from depictio.api.v1.endpoints.utils_endpoints.routes import utils_endpoint_router
 from depictio.api.v1.endpoints.workflow_endpoints.routes import workflows_endpoint_router
@@ -95,6 +98,11 @@ router.include_router(
     links_endpoint_router,
     prefix="/links",
     tags=["DC Links"],
+)
+router.include_router(
+    joins_endpoint_router,
+    prefix="/joins",
+    tags=["Joins"],
 )
 router.include_router(
     files_endpoint_router,
@@ -186,6 +194,14 @@ router.include_router(
     tags=["Dashboards"],
 )
 
+# The report layer (#1457): own prefix, `/{id}` only, which no dashboards
+# route collides with.
+router.include_router(
+    report_layer_router,
+    prefix="/dashboards/report_layer",
+    tags=["Dashboards"],
+)
+
 router.include_router(
     comments_endpoint_router,
     prefix="/comments",
@@ -223,6 +239,20 @@ router.include_router(
     celery_endpoint_router,
     prefix="/celery",
     tags=["Celery"],
+)
+
+router.include_router(
+    serverless_endpoint_router,
+    prefix="/serverless",
+    tags=["Serverless"],
+)
+
+# The visitors' pre-built offline bundle (#1480): its own router, gated by both
+# static export switches.
+router.include_router(
+    public_bundle_router,
+    prefix="/serverless",
+    tags=["Serverless"],
 )
 
 # Include admin "Log & Task" monitoring routes
@@ -263,18 +293,13 @@ router.include_router(
     tags=["OIDC SSO"],
 )
 
-# Include Analytics routes
-if settings.analytics.enabled:
-    router.include_router(
-        analytics_router,
-        prefix="/analytics",
-        tags=["Analytics"],
-    )
-    router.include_router(
-        analytics_data_router,
-        prefix="/analytics-data",
-        tags=["Analytics Data"],
-    )
+# Internal usage statistics (hit beacon + report). Each route checks
+# `settings.usage_stats.enabled` itself, so the switch needs no restart-time branch.
+router.include_router(
+    analytics_router,
+    prefix="/analytics",
+    tags=["Usage statistics"],
+)
 
 # Include Real-time Events routes (WebSocket)
 if settings.events.enabled:

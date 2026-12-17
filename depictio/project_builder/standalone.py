@@ -6,40 +6,57 @@ wheel) with a ``depictio-mode`` meta tag that tells the SPA to boot straight
 into the Project Builder with no sign-in, and the builder routes at the same
 paths as the main API, so the SPA's client is the same in both. On top:
 
-- ``GET  /context``: the folder served, where the bundle will be written;
+- ``GET  /context``: the folder served, where ``project.yaml`` will be written, and the
+  folder the builder was launched from (paths are shown relative to it);
 - ``POST /plan``: what the template would ingest (a dry-run ``FromRunReport``);
-- ``POST /write``: write the template bundle for ``depictio ingest --template``;
+- ``POST /write``: write the project file (real locations) for
+  ``depictio ingest --project-config-path``; ``{"kind": "template"}`` writes the
+  ad-hoc ``template.yaml`` for ``--template`` instead;
 - ``POST /write_manifest``: write a generated track manifest next to it;
 - ``POST /depictio/api/v1/projects/run_file_preview``: the run-folder dialog's
   file preview, for that folder only.
 
 Every request names the folder it reads, and anything but the served one is
 refused. The server binds 127.0.0.1 by default and refuses a request whose
-``Host`` is not a loopback name (DNS rebinding), unless started on another host.
+``Host`` is not a loopback name (DNS rebinding), unless started on another host
+or behind a proxy (``base_url``): the check guards against a browser on the same
+machine, and behind a remote proxy the browser is elsewhere and the server is
+reachable only through the proxy, which authenticates.
+
+Behind a sub-path reverse proxy (JupyterHub's ``/user/<u>/proxy/<port>/``),
+``base_url`` is written into ``index.html`` (asset URLs, and the meta tag the app
+prefixes its own paths with), and is stripped from incoming paths when the proxy did
+not do it (``depictio.base_path``).
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from depictio.base_path import StripBase, normalize_base_url, rebase_index
 from depictio.cli.cli.utils.data_root import LocalDataRoot
-from depictio.cli.cli.utils.file_preview import RunFilePreview, preview_root_file
+from depictio.cli.cli.utils.file_preview import (
+    MAX_PREVIEW_COLUMNS,
+    RunFilePreview,
+    preview_root_file,
+)
 from depictio.models.local_access import LocalPathRefused
 from depictio.project_builder.bundle import (
-    BUNDLE_FILE,
-    default_bundle_dir,
-    ingest_command,
+    PROJECT_FILE,
+    default_out_dir,
     nearest_existing,
-    watch_command,
+    project_ingest_command,
+    project_watch_command,
     write_bundle,
     write_manifest,
+    write_project,
 )
 from depictio.project_builder.errors import BuilderRefused
 from depictio.project_builder.plan import plan_inline
@@ -66,6 +83,7 @@ class PlanBody(BaseModel):
 class WriteBody(BaseModel):
     template: dict[str, Any]
     overwrite: bool = False
+    kind: Literal["project", "template"] = "project"
 
 
 class WriteManifestBody(BaseModel):
@@ -80,6 +98,10 @@ class FilePreviewBody(BaseModel):
     storage: dict[str, Any] | None = None
     max_rows: int = Field(default=20, ge=1, le=50)
     infer_types: bool = False
+    separator: str | None = Field(default=None, min_length=1, max_length=1)
+    max_columns: int = Field(default=MAX_PREVIEW_COLUMNS, ge=1, le=1000)
+    # The collection's reader options: the file is then read as ingestion reads it.
+    reader: dict[str, Any] | None = None
 
 
 def viewer_index(viewer_dist: Path) -> str:
@@ -96,12 +118,25 @@ def create_app(
     viewer_dist: Path,
     out_dir: Path | None = None,
     allowed_hosts: frozenset[str] | None = LOOPBACK_HOSTS,
+    base_url: str = "",
+    behind_proxy: bool = False,
+    launch_dir: Path | None = None,
 ) -> FastAPI:
-    """The standalone app serving ``folder``. ``allowed_hosts=None`` turns the Host check off."""
+    """The standalone app serving ``folder``. ``allowed_hosts=None`` turns the Host check off.
+
+    ``base_url`` is the sub-path a reverse proxy serves it under (``/user/x/proxy/8129``);
+    behind one the Host check is off too (the proxy forwards its own public ``Host``), as it
+    is with ``behind_proxy`` alone (a subdomain proxy: public ``Host``, empty base).
+
+    ``launch_dir``: the folder the builder was started from (the current one at serve
+    time by default); the commands it prints name the project file relative to it.
+    """
+    launch = (launch_dir or Path.cwd()).resolve()
+    base = normalize_base_url(base_url)
     root = standalone_root(folder)
     root_path = Path(root.location)
-    bundle_dir = out_dir or default_bundle_dir(root_path, root_path.name)
-    index_html = viewer_index(viewer_dist)
+    write_dir = out_dir or default_out_dir(root_path, root_path.name)
+    index_html = rebase_index(viewer_index(viewer_dist), base)
 
     app = FastAPI(
         title="Depictio Project Builder",
@@ -109,9 +144,11 @@ def create_app(
         openapi_url=f"{BUILDER_PREFIX}/openapi.json",
     )
     app.state.root = root
-    app.state.bundle_dir = bundle_dir
+    app.state.out_dir = write_dir
+    if base:
+        app.add_middleware(StripBase, base=base)
 
-    if allowed_hosts is not None:
+    if allowed_hosts is not None and not (base or behind_proxy):
 
         @app.middleware("http")
         async def _loopback_only(request: Request, call_next):
@@ -151,15 +188,20 @@ def create_app(
 
     @extra.get("/context")
     async def get_context() -> dict[str, Any]:
-        """The folder this builder serves, and where it writes the template bundle."""
-        bundle = bundle_dir / BUNDLE_FILE
+        """The folder this builder serves, and where it writes the project file."""
+        project_file = write_dir / PROJECT_FILE
         return {
             "mode": "standalone",
             "data_root": str(root_path),
-            "out_dir": str(bundle_dir),
-            "writable": os.access(nearest_existing(bundle_dir), os.W_OK),
-            "ingest_command": ingest_command(str(root_path), bundle),
-            "watch_command": watch_command(str(root_path), bundle),
+            "out_dir": str(write_dir),
+            "project_file": str(project_file),
+            # Where the builder was started and the home folder: the page writes paths
+            # relative to the first, else under ``~``.
+            "launch_dir": str(launch),
+            "home": str(Path.home()),
+            "writable": os.access(nearest_existing(write_dir), os.W_OK),
+            "ingest_command": project_ingest_command(project_file, launch),
+            "watch_command": project_watch_command(project_file, launch),
         }
 
     @extra.post("/plan")
@@ -174,24 +216,31 @@ def create_app(
 
     @extra.post("/write")
     async def post_write(body: WriteBody):
-        """Write the template bundle; 409 ``bundle_exists`` unless ``overwrite``."""
+        """Write ``project.yaml`` (or ``template.yaml`` for ``kind: template``);
+        409 ``bundle_exists`` unless ``overwrite``."""
 
         def run():
             validate_inline_template(body.template, remote=False)
             plan_inline(body.template, root)
-            return write_bundle(
-                body.template, bundle_dir, data_root=str(root_path), overwrite=body.overwrite
+            write = write_project if body.kind == "project" else write_bundle
+            extra_args = {"relative_to": launch} if body.kind == "project" else {}
+            return write(
+                body.template,
+                write_dir,
+                data_root=str(root_path),
+                overwrite=body.overwrite,
+                **extra_args,
             )
 
         return await run_refusable(run)
 
     @extra.post("/write_manifest")
     async def post_write_manifest(body: WriteManifestBody):
-        """Write a track manifest into the template folder, when it is inside the served one."""
+        """Write a track manifest into the output folder, when it is inside the served one."""
 
         def run():
             return write_manifest(
-                body.name, body.tsv, bundle_dir, data_root=root_path, overwrite=body.overwrite
+                body.name, body.tsv, write_dir, data_root=root_path, overwrite=body.overwrite
             )
 
         return await run_refusable(run)
@@ -211,7 +260,13 @@ def create_app(
                 )
             try:
                 return preview_root_file(
-                    served, relative, max_rows=body.max_rows, infer_types=body.infer_types
+                    served,
+                    relative,
+                    max_rows=body.max_rows,
+                    infer_types=body.infer_types,
+                    separator=body.separator,
+                    max_columns=body.max_columns,
+                    reader=body.reader,
                 )
             except FileNotFoundError as exc:
                 raise BuilderRefused(
@@ -238,7 +293,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     async def get_root() -> RedirectResponse:
-        return RedirectResponse("/projects/build")
+        return RedirectResponse(f"{base}/projects/build")
 
     @app.get("/{_path:path}", include_in_schema=False)
     async def get_spa(_path: str) -> Response:
@@ -257,16 +312,35 @@ def serve(
     port: int = DEFAULT_PORT,
     out_dir: Path | None = None,
     open_browser: bool = True,
+    base_url: str = "",
+    open_url: str | None = None,
+    behind_proxy: bool = False,
 ) -> None:
-    """Run the standalone builder until interrupted."""
+    """Run the standalone builder until interrupted.
+
+    ``open_url`` is opened in the browser instead of the local address (the public
+    URL behind a proxy); ``open_browser`` opens the local address when it is not set.
+    """
     import uvicorn
 
-    allowed = LOOPBACK_HOSTS if host in LOOPBACK_HOSTS else None
-    app = create_app(folder, viewer_dist=viewer_dist, out_dir=out_dir, allowed_hosts=allowed)
-    if open_browser:
+    base = normalize_base_url(base_url)
+    # Behind a proxy the Host is the proxy's public one: no loopback check (see module doc).
+    behind_proxy = behind_proxy or bool(base)
+    allowed = LOOPBACK_HOSTS if host in LOOPBACK_HOSTS and not behind_proxy else None
+    app = create_app(
+        folder,
+        viewer_dist=viewer_dist,
+        out_dir=out_dir,
+        allowed_hosts=allowed,
+        base_url=base,
+        behind_proxy=behind_proxy,
+    )
+    url = open_url
+    if url is None and open_browser:
+        url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}{base}/projects/build"
+    if url:
         import threading
         import webbrowser
 
-        url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/projects/build"
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=host, port=port, log_level="warning")

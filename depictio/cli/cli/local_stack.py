@@ -3,7 +3,9 @@ deployment, with MongoDB, Redis and SeaweedFS (the S3 store) run as plain proces
 
 The native binaries come from conda-forge, installed once into
 ``<home>/env`` with py-rattler (the library pixi is built on), so nothing has to
-be installed by hand and the binaries do not depend on the Linux distribution.
+be installed by hand and the binaries do not depend on the Linux distribution,
+or are read from a preinstalled prefix (``DEPICTIO_SERVICES_PREFIX``, set in the
+all-in-one image) and never downloaded.
 Only configuration differs from the Docker profile: every service is pointed at
 127.0.0.1 through the regular ``DEPICTIO_*`` environment variables.
 """
@@ -12,9 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import importlib.util
 import json
 import os
+import platform
 import re
 import secrets
 import shlex
@@ -34,6 +38,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import TextIO
 
+from depictio.base_path import resolve_proxy
 from depictio.cli.cli_logging import logger
 
 # The major series of the images in docker-compose.yaml (mongo, redis,
@@ -95,10 +100,24 @@ DATA_DIRS = (
 )
 # Written by `up` into the folder it makes a local home: `wipe` deletes nothing,
 # and `up` changes the mode of nothing, in a folder without it.
+# Where `up` keeps its data unless DEPICTIO_LOCAL_HOME says otherwise; other homes
+# are usually its siblings (`~/.depictio/local-<name>`), which `local list` finds.
+DEFAULT_LOCAL_HOME = "~/.depictio/local"
+
 HOME_MARKER = ".depictio-local-home"
 # Held by `up` while it starts the server, and by `wipe` and `export` while they stop
 # it, so a second command on the home fails fast. Named before those two took it.
 UP_LOCK = ".up.lock"
+# Set, MongoDB, Redis and SeaweedFS are read from this prefix instead of the shared
+# env in the cache (shared_env_dir), and never downloaded: the all-in-one image bakes /opt/depictio-services (installed
+# by docker-images/allinone/install_services.py), and a shared install (an HPC
+# module, a site-wide prefix) can use it too. Unset, `up` fetches them as before.
+SERVICES_PREFIX_ENV = "DEPICTIO_SERVICES_PREFIX"
+# What ensure_binaries and install_services.py record in a prefix they install.
+SPECS_MARKER = ".depictio-specs.json"
+# Where depictio caches what it downloads (the shared services env): set, it wins over
+# $XDG_CACHE_HOME/depictio and ~/.cache/depictio.
+CACHE_DIR_ENV = "DEPICTIO_CACHE_DIR"
 
 
 class LocalStackError(RuntimeError):
@@ -120,6 +139,52 @@ def check_platform_supported() -> None:
         )
 
 
+def services_prefix() -> Path | None:
+    """The preinstalled services prefix (DEPICTIO_SERVICES_PREFIX), or None."""
+    value = os.environ.get(SERVICES_PREFIX_ENV, "").strip()
+    return Path(value).expanduser().resolve() if value else None
+
+
+def cache_root() -> Path:
+    """depictio's cache folder: $DEPICTIO_CACHE_DIR, else $XDG_CACHE_HOME/depictio
+    (an absolute one only, as the XDG spec asks), else ~/.cache/depictio."""
+    value = os.environ.get(CACHE_DIR_ENV, "").strip()
+    if value:
+        return Path(value).expanduser().resolve()
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg) / "depictio"
+    return Path("~/.cache/depictio").expanduser()
+
+
+def services_spec() -> dict:
+    """What a services env holds, as its marker records it."""
+    return {"specs": CONDA_SPECS, "platform": conda_platform()}
+
+
+def shared_env_dir() -> Path:
+    """The services env every local home shares: one per specs and platform, so a
+    spec bump installs next to the old one and never under a running server."""
+    key = hashlib.sha256(json.dumps(services_spec(), sort_keys=True).encode()).hexdigest()
+    return cache_root() / "env" / key[:12]
+
+
+def conda_platform() -> str:
+    """The conda platform of this machine (linux-64, osx-arm64, ...), as py-rattler
+    names it. Read without py-rattler where it is not installed (the image)."""
+    try:
+        from rattler import Platform
+    except ImportError:
+        pass
+    else:
+        return str(Platform.current())
+    machine = platform.machine().lower()
+    if sys.platform == "darwin":
+        return "osx-arm64" if machine in ("arm64", "aarch64") else "osx-64"
+    arch = {"x86_64": "64", "amd64": "64", "arm64": "aarch64"}.get(machine, machine)
+    return f"{sys.platform.rstrip('0123456789')}-{arch}"
+
+
 def local_home_env_is_blank() -> bool:
     """Whether DEPICTIO_LOCAL_HOME is set but empty, which `depictio local` refuses
     rather than take for the current folder."""
@@ -132,7 +197,7 @@ def local_home() -> Path:
     be resolved a second time against itself. An empty DEPICTIO_LOCAL_HOME counts
     as unset here; the `depictio local` commands refuse it first."""
     value = os.environ.get("DEPICTIO_LOCAL_HOME", "").strip()
-    home = Path(value or "~/.depictio/local").expanduser().resolve()
+    home = Path(value or DEFAULT_LOCAL_HOME).expanduser().resolve()
     logger.debug("Local home: %s (%s)", home, "DEPICTIO_LOCAL_HOME" if value else "default")
     return home
 
@@ -143,7 +208,7 @@ class Paths:
 
     @property
     def env(self) -> Path:
-        return self.home / "env"
+        return services_prefix() or shared_env_dir()
 
     @property
     def logs(self) -> Path:
@@ -241,9 +306,70 @@ def claim_home(paths: Paths) -> None:
 # ---------------------------------------------------------------------------
 
 
-def ensure_binaries(paths: Paths, log=print) -> None:
+def _version_matches(version: str, wanted: str) -> bool:
+    """``version`` against the version part of a CONDA_SPECS entry: ``8.0.*`` (a
+    series) or an exact version, the only forms CONDA_SPECS uses."""
+    if wanted.endswith(".*"):
+        series = wanted[:-2]
+        return version == series or version.startswith(series + ".")
+    return version == wanted
+
+
+def check_preinstalled_services(prefix: Path) -> None:
+    """Refuse a services prefix that is not what `up` of this version would install:
+    MongoDB only opens data of its own series, so a mismatch fails here rather than
+    fall back to a download (which the prefix exists to avoid).
+
+    The prefix's marker is the manifest install_services.py writes: the specs it
+    solved, the platform and the version of each service. The versions are held to
+    CONDA_SPECS, so an image built with an exact pin (SERVICES_SPECS) still passes;
+    a marker without versions (written by ensure_binaries) must hold CONDA_SPECS."""
+    hint = f"use the services of this depictio version, or unset {SERVICES_PREFIX_ENV}"
+    marker = prefix / SPECS_MARKER
     try:
-        from rattler import Platform, VirtualPackage, install, solve
+        found = json.loads(marker.read_text())
+    except (OSError, ValueError) as exc:
+        raise LocalStackError(
+            f"{SERVICES_PREFIX_ENV}={prefix}, but {marker} is missing or unreadable ({exc}): "
+            f"it does not hold services installed for depictio local; {hint}"
+        ) from exc
+    found = found if isinstance(found, dict) else {}
+    where = f"{SERVICES_PREFIX_ENV}={prefix}"
+    if found.get("platform") != conda_platform():
+        raise LocalStackError(
+            f"The services in {where} were installed for platform {found.get('platform')!r}, "
+            f"this machine is {conda_platform()!r}: {hint}"
+        )
+    packages = found.get("packages")
+    if isinstance(packages, dict) and packages:
+        for spec in CONDA_SPECS:
+            name, _, wanted = spec.partition(" ")
+            version = packages.get(name)
+            if not isinstance(version, str) or not _version_matches(version, wanted):
+                raise LocalStackError(
+                    f"The services in {where} hold {name} {version or '(none)'}, this depictio "
+                    f"needs {spec}: {hint}"
+                )
+    elif found.get("specs") != CONDA_SPECS:
+        raise LocalStackError(
+            f"The services in {where} were installed for specs {found.get('specs')!r}, "
+            f"this depictio needs {CONDA_SPECS!r}: {hint}"
+        )
+    missing = [name for name in NATIVE_BINARIES if not (prefix / "bin" / name).is_file()]
+    if missing:
+        raise LocalStackError(
+            f"{', '.join(missing)} missing from {prefix / 'bin'} ({where}): {hint}"
+        )
+    logger.debug("Using the preinstalled services in %s: %s", prefix, found)
+
+
+def ensure_binaries(paths: Paths, log=print) -> None:
+    prefix = services_prefix()
+    if prefix is not None:
+        check_preinstalled_services(prefix)
+        return
+    try:
+        from rattler import VirtualPackage, install, solve
     except ImportError as exc:
         raise LocalStackError(
             "py-rattler is required to fetch MongoDB, Redis and SeaweedFS. "
@@ -253,21 +379,63 @@ def ensure_binaries(paths: Paths, log=print) -> None:
     # The platform is part of the marker: a $HOME shared between linux-64 and
     # linux-aarch64 hosts, or a Python switched between Rosetta and native on a
     # Mac, must not reuse binaries built for the other architecture.
-    wanted = {"specs": CONDA_SPECS, "platform": str(Platform.current())}
-    marker = paths.env / ".depictio-specs.json"
-    if not marker.exists():
-        logger.debug("No native binaries recorded in %s: installing %s", marker, wanted)
-    else:
-        found = json.loads(marker.read_text())
-        if found == wanted:
-            logger.debug("Native binaries in %s are current: %s", paths.env, wanted)
-            return
-        logger.debug(
-            "Native binaries in %s are %s, wanted %s: reinstalling", paths.env, found, wanted
+    wanted = services_spec()
+    env = paths.env
+    legacy = paths.home / "env"
+    if (legacy / SPECS_MARKER).is_file():
+        log(
+            f"{legacy} is no longer used (every local home shares {env}): "
+            "delete it, or run `depictio local prune --legacy-env`, to reclaim its space"
         )
-    if paths.env.exists():
-        logger.debug("Deleting %s", paths.env)
-        shutil.rmtree(paths.env)
+    if _env_current(env, wanted):
+        logger.debug("Native binaries in %s are current: %s", env, wanted)
+        return
+    env.parent.mkdir(parents=True, exist_ok=True)
+    with _env_lock(env, log):
+        # Another `up` may have installed it while this one waited for the lock.
+        if _env_current(env, wanted):
+            logger.debug("Native binaries in %s were installed meanwhile", env)
+            return
+        _install_env(env, wanted, log, solve, install, VirtualPackage)
+
+
+def _env_current(env: Path, wanted: dict) -> bool:
+    """Whether ``env`` holds a finished install of ``wanted``: its marker is written
+    last, so a half-done or interrupted install has none."""
+    try:
+        return json.loads((env / SPECS_MARKER).read_text()) == wanted
+    except (OSError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def _env_lock(env: Path, log=print) -> Iterator[None]:
+    """Held while the shared env is installed: a second `up` waits for the first
+    rather than install over it."""
+    try:
+        import fcntl  # POSIX only, as is the process handling below
+    except ImportError as exc:
+        raise LocalStackError(
+            "depictio local needs POSIX file locks, which this platform does not have: "
+            "use WSL2, or the Docker compose stack"
+        ) from exc
+    with open(env.with_name(env.name + ".lock"), "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(f"Waiting for another depictio local to finish installing the services in {env}")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def _install_env(env: Path, wanted: dict, log, solve, install, VirtualPackage) -> None:
+    """Install ``wanted`` into ``env``, under _env_lock. In place, not in a temporary
+    folder renamed after: conda writes the prefix into the files it installs (text
+    and binaries), so a renamed install points at a folder that is gone. The marker,
+    written last, is what makes it an install; without it the folder is a leftover."""
+    if env.exists():
+        logger.debug("Deleting %s (no finished install recorded)", env)
+        shutil.rmtree(env)
 
     async def _install() -> None:
         records = await solve(
@@ -280,23 +448,23 @@ def ensure_binaries(paths: Paths, log=print) -> None:
             len(records),
             ", ".join(f"{r.name.normalized} {r.version}" for r in records),
         )
-        await install(records=records, target_prefix=str(paths.env), show_progress=False)
+        await install(records=records, target_prefix=str(env), show_progress=False)
 
     log(
         f"Installing {', '.join(CONDA_SPECS)} for {wanted['platform']} from conda-forge "
-        f"into {paths.env} (first run only)"
+        f"into {env} (first run only, shared by every local home)"
     )
     start = time.monotonic()
     try:
         asyncio.run(_install())
     except Exception as exc:
         logger.debug("Solving or installing the native binaries failed", exc_info=True)
-        # Without the marker, the next run starts the download over.
+        shutil.rmtree(env, ignore_errors=True)
         raise LocalStackError(
             f"Could not download MongoDB, Redis and SeaweedFS from conda-forge: {exc}. "
             "Check your network or proxy."
         ) from exc
-    marker.write_text(json.dumps(wanted))
+    write_file_atomic(env / SPECS_MARKER, json.dumps(wanted))
     log(f"Native services installed in {time.monotonic() - start:.0f}s")
 
 
@@ -323,6 +491,22 @@ class State:
     pids: dict[str, int] = field(default_factory=dict)
     # Start time of each process, so a PID reused after a reboot is not taken for ours.
     start_times: dict[str, float | None] = field(default_factory=dict)
+    # Which code this home runs: the checkout (or worktree) root when run from
+    # source, site-packages for a wheel. Empty in older files.
+    code_path: str = ""
+    # Whether a watcher restarts the API and the worker when a .py file under
+    # code_path changes (`up --reload`). False in older files.
+    reload: bool = False
+    # The path prefix and the public root URL a proxy publishes the API port under
+    # (depictio.base_path.resolve_proxy); both empty on a plain machine.
+    base_path: str = ""
+    public_url: str = ""
+
+    @property
+    def dashboards_url(self) -> str:
+        """Where the reader opens the dashboards. A path alone when a proxy's
+        host is unknown (JupyterHub)."""
+        return f"{self.public_url or self.base_path or self.url}/dashboards"
 
     @property
     def api_port(self) -> int:
@@ -357,6 +541,12 @@ class State:
                 raise ValueError("start_times is not a map")
             if not isinstance(state.examples, str):
                 raise ValueError("examples is not text")
+            if not isinstance(state.code_path, str):
+                raise ValueError("code_path is not text")
+            if not isinstance(state.reload, bool):
+                raise ValueError("reload is not true or false")
+            if not isinstance(state.base_path, str) or not isinstance(state.public_url, str):
+                raise ValueError("base_path or public_url is not text")
             if state.data_roots is not None and not (
                 isinstance(state.data_roots, list)
                 and all(isinstance(root, str) for root in state.data_roots)
@@ -507,6 +697,21 @@ def pick_ports(api_port: int | None, saved: dict[str, int] | None = None) -> dic
     return ports
 
 
+def seaweedfs_socket_flags(s3_port: int, filer_port: int) -> list[str]:
+    """Per-user names for the unix sockets weed puts in /tmp (it ignores TMPDIR).
+
+    On a shared node (Apptainer without --contain, or a plain host), /tmp is
+    shared by its users. A /tmp/seaweedfs-s3-9000.sock left by another user's
+    SeaweedFS makes ours die at startup ("Failed to remove ... operation not
+    permitted"). Only the S3 and filer sockets can be named.
+    """
+    uid = os.getuid()
+    return [
+        f"-s3.localSocket=/tmp/seaweedfs-u{uid}-s3-{s3_port}.sock",
+        f"-filer.localSocket=/tmp/seaweedfs-u{uid}-filer-{filer_port}.sock",
+    ]
+
+
 def seaweedfs_port_flags(taken: set[int]) -> list[str]:
     """`weed mini` flags for its internal ports, each one free now and not in `taken`.
 
@@ -639,6 +844,12 @@ INHERITED_SETTINGS = (
     # Dashboard versioning switches, among them "changed since your last
     # visit" (#1397), which is opt-in.
     "DEPICTIO_DASHBOARD_VERSIONS_",
+    # The offline outputs, off by default while they are finalised: the
+    # notebook export and its render (with the report editor), the static
+    # bundle.
+    "DEPICTIO_NOTEBOOK_EXPORT_",
+    "DEPICTIO_REPORT_EDITOR_ENABLED",
+    "DEPICTIO_STATIC_EXPORT_",
 )
 
 
@@ -649,9 +860,13 @@ def server_env(
     seed: str,
     screenshots: bool,
     data_roots: Sequence[str] = (),
+    code: str | Path | None = None,
+    base_path: str = "",
 ) -> dict:
     """The environment of the API and the worker. ``data_roots`` are the folders the
-    web UI may read run folders from (see local_data_roots)."""
+    web UI may read run folders from (see local_data_roots). ``code``: a checkout
+    whose ``depictio`` package the services import instead of the installed one
+    (``up --code``), first on their PYTHONPATH."""
     host = "127.0.0.1"
     # Every other inherited DEPICTIO_* setting targets another instance.
     env = {
@@ -669,6 +884,9 @@ def server_env(
             "DEPICTIO_AUTH_CLI_CONFIG_DIR": str(paths.home / "cli"),
             "DEPICTIO_BOOTSTRAP_ADMIN_EMAIL": ADMIN_EMAIL,
             "DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD": secret_values["admin_password"],
+            # Made up here and kept in secrets.json, never shown: the owner
+            # still chooses the admin's credentials (Account settings).
+            "DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD_GENERATED": "true",
             "DEPICTIO_MONGODB_SERVICE_NAME": host,
             "DEPICTIO_MONGODB_SERVICE_PORT": str(ports["mongo"]),
             "DEPICTIO_MONGODB_EXTERNAL_PORT": str(ports["mongo"]),
@@ -714,11 +932,66 @@ def server_env(
     )
     if data_roots:
         env["DEPICTIO_LOCAL_DATA_ROOTS"] = ",".join(data_roots)
+    if base_path:
+        env["DEPICTIO_FASTAPI_BASE_PATH"] = base_path
     if seed == "none":
         env["DEPICTIO_DISABLE_EXAMPLE_DASHBOARDS"] = "true"
     else:
         env["DEPICTIO_SEED_PROJECTS"] = seed
+    if code:
+        with_code_first(env, code)
     return bypass_proxy_for_loopback(env)
+
+
+def with_code_first(env: dict[str, str], code: str | Path) -> dict[str, str]:
+    """``env`` with ``code`` first on its PYTHONPATH, so ``import depictio`` (and the
+    API's viewer bundle, found next to depictio/api/main.py) comes from that checkout.
+    The dependencies stay those of the running environment."""
+    rest = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != str(code)]
+    env["PYTHONPATH"] = os.pathsep.join([str(code), *rest])
+    return env
+
+
+def check_code_checkout(code: Path) -> Path:
+    """``code`` resolved, once it is a depictio checkout (``up --code``): a folder
+    holding the ``depictio`` package with its API. Raises LocalStackError otherwise."""
+    resolved = code.expanduser().resolve()
+    package = resolved / "depictio"
+    if not resolved.is_dir():
+        raise LocalStackError(f"{code} is not a folder")
+    if not (package / "__init__.py").is_file() or not (package / "api").is_dir():
+        raise LocalStackError(
+            f"{code} is not a depictio checkout: it has no depictio/__init__.py and "
+            "depictio/api. Pass the root of a clone or worktree"
+        )
+    return resolved
+
+
+def code_version_note(code: Path) -> str | None:
+    """Why ``code`` may not run on the installed dependencies, None when nothing says so.
+
+    Compares ``[project].version`` of the checkout's pyproject.toml with the installed
+    depictio's: a cheap hint, since the dependencies come from this environment and a
+    checkout of another release may pin other ones.
+    """
+    import importlib.metadata
+    import tomllib
+
+    try:
+        project = tomllib.loads((code / "pyproject.toml").read_text(encoding="utf-8"))
+        wanted = project["project"]["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        installed = importlib.metadata.version("depictio")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if wanted == installed:
+        return None
+    return (
+        f"{code} is depictio {wanted}, but the dependencies come from the installed "
+        f"depictio {installed}: if it needs other ones, install them in this environment"
+    )
 
 
 def bypass_proxy_for_loopback(env: dict[str, str]) -> dict[str, str]:
@@ -973,6 +1246,55 @@ _PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
 # What the API and the worker run, which also tells them apart from other processes.
 API_APP = "depictio.api.main:app"
 WORKER_APP = "depictio.api.celery_worker:celery_app"
+# `up --reload`: the watcher process, recorded in state.pids under RELOAD. Not in
+# PROCESS_ORDER: only a home started with --reload runs it.
+RELOAD = "reload"
+RELOAD_MODULE = "depictio.cli.cli.local_reload"
+# What the watcher restarts; mongo, redis and s3 keep running.
+APP_PROCESSES = ("api", "worker")
+
+
+def api_command(ports: dict[str, int]) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        API_APP,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(ports["api"]),
+        "--workers",
+        "1",
+    ]
+
+
+def worker_command() -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "celery",
+        "-A",
+        WORKER_APP,
+        "worker",
+        "--loglevel=info",
+        # The default queue plus the notebook export's own two (browser
+        # passes, rendered reports; see celery_app.task_routes): a worker
+        # started without --queues consumes the default queue alone.
+        f"--queues={','.join(LOCAL_WORKER_QUEUES)}",
+        *worker_pool_args(),
+    ]
+
+
+def reload_command(paths: Paths) -> list[str]:
+    return [sys.executable, "-m", RELOAD_MODULE, str(paths.home)]
+
+
+def expected_processes(state: State | None) -> list[str]:
+    """The processes a home started with ``state`` runs: the watcher too with --reload."""
+    return [*PROCESS_ORDER, RELOAD] if state is not None and state.reload else PROCESS_ORDER
+
+
 # The native services by the name of their binary under <home>/env/bin.
 NATIVE_BINARIES = {"mongod": "mongo", "redis-server": "redis", "weed": "s3"}
 
@@ -1004,6 +1326,10 @@ def _start_services(
             str(ports["mongo"]),
             "--bind_ip",
             "127.0.0.1",
+            # No /tmp/mongodb-<port>.sock: nothing here connects through it, and
+            # one left on a shared node by another user's mongod (another uid,
+            # so not removable) makes ours abort at startup.
+            "--nounixsocket",
         ],
         base_env,
     )
@@ -1034,6 +1360,11 @@ def _start_services(
             "S3_BUCKET": S3_BUCKET,
         }
     )
+    port_flags = seaweedfs_port_flags(set(ports.values()))
+    filer_port = next(
+        (f.split("=", 1)[1] for f in port_flags if f.startswith("-filer.port=")),
+        SEAWEEDFS_PORTS["filer.port"],
+    )
     start(
         "s3",
         [
@@ -1043,7 +1374,8 @@ def _start_services(
             "-ip=127.0.0.1",
             "-ip.bind=127.0.0.1",
             f"-s3.port={ports['s3']}",
-            *seaweedfs_port_flags(set(ports.values())),
+            *port_flags,
+            *seaweedfs_socket_flags(ports["s3"], filer_port),
             "-s3.port.iceberg=0",
             "-s3.port.lance=0",
             "-admin.ui=false",
@@ -1068,36 +1400,47 @@ def _start_services(
         paths.logs / "s3.log",
     )
 
-    start(
-        "api",
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            API_APP,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(ports["api"]),
-            "--workers",
-            "1",
-        ],
-        env,
+    start("api", api_command(ports), env)
+    start("worker", worker_command(), env)
+
+
+def restart_app_processes(paths: Paths, log=print) -> State | None:
+    """Stop the API and the worker of the server running from ``paths``, then start
+    them again with the environment `up` gave them; returns the updated state, None
+    when no server is recorded (stopped meanwhile). Used by the `--reload` watcher."""
+    state = State.load(paths)
+    if state is None:
+        return None
+    live = live_pids(state)
+    for name in reversed(APP_PROCESSES):
+        if name in live:
+            log(f"Stopping {name} (pid {live[name]})")
+            terminate_group(live[name])
+    env = server_env(
+        paths,
+        state.ports,
+        load_secrets(paths, create=False),
+        state.examples or "none",
+        bool(state.screenshots),
+        state.data_roots or (),
+        code=state.code_path or None,
+        base_path=state.base_path,
     )
-    start(
-        "worker",
-        [
-            sys.executable,
-            "-m",
-            "celery",
-            "-A",
-            WORKER_APP,
-            "worker",
-            "--loglevel=info",
-            *worker_pool_args(),
-        ],
-        env,
-    )
+    commands = {"api": api_command(state.ports), "worker": worker_command()}
+    with _signals_held():
+        for name in APP_PROCESSES:
+            proc = spawn(paths, name, commands[name], env=env)
+            state.pids[name] = proc.pid
+            state.start_times[name] = process_start_time(proc.pid)
+            state.save(paths)
+            log(f"Started {name} (pid {proc.pid})")
+    return state
+
+
+#: The queues the local worker consumes: Celery's default queue and the
+#: defaults of ``CeleryConfig.export_queue`` / ``report_queue`` (the CLI install
+#: cannot import the API settings). One worker serves all of them locally.
+LOCAL_WORKER_QUEUES: tuple[str, ...] = ("celery", "export", "report")
 
 
 def worker_pool_args() -> list[str]:
@@ -1517,7 +1860,8 @@ def stop_all(paths: Paths, log=print) -> list[str]:
     except StateUnreadable:
         log(f"{paths.state} is unreadable: looking for the server's processes instead")
         live = find_server_processes(paths)
-    stopped = [name for name in reversed(PROCESS_ORDER) if name in live]
+    # The watcher first, so it restarts nothing that is being stopped.
+    stopped = [name for name in (RELOAD, *reversed(PROCESS_ORDER)) if name in live]
     if not stopped:
         logger.debug("No recorded process is running")
     for name in stopped:
@@ -1539,6 +1883,8 @@ def _service_name(cmdline: list[str]) -> str | None:
         return "api"
     if WORKER_APP in cmdline:
         return "worker"
+    if RELOAD_MODULE in cmdline:
+        return RELOAD
     return None
 
 
@@ -1576,8 +1922,9 @@ def find_server_processes(paths: Paths) -> dict[str, int]:
 def running_status(paths: Paths, state: State | None = None) -> dict[str, bool]:
     """Whether each process `up` started still runs. ``state``: state.json as the
     caller already loaded it, read here otherwise."""
-    live = live_pids(state if state is not None else State.load(paths))
-    return {name: name in live for name in PROCESS_ORDER}
+    state = state if state is not None else State.load(paths)
+    live = live_pids(state)
+    return {name: name in live for name in expected_processes(state)}
 
 
 def api_responds(port: int, patience: float = 10) -> bool:
@@ -1617,8 +1964,17 @@ def package_root() -> Path | None:
     return Path(next(iter(spec.submodule_search_locations)))
 
 
-def viewer_built() -> bool:
+def code_root() -> str:
+    """The folder holding the running ``depictio`` package: the checkout or worktree
+    root from source, site-packages for a wheel; "" when it cannot be found."""
     root = package_root()
+    return str(root.resolve().parent) if root is not None else ""
+
+
+def viewer_built(code: Path | None = None) -> bool:
+    """Whether the viewer bundle the API serves exists: that of ``code`` (a checkout,
+    `up --code`), else that of the running package."""
+    root = code / "depictio" if code is not None else package_root()
     index = root / "viewer" / "dist" / "index.html" if root is not None else None
     built = index is not None and index.is_file()
     logger.debug("Viewer bundle %s: %s", index, "found" if built else "missing")
@@ -1648,15 +2004,18 @@ VIEWER_SOURCES: dict[str, frozenset[str] | None] = {
 # table harness builds), src/generated, which the build writes, and Python caches.
 _NOT_VIEWER_SOURCES = {"node_modules", "dist", "generated", "__pycache__"}
 VIEWER_BUILD_TIMEOUT = 20 * 60
+#: Set to 1 to build the viewer without minification (a local `up` only; releases keep it).
+VIEWER_FAST_BUILD_ENV = "DEPICTIO_VIEWER_FAST_BUILD"
 
 
-def viewer_workspace() -> Path | None:
+def viewer_workspace(code: Path | None = None) -> Path | None:
     """The pnpm workspace depictio runs from, or None when it is installed from a wheel.
 
     A wheel carries the viewer bundle built. A source checkout (an editable install)
-    has to build it: depictio/viewer/dist is not committed.
+    has to build it: depictio/viewer/dist is not committed. ``code``: the checkout
+    `up --code` runs, instead of the running package.
     """
-    root = package_root()
+    root = code / "depictio" if code is not None else package_root()
     if root is None or not (root / "viewer" / "src").is_dir():
         return None
     workspace = root.parent
@@ -1699,11 +2058,36 @@ def viewer_outdated(workspace: Path) -> str | None:
     """Why the viewer bundle of ``workspace`` needs building, None when it is up to date:
     it was never built, or a source changed since (an edit, a deletion, a pull, a
     branch switch)."""
-    index = workspace / "depictio" / "viewer" / "dist" / "index.html"
+    dist = workspace / "depictio" / "viewer" / "dist"
+    index = dist / "index.html"
     try:
         built_at = index.stat().st_mtime
     except OSError:
         return "not built yet"
+    # A bundle hardlinked from the viewer cache keeps the mtimes of the checkout that
+    # built it: its build hash marker (see viewer_cache) dates it instead.
+    marker = dist / ".depictio-build-hash"
+    try:
+        built_at = max(built_at, marker.stat().st_mtime)
+    except OSError:
+        pass
+    reason = _source_newer_than(workspace, built_at)
+    if reason is None:
+        logger.debug("Viewer bundle %s is up to date", index)
+        return None
+    # Newer mtimes, but maybe not other content (a checkout, a touch, a cached bundle):
+    # the sources hash says, and costs a read of the sources only in this case.
+    from depictio.cli.cli.viewer_cache import read_build_hash, viewer_sources_hash
+
+    recorded = read_build_hash(dist)
+    if recorded is not None and recorded == viewer_sources_hash(workspace):
+        logger.debug("Viewer bundle %s was built from these sources", index)
+        return None
+    return reason
+
+
+def _source_newer_than(workspace: Path, built_at: float) -> str | None:
+    """Why a viewer source is newer than ``built_at``, None when none is."""
     # Run by every `up`, over about a thousand paths: plain strings and os.stat rather
     # than Path objects.
     for source in _viewer_sources(workspace):
@@ -1712,29 +2096,73 @@ def viewer_outdated(workspace: Path) -> str | None:
         except OSError:
             continue
         if info.st_mtime > built_at:
-            logger.debug("Viewer bundle %s is older than %s", index, source)
+            logger.debug("Viewer bundle of %s is older than %s", workspace, source)
             name = os.path.relpath(source, workspace)
             if stat.S_ISDIR(info.st_mode):
                 return f"a file in {name} was added or deleted since the last build"
             return f"{name} changed since the last build"
-    logger.debug("Viewer bundle %s is up to date", index)
     return None
+
+
+# The pnpm of CI and docker-images/Dockerfile.viewer, which writes pnpm-lock.yaml. An
+# older one hashes patches/ another way and refuses the frozen install
+# (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH on patchedDependencies).
+PNPM_MAJOR = 10
+
+
+def _pnpm_major(pnpm: str) -> int | None:
+    """The major version of the pnpm at ``pnpm``, or None when it cannot be read."""
+    try:
+        out = subprocess.run(
+            [pnpm, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        return int(out.stdout.strip().split(".")[0])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def pnpm_command() -> list[str]:
+    """How to run pnpm 10: the pnpm on PATH when it is pnpm 10, otherwise through
+    corepack, which comes with Node.js and fetches pnpm 10 on first use.
+
+    Raises LocalStackError when neither is there.
+    """
+    pnpm = shutil.which("pnpm")
+    major = _pnpm_major(pnpm) if pnpm is not None else None
+    if major == PNPM_MAJOR:
+        return [pnpm]
+    corepack = shutil.which("corepack")
+    if corepack is not None:
+        logger.debug(
+            "pnpm on PATH is %s: building the viewer with corepack pnpm@%d", major, PNPM_MAJOR
+        )
+        return [corepack, f"pnpm@{PNPM_MAJOR}"]
+    if pnpm is None:
+        raise LocalStackError(
+            "pnpm is not installed, so the viewer cannot be built. Install Node.js 20 or "
+            "later, run corepack enable pnpm, then depictio local up again"
+        )
+    raise LocalStackError(
+        f"The viewer is built with pnpm {PNPM_MAJOR}, and {pnpm} is pnpm {major}. "
+        f"Install pnpm {PNPM_MAJOR} (corepack enable pnpm, with Node.js 20 or later), "
+        "then depictio local up again"
+    )
 
 
 def build_viewer(workspace: Path, log_path: Path) -> None:
     """Build the viewer bundle of ``workspace`` as a release does: `pnpm install`, then
     `pnpm run build` in depictio/viewer. Their output goes to ``log_path``.
 
-    Raises LocalStackError when pnpm is missing, or a step fails or takes too long.
+    Raises LocalStackError when pnpm 10 is missing (see pnpm_command), or a step fails
+    or takes too long.
     On Ctrl-C, SIGTERM or SIGHUP, pnpm and what it runs are stopped before
     KeyboardInterrupt (Interrupted for the two signals) propagates.
     """
-    pnpm = shutil.which("pnpm")
-    if pnpm is None:
-        raise LocalStackError(
-            "pnpm is not installed, so the viewer cannot be built. Install Node.js 20 or "
-            "later, run corepack enable pnpm, then depictio local up again"
-        )
+    pnpm = pnpm_command()
     # As in publish-pypi.yaml: no sourcemaps, and room for the plotly chunk.
     env = {
         **os.environ,
@@ -1743,16 +2171,20 @@ def build_viewer(workspace: Path, log_path: Path) -> None:
             filter(None, (os.environ.get("NODE_OPTIONS"), "--max-old-space-size=4096"))
         ),
     }
+    if os.environ.get(VIEWER_FAST_BUILD_ENV, "").lower() in ("1", "true", "yes"):
+        # Opt-in, for a bundle only this machine serves: no minification.
+        env["VITE_NO_MINIFY"] = "true"
     steps = [
-        ([pnpm, "install", "--frozen-lockfile"], workspace),
-        ([pnpm, "run", "build"], workspace / "depictio" / "viewer"),
+        (["install", "--frozen-lockfile"], workspace),
+        (["run", "build"], workspace / "depictio" / "viewer"),
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # The signals of a closed terminal or a `kill` would otherwise end this process
     # and leave pnpm's session running.
     with _signals_interrupt(), open(log_path, "w", encoding="utf-8") as log:
-        for cmd, cwd in steps:
-            step = shlex.join(["pnpm", *cmd[1:]])
+        for args, cwd in steps:
+            cmd = [*pnpm, *args]
+            step = shlex.join(["pnpm", *args])
             logger.debug("Building the viewer: %s in %s, output in %s", step, cwd, log_path)
             log.write(f"$ {step}  (in {cwd})\n")
             log.flush()
@@ -1829,7 +2261,7 @@ def install_chromium() -> None:
 
 
 def reset(paths: Paths) -> None:
-    """Delete all local data but keep the downloaded binaries. Only for a home
+    """Delete all local data (the downloaded binaries are shared, outside the home). Only for a home
     is_local_home accepts."""
     for sub in DATA_DIRS:
         logger.debug("Deleting %s", paths.home / sub)
@@ -1837,7 +2269,7 @@ def reset(paths: Paths) -> None:
     for f in (paths.state, paths.secrets, paths.ports):
         logger.debug("Deleting %s", f)
         f.unlink(missing_ok=True)
-    logger.debug("Kept the native binaries in %s and %s", paths.env, paths.marker)
+    logger.debug("Kept %s; the native binaries are shared, in %s", paths.marker, paths.env)
 
 
 # The commands that take the lock below.
@@ -2020,20 +2452,28 @@ def start_stack(
     log=print,
     warn=None,
     data_roots: list[str] | None = None,
+    code: Path | None = None,
+    reload: bool = False,
+    base_url: str | None = None,
 ) -> State:
     """Start every service and wait until the API answers; returns what was recorded.
 
     Leftovers of an earlier run are stopped first. On any error, Ctrl-C, SIGTERM
     and SIGHUP included, what this call started is stopped again before the error
     propagates, with those signals ignored meanwhile. Each PID is saved as soon as
-    its process starts. ``data_roots`` defaults to the home folder alone.
+    its process starts. ``data_roots`` defaults to the home folder alone. ``code``: a
+    checkout the API and the worker import depictio from (``up --code``); ``reload``
+    starts the watcher that restarts them when its Python files change. ``base_url``:
+    the path a proxy serves the app under (``up --base-url``), detected when None.
     """
     warn = warn or log
     if data_roots is None:
         data_roots = local_data_roots(paths)
     with _signals_interrupt():
         try:
-            return _start_stack(paths, port, seed, screenshots, log, warn, data_roots)
+            return _start_stack(
+                paths, port, seed, screenshots, log, warn, data_roots, code, reload, base_url
+            )
         except BaseException as exc:
             logger.debug("Startup failed (%s): stopping what this run started", type(exc).__name__)
             with _signals_ignored():
@@ -2049,6 +2489,9 @@ def _start_stack(
     log,
     warn,
     data_roots: list[str],
+    code: Path | None = None,
+    reload: bool = False,
+    base_url: str | None = None,
 ) -> State:
     stop_all(paths, log=log)
     ensure_binaries(paths, log=log)
@@ -2065,14 +2508,28 @@ def _start_stack(
         log("Installing Chromium for dashboard thumbnails")
         install_chromium()
     secret_values = load_secrets(paths)
-    env = server_env(paths, ports, secret_values, seed, screenshots, data_roots)
+    base_path, public_url = resolve_proxy(base_url, ports["api"], os.environ)
+    env = server_env(
+        paths,
+        ports,
+        secret_values,
+        seed,
+        screenshots,
+        data_roots,
+        code=code,
+        base_path=base_path,
+    )
     state = State(
+        base_path=base_path,
+        public_url=public_url or "",
         ports=ports,
         home=str(paths.home),
         examples=seed,
         first_run=not any((paths.home / "mongo").glob("*")),
         screenshots=screenshots,
         data_roots=list(data_roots),
+        code_path=str(code) if code is not None else code_root(),
+        reload=reload,
     )
     logger.debug(
         "Examples to seed: %s; first run (empty database): %s; thumbnails: %s",
@@ -2103,4 +2560,10 @@ def _start_stack(
         paths, ports, procs["api"], rebuild_from=secret_values if rebuild else None, warn=warn
     )
     check_alive(paths, procs)
+    if reload:
+        # Once the API answers: a restart while wait_for_api watches the first
+        # process would read as a crash.
+        with _signals_held():
+            record(RELOAD, spawn(paths, RELOAD, reload_command(paths), env=inherited_env()))
+        log(f"Restarting the API and the worker when a .py file under {state.code_path} changes")
     return state

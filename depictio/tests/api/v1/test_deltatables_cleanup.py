@@ -148,7 +148,7 @@ class TestS3ProviderWithActualModels:
             mock_s3_client.list_buckets.assert_called_once()
 
     def test_s3_provider_check_accessibility_failure_with_models(self):
-        """Test S3 accessibility check failure using actual models."""
+        """Test S3 accessibility: ListBuckets AccessDenied counts as unknown, not failure."""
         with patch("depictio.models.s3_utils.boto3.client") as mock_boto3:
             mock_s3_client = MagicMock()
             mock_s3_client.list_buckets.side_effect = ClientError(
@@ -163,7 +163,7 @@ class TestS3ProviderWithActualModels:
             result = s3_provider.check_s3_accessibility()
 
             # Assert
-            assert result is False
+            assert result is True  # AccessDenied on ListBuckets = unknown (#1543)
             mock_s3_client.list_buckets.assert_called_once()
 
     def test_polars_storage_options_from_s3_config(self):

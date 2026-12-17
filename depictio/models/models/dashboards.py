@@ -50,6 +50,7 @@ from depictio.models.components.types import CardVariant, FigureStyle
 from depictio.models.logging import logger
 from depictio.models.models.base import MongoModel, PyObjectId, convert_objectid_to_str
 from depictio.models.models.branding import BrandTheme
+from depictio.models.models.report_layer import ReportLayer
 from depictio.models.models.templates import DashboardTemplateOrigin
 from depictio.models.models.users import Permission
 
@@ -433,7 +434,8 @@ class FilterSectionSpec(BaseModel):
     figure_style: FigureStyle | None = Field(
         default=None,
         description="The style every figure in this section is drawn in, unless the "
-        "figure sets its own `figure_style`: `minimal` gives a row of figures the "
+        "figure sets its own `figure_style`: `default` (overview look), `classic` (drawing "
+        "left as built) or `minimal`, which gives a row of figures the "
         "landing-page look (title and icon in the card header, faint grid, legend under "
         "the plot). Unset leaves each figure to its own style. Grid sections only.",
     )
@@ -1632,6 +1634,13 @@ class DashboardDataLite(BaseModel):
                 for field in FIGURE_DISPLAY_FIELDS:
                     if comp.get(field):
                         lite_comp[field] = comp[field]
+                # Guide lines, fixed or computed from the data (RULES §17).
+                if comp.get("reference_lines"):
+                    lite_comp["reference_lines"] = comp["reference_lines"]
+                # The figure's declared automatic marks. Written only when set,
+                # so a figure that follows its type's defaults exports no key.
+                if comp.get("annotations") is not None:
+                    lite_comp["annotations"] = comp["annotations"]
 
             elif comp_type == "card":
                 lite_comp["aggregation"] = comp.get("aggregation", "")
@@ -1784,6 +1793,9 @@ class DashboardDataLite(BaseModel):
                     "opacity": 1.0,
                     "size_max": 15,
                     "featureidkey": "id",
+                    "location_mode": "iso3",
+                    "geo_scope": "world",
+                    "geo_projection": "auto",
                     "placement": "grid",
                     "floating_initial_state": "compact",
                 }
@@ -1807,6 +1819,7 @@ class DashboardDataLite(BaseModel):
                     "geojson_dc_tag",
                     "choropleth_aggregation",
                     "color_continuous_scale",
+                    "value_format",
                     "range_color",
                 ]
                 # Fields exported when not None (even if falsy like 0 or False)
@@ -2129,6 +2142,12 @@ class DashboardDataLite(BaseModel):
                 for field in FIGURE_DISPLAY_FIELDS:
                     if comp_dict.get(field) is not None:
                         full_comp[field] = comp_dict[field]
+                if comp_dict.get("reference_lines"):
+                    full_comp["reference_lines"] = comp_dict["reference_lines"]
+                # The figure's declared automatic marks, read back as they were
+                # written (`None` stays absent, so the defaults apply).
+                if comp_dict.get("annotations") is not None:
+                    full_comp["annotations"] = comp_dict["annotations"]
 
             elif comp_type == "card":
                 full_comp.update(
@@ -2315,12 +2334,16 @@ class DashboardDataLite(BaseModel):
                     "dict_kwargs": {},
                     "locations_column": None,
                     "featureidkey": "id",
+                    "location_mode": "iso3",
+                    "geo_scope": "world",
+                    "geo_projection": "auto",
                     "geojson_data": None,
                     "geojson_url": None,
                     "geojson_dc_id": None,
                     "geojson_dc_tag": None,
                     "choropleth_aggregation": None,
                     "color_continuous_scale": None,
+                    "value_format": None,
                     "range_color": None,
                     "placement": "grid",
                     "floating_initial_state": "compact",
@@ -2551,6 +2574,12 @@ class DashboardData(MongoModel):
     # validates; typed loosely here so a stored ObjectId-looking value can
     # never make a dashboard unloadable.
     shared_labels: list[dict[str, Any]] = []
+    # The report layer: the dashboard's own export notes (intro, conclusion,
+    # cover, tile and tab placement). Read from the main tab for the whole
+    # family, and written only by `PUT /dashboards/report_layer/{id}` (never
+    # by `/save`). Typed on the main-tab write path: the route validates every
+    # write, so a stored layer is always a `ReportLayer`.
+    report_layer: ReportLayer | None = None
     # Dashboard-wide default for where advanced-viz tiles draw their controls.
     # `popover` for every dashboard saved before this existed, which is what
     # they already did; a tile's own `controls_placement` still wins.

@@ -59,7 +59,7 @@ def release_version() -> str | None:
 
 
 def installed_version(paths: Paths, package: str) -> str:
-    """Version of a conda-forge package in ``<home>/env``, read from its conda-meta record."""
+    """Version of a conda-forge package in the services env (``paths.env``), read from its conda-meta record."""
     for record in (paths.env / "conda-meta").glob(f"{package}-*.json"):
         meta = json.loads(record.read_text())
         if meta.get("name") == package:
@@ -131,6 +131,7 @@ def compose_env(secret_values: dict, version: str | None) -> str:
         f"DEPICTIO_S3_BUCKET={S3_BUCKET}",
         f"DEPICTIO_BOOTSTRAP_ADMIN_EMAIL={ADMIN_EMAIL}",
         f"DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD={secret_values['admin_password']}",
+        "DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD_GENERATED=true",
     ]
     if version:
         lines.append(f"DEPICTIO_VERSION={version}")

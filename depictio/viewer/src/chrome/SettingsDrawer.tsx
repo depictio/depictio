@@ -1,36 +1,50 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Accordion,
   Anchor,
   Button,
+  Collapse,
   Divider,
   Drawer,
   FileButton,
   Group,
+  Paper,
   SegmentedControl,
   Stack,
   Switch,
   Text,
   Textarea,
+  ThemeIcon,
+  Tooltip,
+  UnstyledButton,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import {
   BrandThemeForm,
   BrandThemePreview,
+  getStaticExportAccess,
   isEmptyBrandTheme,
+  startReportPreview,
   useBrandScopeAttributes,
+  useIsStaticBundle,
   useResolvedBrandTheme,
+  useSignedDashboardLogoUrl,
   Z_LAYERS,
+  type AnalysisState,
   type BrandTheme,
   isControlsPlacement,
   type ControlsPlacement,
   type DashboardData,
   type InteractiveFilter,
   type LogoMode,
+  type StaticExportAccess,
+  appUrl,
 } from 'depictio-react-core';
 import DashboardInfoBody from './DashboardInfoBody';
 import ShareFiltersField from './ShareFiltersField';
+import ExportFormatCard from './ExportFormatCard';
+import NotebookExportModal, { type ExportChoice } from './NotebookExportModal';
 import {
   SECTION_ICON_STYLE,
   SettingsNavModal,
@@ -41,6 +55,17 @@ import { useBranding } from '../branding';
 import { useFeedbackLink } from '../feedback';
 import { UiScaleField } from '../components/settings/preferences';
 import { CONTENT_WIDTHS, type ContentWidth, useContentWidthPref } from '../hooks/useContentWidthPref';
+import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
+import { useNotebookExportEnabled } from '../hooks/useNotebookExportEnabled';
+import { useStaticExportEnabled } from '../hooks/useStaticExportEnabled';
+import { usePublicDownloadEnabled } from '../hooks/usePublicDownloadEnabled';
+import {
+  ExportNote,
+  usePublicCopy,
+} from '../components/publicDownload/PublicCopy';
+import { ReadyCopyCard } from '../components/export/ReadyCopy';
+import type { PublicBundleStatus } from 'depictio-react-core';
+import { useCurrentUser } from '../hooks/useCurrentUser';
 
 /** Client-side mirror of the server's upload cap (routes.py). */
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -156,7 +181,7 @@ const SwitchField: React.FC<{
 const ChromeStyleNote: React.FC = () => (
   <Text size="xs" c="dimmed" data-testid="chrome-style-section">
     Look: set in your{' '}
-    <Anchor href="/profile#preferences" size="xs">
+    <Anchor href={appUrl('/profile#preferences')} size="xs">
       profile
     </Anchor>
   </Text>
@@ -416,6 +441,8 @@ const LogoBlock: React.FC<{
   const [uploading, setUploading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const mode: LogoMode = theme.logo_mode ?? (theme.logo_url ? 'custom' : 'inherit');
+  // The preview <img> cannot authenticate: resolve the stored URL's signature.
+  const signedLogoUrl = useSignedDashboardLogoUrl(theme.logo_url);
 
   const handleFile = async (file: File | null) => {
     if (!file) return;
@@ -486,7 +513,7 @@ const LogoBlock: React.FC<{
           )}
           {theme.logo_url && (
             <img
-              src={theme.logo_url}
+              src={appUrl(signedLogoUrl ?? theme.logo_url)}
               alt="Dashboard logo"
               style={{ height: 40, maxWidth: 220, objectFit: 'contain', alignSelf: 'center' }}
             />
@@ -630,7 +657,7 @@ const FeedbackBlock: React.FC<{ href: string; label: string }> = ({ href, label 
       dashboard you were on.
     </Text>
     <Anchor
-      href={href}
+      href={appUrl(href)}
       target="_blank"
       rel="noopener noreferrer"
       size="sm"
@@ -640,6 +667,363 @@ const FeedbackBlock: React.FC<{ href: string; label: string }> = ({ href, label 
     </Anchor>
   </Stack>
 );
+
+/**
+ * "Export" section: one card per format, each saying what the file is. Every
+ * card opens the same modal (`NotebookExportModal`), on its own output: the
+ * report, the report + dashboard, the dashboard alone, or the Quarto source.
+ *
+ * The report card also leads to the report editor, and hovering it renders its
+ * preview in the background so the editor opens on a ready report. Where this
+ * server cannot build the combined file (the static export is off) only the
+ * report and its source are offered; where the notebook export is off, only
+ * the dashboard alone.
+ */
+const ExportBlock: React.FC<{
+  dashboard: DashboardData | null;
+  getAnalysisState: () => AnalysisState;
+  /** The report and the notebook are offered (the server's notebook export is
+   *  on); otherwise the dashboard alone is the only output. */
+  notebookEnabled?: boolean;
+  /** The dashboard-only export (gated by the server's rule); absent where it
+   *  is not offered. */
+  staticExport?: {
+    previewing: boolean;
+    allowed: boolean | null;
+  } | null;
+  /** The reader may edit this dashboard's report. */
+  canEditReport?: boolean;
+  /** The ready copies the project's owner offers visitors (#1480), or null. */
+  publicCopy?: PublicBundleStatus | null;
+  /** A signed-in reader (or single-user mode): only they may render a report. */
+  signedIn?: boolean;
+}> = ({
+  dashboard,
+  getAnalysisState,
+  notebookEnabled = true,
+  staticExport,
+  canEditReport,
+  publicCopy = null,
+  signedIn = true,
+}) => {
+  const [opened, setOpened] = useState<ExportChoice | null>(null);
+  const [ownViewOpen, setOwnViewOpen] = useState(false);
+  const reportEditorEnabled = useReportEditorEnabled();
+  const dashboardId = String(dashboard?.dashboard_id ?? dashboard?._id ?? '');
+  const showCustomise = reportEditorEnabled && Boolean(canEditReport) && Boolean(dashboardId);
+
+  // Render the editor's preview when the reader heads for the button (hover
+  // or focus), so it is under way when the page opens; merely opening the
+  // section starts nothing. A refusal changes nothing here: the editor starts
+  // its own render.
+  const prewarmedRef = useRef<string | null>(null);
+  const prewarm = () => {
+    if (!showCustomise || prewarmedRef.current === dashboardId) return;
+    prewarmedRef.current = dashboardId;
+    startReportPreview(dashboardId, { force: false }).catch(() => undefined);
+  };
+
+  // The combined file embeds the static runtime: without the static export
+  // (switched off on this server) only the report and its source are offered.
+  const combinedOffered = Boolean(staticExport) && notebookEnabled;
+  const staticReason = staticExport
+    ? staticExportReason(staticExport.previewing, staticExport.allowed, publicCopy, signedIn)
+    : null;
+  const modal = (
+    <NotebookExportModal
+      opened={opened !== null}
+      onClose={() => setOpened(null)}
+      initialOutput={
+        opened ?? (combinedOffered ? 'combined' : notebookEnabled ? 'report' : 'static')
+      }
+      dashboardId={dashboardId}
+      dashboardTitle={dashboard?.title}
+      getAnalysisState={getAnalysisState}
+      combinedOffered={combinedOffered}
+      notebookOffered={notebookEnabled}
+      staticOffered={Boolean(staticExport)}
+      // A visitor of a public project is not refused: the card then leads to
+      // the ready copy of the dashboard.
+      staticUnavailable={staticExport?.previewing || !publicCopy ? staticReason : null}
+      canEditReport={showCustomise}
+      viewRefusal={signedIn ? null : SIGN_IN_HINT}
+    />
+  );
+  // The ready copy (#1480) is its own card, first; the format cards below
+  // build the reader's own view, which needs an account.
+  const renderRefusal = signedIn ? null : SIGN_IN_HINT;
+  const combinedRefusal =
+    renderRefusal ?? (staticExport?.allowed === false ? OWNER_GATE_HINT : null);
+  const reportCard = (
+    <ExportFormatCard
+      icon="mdi:file-document-outline"
+      title="Report (HTML / PDF)"
+      description="The dashboard written up as a document, with a cover, text around the figures and an optional PDF."
+      testId="export-report-card"
+      footer={renderRefusal && <ExportNote testId="export-report-reason">{renderRefusal}</ExportNote>}
+    >
+      {showCustomise && (
+        <Button
+          component="a"
+          href={appUrl(`/dashboard-report/${dashboardId}`)}
+          onMouseEnter={prewarm}
+          onFocus={prewarm}
+          variant="light"
+          size="sm"
+          leftSection={<Icon icon="mdi:file-document-edit-outline" width={16} />}
+          data-testid="export-customise-report"
+        >
+          Customise report…
+        </Button>
+      )}
+      <Button
+        variant="light"
+        size="sm"
+        leftSection={<Icon icon="mdi:notebook-outline" width={16} />}
+        onClick={() => setOpened('report')}
+        disabled={!dashboardId || Boolean(renderRefusal)}
+        data-testid="export-report"
+      >
+        Export report…
+      </Button>
+    </ExportFormatCard>
+  );
+  const notebookCard = (
+    <ExportFormatCard
+      icon="mdi:language-python"
+      title="Quarto notebook (.qmd)"
+      description="The report's source: a Quarto document to render and keep working in yourself."
+      testId="export-notebook-card"
+    >
+      <Button
+        variant="light"
+        size="sm"
+        leftSection={<Icon icon="mdi:download-outline" width={16} />}
+        onClick={() => setOpened('qmd')}
+        disabled={!dashboardId}
+        data-testid="export-notebook"
+      >
+        Download .qmd
+      </Button>
+    </ExportFormatCard>
+  );
+
+  if (!notebookEnabled) {
+    // Only the dashboard alone (the notebook export is off on this server).
+    return (
+      <Stack gap="sm" data-testid="export-section">
+        {publicCopy && dashboardId && (
+          <ReadyCopyCard dashboardId={dashboardId} status={publicCopy} />
+        )}
+        {staticExport && (
+          <ExportStaticBlock
+            dashboardId={dashboardId}
+            previewing={staticExport.previewing}
+            allowed={staticExport.allowed}
+            onExport={() => setOpened('static')}
+            publicCopy={publicCopy}
+            signedIn={signedIn}
+          />
+        )}
+        {modal}
+      </Stack>
+    );
+  }
+  if (!combinedOffered) {
+    return (
+      <Stack gap="sm" data-testid="export-section">
+        {reportCard}
+        {notebookCard}
+        {modal}
+      </Stack>
+    );
+  }
+  const ownView = (
+    <>
+      <Text size="sm" c="dimmed">
+        {publicCopy
+          ? 'Built from the filters you have right now.'
+          : 'Every format uses the filters you have right now.'}
+      </Text>
+      {reportCard}
+      <ExportFormatCard
+        icon="mdi:export-variant"
+        title="Report + dashboard"
+        description="One HTML file to send: the rendered report and the whole interactive dashboard one click away. It opens without a server."
+        testId="export-combined-card"
+        footer={
+          combinedRefusal && <ExportNote testId="export-combined-reason">{combinedRefusal}</ExportNote>
+        }
+      >
+        <Button
+          variant="light"
+          size="sm"
+          leftSection={<Icon icon="mdi:export-variant" width={16} />}
+          onClick={() => setOpened('combined')}
+          disabled={!dashboardId || Boolean(combinedRefusal)}
+          data-testid="export-combined"
+        >
+          Export report + dashboard…
+        </Button>
+      </ExportFormatCard>
+      {staticExport && (
+        <ExportStaticBlock
+          dashboardId={dashboardId}
+          previewing={staticExport.previewing}
+          allowed={staticExport.allowed}
+          onExport={() => setOpened('static')}
+          publicCopy={publicCopy}
+          signedIn={signedIn}
+        />
+      )}
+      {notebookCard}
+    </>
+  );
+  // Where the project keeps a ready copy (#1480), it is the Export section:
+  // its files download at once. Building one's own view (other filters, a
+  // fresh render) is the secondary path, folded under it.
+  if (publicCopy && dashboardId) {
+    return (
+      <Stack gap="sm" data-testid="export-section">
+        <ReadyCopyCard dashboardId={dashboardId} status={publicCopy} />
+        <UnstyledButton
+          onClick={() => setOwnViewOpen((o) => !o)}
+          aria-expanded={ownViewOpen}
+          data-testid="export-own-view-toggle"
+        >
+          <Paper withBorder radius="md" p="sm">
+            <Group align="center" wrap="nowrap" gap="sm">
+              <ThemeIcon variant="light" color="gray" size="lg" radius="md">
+                <Icon icon="mdi:tune-variant" width={20} />
+              </ThemeIcon>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Text fw={600} size="sm">
+                  Your own view
+                </Text>
+                <Text size="xs" c="dimmed" lh={1.4}>
+                  Other filters or another look: rendered for you, in a few minutes.
+                </Text>
+              </div>
+              <Icon icon={ownViewOpen ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} />
+            </Group>
+          </Paper>
+        </UnstyledButton>
+        <Collapse in={ownViewOpen}>
+          <Stack gap="sm" data-testid="export-own-view">
+            {ownView}
+          </Stack>
+        </Collapse>
+        {modal}
+      </Stack>
+    );
+  }
+  return (
+    <Stack gap="sm" data-testid="export-section">
+      {ownView}
+      {modal}
+    </Stack>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Export static
+// ---------------------------------------------------------------------------
+
+/** Why the export is off, shown both as the disabled button's tooltip and as
+ *  the always-visible caption underneath it — a tooltip on a disabled Mantine
+ *  button never fires, and the whole point of disabling (rather than hiding)
+ *  is that the reason stays discoverable. */
+const OWNER_GATE_HINT =
+  "Exporting needs owner rights on this dashboard's project: a bundle carries the " +
+  "project's data. Ask a project owner to export it.";
+const SIGN_IN_HINT =
+  'Exporting your own view needs a signed-in account: sign in to export the filters you have now.';
+const PREVIEW_HINT =
+  'A static export draws the live dashboard and its current data, not this past ' +
+  'version. Leave the version preview to export.';
+
+/**
+ * Whether the dashboard-only export is offered, and whether it is a visitor's
+ * public build (#1480): the server's answer (`getStaticExportAccess`, the very
+ * rule the dispatch applies). null while it is asked; refused without a
+ * dashboard.
+ */
+function useStaticExportAccess(dashboardId: string | null): StaticExportAccess | null {
+  const [access, setAccess] = React.useState<StaticExportAccess | null>(null);
+  React.useEffect(() => {
+    if (!dashboardId) {
+      setAccess({ allowed: false, public: false });
+      return;
+    }
+    let alive = true;
+    setAccess(null);
+    void getStaticExportAccess(dashboardId).then((answer) => {
+      if (alive) setAccess(answer);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [dashboardId]);
+  return access;
+}
+
+/** Why the dashboard-only export is off for this reader, or null. */
+function staticExportReason(
+  previewing: boolean,
+  allowed: boolean | null,
+  publicCopy: PublicBundleStatus | null,
+  signedIn: boolean,
+): string | null {
+  if (previewing) return PREVIEW_HINT;
+  if (allowed === false) return publicCopy && !signedIn ? SIGN_IN_HINT : OWNER_GATE_HINT;
+  return null;
+}
+
+/**
+ * The project-owner-gated "Dashboard only" card. It opens the export modal on
+ * the dashboard-only output, which runs the preflight.
+ *
+ * Whether it is offered is the server's answer (`canExportStatic`, the very
+ * rule the dispatch applies), asked when the section is shown, so a dashboard
+ * a user owns in a project they only view is not offered, and a project owner
+ * is, whoever owns the dashboard document. A version preview disables it: the
+ * build has no pins and would export today's dashboard under the preview.
+ */
+const ExportStaticBlock: React.FC<{
+  dashboardId?: string | null;
+  previewing: boolean;
+  /** The server's answer (`useCanExportStatic`); null while it is asked. */
+  allowed: boolean | null;
+  onExport: () => void;
+  /** The ready copies the project's owner offers visitors (#1480), or null:
+   *  shown above, so this card only builds the reader's own view. */
+  publicCopy?: PublicBundleStatus | null;
+  signedIn?: boolean;
+}> = ({ dashboardId, previewing, allowed, onExport, publicCopy = null, signedIn = true }) => {
+  const reason = staticExportReason(previewing, allowed, publicCopy, signedIn);
+  return (
+    <ExportFormatCard
+      icon="mdi:monitor-dashboard"
+      title="Dashboard only (serverless)"
+      description="The interactive dashboard alone, as one self-contained HTML file that opens without a server."
+      testId="export-static-section"
+      footer={reason && <ExportNote testId="export-static-reason">{reason}</ExportNote>}
+    >
+      <Tooltip label={reason} disabled={!reason} withArrow>
+        <Button
+          leftSection={<Icon icon="mdi:export-variant" width={16} />}
+          variant="light"
+          size="sm"
+          onClick={onExport}
+          disabled={!dashboardId || previewing || allowed !== true}
+          data-testid="export-static-btn"
+        >
+          Export dashboard…
+        </Button>
+      </Tooltip>
+    </ExportFormatCard>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Sections
@@ -656,6 +1040,7 @@ type SectionKey =
   | 'branding'
   | 'history'
   | 'data-version'
+  | 'export'
   | 'feedback';
 /** A settings section, for opening the settings on it (`initialSection`). */
 export type SettingsSectionKey = SectionKey;
@@ -830,6 +1215,22 @@ interface SettingsDrawerProps {
   filters?: FilterSettings;
   /** The section to open on, instead of the one last visited. */
   initialSection?: SettingsSectionKey;
+  /** Needed by the dashboard-only export card. */
+  dashboardId?: string | null;
+  /** Offers the owner-gated "Dashboard only" export in the Export section.
+   *  Also suppressed inside static bundles, which have no backend to build
+   *  from. */
+  staticExport?: boolean;
+  /** Viewer: a snapshot of the current analysis state (filters, funnel order,
+   *  groups) for the notebook export. The Export section renders only when
+   *  this is provided. */
+  getAnalysisState?: () => AnalysisState;
+  /** A past version is shown (`?version=`): the export action is disabled
+   *  (never hidden) with the reason, since a build exports the live state. */
+  previewing?: boolean;
+  /** The reader may edit the dashboard's report: the Export section then
+   *  leads to the report editor. */
+  canEditReport?: boolean;
 }
 
 /** What the "Your filters" section needs from the viewer. */
@@ -888,7 +1289,34 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   dataVersionPanel,
   filters,
   initialSection,
+  dashboardId,
+  staticExport: staticExportOffered = false,
+  getAnalysisState,
+  previewing = false,
+  canEditReport = false,
 }) => {
+  // Static bundles are offline snapshots: there is no API to preflight or build
+  // against, so the export is absent rather than disabled. Inert (false) in
+  // server builds.
+  const isStaticBundle = useIsStaticBundle();
+  // Each export is also the server's switch (`features` in server-info), off
+  // until it answers: a switched-off export is absent, not disabled.
+  const staticExportEnabled = useStaticExportEnabled();
+  const notebookExportEnabled = useNotebookExportEnabled();
+  const publicDownloadEnabled = usePublicDownloadEnabled();
+  const staticExportAccess = useStaticExportAccess(
+    staticExportOffered && !isStaticBundle && staticExportEnabled ? (dashboardId ?? null) : null,
+  );
+  const staticExportAllowed = staticExportAccess ? staticExportAccess.allowed : null;
+  // The copies a public project offers (#1480), first in the Export section
+  // for every reader, owners included (they see what visitors get); a
+  // signed-in reader may also export their own view.
+  const publicCopy = usePublicCopy(
+    publicDownloadEnabled && staticExportAccess && dashboardId ? dashboardId : null,
+  );
+  // Unknown while the auth status loads: nothing is disabled on a guess.
+  const { user: currentUser, isSingleUserMode, loading: userLoading } = useCurrentUser();
+  const signedIn = userLoading || isSingleUserMode || currentUser != null;
   const surface: Surface =
     onChangeBrandTheme ||
     onToggleFunnelFiltering ||
@@ -1024,6 +1452,41 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       body: dataVersionPanel,
     });
   }
+  // One "Export" section, two outputs: the static HTML bundle (owner-gated)
+  // and the Quarto document (any reader). Both need the API, so a static
+  // bundle shows neither; each also needs its server switch.
+  const showStaticExport =
+    staticExportOffered && Boolean(getAnalysisState) && !isStaticBundle && staticExportEnabled;
+  const showNotebookExport = Boolean(getAnalysisState) && !isStaticBundle && notebookExportEnabled;
+  if ((showStaticExport || showNotebookExport) && getAnalysisState) {
+    sections.push({
+      key: 'export',
+      icon: 'mdi:export-variant',
+      title: 'Export',
+      navLabel: 'Export',
+      subtitle:
+        showStaticExport && showNotebookExport
+          ? 'The report and the dashboard in one offline HTML file, or each on its own'
+          : showStaticExport
+            ? 'The dashboard as one offline HTML file'
+            : 'The report, or its Quarto source',
+      body: (
+        <Stack gap="lg">
+          <ExportBlock
+            dashboard={dashboard}
+            getAnalysisState={getAnalysisState}
+            notebookEnabled={showNotebookExport}
+            canEditReport={canEditReport}
+            publicCopy={publicCopy}
+            signedIn={signedIn}
+            staticExport={
+              showStaticExport ? { previewing, allowed: staticExportAllowed } : null
+            }
+          />
+        </Stack>
+      ),
+    });
+  }
   if (feedback) {
     sections.push({
       key: 'feedback',
@@ -1069,7 +1532,10 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       onClose={onClose}
       title={title}
       sections={sections}
-      storageKey={`depictio-settings-active:${surface}`}
+      // A reader's dialog always opens on About (what the dashboard is), not
+      // on the section they last left, such as Export; an author's keeps
+      // their place among the settings they edit.
+      storageKey={surface === 'editor' ? 'depictio-settings-active:editor' : undefined}
       defaultSection={DEFAULT_ACTIVE[surface]}
       initialSection={initialSection}
       footer={

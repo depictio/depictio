@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Anchor, Button, Group, Stack, Text } from '@mantine/core';
-import { listDashboards } from 'depictio-react-core';
+import { listDashboards, appPathname } from 'depictio-react-core';
 import { Icon } from '@iconify/react';
 
 import DepictioRose from '../components/rose/DepictioRose';
@@ -211,7 +211,7 @@ const WelcomeCard: React.FC<{
   onStart: () => void;
   onClose: () => void;
 }> = ({ persona, ctx, chapter, onStart, onClose }) => {
-  const here = window.location.pathname.replace(/\/$/, '');
+  const here = appPathname().replace(/\/$/, '');
   const goTo = (id: string, href: string) => {
     markWelcomeSeen();
     if (here === href) startChapter(id);
@@ -340,7 +340,7 @@ const CoachHost: React.FC = () => {
   const { isDevMode, walkthroughDisabled } = useCurrentUser();
   const { persona, ctx, loading } = usePersona();
   const state = useCoachState();
-  const pathname = window.location.pathname;
+  const pathname = appPathname();
   const chapter = loading ? null : chapterFor(pathname, persona);
   const [running, setRunning] = useState<CoachChapter | null>(null);
   const [pending] = useState(() => takePendingChapter());

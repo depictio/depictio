@@ -46,7 +46,10 @@ jobs:
           uv pip install -e ".[dev]"
           # Recipes need polars-lts-cpu (same pin as the quality/catalog jobs)
           uv pip uninstall -y polars polars-runtime-32 2>/dev/null || true
-          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1"
+          # Keep the numpy/pandas/deltalake versions pyproject.toml pins: the extras
+          # would otherwise resolve the newest ones (see depictio-ci.yaml).
+          PINS=$(grep -oE '"(numpy|pandas|deltalake)==[^"]+"' pyproject.toml | tr -d '"')
+          uv pip install --force-reinstall "polars-lts-cpu[numpy,pandas,pyarrow,excel,deltalake]==1.33.1" $PINS
 
       - name: Release check
         env:

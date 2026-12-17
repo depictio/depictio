@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import plotly.express as px
@@ -39,6 +39,7 @@ import polars as pl
 
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.services.multiqc.themes import get_theme_template
+from depictio.models import palettes
 from depictio.recipes.lib.contigs import sort_by_axis
 
 # Reducing visualisations this module can serve. Everything else (the scatter
@@ -88,6 +89,10 @@ _UNSUPPORTED_KWARGS = frozenset(
         # leaving them in the passthrough list meant a box that asked for them
         # got a plain box back and nothing said so.
         "points", "notched",
+        # A secondary-axis series (#1522) is a trace `figure_builder` adds after
+        # the px call. A bar plan takes it off first and reduces it on the scan
+        # (`_secondary_frame`); on every other type it leaves the fast path.
+        "y2", "y2_type", "y2_agg",
     }
 )  # fmt: skip
 
@@ -121,6 +126,8 @@ _JSON_STYLE_KEYS = frozenset(
 # Default bin counts when the user didn't pick one. px lets Plotly choose in the
 # browser; we must choose server-side because we're the one binning.
 _DEFAULT_NBINS = 40
+#: Fewest bins an automatic histogram of a small table gets.
+_MIN_AUTO_NBINS = 5
 _DEFAULT_NBINS_2D = 60
 
 # Upper bound on distinct groups an exact reduction may produce. A group-by on an
@@ -139,10 +146,19 @@ class AggPlan:
     mode: str
     x: str | None = None
     y: str | None = None
+    #: Several value columns (``bar`` only: px's wide form, #1522). Each is
+    #: summed per group and px draws one series per column; ``y`` is unset then.
+    y_columns: list[str] = field(default_factory=list)
     color: str | None = None
     facet_row: str | None = None
     facet_col: str | None = None
     style: dict[str, Any] = field(default_factory=dict)
+    #: A secondary-axis series over the bars (``bar`` only, #1522): the spec
+    #: ``figure_builder.pop_secondary_axis`` returns. Reduced on the scan too.
+    secondary: dict[str, Any] | None = None
+    #: ``light`` / ``dark``: picks the variant of the default palette when the
+    #: figure sets no colours of its own (set by ``build_aggregated_figure``).
+    theme: str = "light"
 
     @property
     def group_keys(self) -> list[str]:
@@ -156,7 +172,8 @@ class AggPlan:
 
     @property
     def needed_columns(self) -> list[str]:
-        cols = self.group_keys + [c for c in (self.y, self.x) if c]
+        y2 = self.secondary["column"] if self.secondary else None
+        cols = self.group_keys + [c for c in (self.y, *self.y_columns, self.x, y2) if c]
         seen: list[str] = []
         for c in cols:
             if c not in seen:
@@ -180,14 +197,39 @@ def plan_aggregation(visu_type: str, dict_kwargs: dict) -> AggPlan | None:
 
     mode = _MODE_BY_VISU[visu]
 
+    from depictio.api.v1.services.figure.figure_builder import (
+        normalize_series_kwargs,
+        pop_secondary_axis,
+    )
+
+    # Same reading of a list `y` as the px path: one column is that column,
+    # several drop `color` (see `normalize_series_kwargs`).
+    dict_kwargs = normalize_series_kwargs(dict_kwargs)
+    # A bar's secondary series reduces on the scan like the bars do (one row
+    # per x for a summed or averaged line); every other type keeps the keys,
+    # which `_UNSUPPORTED_KWARGS` then refuses.
+    secondary = None
+    if visu == "bar":
+        dict_kwargs = dict(dict_kwargs)
+        secondary = pop_secondary_axis(dict_kwargs)
+
     style: dict[str, Any] = {}
     roles: dict[str, str | None] = {}
+    y_columns: list[str] = []
     for key, value in dict_kwargs.items():
         if value is None or value == "" or value == []:
             continue
         if key in _UNSUPPORTED_KWARGS:
             logger.debug(f"plan_aggregation: {visu} not planned — unsupported kwarg {key!r}")
             return None
+        if key == "y" and isinstance(value, list):
+            # Several value columns: a bar sums each per group, exactly as px
+            # stacks each column's rows. The other reductions take one column.
+            if visu != "bar" or not all(isinstance(c, str) for c in value):
+                logger.debug(f"plan_aggregation: {visu} not planned — several y columns")
+                return None
+            y_columns = list(value)
+            continue
         if key in _ROLE_KWARGS:
             if not isinstance(value, str):
                 logger.debug(f"plan_aggregation: {visu} not planned — {key!r} is not a column name")
@@ -205,6 +247,8 @@ def plan_aggregation(visu_type: str, dict_kwargs: dict) -> AggPlan | None:
         mode=mode,
         x=roles.get("x"),
         y=roles.get("y"),
+        y_columns=y_columns,
+        secondary=secondary,
         color=roles.get("color"),
         facet_row=roles.get("facet_row"),
         facet_col=roles.get("facet_col"),
@@ -261,6 +305,7 @@ def build_aggregated_figure(
 
     ensure_mantine_templates()
     template = template_override or get_theme_template(theme)
+    plan = replace(plan, theme=theme)
 
     try:
         available = set(scan.collect_schema().names())
@@ -294,12 +339,19 @@ def build_aggregated_figure(
         # px applies the template itself; the graph_objects paths must do it here.
         fig.update_layout(template=template, title=plan.style.get("title"))
         _apply_axis_style(fig, plan)
+    from depictio.api.v1.services.figure.figure_builder import (
+        default_margin,
+        make_room_for_title_and_legend,
+    )
+
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin={"l": 50, "r": 20, "t": 40, "b": 40},
+        margin=default_margin(fig),
         uirevision="persistent",
     )
+
+    make_room_for_title_and_legend(fig)
     # The margins above are a floor, not a ceiling. Fixed, they clip whatever
     # doesn't fit: a bar chart over long category names ("Candidatus_Sacchari-
     # bacteria") rotates its ticks, needs far more than 40px below the plot, and
@@ -400,8 +452,9 @@ def _trace_colors(plan: AggPlan, names: list[str]) -> list[str | None]:
     red/green while the box plots beside it, built through px, used the map.
 
     ``color_discrete_map`` wins per name, then ``color_discrete_sequence`` by
-    position, then px's default sequence. Same precedence px applies, and the
-    sequence cycles the same way for more groups than colours.
+    position, then the brand colorway, then the default depictio palette. Same
+    precedence px applies, and the sequence cycles the same way for more groups
+    than colours.
     """
     mapping = _as_json(plan.style.get("color_discrete_map")) or {}
     sequence = _as_json(plan.style.get("color_discrete_sequence"))
@@ -414,7 +467,8 @@ def _trace_colors(plan: AggPlan, names: list[str]) -> list[str | None]:
         # deployments. Resolved theme = env defaults + admin overrides, with a
         # colorway derived from the brand palette when none was set explicitly.
         plots = resolve_effective_brand_theme().plots
-        sequence = (plots.colorway if plots else None) or list(px.colors.qualitative.Plotly)
+        brand = plots and ((plan.theme == "dark" and plots.colorway_dark) or plots.colorway)
+        sequence = brand or palettes.categorical(None, plan.theme)
     if not isinstance(mapping, dict):
         mapping = {}
     return [mapping.get(name) or sequence[i % len(sequence)] for i, name in enumerate(names)]
@@ -574,7 +628,9 @@ def _build_box(scan: pl.LazyFrame, plan: AggPlan, render_stats: dict | None) -> 
         pl.len().alias("_n"),
     ]
     base = (
-        scan.group_by(keys).agg(base_exprs).collect() if keys else scan.select(base_exprs).collect()
+        scan.group_by(keys, maintain_order=True).agg(base_exprs).collect()
+        if keys
+        else scan.select(base_exprs).collect()
     )
     if base.height == 0:
         return None
@@ -609,7 +665,7 @@ def _build_box(scan: pl.LazyFrame, plan: AggPlan, render_stats: dict | None) -> 
 
     if quartiles is None:
         quartiles = (
-            scan.group_by(keys).agg(quartile_exprs).collect()
+            scan.group_by(keys, maintain_order=True).agg(quartile_exprs).collect()
             if keys
             else scan.select(quartile_exprs).collect()
         )
@@ -683,8 +739,8 @@ def _build_histogram(
     """
     x = plan.x
     assert x is not None
-    nbins = int(plan.style.get("nbins") or plan.style.get("nbinsx") or _DEFAULT_NBINS)
-    nbins = max(1, min(nbins, 1000))
+    chosen = plan.style.get("nbins") or plan.style.get("nbinsx")
+    nbins = max(1, min(int(chosen or _DEFAULT_NBINS), 1000))
     log_x = bool(plan.style.get("log_x"))
 
     if log_x:
@@ -697,6 +753,11 @@ def _build_histogram(
     lo, hi, total = bounds["lo"][0], bounds["hi"][0], bounds["n"][0]
     if lo is None or hi is None or total == 0:
         return None
+    if not chosen:
+        # Forty bins over fifteen values is a comb of one-count spikes with gaps
+        # between them, not a distribution: a small table gets about sqrt(n)
+        # bins, at least five, as Plotly's own automatic binning would give it.
+        nbins = min(_DEFAULT_NBINS, max(_MIN_AUTO_NBINS, math.ceil(math.sqrt(total))))
     if hi == lo:
         # Degenerate: a single value. One bin, width 1, centred on it.
         lo, hi = lo - 0.5, hi + 0.5
@@ -707,10 +768,10 @@ def _build_histogram(
         scan.with_columns(
             ((binned - lo) / width).floor().cast(pl.Int64).clip(0, nbins - 1).alias("_bin")
         )
-        .group_by(keys)
+        .group_by(keys, maintain_order=True)
         .agg(pl.len().alias("_count"))
         .collect()
-        .sort("_bin")
+        .sort("_bin", maintain_order=True)
     )
     if counts.height == 0:
         return None
@@ -841,8 +902,20 @@ def _build_groupby(
     keys = plan.group_keys
     if not keys:
         return None
-    agg = pl.col(plan.y).sum().alias(plan.y) if plan.y else pl.len().alias("count")
-    frame = scan.group_by(keys).agg(agg).collect()
+    if (plan.y and plan.y in keys) or set(plan.y_columns) & set(keys):
+        # Bars coloured by their own value (``color=y``): there is no sum to take
+        # over a key, so px draws the rows as they are.
+        return None
+    if plan.y_columns:
+        # Wide form: each column summed per group, one series per column.
+        agg: Any = [pl.col(c).sum().alias(c) for c in plan.y_columns]
+    elif plan.y:
+        agg = pl.col(plan.y).sum().alias(plan.y)
+    else:
+        agg = pl.len().alias("count")
+    # In first-seen order, as px orders the raw rows: a hash group-by hands the
+    # groups back in a different order on every run, and with them the traces.
+    frame = scan.group_by(keys, maintain_order=True).agg(agg).collect()
     if frame.height == 0:
         return None
     if frame.height > _MAX_GROUPS:
@@ -853,13 +926,66 @@ def _build_groupby(
     if plan.x:
         frame = sort_by_axis(frame, plan.x)
 
+    from depictio.api.v1.services.figure.figure_builder import (
+        add_secondary_axis,
+        label_wide_series,
+        style_series_figure,
+    )
+
     kwargs = _px_kwargs(plan, template)
-    kwargs["y"] = plan.y or "count"
+    kwargs["y"] = list(plan.y_columns) or plan.y or "count"
     fig = getattr(px, plan.visu_type)(frame, **kwargs)
+    label_wide_series(fig, kwargs)
+    if plan.secondary:
+        secondary = _secondary_frame(scan, plan)
+        if secondary is None:
+            return None
+        add_secondary_axis(fig, secondary, plan.visu_type, kwargs, plan.secondary, reduced=True)
+    # The px path's default look of several series (`style_series_figure`):
+    # same colours, legend, axes and tooltip whichever path drew the bars.
+    style_series_figure(
+        fig,
+        plan.visu_type,
+        kwargs,
+        theme=plan.theme,
+        secondary=any(t.yaxis not in (None, "y") for t in fig.data),
+    )
     if render_stats is not None:
         render_stats["rows_displayed"] = frame.height
         render_stats["sampled"] = False
     return fig
+
+
+def _secondary_frame(scan: pl.LazyFrame, plan: AggPlan) -> pl.DataFrame | None:
+    """The secondary series' (x, value) rows, reduced on the scan when it reduces.
+
+    The same reduction ``figure_builder`` applies to the frame it plots
+    (``secondary_axis_reduction``), so the fast path and the px path draw the
+    same series. A raw-row series (a line of every row) is collected only up
+    to ``_MAX_GROUPS`` rows; above that the figure goes back to the px path.
+    """
+    from depictio.api.v1.services.figure.figure_builder import (
+        _secondary_axis_frame,
+        secondary_axis_reduction,
+        secondary_axis_refusal,
+    )
+
+    assert plan.secondary is not None and plan.x  # guaranteed by plan_aggregation
+    column = plan.secondary["column"]
+    reduction = secondary_axis_reduction(plan.secondary)
+    refusal = secondary_axis_refusal(scan.collect_schema()[column], reduction)
+    if column == plan.x or refusal:
+        # Nothing to reduce: add_secondary_axis reads why from the empty frame
+        # (the same column twice, or a text column to sum) and leaves the bars.
+        return scan.select(list(dict.fromkeys([plan.x, column]))).head(0).collect()
+    projected = scan.select([plan.x, column])
+    if reduction is None:
+        if int(projected.select(pl.len()).collect().item()) > _MAX_GROUPS:
+            logger.info("_secondary_frame: raw secondary series too long — falling back")
+            return None
+        return projected.collect()
+    frame = _secondary_axis_frame(projected, plan.x, column, reduction)
+    return frame if frame.height <= _MAX_GROUPS else None
 
 
 # --------------------------------------------------------------------------- #
@@ -914,9 +1040,9 @@ def _build_subsample(
 # --------------------------------------------------------------------------
 
 # Grid geometry, mirrored from packages/depictio-react-core/src/components/
-# autofit.ts: a span of n rows offers 104n - 4 px.
+# autofit.ts: a span of n rows offers 112n - 12 px.
 _GRID_ROW_PX = 100
-_GRID_ROW_GAP_PX = 4
+_GRID_ROW_GAP_PX = 12
 # What a categorical figure spends before its first category: title, axis
 # labels, tick labels, margins.
 _DEMAND_CHROME_PX = 110

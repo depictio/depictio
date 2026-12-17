@@ -176,6 +176,20 @@ def test_wide_tables_show_their_first_columns_and_long_cells_are_cut(run):
     assert preview.truncated is True
 
 
+def test_a_wide_table_can_be_asked_for_all_its_columns(run):
+    header = ",".join(f"c{index}" for index in range(94))
+    (run / "input" / "wide.csv").write_text(f"{header}\n{','.join(['1'] * 94)}\n")
+    preview = _preview(run, "input/wide.csv", max_columns=1000)
+    assert len(preview.columns) == 94
+    assert len(preview.rows[0]) == 94
+    assert preview.columns_total == 94
+    assert len(_preview(run, "input/wide.csv", max_columns=5).columns) == 5
+
+    frame = pl.DataFrame({f"c{index}": [1, 2] for index in range(94)})
+    frame.write_parquet(run / "multiqc" / "wide.parquet")
+    assert len(_preview(run, "multiqc/wide.parquet", max_columns=1000).columns) == 94
+
+
 def test_a_parquet_file_shows_its_first_rows_and_counts_them_all(run):
     frame = pl.DataFrame({f"c{index}": list(range(100)) for index in range(35)})
     frame.write_parquet(run / "multiqc" / "multiqc.parquet")
@@ -410,3 +424,53 @@ def test_preview_root_file_reads_without_a_route(run):
     assert preview.dtypes == {"sample": "String", "reads": "Int64"}
     with pytest.raises(FileNotFoundError):
         file_preview.preview_root_file(LocalDataRoot(str(run)), "input/nope.tsv")
+
+
+SEMICOLON_CSV = b"sample;reads;group\nS1;100;a\nS2;200;b\n"
+
+
+def test_a_semicolon_csv_is_not_one_column(run):
+    """The name says comma, the file says semicolon: the file wins."""
+    (run / "input" / "semi.csv").write_bytes(SEMICOLON_CSV)
+    preview = _preview(run, "input/semi.csv")
+    assert preview.columns == ["sample", "reads", "group"]
+    assert preview.rows[0] == ["S1", "100", "a"]
+
+
+def test_a_csv_with_commas_in_its_cells_keeps_its_comma(run):
+    (run / "input" / "quoted.csv").write_bytes(b'a,b\n"x;y;z",2\n')
+    assert _preview(run, "input/quoted.csv").columns == ["a", "b"]
+
+
+def test_a_chosen_separator_is_read_over_the_declared_and_the_sniffed_one(run):
+    (run / "input" / "semi.csv").write_bytes(SEMICOLON_CSV)
+    forced = _preview(run, "input/semi.csv", separator=",")
+    assert forced.columns == ["sample;reads;group"]
+    assert _preview(run, "input/semi.csv", separator=";").columns == ["sample", "reads", "group"]
+    # A file whose first lines show no separator is still read with the one given.
+    (run / "input" / "pipes.txt").write_bytes(b"a|b\n1|2\n")
+    assert _preview(run, "input/pipes.txt", separator="|").columns == ["a", "b"]
+
+
+def test_a_chosen_separator_reads_a_gzipped_table_and_dtypes_follow(run):
+    (run / "input" / "semi.csv.gz").write_bytes(gzip.compress(SEMICOLON_CSV))
+    preview = _preview(run, "input/semi.csv.gz", separator=";", infer_types=True)
+    assert preview.columns == ["sample", "reads", "group"]
+    assert preview.dtypes == {"sample": "String", "reads": "Int64", "group": "String"}
+
+
+def test_the_separator_is_one_character():
+    with pytest.raises(ValueError):
+        RunFilePreviewRequest(data_root="/d", location="/d/a.csv", separator=";;")
+    with pytest.raises(ValueError):
+        RunFilePreviewRequest(data_root="/d", location="/d/a.csv", separator="")
+
+
+def test_preview_root_file_ignores_a_separator_that_is_not_one_character(run):
+    from depictio.cli.cli.utils.data_root import LocalDataRoot
+
+    (run / "input" / "semi.csv").write_bytes(SEMICOLON_CSV)
+    preview = file_preview.preview_root_file(
+        LocalDataRoot(str(run)), "input/semi.csv", separator="ab"
+    )
+    assert preview.columns == ["sample", "reads", "group"]

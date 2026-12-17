@@ -1,0 +1,54 @@
+{{- /* Additional Ingress objects (values: extraIngresses), each with its own
+       class, annotations, labels, hosts and TLS. Rendered independently of
+       `ingress.enabled`: the usual one is a door only internal networks reach
+       (internal read-only access, #1526). Each path names a chart Service by
+       its suffix, like `ingress.hosts`. */}}
+{{- range $i, $ing := .Values.extraIngresses }}
+{{- $name := required (printf "extraIngresses[%d].name is required" $i) $ing.name }}
+{{- if not $ing.hosts }}
+{{- fail (printf "extraIngresses[%d] (%s) needs at least one host" $i $name) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-%s-ingress" $.Release.Name $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app: depictio
+    component: {{ printf "%s-ingress" $name }}
+    {{- with $ing.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $ing.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ing.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+  {{- range $ing.hosts }}
+    - host: {{ required (printf "extraIngresses[%d] (%s): every host needs `host`" $i $name) .host | quote }}
+      http:
+        paths:
+        {{- range (.paths | default (list (dict "path" "/" "service" (dict "name" "depictio-viewer" "port" $.Values.viewer.service.httpPort)))) }}
+          - path: {{ .path | default "/" }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ printf "%s-%s" $.Release.Name .service.name }}
+                port:
+                  {{- if .service.portName }}
+                  name: {{ .service.portName }}
+                  {{- else }}
+                  number: {{ .service.port }}
+                  {{- end }}
+        {{- end }}
+  {{- end }}
+  {{- with $ing.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

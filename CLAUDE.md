@@ -54,6 +54,11 @@ pre-commit run --all-files         # mandatory after all code changes
 ### Frontend
 - **Mantine 7** for all new components; the Dash/DMC frontend is fully removed
 - Never hardcode colors — prefer Mantine native theming, CSS variables as last resort
+- The app can be served under a path prefix (JupyterHub `/user/<u>/proxy/<port>/`): root paths
+  go through `appUrl` where they leave the app (navigation, `href`, `src`, `fetch`, WebSocket) and
+  `window.location.pathname` is read with `appPathname` (`depictio-react-core/src/basePath.ts`;
+  `basePathSinks.test.ts` guards the literal forms, not a variable `href`/`src`). Server side:
+  `depictio/base_path.py`, `DEPICTIO_FASTAPI_BASE_PATH`, set by `depictio local up` (`--base-url`)
 
 ### Environment & Config
 - Config source of truth: `depictio/api/v1/configs/settings_models.py`
@@ -211,6 +216,18 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 - A new ingestion path must set `ingestion_run_id` (and `run_tags`, `trigger`) on what it
   writes, or the project Runs tab cannot tell which run produced it
 
+### Usage statistics
+- Self-hosted, on by default (`DEPICTIO_USAGE_STATS_*`): daily upsert rollups `usage_visits` /
+  `usage_logins` / `usage_dashboard_views` (TTL on `day`), no per-request middleware.
+  `services/usage_stats.py`; report `GET /analytics/usage` (admin or `X-Api-Key`, json/csv),
+  beacon `POST /analytics/hit`; UI Admin › Activity › Usage. **Detail**: `docs/usage-stats.md`
+- A new token-issuing path must call `record_login(user, method, request)`. IPs/UAs are never
+  stored raw; a temporary guest is never a "user"
+- GDPR: daily rows 13 months (TTL, max 25), closed months/years archived as identifier-free
+  totals (`usage_archive`, kept); browser id renewed at 13 months; DNT/GPC + About opt-out
+  honoured; account deletion calls `erase_user_usage`. Keep new fields out of the archive
+  if they identify anyone
+
 ### Migration & Publishing (#1303)
 - One instance pushes a project to another (`/migrate/push` → target `/migrate/inbound/requests`,
   pairing key header); an admin approves it in Admin > Migrations; the import runs in a
@@ -227,7 +244,8 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
   `published_lock.dashboard_ids`, so a viewer's copy of a published dashboard stays editable
 - Import records the state it replaces, then an `import` version; a re-push from the same
   source lineage is a new version. Provenance (`project.provenance`) is server-owned:
-  create/update strip it from payloads
+  create/update strip it from payloads, as they strip `public_offline_download` (an imported
+  project follows the instance default until its owner decides)
 - `published_lock` is returned by `/dashboards/get` but is runtime-only on `DashboardData`
   (popped in `/save`, in `SNAPSHOT_DERIVED_FIELDS`)
 - **Invite codes** (`migration_invites`, `services/migration_invites.py`): a target admin
@@ -245,7 +263,9 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 - Two doors, one core: the SPA page `/projects/build` on a server (creates the project via
   `POST /projects/from_run {template}`), and `depictio project-builder <dir>`, a thin no-Mongo
   FastAPI app serving the same `viewer/dist` with a `depictio-mode` meta tag; it writes
-  `<dir>/.depictio/template/template.yaml` for `depictio ingest <dir|s3://…> --template`
+  `<dir>/project.yaml` (real locations, `build_project`) for
+  `depictio ingest --project-config-path <file>` (`{"kind": "template"}` on `/write` still
+  writes the `template.yaml` bundle)
 - The core asks everything of a `DataRoot` (local or `s3://`) and imports no FastAPI outside
   `routes.py`/`standalone.py`: it must run on the CLI-only install (`cli-base-install.yaml`)
 - The match panel is `template_preview.scan_dc_hits`, the scan's own rule
@@ -269,6 +289,25 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 ### Screenshot System
 - Playwright drives the React SPA; composite targeting via `.react-grid-item`
 - **Detail**: see `depictio/api/v1/endpoints/utils_endpoints/CLAUDE.md`
+- **Docs shots without Docker** (`dev/playwright_debug/docs_screenshots.py` against `depictio local up`):
+  1. Install the release in a venv **outside `~/.depictio`** (the local data policy denies that
+     folder, so the bundled iris/penguins seeds scan 0 files and stay empty):
+     `uv venv ~/.venvs/depictio-X.Y.Z && VIRTUAL_ENV=~/.venvs/depictio-X.Y.Z uv pip install "depictio[local]==X.Y.Z"`
+     (PyPI ships the built viewer; a clone needs pnpm to build it)
+  2. Own home and port, so other local servers are untouched:
+     `DEPICTIO_LOCAL_HOME=~/.depictio/local-<name> depictio local up --port <free port> --no-open`
+  3. Data: the bundled examples `local up` seeds (iris, penguins: the join shots use penguins) cover most
+     shots; no fixture in the repo. Anything else: `depictio ingest <dir> --server local` with the same
+     `DEPICTIO_LOCAL_HOME` (`--server local` is needed when `~/.depictio/CLI.yaml` exists)
+  4. Shots, run with the venv's python from the repo root:
+     `python dev/playwright_debug/docs_screenshots.py run --local-home ~/.depictio/local-<name> --project-id <id> --theme light|dark --scale 2 --output-root <dir> --shot <name>`.
+     `--local-home` sets the viewer URL to `http://127.0.0.1:<api port in ports.json>` (API and viewer
+     share it, no Vite) and seeds `<home>/cli/admin_config.yaml`. The server is single-user, so
+     `--no-seed-auth` works too. The script sets `DEPICTIO_CONTEXT=cli` itself (else the settings import
+     demands server secrets) and writes JWT keys to the gitignored `depictio/keys/`
+  5. PNG to docs: `cwebp -q 82`; a `*_video` shot writes a `.webm`: `ffmpeg -ss 0.9 -i x.webm -an -c:v libx264
+     -crf 26 -pix_fmt yuv420p -vf scale=1280:-2 -movflags +faststart x.mp4` (docs hook: under 30 s, 1.5 MB)
+  6. `depictio local down` (same `DEPICTIO_LOCAL_HOME`) when done
 
 ### Dashboard YAML ↔ JSON Seeds
 - Fresh deployments load from `.db_seeds/*.json` (via `db_init.py`), **not** from YAML
@@ -285,6 +324,11 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 
 ### Data Flow
 CLI ingests data → Delta/S3/MongoDB → API serves → React viewer renders
+- A one-line-per-row raw scan (`separator: "\x1f"`) numbers its lines: `row_index_name:
+  source_line`, `row_index_offset: 1` next to `include_file_paths: source_path`. A Delta table
+  does not promise row order, so the recipe engine puts each file's lines back in that order
+  (`recipes.in_file_order`) and drops the column before a recipe reads the source. A new raw
+  scan without it fails `test_every_raw_scan_numbers_its_lines`
 
 ### Multi-run templates (#1399)
 - `depictio ingest <dir> --attach-run` adds a run to an existing project. A single-run
@@ -302,7 +346,9 @@ CLI ingests data → Delta/S3/MongoDB → API serves → React viewer renders
   `sample_column`), `pipeline` (pipeline statistic, per run). `--per-run` forces `run`.
   A new recipe that mixes samples must be registered, or it is silently wrong once stacked
 - Lineage: `Aggregation.run_scope / computed_from_runs / inputs` and commit metadata
-  `depictio.run_scope / computed_from / inputs` (`tag@version`). Read by
+  `depictio.run_scope / computed_from / inputs` (`tag@version`). `Aggregation.source_files` holds
+  the files each glob source read (capped at 200 per source, kept on the newest commit only;
+  `record_source_files`): the lineage card lists them, never a listing made at display time. Read by
   `ProjectRun.dc_outputs`, `_delta_change.recomputed_run_tags` and the viewer history
 
 ### Data Collection Storage Families
@@ -312,6 +358,128 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
 - **Opaque blobs** — `geojson` (fixed S3 key), `phylogeny` (bare filesystem path, never uploaded)
 
 `metatype` is a free-form unvalidated string — never key behaviour on it.
+- Delta writes keep row order **within one Arrow batch only**: deltalake 1.6.2 writes a stream's
+  batches concurrently. `write_delta_table_versioned` hands a whole frame over as one batch
+  (one-line-per-row scans are only readable in order, #1418); a recipe's `transform_batches`
+  frames each keep their rows in order but may land in any order. Never feed deltalake a
+  multi-batch stream of a table whose order is data
+
+### Notebook export & Python import
+- **Off by default** while it is finalised: `DEPICTIO_NOTEBOOK_EXPORT_ENABLED` (`features.notebook_export`
+  in `/utils/server-info`) gates the export, the render, `/embed` extraction and the Parquet endpoint
+  (404), and the viewer hides the Export section without it. The suite's conftest turns it on
+- Dashboard → one Quarto document (`.qmd`), nothing else: `depictio/api/v1/services/notebook_export/` (generator),
+  `dashboards_endpoints/notebook_export.py` (endpoints), `AnalysisState` contract in
+  `depictio/models/models/analysis_state.py` (+ committed `analysis_state.schema.json`)
+- Any component in a notebook: `depictio/notebook/` (`DepictioClient`), headless figure
+  extraction via the viewer's `/embed/{dashboard}/{component}` route (`services/embed/`)
+- The rendered HTML report is that same `.qmd` run by `quarto render` on a worker, behind
+  `DEPICTIO_NOTEBOOK_EXPORT_RENDER_ENABLED` (on, once the export is). The server render never runs an author's Python:
+  code-mode figures come from the API's sandbox (`ExportPlan.author_code=False`). A dashboard
+  carrying them renders for project editors, and for any signed-in reader when its code is the
+  project's own: every owner of each code tab's document is a project editor
+  (`_code_written_by_project`). A viewer's duplicated copy stays theirs to download as `.qmd` only.
+  Readers who are not editors are also limited per address (`render_per_ip_max`, fail closed);
+  anonymous visitors cannot render
+- **Nothing dynamic reaches the `.qmd` raw**: Quarto runs inline `` `{python}` ``, chunk fences and
+  `{{< shortcodes >}}` (in prose, raw HTML/typst, code-cell strings and cell *output*). Every site
+  writes through `depictio/notebook/qmd_safe.py` (`esc`, `defuse`, `comment`, `typst_str`,
+  `meta_text`), `cells.render_cell` defuses every cell again, and the kernel's outputs are
+  shortcode-free (`inert_outputs`). `test_injection.py` renders a poisoned export through Quarto
+- Quarto runs with an allow-listed environment (`render.render_environment`: no S3/Mongo/`DEPICTIO_*`
+  secrets, only the API URL and a token the worker mints at task start and revokes), in its own
+  process group (killed whole on timeout). Jobs (`notebook_export/jobs.py`) are bound to their
+  requester in every state, limited per user (429), reports bounded deployment-wide
+  (`report_concurrency`, below the report worker's pool), kept `report_retention_hours`. Headless
+  extraction runs as the requester, never with the admin token
+- **Report layer** (#1457, `models/models/report_layer.py`): intro/conclusion (TipTap JSON), cover,
+  the state the report is drawn at, per-tile caption / in report / in PDF / order / section /
+  page break / orientation, per-tab body or appendix. Main tab only, like `shared_labels`: written
+  only by `PUT /dashboards/report_layer/{id}` (baseline + autosave capture, `revision` vs
+  `base_revision` = 409 with the stored layer), popped by `/save`, in `TabSnapshot`. Off by default:
+  `DEPICTIO_REPORT_EDITOR_ENABLED` (`features.report_editor`, needs the export on); owners and
+  editors, 404 for everyone else. An export request without a state uses `layer.state`. The PDF
+  orientation reaches the kernel through `set_page_orientation()`, written at the top of the
+  tile's cell, reset after it (IPython `post_run_cell`)
+- Design: `docs/design/rfc-notebook-export.md`
+
+### Offline outputs: one manifest, one runtime, two hosts
+- **Off by default** while it is finalised: `DEPICTIO_STATIC_EXPORT_ENABLED` (`features.static_export`)
+  is one router-wide dependency on every `/serverless` route (404), and `_runtime_refusal` refuses
+  the runtime to reports without it, so the combined file needs both switches. The viewer hides
+  what is off. The offline CLI commands (`export-static`, `combine-report`) do not read it
+- The serverless bundle (`/serverless/export-static`: a page composed from the runtime by
+  `serverless/bundle_html.py`, no `static.html`) and the rendered notebook report
+  embed the same `BundleManifest` from producer A (`depictio/serverless/producer_a.py`) and the same
+  static runtime. Module swaps live once in `viewer/vite-plugins/static-runtime.ts`;
+  `check:static-shim` walks the entry (`static-runtime/combined/main.tsx`)
+- Report host: ONE runtime, `dist-static/combined-runtime.{js,css}` (built by `build:static`). A
+  report-only file and a combined report+dashboard file differ only in the report config's
+  `combined` section: without it `combined/main.tsx` boots the report host alone (no Dashboard
+  switch, no iframe). `depictio dashboard combine-report` adds that section offline. The worker
+  builds the manifest before the render and `combined.embed_runtime` places the runtime where
+  Quarto's plotly.js was; `report_runtime.runtime_parts` is the one composer (worker + `DepictioClient`),
+  `combined-runtime.mjs` its JS twin (byte parity: `test_runtime_compose_parity.py`). The
+  generator wraps each tile in `data-depictio-tile="<tab>:<index>"` with its own output as
+  `.depictio-fallback`; `depictio/serverless/report.py` builds the block (owner-only, like a static
+  export; a visitor of an offering project gets the public build, `runtime.public`);
+  `POST /serverless/report-manifest/{id}` is a Celery job
+  (202, then `GET .../job/{job_id}`)
+- Which tile mounts: `static-core/src/reportMount.ts` (live always, frozen only at the exported state)
+- Exported state: `/export-static` takes the `AnalysisState` shown at click time; every freeze is
+  computed there (`interactive_defaults.filters_for_state`) and `initial_filters` carries it. A
+  state with pins ships only that version (Delta at the pinned commits, definitions from
+  `definition_version`); `manifest.pinned_version` drives the bundle's banner and lists the
+  collections it could not pin. Selection groups ship as `initial_grouping` and the reader can
+  edit them locally (`selectionGroupsShim.ts`, never saved)
+- Server computes ported to static-core (`sankey.ts`, `grouping.ts`, `contactMap.ts`, ...) keep
+  parity through fixtures a Python script writes (`scripts/generate_*_fixture.py` → `fixtures/*.json`,
+  vitest). Change the Python side, regenerate the fixture
+- `BundleManifest.initial_filters` is the report's exported state; a contract change means
+  regenerating `serverless.schema.json` and `manifest-basic.json`
+- **Public offline download** (#1480): the data of a public project are public, so its visitors get
+  pre-built files. Off by default on the instance: needs `DEPICTIO_STATIC_EXPORT_ENABLED` and
+  `DEPICTIO_STATIC_EXPORT_PUBLIC_DOWNLOAD_ENABLED` (`features.static_export_public_download`). Then
+  on for every public project (`..._PUBLIC_DOWNLOAD_DEFAULT`, true) unless its owner says otherwise:
+  the server-owned `Project.public_offline_download` (`None` = the default; `public_bundle.offered`),
+  written only by `PUT /projects/{id}/public_offline_download` (owner, `acknowledged` to enable, 409
+  on a private project, GUARDED). Startup queues the missing copies (`schedule_missing`), as does
+  making a project public. `depictio/serverless/public_bundle.py`: one `public_bundles` doc per family
+  (`_id` = main tab, no index), `serverless-public/<main>/<key>.html`, current + previous kept. The
+  key hashes the family snapshot (not the version id: an autosave folds into it), each collection's
+  newest aggregation, the MultiQC report set and the runtime build
+- A public build runs as the owner with `email=""` and `public=True` (`export_static` refuses an
+  email). Code-mode figures keep their transpiled prologue (a closed JSON op list, never code) and
+  lose `code_content`. A signed-in viewer of an offering project (a guest too, never an anonymous
+  caller) may `POST /export-static` their view: the same public build at their state (pins: 400),
+  per-IP limit on top of the per-user one, the job row theirs; `can-export` answers `public: true`.
+  Their preflight is the public build's binding one, counted in the same per-IP window. They may
+  ask for the Python runtime (the modal checks it when some tile needs it): the figures it serves
+  carry their code in their job, code any visitor already reads from `/dashboards/get`. The ready
+  copies are built with `python_runtime="off"`.
+  Rebuilds are queued, coalesced (`public_rebuild_delay_s`), from `capture_dashboard_version`,
+  `invalidate_data_collection_cache` and MultiQC report writes; the previous file is served with
+  `rebuilding` meanwhile. A new content or data path that skips those funnels serves a stale copy
+- Where reports render (`DEPICTIO_NOTEBOOK_EXPORT_ENABLED` + its render), each built bundle queues
+  its report under the same key (`build_public_report`, one report slot): the combined report +
+  dashboard file and its PDF (`public_report.py`: owner token minted and revoked, `exported_by`
+  None, default state, `author_code=False` and `code_content` stripped, public manifest), served
+  by `/download?file=report|pdf`. A failed PDF keeps the report; the previous report is served
+  while the next renders, and a report never runs ahead of its bundle. A render on request stays
+  owners' and editors' when code-mode figures are present: `NotebookPreflight.render_reason`
+  says so before the click
+- `GET /serverless/public-bundle/{id}[/download]` (own router, 404 alike for every refusal) reads only:
+  per-IP Redis limit, fail closed (503), presigned 5-min 302 else streamed, counted in
+  `usage_dashboard_views.downloads`. Private, deleted project or dashboard drop the copies.
+  `POST /export-static` has its own per-user limit and a queue cap (owner jobs + public rebuilds)
+- Design: `docs/design/rfc-serverless-deployment.md` §14, `rfc-notebook-export.md` §3.9
+
+### Startup (`services/lifespan.py`)
+- Seeding (users, groups, example projects) is first boot only (`should_initialize`). Indexes, storage
+  setup and migration recovery run on **every** boot of every worker (#1482), or a release's new indexes
+  never reach an upgraded instance. A new `ensure_*` index function goes in one of those steps, and
+  creates through `db.safe_create_index` (an index with other options is logged and skipped, never a crash).
+  Recovery needs no lock: it only touches records older than `migration.interrupted_after_minutes`
 
 The instance's own bucket is a `StorageBackend` (`depictio/models/storage/`, #1358): get it with
 `instance_storage(settings | CLI_config)` and build locations with `backend.url(key)`, never an
@@ -332,8 +500,56 @@ backups stay S3-only (`require_s3_instance`). Real-store suites: `depictio/tests
   `oauth_states` consumed atomically, nonce, JWKS rotation). One provisioning path:
   `sso_sync.provision_sso_login` → `create_or_get_sso_user` → `sync_sso_user`. SAML is
   removed; `DEPICTIO_AUTH_GOOGLE_OAUTH_*` maps to provider `google` (deprecated)
+- Default admin: single-user and public mode seed `admin@example.com` with a random password
+  when no `DEPICTIO_BOOTSTRAP_ADMIN_*` is set. `_default_admin()` (oldest admin by `_id`) is the
+  only resolver of "the admin" (sync pymongo code repeats its query and sort); never an unsorted `find_one`. `credentials_claimed` says whether
+  someone chose its credentials (env-seeded, unless `DEPICTIO_BOOTSTRAP_ADMIN_PASSWORD_GENERATED`,
+  which `local up` sets). In single-user mode the owner names them in place
+  (`POST /auth/me/admin_credentials`, Account settings, `depictio config set-admin-credentials`);
+  current password required once claimed. That is how an app made private, then public, gets in
+- Public mode password sign-in (`/auth/login`): admins only (same 401 as a wrong password),
+  rate limiter fails closed (503), per-account lockout (5 wrong in 15 min). The viewer's
+  "Admin sign-in" link (no SSO) follows `DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN`, on by default;
+  the flag hides the link only, never the door
+- **Client address for per-address limits** (login failures, access code, guest sessions, usage
+  stats): `rate_limit._client_ip` = `internal_access.resolve_client_ip`. Forwarded headers are
+  believed only from a peer in `DEPICTIO_AUTH_TRUSTED_PROXIES` (+ the read-only access's list),
+  walked from the right past trusted hops; no list = the peer. Never trust "private" as such (any
+  internal client can send `X-Forwarded-For`), and the viewer nginx does no `realip`. `/login`
+  takes its place in the failure budget (INCR) *before* the password check and gives it back on a
+  correct one (`reserve_failure_slot`), so concurrent guesses are bounded
+- **Internal read-only access** (#1526, off by default, `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*`): a
+  token-less request from `ALLOWED_NETWORKS` (forwarded headers only from `TRUSTED_PROXIES`) becomes
+  a non-stored reader (`internal_access.py`, id prefix `ffffff1526`) that reads only projects with
+  the owner's `internal_anonymous_read` (server-owned, `PUT /projects/{id}/internal_anonymous_read`),
+  never `is_public`/`"*"`. Default-deny: it exists only on routes in `READ_ROUTES` (+ `EXPORT_ROUTES`
+  with `..._EXPORTS_ENABLED`). A helper that skips `permissions.py` must call
+  `is_internal_reader[_id]` too, and a projection feeding `has_permission` must keep the flag.
+  Refused: an untrusted peer sending a forwarding header, `Sec-Fetch-Site` cross/same-site.
+  **Detail**: `docs/internal-readonly-access.md`
+- **Visibility in three positions**: Private (`is_public` off) / Instance (`is_public`) / Public
+  (`is_public` + server-owned `anonymous_read`), written together only by `PUT /projects/{id}/visibility`.
+  Behind sign-in, Public needs `DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED` (off): a token-less
+  request is then the #1526 reader with a *public* scope (id byte after the prefix,
+  `permissions.reader_scope`), Public projects only, never exports; an internal reader reads its own +
+  Public. Public mode: Public = `is_public` as before, Instance refused (409). Don't rename `is_public`;
+  the #1480 download stays keyed on it. **Detail**: `docs/project-visibility.md`
 - S3-compatible storage (bundled SeaweedFS `weed mini` locally, compose service `s3` with a
   `minio` network alias; any S3 endpoint in prod), Delta Lake format. Config prefix
   `DEPICTIO_S3_*` (`settings.s3`); legacy `DEPICTIO_MINIO_*` / `settings.minio` still accepted.
   Helm values key `s3:` (legacy `minio:` merged in); k8s object names keep `-minio`
 - API endpoints at `/depictio/api/v1/`
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `depictio/depictio`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one root `CONTEXT.md` and `docs/adr/`, both created on demand. See `docs/agents/domain.md`.

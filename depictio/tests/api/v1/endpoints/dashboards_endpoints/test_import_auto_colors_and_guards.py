@@ -116,6 +116,11 @@ def column_data():
         yield data, reads
 
 
+def _BOTH(*columns: str) -> dict:  # noqa: N802
+    """A component that draws `columns` together (a split composition bar)."""
+    return {"component_type": "advanced_viz", "config": {"columns": list(columns)}}
+
+
 def _import(doc: dict, user, project_id, existing=None, source_key="tpl:base.yaml"):
     return asyncio.run(
         dash_routes.import_dashboard_from_yaml(
@@ -247,6 +252,82 @@ class TestResolveAutoCategoryColors:
             ranked = dash_routes._ranked_column_values(str(ObjectId()), "Phylum", "rel_abundance")
         assert ranked == ["c", "a", "b"]
 
+    def test_an_auto_column_avoids_colours_other_columns_pin(self, project_id, column_data):
+        dashboard = {
+            "category_colors": {"habitat": {"*": "auto"}, "Kingdom": {"B": P[0]}},
+            "stored_metadata": [_BOTH("habitat", "Kingdom")],
+        }
+        dash_routes._resolve_auto_category_colors(dashboard, project_id)
+        assert dashboard["category_colors"] == {
+            "habitat": {"lake": P[1], "soil": P[2]},
+            "Kingdom": {"B": P[0]},
+        }
+
+    def test_columns_no_component_shows_together_keep_the_whole_palette(
+        self, project_id, column_data
+    ):
+        dashboard = {
+            "category_colors": {
+                "Kingdom": {"B": P[0]},
+                "Phylum": {"*": "auto"},
+                "habitat": {"*": "auto"},
+            },
+            "stored_metadata": [_BOTH("Kingdom"), _BOTH("Phylum"), _BOTH("habitat")],
+        }
+        dash_routes._resolve_auto_category_colors(dashboard, project_id)
+        colours = dashboard["category_colors"]
+        assert colours["Phylum"] == {"a": P[0], "b": P[1]}
+        assert colours["habitat"] == {"lake": P[0], "soil": P[1]}
+
+    def test_a_component_of_another_tab_counts(self, project_id, column_data):
+        dashboard = {
+            "category_colors": {"Phylum": {"*": "auto"}, "habitat": {"*": "auto"}},
+            "stored_metadata": [],
+        }
+        tab_component = {"config": {"split_col": "habitat", "taxa": ["Phylum"]}}
+        dash_routes._resolve_auto_category_colors(dashboard, project_id, components=[tab_component])
+        assert dashboard["category_colors"]["habitat"] == {"lake": P[2], "soil": P[3]}
+
+    def test_two_auto_columns_do_not_share_a_colour(self, project_id, column_data):
+        dashboard = {
+            "category_colors": {
+                "Kingdom": {"B": P[0]},
+                "Phylum": {"*": "auto"},
+                "habitat": {"*": "auto"},
+            },
+            "stored_metadata": [_BOTH("Kingdom", "Phylum", "habitat")],
+        }
+        dash_routes._resolve_auto_category_colors(dashboard, project_id)
+        colours = dashboard["category_colors"]
+        assert colours["Phylum"] == {"a": P[1], "b": P[2]}
+        assert colours["habitat"] == {"lake": P[3], "soil": P[4]}
+
+    def test_a_later_auto_column_gives_up_a_colour_an_earlier_one_holds(
+        self, project_id, column_data
+    ):
+        dashboard = {
+            "category_colors": {"Phylum": {"*": "auto"}, "habitat": {"*": "auto"}},
+            "stored_metadata": [_BOTH("Phylum", "habitat")],
+        }
+        previous = {"Phylum": {"a": P[0], "b": P[1]}, "habitat": {"lake": P[0], "soil": P[5]}}
+        dash_routes._resolve_auto_category_colors(dashboard, project_id, previous)
+        assert dashboard["category_colors"] == {
+            "Phylum": {"a": P[0], "b": P[1]},
+            "habitat": {"lake": P[2], "soil": P[5]},
+        }
+
+    def test_colours_a_ranked_column_folds_into_other_bind_nothing(self, project_id, column_data):
+        column_data[0][str(REL_DC)]["rel_abundance"] = [1.0]
+        dashboard = {
+            "category_colors": {"Phylum": {"*": "auto:rel_abundance"}, "habitat": {"*": "auto"}},
+            "stored_metadata": [_BOTH("Phylum", "habitat")],
+        }
+        # An earlier run's phyla kept their colours; this run draws only `a`.
+        previous = {"Phylum": {"a": P[0], "old1": P[1], "old2": P[2]}}
+        with patch.object(dash_routes, "_ranked_column_values", return_value=["a"]):
+            dash_routes._resolve_auto_category_colors(dashboard, project_id, previous)
+        assert dashboard["category_colors"]["habitat"] == {"lake": P[1], "soil": P[2]}
+
     def test_a_column_no_table_holds_is_dropped(self, project_id, column_data):
         dashboard = {
             "category_colors": {"nowhere": {"*": "auto", "x": "#000000"}},
@@ -295,6 +376,132 @@ class TestAutoColorsAtImport:
         _import(doc, user, project_id)
         tab = db["dashboards"].find_one({"is_main_tab": False})
         assert tab["category_colors"]["habitat"] == _main(db)["category_colors"]["habitat"]
+
+
+class TestColoursOnceTheDataArrives:
+    """`POST /projects/from_run` imports the dashboards before a worker has ingested
+    anything, so an `auto` column finds no table and the dashboard is stored with no
+    colours. The run's close colours it, from the template's own spec."""
+
+    TEMPLATE_ID = "nf-core/ampliseq/9.9.9"
+
+    @pytest.fixture(autouse=True)
+    def _no_ledger(self):
+        # The version ledger is its own collection, outside this mongomock.
+        with patch.object(dash_routes, "_capture_version_quietly"):
+            yield
+
+    @pytest.fixture
+    def template(self, tmp_path):
+        """A template directory whose dashboard declares `{GROUP_COL}: auto`."""
+        (tmp_path / "dashboards").mkdir()
+        (tmp_path / "template.yaml").write_text("template: {}\n")
+        (tmp_path / "dashboards" / "base.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "main_dashboard": {
+                        "title": "Run",
+                        "category_colors": {"{GROUP_COL}": "auto", "Kingdom": {"B": "#1098ad"}},
+                        "components": [_interactive("habitat-filter", "habitat")],
+                    },
+                    "tabs": [],
+                }
+            )
+        )
+        with patch(
+            "depictio.cli.cli.utils.templates.locate_template",
+            return_value=tmp_path / "template.yaml",
+        ):
+            yield tmp_path
+
+    def _imported_before_its_data(self, db, user, project_id):
+        """The dashboard as from_run leaves it: imported, no table to read yet."""
+        key = "nf-core/ampliseq:dashboards/base.yaml"
+        with (
+            patch.object(dash_routes, "_dc_column_names", return_value=None),
+            patch.object(dash_routes, "_distinct_column_values", return_value=None),
+        ):
+            _import(
+                {
+                    "main_dashboard": {
+                        "title": "Run",
+                        "category_colors": {"habitat": "auto", "Kingdom": {"B": "#1098ad"}},
+                        "components": [_interactive("habitat-filter", "habitat")],
+                    },
+                    "tabs": [],
+                },
+                user,
+                project_id,
+                source_key=key,
+            )
+        db["dashboards"].update_one(
+            {"is_main_tab": True},
+            {
+                "$set": {
+                    "template_origin": {"template_id": self.TEMPLATE_ID, "template_version": "1"}
+                }
+            },
+        )
+        db["projects"].update_one(
+            {"_id": project_id},
+            {
+                "$set": {
+                    "template_origin": {
+                        "template_id": self.TEMPLATE_ID,
+                        "variables": {"GROUP_COL": "habitat"},
+                    }
+                }
+            },
+        )
+        # The dashboard keeps only what is resolved: no `auto`, and no habitat yet.
+        assert _main(db)["category_colors"] == {"Kingdom": {"B": "#1098ad"}}
+
+    def test_the_columns_it_could_not_read_are_coloured(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert _main(db)["category_colors"] == {
+            "Kingdom": {"B": "#1098ad"},
+            "habitat": {"lake": P[0], "soil": P[1]},
+        }
+
+    def test_a_colour_already_there_stays(self, db, user, project_id, column_data, template):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one(
+            {"is_main_tab": True},
+            {"$set": {"category_colors": {"habitat": {"soil": "#000000"}}}},
+        )
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        habitat = _main(db)["category_colors"]["habitat"]
+        assert habitat["soil"] == "#000000"
+        assert habitat["lake"] != "#000000"
+
+    def test_a_dashboard_not_from_a_template_is_left_alone(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one({"is_main_tab": True}, {"$unset": {"template_origin": ""}})
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert "habitat" not in _main(db)["category_colors"]
+
+    def test_a_source_key_cannot_leave_the_template_directory(
+        self, db, user, project_id, column_data, template
+    ):
+        self._imported_before_its_data(db, user, project_id)
+        db["dashboards"].update_one(
+            {"is_main_tab": True}, {"$set": {"source_key": "nf-core/ampliseq:../../etc/x.yaml"}}
+        )
+
+        dash_routes.colour_template_dashboards(project_id, user)
+
+        assert "habitat" not in _main(db)["category_colors"]
 
 
 # --------------------------------------------------------------------------- #

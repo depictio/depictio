@@ -140,6 +140,10 @@ EXEMPT_MODULES: dict[str, str] = {
     "advanced_viz_endpoints.routes": "computes a render, writes nothing",
     "advanced_viz_endpoints.structure_resolver": "resolves a structure for rendering",
     "export_endpoints.routes": "exports a component, writes nothing",
+    "serverless_endpoints.routes": (
+        "builds a static HTML export of a dashboard into its own job store "
+        "(static_exports + an S3 object); writes no project content"
+    ),
     "monitoring_endpoints.routes": "ingestion and agent telemetry; the CLI preflight refuses a locked project",
     "cli_endpoints.routes": "validates a CLI config, writes nothing",
     "backup_endpoints.routes": "admin-only instance backup and restore",
@@ -147,8 +151,7 @@ EXEMPT_MODULES: dict[str, str] = {
     "jobs_endpoints.routes": "job bookkeeping",
     "celery_endpoints.routes": "worker bookkeeping",
     "events_endpoints.routes": "event stream",
-    "analytics_endpoints.routes": "usage analytics",
-    "analytics_data_endpoints.routes": "usage analytics",
+    "analytics_endpoints.routes": "usage statistics (daily visit/login rollups), no project content",
     "catalog_endpoints.routes": "template catalog, not a project",
     "jbrowse_endpoints.routes": "session rendering",
     "project_builder.routes": (
@@ -182,6 +185,8 @@ GUARDED: set[tuple[str, str]] = {
     (_DASH, "import_dashboard_from_json"),
     # labels shared on a dashboard are part of its content
     ("dashboards_endpoints.shared_labels_routes", "put_shared_labels"),
+    # the report layer (#1457): the export's intro, conclusion and placement
+    ("dashboards_endpoints.report_layer_routes", "put_report_layer"),
     # versions: rewriting a published dashboard from its history
     (_VER, "delete_dashboard_version"),
     (_VER, "restore_dashboard_version"),
@@ -197,6 +202,12 @@ GUARDED: set[tuple[str, str]] = {
     (_PROJ, "update_project"),
     (_PROJ, "delete_project"),
     (_PROJ, "toggle_public_private"),
+    # who may download the project's data offline, like its visibility (#1480)
+    (_PROJ, "set_public_offline_download"),
+    # who may read the project without signing in, from the internal networks (#1526)
+    (_PROJ, "set_internal_anonymous_read"),
+    # visibility in three positions (Private / Instance / Public), like the toggle
+    (_PROJ, "set_project_visibility"),
     # data collections and their data
     (_DC, "delete_datacollection"),
     (_DC, "update_data_collection_name"),
@@ -231,6 +242,9 @@ GUARDED: set[tuple[str, str]] = {
     (_LINKS, "create_link"),
     (_LINKS, "update_link"),
     (_LINKS, "delete_link"),
+    # joins: a join adds a table collection to the project, and deleting one removes it
+    ("joins_endpoints.routes", "create_project_join"),
+    ("joins_endpoints.routes", "delete_project_join"),
     (_WF, "create_workflow"),
     (_WF, "update_workflow"),
     (_WF, "delete_workflow"),
@@ -250,6 +264,8 @@ EXEMPT: dict[tuple[str, str], str] = {
     (_DASH, "bulk_get_component_data_endpoint"): _READ,
     (_DASH, "bulk_compute_cards"): _READ,
     (_DASH, "render_figure_endpoint"): _READ,
+    (_DASH, "sign_dashboard_logos"): _READ,
+    ("files_endpoints.routes", "sign_serve_images"): _READ,
     (_DASH, "render_table_endpoint"): _READ,
     (_DASH, "render_image_paths_endpoint"): _READ,
     (_DASH, "render_map_endpoint"): _READ,
@@ -266,6 +282,18 @@ EXEMPT: dict[tuple[str, str], str] = {
     (_DASH, "data_version_status_endpoint"): _READ,
     (_DASH, "text_filter_matches_endpoint"): _READ,
     (_DASH, "resolve_groups_endpoint"): _READ,
+    # Notebook export: the dashboard as a document, and one tile in a frame.
+    ("dashboards_endpoints.notebook_export", "notebook_export_preflight"): _READ,
+    ("dashboards_endpoints.notebook_export", "notebook_export"): _READ,
+    ("dashboards_endpoints.notebook_export", "notebook_export_render"): (
+        "renders a report into the caller's own S3 prefix; the dashboard is only read"
+    ),
+    ("dashboards_endpoints.notebook_export", "notebook_export_preview"): (
+        "renders the editor's exact preview into the caller's own S3 prefix; the "
+        "dashboard is only read, nothing of the project is written"
+    ),
+    ("dashboards_endpoints.embed", "component_embed"): _READ,
+    ("dashboards_endpoints.embed", "component_figure"): _READ,
     (_VER, "create_dashboard_version"): "records the current state; changes no content",
     (_VER, "pin_dashboard_version"): "ledger metadata; changes no content",
     (_VER, "unpin_dashboard_version"): "ledger metadata; changes no content",
@@ -286,12 +314,14 @@ EXEMPT: dict[tuple[str, str], str] = {
     (_PROJ, "unlock_project"): "the lock's own admin switch",
     (_DC, "multiqc_uniformity_check"): _READ,
     (_DC, "post_url_preview"): _READ,
+    (_DC, "post_excel_sheets"): _READ,
     (_DT, "batch_check_deltatables_exist"): _READ,
     (_DT, "get_breakdown_filtered"): _READ,
     (_DT, "get_card_metric"): _READ,
     (_DT, "get_preview_filtered"): _READ,
     (_MQC, "multiqc_preview"): _READ,
     (_LINKS, "resolve_link"): _READ,
+    ("joins_endpoints.routes", "preview_project_join"): _READ,
     (_WF, "compare_models_endpoint"): _READ,
     (_MIG, "export_project"): "reads the project into a bundle",
     ("migrate_endpoints.targets_routes", "create_target"): (

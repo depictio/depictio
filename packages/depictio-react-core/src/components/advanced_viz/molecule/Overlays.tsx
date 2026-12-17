@@ -24,6 +24,7 @@ import { Icon } from '@iconify/react';
 
 import type { LegendSpec } from './residueData';
 import type { ExplanationDetail, ModelExplanationNote } from './resolve';
+import { appUrl } from '../../../basePath';
 
 const SWATCH: React.CSSProperties = {
   width: 10,
@@ -264,7 +265,7 @@ export const MoleculeCredit: React.FC<{
                   {info.links.map((link) => (
                     <Anchor
                       key={link.href}
-                      href={link.href}
+                      href={appUrl(link.href)}
                       target="_blank"
                       rel="noopener noreferrer"
                       size="xs"

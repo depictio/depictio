@@ -1,0 +1,3 @@
+# Releases a person has reviewed: the wave does not report them again.
+# One `pipeline@version` per line. A closed wave PR counts too for its ✅ and 🟡 rows;
+# a ⚪ or ❌ row is reported again until listed here.

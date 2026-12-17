@@ -22,7 +22,7 @@
 import React from 'react';
 import { MantineThemeContext, Tooltip, useMantineTheme } from '@mantine/core';
 import type { MantineTheme } from '@mantine/core';
-import { BRAND_PALETTES, brandAccent, useBranding } from 'depictio-react-core';
+import { BRAND_PALETTES, brandAccent, useBranding, appUrl } from 'depictio-react-core';
 import {
   Activity,
   Bell,
@@ -47,7 +47,7 @@ import PoweredBy from '../../../PoweredBy';
 import { useBrandLogoMode } from '../../../useBrandLogoMode';
 import { useAppNavEntries, type SidebarSection } from '../../../AppSidebar';
 import { useColorScheme } from '../../../../hooks/useColorScheme';
-import { SIGN_IN_PATH, rememberHere } from '../../../../auth/guestSignIn';
+import { ADMIN_SIGN_IN_LABEL, SIGN_IN_PATH, rememberHere } from '../../../../auth/guestSignIn';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useGuestSignIn } from '../../../../hooks/useGuestSignIn';
 import { AvatarPicture, useAccountIdentity } from '../../../account';
@@ -210,8 +210,8 @@ export const ProfileKey: React.FC = () => {
   if (who.loading) return <span className="gp-avatar gp-avatar--idle" aria-hidden />;
   if (who.signIn) {
     return (
-      <Tooltip label="Sign in" withArrow>
-        <a href={SIGN_IN_PATH} onClick={rememberHere} className="gp-avatar" aria-label="Sign in">
+      <Tooltip label={who.signInLabel} withArrow>
+        <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="gp-avatar" aria-label={who.signInLabel}>
           <LogIn size={18} strokeWidth={1.9} aria-hidden />
         </a>
       </Tooltip>
@@ -219,9 +219,9 @@ export const ProfileKey: React.FC = () => {
   }
   return (
     <Tooltip label="Account settings" withArrow>
-      <a href="/profile" className="gp-avatar" aria-label="Account settings" data-testid="profile-key">
+      <a href={appUrl('/profile')} className="gp-avatar" aria-label="Account settings" data-testid="profile-key">
         {who.avatarUrl ? (
-          <AvatarPicture src={who.avatarUrl} />
+          <AvatarPicture src={appUrl(who.avatarUrl)} />
         ) : (
           (who.mono ?? <UserRound size={18} strokeWidth={1.9} aria-hidden />)
         )}
@@ -239,7 +239,7 @@ export const HomeMark: React.FC<{ height: number; href?: string }> = ({ height, 
   if (mode === 'none') return null;
   return (
     <Tooltip label="All dashboards" withArrow openDelay={400}>
-      <a href={href} className="gp-brand" aria-label="depictio: all dashboards">
+      <a href={appUrl(href)} className="gp-brand" aria-label="depictio: all dashboards">
         <BrandLogo height={height} width="auto" testId="glass-pages-logo" />
       </a>
     </Tooltip>
@@ -268,7 +268,7 @@ const TopBar: React.FC<{ section: SidebarSection; crumbs: Crumb[] }> = ({ sectio
                   {c.label}
                 </span>
               ) : (
-                <a className="gp-trail-link" href={c.href} title={c.label}>
+                <a className="gp-trail-link" href={appUrl(c.href)} title={c.label}>
                   {c.label}
                 </a>
               )}
@@ -330,11 +330,11 @@ const StatusFoot: React.FC<{ open: boolean }> = ({ open }) => {
           </button>
         )}
       </ServerInfoPopover>
-      {mode && open && guest.available ? (
+      {mode && open && (guest.available || guest.adminAvailable) ? (
         // A guest on a public instance: the mode line is also the way to sign in.
-        <a href={SIGN_IN_PATH} onClick={rememberHere} className="gp-mode gp-mode--link" data-testid="gp-mode-sign-in">
+        <a href={appUrl(SIGN_IN_PATH)} onClick={rememberHere} className="gp-mode gp-mode--link" data-testid="gp-mode-sign-in">
           <ModeIcon size={14} strokeWidth={STROKE} aria-hidden />
-          {mode} · Sign in
+          {mode} · {guest.available ? 'Sign in' : ADMIN_SIGN_IN_LABEL}
         </a>
       ) : (
         mode &&
@@ -385,7 +385,7 @@ const Sidebar: React.FC<{ section: SidebarSection; open: boolean; onToggle: () =
           return (
             <Tooltip key={entry.href} label={entry.label} withArrow position="right" disabled={open} openDelay={150}>
               <a
-                href={entry.href}
+                href={appUrl(entry.href)}
                 className="gp-row"
                 data-active={active || undefined}
                 aria-current={active ? 'page' : undefined}
@@ -420,7 +420,7 @@ const PhoneBar: React.FC<{ section: SidebarSection }> = ({ section }) => {
         return (
           <a
             key={entry.href}
-            href={entry.href}
+            href={appUrl(entry.href)}
             className="gp-tabbar-key"
             data-active={active || undefined}
             aria-current={active ? 'page' : undefined}
@@ -490,6 +490,44 @@ const GlassPage: React.FC<GlassPageProps> = ({
       </main>
       <PhoneBar section={section} />
     </div>
+    </MantineThemeContext.Provider>
+  );
+};
+
+/**
+ * A Glass page's head and body without its shell: no top bar, no sidebar.
+ *
+ * For a page drawn inside another page's frame — the static bundle's project
+ * page, laid over the dashboard canvas beside the bundle's own sidebar. The
+ * head, the section's colour and every `.gp-main` style are the page's own,
+ * so the content reads exactly as it does at its own address.
+ */
+export const GlassPageInset: React.FC<
+  Pick<GlassPageProps, 'section' | 'title' | 'description' | 'actions' | 'titleProps' | 'children'>
+> = ({ section, title, description, actions, titleProps, children }) => {
+  usePageMark(section);
+  const Icon = SECTION_ICON[section];
+  const palettes = useSectionPalettes();
+  const pageTheme = useSectionTone(section, palettes[section]);
+  return (
+    <MantineThemeContext.Provider value={pageTheme}>
+      <div className="gp-main gp-main--inset" data-section={section}>
+        <div className="gp-page">
+          <div className="gp-head">
+            <span className="gp-head-icon" style={tint(palettes[section])} aria-hidden>
+              <Icon size={22} strokeWidth={1.7} />
+            </span>
+            <div className="gp-head-text">
+              <h1 className="gp-title" {...titleProps}>
+                {title}
+              </h1>
+              {description && <div className="gp-desc">{description}</div>}
+            </div>
+            {actions && <div className="gp-head-actions">{actions}</div>}
+          </div>
+          {children}
+        </div>
+      </div>
     </MantineThemeContext.Provider>
   );
 };

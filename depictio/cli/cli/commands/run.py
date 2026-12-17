@@ -30,6 +30,7 @@ from depictio.cli.cli.utils.common import (
     say_local_server_running,
 )
 from depictio.cli.cli.utils.config import validate_project_config_and_check_S3_storage
+from depictio.cli.cli.utils.config_compat import check_server_version_of_config
 from depictio.cli.cli.utils.helpers import process_project_helper
 from depictio.cli.cli.utils.image_upload import (
     image_collections_to_upload,
@@ -74,6 +75,7 @@ _PREVIEW_STATUS_STYLES = {
     "empty": "orange1",
     "missing": "red",
     "pruned": "dim",
+    "absent (optional)": "dim",
 }
 
 
@@ -629,6 +631,12 @@ def ingestion_record(trap_sigterm: bool = True) -> Iterator[_IngestionRecord]:
         restore_sigterm()
 
 
+def _optional_absent(dc) -> bool:
+    """An optional collection with nothing to read: a source not found, or a scan
+    matching no file. The ingest skips both, so the dry run sets them apart."""
+    return bool(dc.optional) and dc.status in ("missing", "empty")
+
+
 def _render_run_preview(preview) -> None:
     """Print what a ``--dry-run`` would actually ingest, per data collection.
 
@@ -647,6 +655,8 @@ def _render_run_preview(preview) -> None:
             f"Detected runs ({len(preview.detected_runs)}): {', '.join(preview.detected_runs)}",
             "info",
         )
+    if preview.unmatched_run_layout:
+        rich_print_checked_statement(preview.unmatched_run_layout, "warning")
     if preview.dashboards:
         rich_print_checked_statement(f"Dashboards: {', '.join(preview.dashboards)}", "info")
     if preview.truncated:
@@ -659,14 +669,24 @@ def _render_run_preview(preview) -> None:
     # The derived variables, not the ones the user typed: the SKIP_*/IS_* flags
     # are what the template conditionals gate on, so they decide which data
     # collections exist at all.
-    if preview.resolved_variables:
+    # Only the variables this template declares: the generic fallbacks every
+    # template gets (GROUP_COL...) are listed only where the template reads them.
+    if preview.resolved_variables or preview.unset_variables:
+        defaulted = set(preview.default_variables)
+        rows = [
+            {
+                "Variable": name,
+                "Value": f"{value} [dim](default)[/dim]" if name in defaulted else str(value),
+            }
+            for name, value in preview.resolved_variables.items()
+        ]
+        rows += [
+            {"Variable": name, "Value": "[dim]not set[/dim]"} for name in preview.unset_variables
+        ]
         render_records_table(
-            [
-                {"Variable": name, "Value": str(value)}
-                for name, value in sorted(preview.resolved_variables.items())
-            ],
+            rows,
             columns=["Variable", "Value"],
-            title="Resolved template variables",
+            title="Template variables",
             column_styles={"Variable": "yellow", "Value": "cyan"},
         )
 
@@ -681,7 +701,7 @@ def _render_run_preview(preview) -> None:
                 "Kind": dc.kind,
                 "Mode": dc.mode or "-",
                 "Files": str(dc.matched),
-                "Status": _status_cell(dc.status),
+                "Status": _status_cell("absent (optional)" if _optional_absent(dc) else dc.status),
             }
             for dc in preview.data_collections
         ],
@@ -699,7 +719,13 @@ def _render_run_preview(preview) -> None:
     # Named below the table rather than in a column of it: a table cell is
     # cropped to the terminal's width, and a source path cropped in the middle
     # is exactly the half that would have told you the prefix is wrong.
-    missing = [dc for dc in preview.data_collections if dc.status == "missing"]
+    # An optional collection whose inputs are absent is what the ingest skips
+    # ("Skipped optional data collection ..."), neither a source it failed to
+    # find nor an empty scan: it is named and counted apart, so the dry run and
+    # the ingest agree.
+    missing = [dc for dc in preview.data_collections if dc.status == "missing" and not dc.optional]
+    empty = [dc for dc in preview.data_collections if dc.status == "empty" and not dc.optional]
+    optional_absent = [dc for dc in preview.data_collections if _optional_absent(dc)]
     if missing:
         rich_print_checked_statement("Sources not found under this data root:", "warning")
         for dc in missing:
@@ -713,17 +739,22 @@ def _render_run_preview(preview) -> None:
                     location = location[len(preview.data_root) :].lstrip("/")
                 sources = [location]
             rich_print_checked_statement(f"{dc.tag}: {', '.join(sources)}", "warning")
+    if optional_absent:
+        rich_print_checked_statement(
+            "Optional, inputs absent from this run: " + ", ".join(dc.tag for dc in optional_absent),
+            "info",
+        )
 
     counts = Counter(dc.status for dc in preview.data_collections)
     summary = (
         f"{counts['ok']} data collection(s) will ingest, "
-        f"{counts['empty']} empty, {counts['missing']} missing sources"
+        f"{len(empty)} empty, {len(missing)} missing sources"
     )
+    if optional_absent:
+        summary += f", {len(optional_absent)} optional absent"
     if counts["pruned"]:
         summary += f", {counts['pruned']} pruned (optional source absent)"
-    rich_print_checked_statement(
-        summary, "warning" if counts["empty"] or counts["missing"] else "success"
-    )
+    rich_print_checked_statement(summary, "warning" if empty or missing else "success")
 
 
 def _write_provisioned_cli_config(base_raw_config: dict, provision: dict) -> str:
@@ -1250,6 +1281,8 @@ class IngestOptions:
     triggered_by: str = "manual"
     user: str | None = None
     provisioning_key: str | None = None
+    # Create the project Public rather than leave a template run Private.
+    public: bool = False
     streaming: bool = False
     preview_recipes: bool = False
     rich_tables: bool = False
@@ -1981,6 +2014,9 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
             # host's 404 or a proxy's 502 is not its fault.
             if login.get("success"):
                 rich_print_checked_statement("Server accessibility check passed", "success")
+                # Before anything else talks to the server: a CLI on another
+                # major.minor line than this server warns once. Never blocks.
+                check_server_version_of_config(CLI_config_path)
                 success_count += 1
                 _rec("server_check", "success", "server reachable")
             else:
@@ -2253,11 +2289,14 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                 # the report always describes how the data currently on the
                 # project got there.
                 project_config_dict["triggered_by"] = triggered_by
-                # Provisioned (per-user) runs must stay private: templates
-                # often ship `is_public: true` for showcase visibility, but
-                # that would expose one user's project to everyone on the
-                # instance — defeating the per-user separation --user is for.
-                if user:
+                # Templates ship `is_public: true` for the reference datasets the
+                # server seeds, but a run ingested from one is someone's own data:
+                # Private unless --public, and always for a provisioned --user. A
+                # project file keeps what it says. Only creation reads this: the
+                # server keeps the visibility of a project it already has.
+                if opts.public:
+                    project_config_dict["is_public"] = True
+                elif is_template_mode or user:
                     project_config_dict["is_public"] = False
                 sync_verdict = api_sync_project_config_to_server(
                     CLI_config=CLI_config,
@@ -2419,6 +2458,9 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                             "rescan_folders": rescan_folders,
                             "sync_files": sync_files,
                             "sync_changed": sync_changed,
+                            # A refresh re-walks every run, so a file gone from
+                            # one is unregistered; an attach walks the new run only.
+                            "prune_missing": bool(overwrite and not attach_run),
                             "legacy_scan_depth": legacy_scan_depth,
                             "dry_run": scan_dry_run,
                             "state_cache": state_cache,
@@ -2660,7 +2702,33 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
         _rec("joins", "skipped")
 
     # Step 8: Import dashboards (from the template, or from --dashboard)
-    if not skip_dashboard_import and template_dashboard_paths:
+    # A tag-scoped run covers a subset of the collections, so a dashboard
+    # imported now is created with the components of every other collection
+    # dropped (the server hides a component whose collection has no data),
+    # and later full ingests keep the existing dashboard, so they would never
+    # come back. The dashboards are left to the next ingest of every
+    # collection, unless --reset-dashboards asked for the import now. A tag
+    # naming the project's only collection covers everything: it imports.
+    other_collections = bool(data_collection_tag) and any(
+        dc.data_collection_tag != data_collection_tag
+        for wf in getattr(project_config, "workflows", None) or []
+        for dc in wf.data_collections
+    )
+    if (
+        not skip_dashboard_import
+        and template_dashboard_paths
+        and other_collections
+        and not reset_dashboards
+    ):
+        rich_print_checked_statement(
+            f"--data-collection-tag '{escape(data_collection_tag)}': dashboard import "
+            "skipped; the next ingest of every collection (no --data-collection-tag) "
+            "imports the dashboards the project lacks",
+            "info",
+        )
+        success_count += 1
+        _rec("dashboard_import", "skipped", "tag-scoped ingest")
+    elif not skip_dashboard_import and template_dashboard_paths:
         rich_print_section_separator(f"Step {total_steps}/{total_steps}: Importing dashboards")
         ingestion.start("dashboard_import")
         if reset_dashboards:
@@ -2972,6 +3040,17 @@ def register_run_command(app: typer.Typer):
                 rich_help_panel=PROJECT_PANEL,
             ),
         ] = None,
+        public: Annotated[
+            bool,
+            typer.Option(
+                "--public",
+                help="Create the project Public: any signed-in user can open it. Without it, "
+                "a project ingested from a template is Private, and a project file keeps its "
+                "`is_public`. A project that exists keeps its visibility: change it on its "
+                "Permissions page. Not with --user.",
+                rich_help_panel=PROJECT_PANEL,
+            ),
+        ] = False,
         attach_run: Annotated[
             bool,
             typer.Option(
@@ -3398,6 +3477,12 @@ def register_run_command(app: typer.Typer):
                 param_hint="--drop-missing-runs",
             )
 
+        if public and user:
+            raise typer.BadParameter(
+                "give --public or --user, not both: a provisioned user's project stays private",
+                param_hint="--public",
+            )
+
         rich_print_command_usage("ingest")
         CLI_config_path = resolve_server(server, CLI_config_path)
         # Size the shared connection pool before the first request: it is created
@@ -3429,6 +3514,7 @@ def register_run_command(app: typer.Typer):
             triggered_by=triggered_by,
             user=user,
             provisioning_key=provisioning_key,
+            public=public,
             streaming=streaming,
             preview_recipes=preview_recipes,
             rich_tables=rich_tables,

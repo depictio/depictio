@@ -1,6 +1,6 @@
 import { Anchor, Loader, Stack, Text } from '@mantine/core';
 import { useEffect, useRef, useState } from 'react';
-import { exchangeMagicToken, persistSession } from 'depictio-react-core';
+import { exchangeMagicToken, persistSession, appUrl } from 'depictio-react-core';
 import AuthCard from './AuthCard';
 import { postAuthDestination, safePostAuthTarget } from '../postAuthTarget';
 
@@ -42,7 +42,7 @@ export default function MagicLinkCallback() {
       try {
         const session = await exchangeMagicToken(ticket);
         persistSession(session);
-        window.location.assign(next);
+        window.location.assign(appUrl(next));
       } catch (err) {
         console.error('[auth] magic-link exchange failed:', err);
         setError(
@@ -58,7 +58,7 @@ export default function MagicLinkCallback() {
         {error ? (
           <>
             <Text c="red" ta="center">{error}</Text>
-            <Anchor href="/auth">Back to sign-in</Anchor>
+            <Anchor href={appUrl('/auth')}>Back to sign-in</Anchor>
           </>
         ) : (
           <>

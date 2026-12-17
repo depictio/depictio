@@ -40,6 +40,9 @@ ALLOWED_VISUALIZATIONS = {
     "area",
     "funnel",
     "strip",
+    # Hierarchies built from a `path` of columns (#1522).
+    "sunburst",
+    "treemap",
 }
 
 # Hand-authored display metadata. Override Plotly's auto-generated labels and
@@ -93,6 +96,14 @@ VIZ_LABELS_DESCRIPTIONS: Dict[str, tuple[str, str]] = {
     "strip": (
         "Strip Plot",
         "One-dimensional scatter — every observation as a tick along a numeric axis.",
+    ),
+    "sunburst": (
+        "Sunburst",
+        "Nested rings — each level of a hierarchy (continent, then country) splits the one inside it.",
+    ),
+    "treemap": (
+        "Treemap",
+        "Nested rectangles — a hierarchy's levels as areas, sized by a value or by row count.",
     ),
 }
 

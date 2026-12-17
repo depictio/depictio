@@ -26,8 +26,8 @@ INVALID = "inline_template_invalid"
 MAX_WORKFLOWS = 20
 MAX_DATA_COLLECTIONS = 200
 MAX_TEMPLATE_BYTES = 256 * 1024
-# The reader options a builder collection sets on a text table (polars
-# ``scan_csv`` keyword arguments), and the type each must have.
+# The reader options a builder collection sets on a table (polars ``scan_csv``
+# keyword arguments, or ``read_excel``'s ``sheet_name``), and the type each must have.
 READER_OPTION_TYPES: dict[str, type | tuple[type, ...]] = {
     "separator": str,
     "has_header": bool,
@@ -36,9 +36,18 @@ READER_OPTION_TYPES: dict[str, type | tuple[type, ...]] = {
     "null_values": list,
     "quote_char": str,
     "decimal_comma": bool,
+    "sheet_name": str,
+    "skip_rows_after_header": int,
+    "new_columns": list,
+    "truncate_ragged_lines": bool,
 }
 ALLOWED_POLARS_KWARGS = frozenset(READER_OPTION_TYPES)
 TEXT_TABLE_FORMATS = frozenset({"csv", "tsv"})
+EXCEL_TABLE_FORMATS = frozenset({"xls", "xlsx"})
+#: The one option of an Excel table: the sheet it reads (the workbook's first without it).
+EXCEL_READER_OPTIONS = frozenset({"sheet_name"})
+#: Excel's own limit on a sheet name is 31 characters; a looser bound keeps ``.xls``-era names.
+MAX_SHEET_NAME_CHARS = 255
 
 TOP_LEVEL_KEYS = frozenset(
     {
@@ -290,7 +299,17 @@ def _check_reader_options(properties: dict, where: str) -> None:
     if not kwargs:
         return
     fmt = str(properties.get("format") or "").lower()
-    if fmt not in TEXT_TABLE_FORMATS:
+    if fmt in EXCEL_TABLE_FORMATS:
+        text_only = set(kwargs) - EXCEL_READER_OPTIONS
+        if text_only:
+            raise _refuse(
+                f"{where}: reader options apply to csv and tsv files only, not {fmt!r}; "
+                f"an Excel table takes sheet_name."
+            )
+    elif fmt in TEXT_TABLE_FORMATS:
+        if "sheet_name" in kwargs:
+            raise _refuse(f"{where}: sheet_name applies to xls and xlsx files only, not {fmt!r}.")
+    else:
         raise _refuse(f"{where}: reader options apply to csv and tsv files only, not {fmt!r}.")
     for key, value in kwargs.items():
         expected = READER_OPTION_TYPES[key]
@@ -301,10 +320,16 @@ def _check_reader_options(properties: dict, where: str) -> None:
         raise _refuse(f"{where}: the separator is one character.")
     if "quote_char" in kwargs and len(kwargs["quote_char"]) > 1:
         raise _refuse(f"{where}: the quote character is one character.")
+    if "sheet_name" in kwargs and not 0 < len(kwargs["sheet_name"].strip()) <= MAX_SHEET_NAME_CHARS:
+        raise _refuse(f"{where}: sheet_name is the name of one sheet.")
     if "skip_rows" in kwargs and kwargs["skip_rows"] < 0:
         raise _refuse(f"{where}: skip_rows can't be negative.")
     if "null_values" in kwargs and not all(isinstance(v, str) for v in kwargs["null_values"]):
         raise _refuse(f"{where}: null_values is a list of strings.")
+    if "new_columns" in kwargs and not all(isinstance(v, str) for v in kwargs["new_columns"]):
+        raise _refuse(f"{where}: new_columns is a list of names.")
+    if "skip_rows_after_header" in kwargs and kwargs["skip_rows_after_header"] < 0:
+        raise _refuse(f"{where}: skip_rows_after_header can't be negative.")
 
 
 def _check_coordinates(properties: dict, where: str) -> None:

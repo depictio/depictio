@@ -27,6 +27,7 @@ import {
   fetchMultiQCBuilderOptions,
   fetchSpecs,
   upsertComponent,
+  appUrl,
 } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import type { ComponentType } from '../store/useBuilderStore';
@@ -76,6 +77,18 @@ async function buildConfigFromRender(
   render: CatalogRender,
   dcId: string,
 ): Promise<Record<string, unknown>> {
+  // The render's own title and About text travel with every component type.
+  const own = {
+    ...(render.title ? { title: render.title } : {}),
+    ...(render.description ? { description: render.description } : {}),
+  };
+  return { ...(await buildTypedConfigFromRender(render, dcId)), ...own };
+}
+
+async function buildTypedConfigFromRender(
+  render: CatalogRender,
+  dcId: string,
+): Promise<Record<string, unknown>> {
   if (render.component === 'advanced_viz') {
     // `preset_config` carries the catalog preview's computed config (role
     // bindings + data-derived viz-control defaults). buildMetadata overlays its
@@ -101,6 +114,13 @@ async function buildConfigFromRender(
       visu_type: render.visu_type ?? 'scatter',
       dict_kwargs: render.dict_kwargs ?? {},
       ...(render.code ? { code_content: render.code, mode: 'code' } : { mode: 'ui' }),
+      // Guide lines the preview drew (a median of this table, a fixed cut-off):
+      // the added figure draws the same ones.
+      ...(!render.code && render.reference_lines?.length
+        ? { reference_lines: render.reference_lines }
+        : {}),
+      // Its automatic marks block, when the catalog declares one.
+      ...(!render.code && render.annotations ? { annotations: render.annotations } : {}),
     };
   }
   if (render.component === 'card') {
@@ -124,6 +144,7 @@ async function buildConfigFromRender(
       ...(render.attrition_cols?.length ? { attrition_cols: render.attrition_cols } : {}),
       ...(render.trend_col ? { trend_col: render.trend_col } : {}),
       ...(render.filter_expr ? { filter_expr: render.filter_expr } : {}),
+      ...(render.caption ? { caption: render.caption } : {}),
     };
   }
   if (render.component === 'interactive') {
@@ -292,7 +313,7 @@ const MatchRow: React.FC<MatchRowProps> = ({ match, selected, vizKinds, onClick 
         py={7}
         style={{
           borderLeft: `3px solid ${selected ? 'var(--mantine-color-violet-6)' : 'transparent'}`,
-          background: selected ? 'var(--mantine-color-violet-0)' : 'transparent',
+          background: selected ? 'var(--mantine-color-violet-light)' : 'transparent',
           transition: 'background 120ms',
         }}
       >
@@ -611,7 +632,7 @@ const CatalogTab: React.FC<CatalogTabProps> = ({ projectId }) => {
       try {
         const metadata = buildMetadata(state);
         await upsertComponent(dashboardId, metadata, { appendLayout: true });
-        window.location.assign(`/dashboard-edit/${dashboardId}`);
+        window.location.assign(appUrl(`/dashboard-edit/${dashboardId}`));
       } catch {
         // Fall back to Edit & Add so the user can fix the issue in the Design step.
         // (seedStore is already called above, so the Design step will show.)

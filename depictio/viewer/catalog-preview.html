@@ -5,10 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Depictio — Catalog preview</title>
+    <!-- Inlined as a data URI at build time: this page is a single file. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
     <div id="root"></div>
-    <!-- Payload injected by `depictio catalog preview` (replaces __CATALOG_PAYLOAD__). -->
+    <!-- Payload injected by `depictio catalog preview` (replaces the sentinel below). -->
     <script id="catalog-payload" type="application/json">__CATALOG_PAYLOAD__</script>
     <script type="module" src="/src/catalog-preview/main.tsx"></script>
   </body>

@@ -27,6 +27,7 @@ import type {
   BuilderBaseCollection,
   BuilderCapabilities,
   BuilderRepoMetadata,
+  BuilderRunsRegex,
   BuilderScanEdit,
   BuilderSourceEdit,
   BuilderWorkflowEdit,
@@ -98,7 +99,8 @@ export interface BuilderWildcard {
   regex: string;
 }
 
-/** Reader options of a csv/tsv table (polars `read_csv` arguments). */
+/** Reader options of a table: polars `read_csv` arguments for csv/tsv, and
+ *  `sheet_name` (the one sheet read) for an Excel workbook. */
 export interface BuilderReaderOptions {
   has_header?: boolean;
   skip_rows?: number;
@@ -106,10 +108,19 @@ export interface BuilderReaderOptions {
   null_values?: string[];
   quote_char?: string;
   decimal_comma?: boolean;
+  sheet_name?: string;
+  /** Rows after the header that are not data (qiime2's `#q2:types`). */
+  skip_rows_after_header?: number;
+  /** Names for the columns: a header that is missing or one name short. */
+  new_columns?: string[];
+  truncate_ragged_lines?: boolean;
 }
 
-/** The table formats reader options apply to. */
+/** The table formats the text reader options apply to. */
 export const READER_FORMATS: ReadonlySet<string> = new Set(['csv', 'tsv']);
+
+/** The table formats read from a workbook: `sheet_name` is their only option. */
+export const EXCEL_FORMATS: ReadonlySet<string> = new Set(['xls', 'xlsx']);
 
 /** A table read from a SpatialData store (a capability-gated table format). */
 export const SPATIALDATA_FORMAT = 'spatialdata';
@@ -447,6 +458,19 @@ export const DEFAULT_ENGINE = 'python';
 /** Sub-folders treated as runs when a workflow switches to sequencing runs. */
 const DEFAULT_RUNS_REGEX = 'run_.*';
 
+/** Whether what the first-level folders of a data root look like says "these are
+ *  sequencing runs", enough to start the first workflow as one. Stricter than the
+ *  regex alone, which any two look-alike folders give (``fastqc``, ``multiqc``
+ *  share ``^[a-z]+$``): at least two runs, every run name numbered or dated
+ *  (``run_2026-11-03``, ``batch07``), and the runs are at least half of the
+ *  folders (a ``notes`` folder beside them is fine). The reader can still switch
+ *  to flat, and ``Detect`` stays as before. */
+export function acceptsRunsDefault(found: BuilderRunsRegex | null | undefined): boolean {
+  if (!found?.regex || found.runs.length < 2) return false;
+  if (!found.runs.every((name) => /\d/.test(name))) return false;
+  return found.runs.length * 2 >= found.folders;
+}
+
 function newWorkflow(id: string, name: string): BuilderWorkflowState {
   return {
     id,
@@ -481,7 +505,7 @@ export function initialBuilderState(): BuilderState {
 // ── Capabilities ────────────────────────────────────────────────────────────
 
 /** The table formats every server reads. */
-const CORE_TABLE_FORMATS: readonly string[] = ['csv', 'tsv', 'parquet', 'feather', 'xlsx'];
+const CORE_TABLE_FORMATS: readonly string[] = ['csv', 'tsv', 'parquet', 'feather', 'xls', 'xlsx'];
 
 /** What the page assumes until the server says what it builds, or when it
  *  cannot: the v1 builder (the six core types, the core table formats, no
@@ -611,6 +635,75 @@ export function collectionFolderStatus(
   for (const dc of groups.missing) status.set(dc.data_collection_tag, 'empty');
   for (const dc of groups.ready) status.set(dc.data_collection_tag, 'found');
   return status;
+}
+
+/** The slice of a plan row (`FromRunDCPreview`) the match summary reads. */
+export interface CollectionPlanRow {
+  kind: 'scan' | 'recipe';
+  matched: number;
+  status: string;
+  recipe?: { sources: ReadonlyArray<{ kind: 'file' | 'collection' | 'url'; matched: number }> } | null;
+}
+
+/** One line on what a template collection reads, from its plan row: the
+ *  files it matched, or why there are none to list. Null when there is
+ *  nothing to say (no plan row for a plain scan). A table built from other
+ *  collections says so rather than showing an empty file list. */
+export function collectionMatchSummary(
+  collection: Pick<BuilderBaseCollection, 'kind' | 'needs'>,
+  row: CollectionPlanRow | null | undefined,
+): string | null {
+  const noun = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  if (!row) {
+    return collection.kind === 'recipe' || collection.kind === 'derived'
+      ? 'Built from other collections, no file of its own'
+      : null;
+  }
+  if (row.status === 'pruned') return 'Left out: not in this run';
+  if (row.kind === 'recipe') {
+    const sources = row.recipe?.sources ?? [];
+    const fromFiles = sources.filter((s) => s.kind === 'file');
+    if (sources.length > 0 && fromFiles.length === 0 && sources.every((s) => s.kind === 'collection')) {
+      return 'Built from other collections, no file of its own';
+    }
+    const files = fromFiles.reduce((sum, s) => sum + s.matched, 0);
+    if (files > 0) return `Built from ${noun(files)}`;
+    if (sources.some((s) => s.kind === 'url')) return 'Reads an address at ingestion';
+    return row.status === 'ok' ? 'Built from other collections, no file of its own' : 'No file found yet';
+  }
+  if (row.matched > 0) return noun(row.matched);
+  return row.status === 'ok' ? 'Files are listed at ingestion' : 'No file found yet';
+}
+
+const TEMPLATE_VARIABLE = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+/** The collection as `/match` reads it, for a file or scan the reader
+ *  repointed: its edited location, the template's wildcards. Null when it
+ *  cannot be matched here: not read from files, or the location still names a
+ *  template variable the server resolves only when it creates the project. */
+export function baseCollectionDraft(
+  collection: BuilderBaseCollection,
+  location: string,
+): BuilderDcDraft | null {
+  const text = location.trim();
+  if (!text || (collection.kind !== 'file' && collection.kind !== 'scan')) return null;
+  const wildcards = collection.wildcard_defs ?? [];
+  const known = new Set(collection.wildcards);
+  const unresolved = [...text.matchAll(TEMPLATE_VARIABLE)].some((m) => !known.has(m[1]));
+  if (unresolved) return null;
+  // Matching lists files only: a MultiQC draft reads no schema and no store.
+  const draft: BuilderDcDraft = {
+    tag: collection.tag,
+    type: 'multiqc',
+    mode: collection.kind === 'file' ? 'single' : 'recursive',
+    props: { kind: 'multiqc' },
+  };
+  if (collection.kind === 'file') draft.path = text;
+  else {
+    draft.regex = text;
+    if (wildcards.length) draft.wildcards = wildcards.map((w) => ({ name: w.name, regex: w.regex }));
+  }
+  return draft;
 }
 
 /** "Only the found": the template collections to take out so the project
@@ -986,6 +1079,49 @@ export function builderDcColumns(
   return columns;
 }
 
+/** What each declared wildcard of a scan captures in `location` (the file's
+ *  path below the data root): the pattern is tried against the name, then
+ *  against ever longer trailing parts of the path, as ingestion does. A
+ *  wildcard the pattern does not use, or a pattern that does not match, gives
+ *  nothing. */
+export function builderWildcardValues(
+  pattern: string,
+  wildcards: ReadonlyArray<{ name: string; regex: string }>,
+  location: string,
+): Record<string, string> {
+  if (!pattern || wildcards.length === 0) return {};
+  let named = pattern;
+  const names: string[] = [];
+  for (const wildcard of wildcards) {
+    const name = wildcard.name.trim();
+    const regex = wildcard.regex.trim();
+    const placeholder = `{${name}}`;
+    const first = named.indexOf(placeholder);
+    if (first < 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !regex) continue;
+    const rest = named.slice(first + placeholder.length).split(placeholder).join(`(?:${regex})`);
+    named = `${named.slice(0, first)}(?<${name}>${regex})${rest}`;
+    names.push(name);
+  }
+  if (names.length === 0) return {};
+  let compiled: RegExp;
+  try {
+    // Python's `re.match`: anchored at the start only.
+    compiled = new RegExp(`^(?:${named})`);
+  } catch {
+    return {};
+  }
+  const parts = location.replace(/\\/g, '/').split('/');
+  for (let start = parts.length - 1; start >= 0; start -= 1) {
+    const match = compiled.exec(parts.slice(start).join('/'));
+    if (match?.groups) {
+      const out: Record<string, string> = {};
+      for (const name of names) out[name] = match.groups[name] ?? '';
+      return out;
+    }
+  }
+  return {};
+}
+
 /** The target field a link to `target` starts with: `sample_name` for
  *  MultiQC, the sample column of genomic tracks, else the source column when
  *  the target has it. */
@@ -1345,15 +1481,20 @@ function describedColumns(
   return kept.length ? Object.fromEntries(kept.map(([column, text]) => [column, text.trim()])) : null;
 }
 
-/** The reader options as sent: csv/tsv only, defaults and blanks dropped,
- *  and only the options the server allows when it says which. */
-function normalizeReaderOptions(
+/** The reader options as sent: csv/tsv (and the sheet of a workbook), defaults
+ *  and blanks dropped, and only the options the server allows when it says which. */
+export function normalizeReaderOptions(
   reader: BuilderReaderOptions | null | undefined,
   format: string,
   allowed?: readonly string[] | null,
 ): BuilderReaderOptions | null {
-  if (!reader || !READER_FORMATS.has(format.trim().toLowerCase())) return null;
+  const fmt = format.trim().toLowerCase();
   const ok = (key: keyof BuilderReaderOptions) => !allowed || allowed.includes(key);
+  if (reader && EXCEL_FORMATS.has(fmt)) {
+    const sheet = blankToNull(reader.sheet_name);
+    return sheet && ok('sheet_name') ? { sheet_name: sheet } : null;
+  }
+  if (!reader || !READER_FORMATS.has(fmt)) return null;
   const out: BuilderReaderOptions = {};
   if (reader.has_header === false && ok('has_header')) out.has_header = false;
   if (
@@ -1370,6 +1511,19 @@ function normalizeReaderOptions(
   if (nulls.length && ok('null_values')) out.null_values = nulls;
   if (reader.quote_char && ok('quote_char')) out.quote_char = reader.quote_char;
   if (reader.decimal_comma === true && ok('decimal_comma')) out.decimal_comma = true;
+  if (
+    typeof reader.skip_rows_after_header === 'number' &&
+    Number.isInteger(reader.skip_rows_after_header) &&
+    reader.skip_rows_after_header > 0 &&
+    ok('skip_rows_after_header')
+  ) {
+    out.skip_rows_after_header = reader.skip_rows_after_header;
+  }
+  const names = nonBlankList(reader.new_columns);
+  if (names.length && ok('new_columns')) out.new_columns = names;
+  if (reader.truncate_ragged_lines === true && ok('truncate_ragged_lines')) {
+    out.truncate_ragged_lines = true;
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -2023,7 +2177,7 @@ const escapeLiteral = (text: string): string =>
  * the data root and `*` stops at `/`. A leading `**\/` is dropped: a file-name
  * pattern already reaches every depth.
  */
-export function globToRegex(glob: string): string {
+export function globToRegex(glob: string, wildcards: readonly string[] = []): string {
   let g = glob.trim();
   while (g.startsWith('**/')) g = g.slice(3);
   if (!g) return '';
@@ -2059,6 +2213,10 @@ export function globToRegex(glob: string): string {
       const end = g.indexOf('}', i);
       if (end === -1) {
         out += '\\{';
+      } else if (wildcards.includes(g.slice(i + 1, end))) {
+        // A declared wildcard's placeholder stays one, as the regex spells it.
+        out += g.slice(i, end + 1);
+        i = end;
       } else {
         const alternatives = g.slice(i + 1, end).split(',').map(escapeLiteral);
         out += `(?:${alternatives.join('|')})`;
@@ -2069,6 +2227,30 @@ export function globToRegex(glob: string): string {
     }
   }
   return `${out}$`;
+}
+
+/** A `{name}` wildcard placeholder, as a regex spells it. */
+const PLACEHOLDER_ANYWHERE = /\{[A-Za-z_]\w*\}/g;
+const PLACEHOLDER_MARK = '\u0000';
+
+/**
+ * What is wrong with text typed in the Glob field, or null. A glob says `*`,
+ * `?`, `[abc]` and `{a,b}`; regex syntax (`\d`, `(...)`, `[\d.]+` in braces) or
+ * a `{name}` that is no declared wildcard would be turned into literals that
+ * match nothing, so the page says so and leaves the regex as it is.
+ */
+export function globIssue(glob: string, wildcards: readonly string[] = []): string | null {
+  const g = glob.trim();
+  if (!g) return null;
+  if (/[\\()|^$]/.test(g) || /\{[^}]*[[\]+?][^}]*\}/.test(g) || /\]\+/.test(g)) {
+    return 'This looks like a regex: write it in the Regex field. A glob takes *, ?, [abc] and {a,b}.';
+  }
+  for (const match of g.matchAll(/\{([A-Za-z_]\w*)\}/g)) {
+    if (!wildcards.includes(match[1])) {
+      return `{${match[1]}} is a wildcard placeholder: declare the wildcard below and write it in the Regex field, or use * here.`;
+    }
+  }
+  return null;
 }
 
 const QUANTIFIERS = new Set(['*', '+', '?', '{']);
@@ -2089,10 +2271,17 @@ export function regexToGlob(regex: string): string | null {
     anchored = true;
     r = r.slice(0, -1);
   }
+  // A wildcard placeholder stands for whatever it matches: `*` in the glob.
+  r = r.replace(PLACEHOLDER_ANYWHERE, PLACEHOLDER_MARK);
   let out = '';
   let i = 0;
   const next = (n = 0) => r[i + n];
   while (i < r.length) {
+    if (r[i] === PLACEHOLDER_MARK) {
+      out += '*';
+      i += 1;
+      continue;
+    }
     if (r.startsWith('(?:.*/)?', i)) {
       out += '**/';
       i += 8;
@@ -2603,4 +2792,40 @@ export function takeBuilderHandoff(
   } catch {
     return null;
   }
+}
+
+/** The slice of a plan row the file tree reads: the files a collection, or
+ *  each file input of its recipe, matched. */
+export interface PlanRowFiles {
+  data_collection_tag: string;
+  samples?: string[];
+  recipe?: { sources: ReadonlyArray<{ kind: string; samples?: string[] }> } | null;
+}
+
+/** File (relative to the tree's root) → tag of the template collection that
+ *  reads it, from the plan's rows, so the builder's file tree marks a
+ *  template's files as it marks the reader's own collections'. A recipe
+ *  claims the files its inputs read. A file under no part of `treeRoot` is
+ *  left out (the tree cannot show it); the first collection to name a file
+ *  keeps it. The plan lists a collection's first files only, so a collection
+ *  of many files is marked by its first ones. */
+export function templateFileClaims(
+  rows: ReadonlyArray<PlanRowFiles>,
+  treeRoot: string,
+): Map<string, string> {
+  const prefix = treeRoot.replace(/\/+$/, '') + '/';
+  const claims = new Map<string, string>();
+  const claim = (file: string, tag: string) => {
+    if (!file.startsWith(prefix)) return;
+    const rel = file.slice(prefix.length);
+    if (rel && !claims.has(rel)) claims.set(rel, tag);
+  };
+  for (const row of rows) {
+    for (const f of row.samples ?? []) claim(f, row.data_collection_tag);
+    for (const source of row.recipe?.sources ?? []) {
+      if (source.kind !== 'file') continue;
+      for (const f of source.samples ?? []) claim(f, row.data_collection_tag);
+    }
+  }
+  return claims;
 }

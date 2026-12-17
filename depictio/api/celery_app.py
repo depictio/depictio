@@ -3,8 +3,10 @@ Celery application for background task processing.
 Integrated with FastAPI backend for dashboard component generation.
 """
 
+from typing import Any
+
 from celery import Celery
-from celery.signals import task_failure
+from celery.signals import task_failure, worker_process_init
 
 from depictio.api.v1.configs.config import settings
 
@@ -45,6 +47,13 @@ celery_app.conf.update(
     task_routes={
         "depictio.deltatable.finalize_upsert": {"queue": settings.celery.ingestion_queue},
         "depictio.ingestion.run_project": {"queue": settings.celery.ingestion_queue},
+        # The notebook export's browser passes and reports: a pass dispatches the
+        # renderer's own compute task (default queue) and waits on it, and a
+        # report waits on its passes, so sharing one pool lets them starve each
+        # other. run_celery_worker.sh consumes all three by default; a
+        # deployment can give these two a worker of their own.
+        "depictio.embed.extract_figure": {"queue": settings.celery.export_queue},
+        "render_notebook_report": {"queue": settings.celery.report_queue},
     },
 )
 
@@ -53,6 +62,15 @@ celery_app.conf.update(
 # interactive worker, which is sized for short dashboard callbacks. The
 # ingestion worker passes them as CLI flags instead, so the two pools stay
 # independently tunable.
+
+
+@worker_process_init.connect
+def _enable_code_mode_memory_cap(**_kwargs: Any) -> None:
+    """A prefork child runs one task at a time: the per-run memory cap of
+    figure code is safe there (it is per process), and only there."""
+    from depictio.api.v1.services.figure.code_executor import enable_memory_cap
+
+    enable_memory_cap()
 
 
 # Health check task for monitoring
@@ -284,12 +302,117 @@ def _release_lock(cache, lock_key: str, owner: str | None) -> None:
         cache.delete(lock_key)
 
 
+# --- build_multiqc_prerender enqueue dedup -----------------------------------
+# The viewer re-polls ``POST /dashboards/render_multiqc`` every 1.5 s while it
+# gets 202, and every 202 used to ``.delay`` a new build task: a burst of 20
+# participants queued ~800 duplicates that each exited on the in-task lock but
+# flooded the Redis queue in front of the real tasks. The marker below is set
+# atomically (SET NX EX) at enqueue time, so only the first poll enqueues.
+#
+# Lifecycle: set at enqueue -> deleted by the task as soon as it holds the build
+# lock (from then on the lock itself says "build running") -> on build failure
+# re-set for a short cooldown (no retry storm, but not blocked for long).
+# TTL 300 s = the viewer's give-up delay (it stops polling after 300 s): a lost
+# message or a worker that died with the task still queued blocks the enqueue
+# for at most 5 min, then one new task is enqueued (the in-task lock still
+# dedups if the original finally runs). It is deliberately shorter than the 1200 s
+# build lock, which covers the *running* build.
+MULTIQC_PRERENDER_ENQUEUED_TTL_SECONDS = 300
+MULTIQC_PRERENDER_FAILURE_COOLDOWN_SECONDS = 60
+MULTIQC_PRERENDER_LOCK_TTL_SECONDS = 1200
+
+
+def _prerender_build_lock_key(dc_id) -> str:
+    return f"multiqc:prerender_build_lock:dc={dc_id}"
+
+
+def _prerender_enqueued_key(dc_id) -> str:
+    return f"multiqc:prerender_enqueued:dc={dc_id}"
+
+
+def enqueue_multiqc_prerender_once(dc_id: str, *, cache=None, before_enqueue=None) -> bool:
+    """Enqueue ``build_multiqc_prerender(dc_id)`` unless one is running or queued.
+
+    Returns True when this call enqueued the task, False when it was skipped
+    (build lock held, or another caller already claimed the enqueue marker).
+    ``before_enqueue`` runs only for the winning caller, just before ``.delay``.
+    If it or ``.delay`` raises, the marker is released and the error re-raised.
+    """
+    if cache is None:
+        from depictio.api.cache import get_cache
+
+        cache = get_cache()
+    dc_id = str(dc_id)
+    if cache.get(_prerender_build_lock_key(dc_id)) is not None:
+        return False
+    marker = _prerender_enqueued_key(dc_id)
+    if not cache.set_nx(marker, "enqueued", ttl=MULTIQC_PRERENDER_ENQUEUED_TTL_SECONDS):
+        return False
+    try:
+        if before_enqueue is not None:
+            before_enqueue()
+        build_multiqc_prerender.delay(dc_id)
+    except Exception:
+        try:
+            cache.delete(marker)
+        except Exception:  # noqa: BLE001 — TTL will expire it
+            pass
+        raise
+    return True
+
+
+def _warm_from_s3_prerender(
+    cache,
+    dc_id: str,
+    s3_locations: list,
+    module,
+    plot,
+    dataset,
+    *,
+    disk_persist: bool,
+) -> bool:
+    """Copy a figure's two themes from the CLI S3 prerender into Redis (+ disk).
+
+    True only when BOTH themes are on S3 (the keys embed the report set, so a
+    hit means the prerender matches the current reports). Any error -> False,
+    the caller then parses as before.
+    """
+    from depictio.api.v1.configs.logging_init import logger
+    from depictio.api.v1.services import multiqc_s3_prerender
+    from depictio.api.v1.services.multiqc.figures import (
+        MULTIQC_CACHE_TTL_SECONDS,
+        _generate_figure_cache_key,
+    )
+
+    try:
+        figures: dict[str, dict] = {}
+        for theme in ("light", "dark"):
+            key = _generate_figure_cache_key(
+                s3_locations, module, plot, dataset, theme, dc_id=dc_id
+            )
+            fig = multiqc_s3_prerender.read_figure(dc_id, key)
+            if fig is None:
+                return False
+            figures[key] = fig
+        for key, fig in figures.items():
+            cache.set(key, fig, ttl=MULTIQC_CACHE_TTL_SECONDS)
+            if disk_persist:
+                from depictio.api.v1.services import multiqc_prerender_store
+
+                multiqc_prerender_store.write_figure(dc_id, key, fig)
+        return True
+    except Exception as exc:  # noqa: BLE001 — fall back to the parse path
+        logger.warning(f"prewarm: S3 prerender probe failed for dc={dc_id}: {exc}")
+        return False
+
+
 def _warm_multiqc_components(
     components: list[dict],
     project_id,
     *,
     dedupe: bool = False,
     disk_persist: bool = False,
+    skip_if_build_locked: bool = False,
 ) -> dict:
     """Warm Redis caches for every MultiQC component in ``components``.
 
@@ -306,6 +429,15 @@ def _warm_multiqc_components(
     dict to ``multiqc_prerender_store`` so the next render survives a Redis
     flush. Disk writes are purely additive on top of Redis caching — failures
     don't stop the loop.
+
+    A figure whose CLI prerender is on S3 (``{dc_id}/prerender/``, same bare
+    cache key as the render endpoint's probe) is not re-parsed: both themes are
+    copied from S3 into Redis (and to disk when ``disk_persist``) and counted as
+    ``skipped``.
+
+    ``skip_if_build_locked=True`` (dashboard prewarm) leaves a DC alone while
+    ``build_multiqc_prerender`` holds its build lock — that task parses the same
+    DC, doing it twice in parallel only doubles the CPU/RAM.
     """
     import hashlib
 
@@ -337,6 +469,18 @@ def _warm_multiqc_components(
         dc_id = comp.get("dc_id") or comp.get("data_collection_id")
         comp_project_id = comp.get("project_id") or project_id
         s3_locations = comp.get("s3_locations") or []
+        if skip_if_build_locked and dc_id:
+            try:
+                build_locked = cache.get(_prerender_build_lock_key(dc_id)) is not None
+            except Exception:  # noqa: BLE001 — cache trouble: behave as before
+                build_locked = False
+            if build_locked:
+                logger.info(
+                    f"prewarm: build_multiqc_prerender holds the lock for dc={dc_id}; "
+                    f"skipping component {comp.get('index')} (no double parse)"
+                )
+                skipped += 1
+                continue
         if dc_id and comp_project_id:
             try:
                 live_locations = fetch_s3_locations_from_dc(str(dc_id), str(comp_project_id))
@@ -401,6 +545,24 @@ def _warm_multiqc_components(
             continue
 
         if not module or not plot:
+            continue
+
+        # CLI-shipped prerender on S3 (same probe as the render endpoint): the
+        # figures already exist, copy them instead of re-parsing the DC.
+        if dc_id and _warm_from_s3_prerender(
+            cache,
+            str(dc_id),
+            s3_locations,
+            module,
+            plot,
+            dataset,
+            disk_persist=disk_persist,
+        ):
+            logger.info(
+                f"prewarm: S3 prerender present for dc={dc_id} {module}/{plot}; "
+                f"skipping parse (index={comp.get('index')})"
+            )
+            skipped += 1
             continue
 
         # Build the figure for the light theme. ``create_multiqc_plot`` is
@@ -532,7 +694,9 @@ def prewarm_multiqc_dashboard(self, dashboard_id: str) -> dict:
         if not components:
             return {"status": "no_multiqc", "dashboard_id": dashboard_id}
 
-        counts = _warm_multiqc_components(components, project_id, dedupe=False)
+        counts = _warm_multiqc_components(
+            components, project_id, dedupe=False, skip_if_build_locked=True
+        )
 
         logger.info(
             f"prewarm_multiqc_dashboard {dashboard_id}: "
@@ -685,12 +849,19 @@ def build_multiqc_prerender(self, dc_id: str) -> dict:
     owner = self.request.id or "direct-call"
 
     # TTL matches time_limit: a slow build must not lose its lock mid-run.
-    if not cache.set_nx(lock_key, owner, ttl=1200):
+    if not cache.set_nx(lock_key, owner, ttl=MULTIQC_PRERENDER_LOCK_TTL_SECONDS):
         logger.info(
             f"build_multiqc_prerender {dc_id}: another worker holds the "
             f"lock; skipping duplicate run"
         )
         return {"status": "skipped_locked", "dc_id": str(dc_id)}
+
+    # The build lock now says "build running"; drop the queued-task marker so
+    # it does not outlive the build (see enqueue_multiqc_prerender_once).
+    try:
+        cache.delete(_prerender_enqueued_key(dc_id))
+    except Exception as exc:  # noqa: BLE001 — TTL will expire it
+        logger.warning(f"build_multiqc_prerender {dc_id}: failed to clear enqueue marker: {exc}")
 
     try:
         current_hash = _compute_s3_locations_hash(dc_id)
@@ -787,6 +958,16 @@ def build_multiqc_prerender(self, dc_id: str) -> dict:
             _logger.warning(
                 f"build_multiqc_prerender {dc_id}: failed to mark doc as failed: {doc_exc}"
             )
+        # Short cooldown: renders keep answering 202 for a minute instead of
+        # re-enqueueing a failing build on every 1.5 s poll.
+        try:
+            cache.set_nx(
+                _prerender_enqueued_key(dc_id),
+                "failed",
+                ttl=MULTIQC_PRERENDER_FAILURE_COOLDOWN_SECONDS,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return {"status": "failed", "dc_id": str(dc_id), "error": str(exc)}
     finally:
         try:
@@ -1000,6 +1181,418 @@ def prewarm_multiqc_dc_all_plots(self, dc_id: str) -> dict:
             _release_lock(cache, lock_key, owner)
         except Exception as exc:
             logger.warning(f"prewarm_multiqc_dc_all_plots: failed to clear lock {lock_key}: {exc}")
+
+
+def _runtime_args(runtime: dict) -> tuple[str, Any, Any]:
+    """``(dashboard_id, ExportUser, AnalysisState)`` from a task's ``runtime``
+    argument (``{dashboard_id, state, user}``, as the endpoints send it)."""
+    from depictio.models.models.analysis_state import AnalysisState
+    from depictio.serverless.producer_a import ExportUser
+
+    return (
+        str(runtime["dashboard_id"]),
+        ExportUser(**runtime["user"]),
+        AnalysisState.model_validate(runtime["state"]),
+    )
+
+
+#: Seconds producer A may take to build a manifest: its compute budget, its
+#: MultiQC wait and the data reads, as the static export task allows it
+#: (``depictio.serverless.export_static``, soft limit 600 s).
+MANIFEST_BUILD_S = 600
+
+
+def _report_manifest(runtime: dict) -> Any:
+    """Producer A's manifest for a report, with the requester's rights."""
+    from depictio.serverless import report
+
+    dashboard_id, user, state = _runtime_args(runtime)
+    return report.build_report_manifest(
+        dashboard_id, user, state, public=bool(runtime.get("public"))
+    )
+
+
+def _runtime_manifest(job_id: str, runtime: dict, *, required: bool) -> Any:
+    """The manifest a rendered report embeds, or ``None`` when it cannot have
+    one and the report keeps every tile's own output (``required`` raises
+    instead). A time limit always goes through: it is the task's, not the
+    manifest's."""
+    from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded
+
+    from depictio.api.v1.configs.logging_init import logger
+    from depictio.serverless import combined
+
+    try:
+        if not combined.runtime_available():
+            raise combined.RuntimeUnavailable("the static runtime is not built on this worker")
+        manifest = _report_manifest(runtime)
+    except (SoftTimeLimitExceeded, TimeLimitExceeded):
+        raise
+    except Exception as exc:  # noqa: BLE001 - the fallbacks stand in
+        if required:
+            raise
+        logger.warning(f"📄 Report {job_id}: tiles keep the export's own output ({exc})")
+        return None
+    logger.info(f"📄 Report {job_id}: manifest built for the runtime")
+    return manifest
+
+
+def _embed_runtime(
+    job_id: str, html: bytes, manifest: Any, runtime: dict, combined: dict | None
+) -> bytes:
+    """The rendered report with the runtime and ``manifest`` embedded: the
+    combined file when ``combined`` is set (whose failure fails the job), else
+    the report alone (which keeps every tile's own output on a failure)."""
+    from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded
+
+    from depictio.api.v1.configs.logging_init import logger
+    from depictio.serverless.combined import embed_runtime
+    from depictio.serverless.report import manifest_json
+
+    try:
+        result = embed_runtime(
+            html.decode("utf-8"),
+            manifest_json(manifest),
+            list(manifest.addons),
+            config=runtime.get("config"),
+            output="combined" if combined else "report",
+            default_view=(combined or {}).get("default_view") or "report",
+        )
+    except (SoftTimeLimitExceeded, TimeLimitExceeded):
+        raise
+    except Exception as exc:  # noqa: BLE001 - the fallbacks stand in
+        if combined:
+            raise
+        logger.warning(f"📄 Report {job_id}: tiles keep the export's own output ({exc})")
+        return html
+    out = result.html.encode("utf-8")
+    logger.info(
+        f"📄 Report {job_id}: runtime embedded ({len(out) / 1e6:.1f} MB; "
+        f"report's plotly.js dropped: {result.plotly_dropped / 1e6:.1f} MB)"
+    )
+    return out
+
+
+@celery_app.task(
+    bind=True,
+    name="build_report_manifest",
+    soft_time_limit=MANIFEST_BUILD_S,
+    time_limit=MANIFEST_BUILD_S + 300,
+)
+def build_report_manifest_job(self, job_id: str, runtime: dict) -> dict:
+    """A report's manifest for a reader rendering the ``.qmd`` themselves
+    (``POST /serverless/report-manifest``): built here rather than in the API
+    request, as long as a static export's build. Stored as JSON under the
+    requester's prefix; producer A's refusals fail the task, and the poll
+    answers them as the route would have."""
+    from depictio.api.v1.services.notebook_export import store
+    from depictio.serverless import report
+
+    user_id = str(runtime["user"]["id"])
+    self.update_state(state="PROGRESS", meta={"user_id": user_id, "job_id": job_id})
+    key = store.job_key(user_id, job_id, "manifest.json")
+    body = report.manifest_json(_report_manifest(runtime)).encode("utf-8")
+    store.put(key, body, "application/json")
+    return {"user_id": user_id, "job_id": job_id, "key": key, "size": len(body)}
+
+
+_REPORT_SLOT = "report"
+# A report that finds every report slot taken waits this long before asking
+# again, without holding a worker meanwhile.
+_REPORT_SLOT_RETRY_S = 30
+
+
+def _preview_workdir(preview_cache: str) -> str:
+    """The persistent workdir of one user's preview of one dashboard.
+
+    Quarto's jupyter-cache keeps the executed cells of the last preview there
+    across jobs, so the next preview of the same dashboard re-executes only
+    what changed. The root is ``preview_cache_dir`` when configured, the
+    system temporary directory's ``depictio-preview`` otherwise.
+    """
+    import shutil
+    import tempfile
+    import time
+    from pathlib import Path
+
+    root = settings.notebook_export.preview_cache_dir or str(
+        Path(tempfile.gettempdir()) / "depictio-preview"
+    )
+    workdir = Path(root) / preview_cache
+    # The workdirs of this dashboard's older data (``<user>/<dashboard>/
+    # <data identity>``) are never read again: one left untouched for a day
+    # goes, so a dashboard keeps about one cache, not one per ingestion.
+    parent = workdir.parent
+    if parent.is_dir():
+        for sibling in parent.iterdir():
+            try:
+                if (
+                    sibling != workdir
+                    and sibling.is_dir()
+                    and time.time() - sibling.stat().st_mtime > 86400
+                ):
+                    shutil.rmtree(sibling, ignore_errors=True)
+            except OSError:
+                continue
+    return str(workdir)
+
+
+@celery_app.task(
+    bind=True,
+    name="render_notebook_report",
+    # Room for the manifest the runtime embeds (producer A's build) and the
+    # optional PDF, a second render of the same document.
+    soft_time_limit=MANIFEST_BUILD_S + 2 * settings.notebook_export.render_timeout_s + 60,
+    time_limit=MANIFEST_BUILD_S + 2 * settings.notebook_export.render_timeout_s + 120,
+    # Waiting for a report slot: retried until the job's own record expires.
+    max_retries=None,
+)
+def render_notebook_report(
+    self,
+    job_id: str,
+    user_id: str,
+    notebook_key: str,
+    stem: str,
+    api_url: str,
+    runtime: dict | None = None,
+    combined: dict | None = None,
+    filename: str | None = None,
+    pdf: bool = False,
+    preview: bool = False,
+    preview_cache: str | None = None,
+    preview_force: bool = False,
+    run_as: str | None = None,
+    **_legacy: Any,
+) -> dict:
+    """Execute an exported notebook and keep the report Quarto renders from it.
+
+    ``run_as`` (an internal reader's report, #1526) mints the render's token for
+    that user (the project's owner) instead of ``user_id``, who is never stored;
+    the job and its files stay ``user_id``'s.
+
+    The notebook itself is staged in S3 by the endpoint rather than sent here:
+    an export runs to ~10 MB, which is not what a broker message is for.
+
+    The render executes the notebook against this deployment's own API with the
+    caller's rights, through a token minted here, when the work starts (a job
+    can wait in the queue), for at least the task's time limit, and revoked as
+    soon as the render is over, whichever way it ends. Every tile that is
+    rendered rather than computed costs a browser pass, which is why this is a
+    worker task and not a request.
+
+    ``runtime`` (``{dashboard_id, state, user, config}``, set when the endpoint
+    cleared the report to embed the static runtime) has this worker build the
+    dashboard's manifest in-process before the render — producer A, as the
+    static export task does — and embed the runtime and the manifest once the
+    report is rendered (``serverless/combined.py``), in place of Quarto's own
+    plotly.js. The document's last cell prints nothing meanwhile
+    (``DEPICTIO_REPORT_RUNTIME_DEFERRED``). A failed manifest leaves the report
+    with every tile's own output, and the render goes on.
+
+    ``combined`` (``{default_view}``, with ``runtime``) makes the job produce
+    the combined report + dashboard file instead: the same embedding, with the
+    "Report | Dashboard" switch on. A failed manifest then fails the job: a
+    combined file without its dashboard is not what was asked for.
+
+    ``preview_cache`` (``"<user_id>/<dashboard_id>"``, set by the report
+    editor's preview) renders into a persistent workdir of that name, where
+    Quarto's jupyter-cache keeps the executed cells across previews: a
+    text-only edit reuses the last run's outputs. ``preview_force`` maps to
+    ``--cache-refresh`` — re-execute every cell and refresh the cache with the
+    results. ``preview`` (the same editor's request) serves the report from
+    the API rather than as one download: the document was built with
+    ``embed-resources: false``, so Quarto writes it beside a
+    ``report_files/`` directory, and both are uploaded under a token minted
+    for this one job (``secrets.token_urlsafe``) — the capability URL the
+    editor's iframe opens, carried back in the result's ``preview_url``. No
+    downloadable report is kept: the preview is served, not downloaded.
+
+    At most ``report_concurrency`` reports run at once on the deployment: a
+    report holds its worker while the passes it waits on need workers too.
+    A report finding no free slot is retried later rather than holding one.
+
+    A failure is reported to the user as a sentence; Quarto's log, which can
+    carry worker paths and whatever the document printed, stays in the
+    worker's log.
+    """
+    import asyncio
+    import secrets
+
+    from beanie import init_beanie
+    from celery.exceptions import SoftTimeLimitExceeded
+    from pymongo import AsyncMongoClient
+
+    from depictio.api.v1.configs.config import MONGODB_URL
+    from depictio.api.v1.configs.logging_init import logger
+    from depictio.api.v1.services.notebook_export import jobs, store
+    from depictio.api.v1.services.notebook_export.render import (
+        RenderUnavailable,
+        render_quarto_html_files,
+        render_quarto_pdf,
+    )
+    from depictio.api.v1.services.task_tokens import mint_task_token, revoke
+    from depictio.models.models.users import TokenBeanie, UserBeanie
+    from depictio.notebook.report_runtime import RUNTIME_DEFERRED_ENV
+
+    extra_env: dict[str, str] = {}
+
+    limit_s = MANIFEST_BUILD_S + 2 * settings.notebook_export.render_timeout_s + 120
+    if not jobs.acquire_slot(
+        _REPORT_SLOT,
+        job_id,
+        capacity=settings.notebook_export.report_concurrency,
+        hold_s=limit_s,
+    ):
+        raise self.retry(countdown=_REPORT_SLOT_RETRY_S)
+
+    async def _with_beanie(action):
+        client: AsyncMongoClient = AsyncMongoClient(MONGODB_URL)
+        try:
+            await init_beanie(
+                database=client[settings.mongodb.db_name],
+                document_models=[TokenBeanie, UserBeanie],
+            )
+            return await action()
+        finally:
+            await client.close()
+
+    token: TokenBeanie | None = None
+    out_name = filename or f"{stem}.html"
+    html_key = store.job_key(user_id, job_id, out_name)
+    manifest = None
+    status = "failed"
+    try:
+        token = asyncio.run(
+            _with_beanie(
+                lambda: mint_task_token(
+                    run_as or user_id, f"notebook-report-{job_id}", limit_s + 300
+                )
+            )
+        )
+        if combined and not runtime:
+            raise RuntimeError("a combined file needs the dashboard's runtime settings")
+        if runtime:
+            self.update_state(state="PROGRESS", meta={"phase": "embedding", "job_id": job_id})
+            extra_env[RUNTIME_DEFERRED_ENV] = "1"
+            manifest = _runtime_manifest(job_id, runtime, required=bool(combined))
+        self.update_state(state="PROGRESS", meta={"phase": "rendering", "job_id": job_id})
+        notebook = store.get(notebook_key)
+        # The preview's persistent workdir: one per user and dashboard, so its
+        # Quarto cache (the executed cells) survives the job and serves the
+        # next preview of the same dashboard.
+        preview_render: dict[str, Any] = (
+            {
+                "workdir": _preview_workdir(preview_cache),
+                "cache": True,
+                "force": bool(preview_force),
+            }
+            if preview_cache
+            else {}
+        )
+        try:
+            html, report_files = render_quarto_html_files(
+                notebook,
+                stem=stem,
+                api_url=api_url,
+                api_token=token.access_token,
+                timeout_s=settings.notebook_export.render_timeout_s,
+                extra_env=extra_env,
+                **preview_render,
+            )
+        except RenderUnavailable as exc:
+            if exc.log:
+                logger.warning(f"render_notebook_report {job_id}: quarto log:\n{exc.log}")
+            raise
+        if manifest is not None and runtime:
+            self.update_state(state="PROGRESS", meta={"phase": "combining", "job_id": job_id})
+            html = _embed_runtime(job_id, html, manifest, runtime, combined)
+        self.update_state(state="PROGRESS", meta={"phase": "storing", "job_id": job_id})
+        if preview:
+            # The preview's report and its files, served by capability URL:
+            # a token minted for this one job names them in the store, and a
+            # new render is a new token, so a stale frame cannot keep serving
+            # a report the next preview replaced. (An embedded report's file
+            # set is empty — the report then carries everything itself.)
+            preview_token = secrets.token_urlsafe(32)
+            store.put(store.preview_key(preview_token, "report.html"), html, store.HTML_MEDIA_TYPE)
+            for rel, body in report_files.items():
+                store.put(
+                    store.preview_key(preview_token, rel),
+                    body,
+                    store.preview_content_type(rel),
+                )
+        else:
+            store.put(html_key, html, store.HTML_MEDIA_TYPE)
+            logger.info(f"📄 Rendered notebook report {html_key} ({len(html) / 1e6:.1f} MB)")
+        out = {
+            "status": "success",
+            "job_id": job_id,
+            "user_id": user_id,
+            "key": html_key if not preview else None,
+            "filename": out_name,
+            "size": len(html),
+        }
+        if preview:
+            out["preview_url"] = store.preview_url(preview_token)
+        if pdf:
+            # The PDF is a second render (static figures); its failure never
+            # costs the HTML report, it is reported beside it.
+            self.update_state(state="PROGRESS", meta={"phase": "pdf", "job_id": job_id})
+            try:
+                pdf_bytes = render_quarto_pdf(
+                    notebook,
+                    stem=stem,
+                    api_url=api_url,
+                    api_token=token.access_token,
+                    timeout_s=settings.notebook_export.render_timeout_s,
+                    # The runtime a PDF drops anyway: its cell asks for none.
+                    extra_env=extra_env,
+                )
+                pdf_key = store.job_key(user_id, job_id, f"{stem}.pdf")
+                store.put(pdf_key, pdf_bytes, store.PDF_MEDIA_TYPE)
+                out.update(pdf_key=pdf_key, pdf_filename=f"{stem}.pdf")
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the HTML report stands on its own
+                log = getattr(exc, "log", "")
+                logger.warning(f"render_notebook_report: PDF failed for {job_id}: {exc}\n{log}")
+                out["pdf_error"] = (
+                    str(exc) if isinstance(exc, RenderUnavailable) else "The PDF could not be made."
+                )
+        status = "success"
+        return out
+    except BaseException as exc:
+        # What the user is told: a sentence of ours, never the exception's
+        # text (a Quarto log, a worker path, what the document printed).
+        reason = (
+            str(exc)
+            if isinstance(exc, RenderUnavailable)
+            else "the report ran past its time limit"
+            if isinstance(exc, SoftTimeLimitExceeded)
+            else "the report could not be rendered (the server log has the details)"
+        )
+        logger.warning(f"render_notebook_report {job_id} failed: {exc!r}")
+        jobs.finish(job_id, "failed", reason=reason)
+        raise
+    finally:
+        # The staged notebook has served its purpose either way, and a token
+        # minted for one render outlives its usefulness the moment it ends.
+        store.delete(notebook_key)
+        jobs.release_slot(_REPORT_SLOT, job_id)
+        if status == "success":
+            jobs.finish(job_id, status)
+        try:
+            asyncio.run(_with_beanie(lambda: revoke(token)))
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 — never mask the render's own error
+            logger.warning(f"render_notebook_report: failed to revoke the token of {job_id}: {exc}")
+        try:
+            jobs.prune_reports()
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 — retention is best effort
+            logger.warning(f"render_notebook_report: pruning old reports failed: {exc}")
 
 
 # NOTE: Dash apps will import celery_app when they're created in flask_dispatcher.py

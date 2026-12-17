@@ -3,10 +3,13 @@
 # -----------------------------
 # Carries only what `depictio.api.main:app` needs at runtime: Python +
 # uv-installed deps. No Playwright (worker owns screenshots), no Dash assets.
-# The only Node artefacts it needs are two single-file bundles, built in the
-# stage below and copied in — the runtime layer itself still carries no Node:
+# The only Node artefacts it needs are two single-file bundles and the static
+# runtime, built in the stage below and copied in — the runtime layer itself
+# still carries no Node:
 #   catalog-preview.html  GET /catalog/output/{id}/preview-html
 #   embed.html            GET /export/dashboards/{id}/components/{cid}?format=html
+#   combined-runtime.*    serverless export (producer A composes the bundle
+#                         page from it) and the runtime a report embeds
 # -----------------------------
 
 # -----------------------------
@@ -29,6 +32,7 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY patches ./patches/
 COPY packages/depictio-components/package.json ./packages/depictio-components/
 COPY packages/depictio-react-core/package.json ./packages/depictio-react-core/
+COPY packages/depictio-static-core/package.json ./packages/depictio-static-core/
 COPY depictio/viewer/package.json ./depictio/viewer/
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
@@ -36,13 +40,20 @@ RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
 # ---- Source + build ----
 COPY packages ./packages/
 COPY depictio/viewer ./depictio/viewer/
+# `pnpm run icons` also scans these for icon ids named only in dashboard data
+# and the kind catalogue (scripts/generate-icon-subset.mjs), as in the
+# all-in-one image; without them a bundle draws those icons blank.
+COPY depictio/models/components/advanced_viz/schemas.py ./depictio/models/components/advanced_viz/schemas.py
+COPY depictio/projects ./depictio/projects/
 
 # Same memory caps as the viewer build: sourcemaps off, heap capped at 4 GB
 # to leave cgroup headroom for native + worker stacks.
 RUN VITE_NO_SOURCEMAP=true NODE_OPTIONS="--max-old-space-size=4096" \
     pnpm --filter depictio-viewer build:catalog-preview && \
     VITE_NO_SOURCEMAP=true NODE_OPTIONS="--max-old-space-size=4096" \
-    pnpm --filter depictio-viewer build:embed
+    pnpm --filter depictio-viewer build:embed && \
+    VITE_NO_SOURCEMAP=true NODE_OPTIONS="--max-old-space-size=4096" \
+    pnpm --filter depictio-viewer build:static
 
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58 AS base
 
@@ -113,6 +124,21 @@ COPY --from=catalog-preview-builder --chown=depictio:depictio \
 COPY --from=catalog-preview-builder --chown=depictio:depictio \
     /build/depictio/viewer/dist-embed/embed.html \
     /app/depictio/viewer/dist-embed/embed.html
+# The static runtime (`pnpm run build:static`), shipped once for both of its
+# hosts. Without it every static export fails with "static-runtime bundle not
+# built". It is also what a rendered report embeds: the API checks it is built
+# before offering the runtime in a report (the worker embeds it), and serves it
+# to a reader rendering their own .qmd (GET /serverless/report-runtime).
+COPY --from=catalog-preview-builder --chown=depictio:depictio \
+    /build/depictio/viewer/dist-static/combined-runtime.js \
+    /build/depictio/viewer/dist-static/combined-runtime.css \
+    /app/depictio/viewer/dist-static/
+# The viewer's icon subset as JSON (scripts/generate-icon-subset.mjs, run by the
+# builds above): the notebook export's icons, with no Iconify call at export
+# time. Path must match SUBSET_PATH in services/icons.py.
+COPY --from=catalog-preview-builder --chown=depictio:depictio \
+    /build/depictio/viewer/dist-icons/icon-subset.json \
+    /app/depictio/viewer/dist-icons/icon-subset.json
 
 COPY --chown=depictio:depictio docker-images/run_fastapi.sh /app/run_fastapi.sh
 RUN chmod +x /app/run_fastapi.sh

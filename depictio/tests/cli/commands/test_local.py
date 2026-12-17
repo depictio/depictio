@@ -106,6 +106,24 @@ def test_server_env_keeps_the_realtime_opt_in_and_only_that(paths, monkeypatch):
     assert "DEPICTIO_EVENTS_REDIS_DB" not in env
 
 
+def test_server_env_keeps_the_offline_output_switches(paths, monkeypatch):
+    # Off by default on the server; a local user turns them on from their shell.
+    monkeypatch.setenv("DEPICTIO_NOTEBOOK_EXPORT_ENABLED", "true")
+    monkeypatch.setenv("DEPICTIO_NOTEBOOK_EXPORT_RENDER_ENABLED", "true")
+    monkeypatch.setenv("DEPICTIO_REPORT_EDITOR_ENABLED", "true")
+    monkeypatch.setenv("DEPICTIO_STATIC_EXPORT_ENABLED", "true")
+    ports = {"api": 1, "mongo": 2, "redis": 3, "s3": 4}
+    env = server_env(paths, ports, SECRETS, "none", False)
+
+    for key in (
+        "DEPICTIO_NOTEBOOK_EXPORT_ENABLED",
+        "DEPICTIO_NOTEBOOK_EXPORT_RENDER_ENABLED",
+        "DEPICTIO_REPORT_EDITOR_ENABLED",
+        "DEPICTIO_STATIC_EXPORT_ENABLED",
+    ):
+        assert env[key] == "true", key
+
+
 def test_server_env_keeps_the_export_api_settings(paths, monkeypatch):
     monkeypatch.setenv("DEPICTIO_FASTAPI_EMBED_ENABLED", "true")
     monkeypatch.setenv("DEPICTIO_FASTAPI_EMBED_ALLOWED_ORIGINS", "http://localhost:8899")
@@ -297,6 +315,10 @@ def test_state_reads_an_older_file_and_writes_the_same_keys(paths):
         "screenshots",
         "data_roots",
         "start_times",
+        "code_path",
+        "reload",
+        "base_path",
+        "public_url",
     }
 
 
@@ -477,6 +499,152 @@ def test_a_failed_download_is_an_actionable_error(paths, monkeypatch):
         LocalStackError, match="conda-forge: connection refused. Check your network"
     ):
         local_stack.ensure_binaries(paths, log=lambda _: None)
+
+
+def _services_prefix(tmp_path, monkeypatch, **manifest):
+    """A prefix laid out as docker-images/allinone/install_services.py leaves it."""
+    prefix = tmp_path / "services"
+    (prefix / "bin").mkdir(parents=True)
+    for name in local_stack.NATIVE_BINARIES:
+        (prefix / "bin" / name).write_text("#!/bin/sh\n")
+    record = {
+        "specs": local_stack.CONDA_SPECS,
+        "platform": local_stack.conda_platform(),
+        "packages": {"mongodb": "8.0.23", "redis-server": "8.10.3", "seaweedfs": "4.53"},
+    }
+    (prefix / local_stack.SPECS_MARKER).write_text(json.dumps({**record, **manifest}))
+    monkeypatch.setenv(local_stack.SERVICES_PREFIX_ENV, str(prefix))
+    return prefix
+
+
+def _no_rattler(monkeypatch):
+    """py-rattler unimportable (the all-in-one image has no [local] extra), so any
+    attempt to download fails the test."""
+    monkeypatch.setitem(sys.modules, "rattler", None)
+
+
+def test_preinstalled_services_are_used_and_nothing_is_downloaded(paths, tmp_path, monkeypatch):
+    prefix = _services_prefix(tmp_path, monkeypatch)
+    _no_rattler(monkeypatch)
+    logged = []
+
+    local_stack.ensure_binaries(paths, log=logged.append)
+
+    assert paths.env == prefix
+    assert paths.bin("mongod") == prefix / "bin" / "mongod"
+    assert not (paths.home / "env").exists()
+    assert logged == []
+
+
+def test_without_a_services_prefix_every_home_shares_the_cached_binaries(paths, tmp_path):
+    assert paths.env == local_stack.shared_env_dir()
+    assert paths.env.parent == local_stack.cache_root() / "env"
+    assert Paths(tmp_path / "other-home").env == paths.env
+
+
+def test_an_exact_pin_within_conda_specs_is_accepted(paths, tmp_path, monkeypatch):
+    """An image built with SERVICES_SPECS="mongodb 8.0.23;..." records other specs,
+    but versions CONDA_SPECS allows."""
+    specs = ["mongodb 8.0.23", "redis-server 8.10.3", "seaweedfs 4.53"]
+    _services_prefix(tmp_path, monkeypatch, specs=specs)
+    _no_rattler(monkeypatch)
+    local_stack.ensure_binaries(paths, log=lambda _: None)
+
+
+@pytest.mark.parametrize(
+    ("manifest", "error"),
+    [
+        (
+            {"packages": {"mongodb": "7.0.14", "redis-server": "8.0.2", "seaweedfs": "4.1"}},
+            "hold mongodb 7.0.14, this depictio needs mongodb 8.0.",
+        ),
+        (
+            {"packages": {"mongodb": "8.0.23", "redis-server": "8.0.2"}},
+            "hold seaweedfs \\(none\\)",
+        ),
+        ({"platform": "osx-arm64-not-this-one"}, "installed for platform"),
+        # A marker without versions, as ensure_binaries writes it.
+        (
+            {"packages": None, "specs": ["mongodb 7.0.*", "redis-server 8.*", "seaweedfs 4.*"]},
+            "installed for specs",
+        ),
+    ],
+)
+def test_a_mismatched_services_prefix_fails_instead_of_downloading(
+    paths, tmp_path, monkeypatch, manifest, error
+):
+    _services_prefix(tmp_path, monkeypatch, **manifest)
+    _no_rattler(monkeypatch)
+    with pytest.raises(LocalStackError, match=f"{error}.*unset DEPICTIO_SERVICES_PREFIX"):
+        local_stack.ensure_binaries(paths, log=lambda _: None)
+    assert not (paths.home / "env").exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "wanted", "ok"),
+    [
+        ("8.0.23", "8.0.*", True),
+        ("8.0", "8.0.*", True),
+        ("8.1.0", "8.0.*", False),
+        ("80.0.1", "8.*", False),
+        ("4.53", "4.53", True),
+        ("4.531", "4.53", False),
+    ],
+)
+def test_service_versions_are_held_to_their_series(version, wanted, ok):
+    assert local_stack._version_matches(version, wanted) is ok
+
+
+def test_a_services_prefix_without_a_manifest_or_a_binary_is_refused(paths, tmp_path, monkeypatch):
+    prefix = _services_prefix(tmp_path, monkeypatch)
+    _no_rattler(monkeypatch)
+    (prefix / "bin" / "weed").unlink()
+    with pytest.raises(LocalStackError, match="weed missing from"):
+        local_stack.ensure_binaries(paths, log=lambda _: None)
+    (prefix / local_stack.SPECS_MARKER).unlink()
+    with pytest.raises(LocalStackError, match="missing or unreadable"):
+        local_stack.ensure_binaries(paths, log=lambda _: None)
+
+
+def test_the_conda_platform_is_read_without_rattler(monkeypatch):
+    _no_rattler(monkeypatch)
+    for sys_platform, machine, expected in [
+        ("linux", "x86_64", "linux-64"),
+        ("linux", "aarch64", "linux-aarch64"),
+        ("darwin", "arm64", "osx-arm64"),
+        ("darwin", "x86_64", "osx-64"),
+    ]:
+        monkeypatch.setattr(local_stack.sys, "platform", sys_platform)
+        monkeypatch.setattr(local_stack.platform, "machine", lambda m=machine: m)
+        assert local_stack.conda_platform() == expected
+
+
+def test_install_services_writes_the_manifest_local_up_checks():
+    """docker-images/allinone/install_services.py reads CONDA_SPECS from local_stack.py
+    and records them under the marker name ensure_binaries checks."""
+    from pathlib import Path
+
+    script = Path(local_stack.__file__).parents[3] / "docker-images/allinone/install_services.py"
+    if not script.is_file():
+        pytest.skip("not a source checkout")
+    text = script.read_text()
+    assert f'"{local_stack.SPECS_MARKER}"' in text
+    assert '{"specs": specs, "platform": platform, "packages": services}' in text
+
+
+def test_mongod_puts_no_unix_socket_in_tmp():
+    """A /tmp/mongodb-<port>.sock left by another user on a shared node aborts ours."""
+    source = open(local_stack.__file__, encoding="utf-8").read()
+    assert '"--nounixsocket"' in source
+
+
+def test_seaweedfs_sockets_are_per_user():
+    """A shared /tmp: another user's stale socket must not be ours."""
+    uid = os.getuid()
+    assert local_stack.seaweedfs_socket_flags(9123, 8899) == [
+        f"-s3.localSocket=/tmp/seaweedfs-u{uid}-s3-9123.sock",
+        f"-filer.localSocket=/tmp/seaweedfs-u{uid}-filer-8899.sock",
+    ]
 
 
 def test_port_is_free_sees_a_wildcard_listener():
@@ -1313,3 +1481,24 @@ def test_find_server_processes_finds_our_services_only(paths):
         for proc in (ours, other, elsewhere):
             proc.kill()
             proc.wait()
+
+
+@pytest.mark.parametrize(
+    ("base_path", "public_url", "expected"),
+    [
+        ("", "", "http://127.0.0.1:8058/dashboards"),
+        ("/user/x/proxy/8058", "", "/user/x/proxy/8058/dashboards"),
+        ("/u/x", "https://hub.example.org/u/x", "https://hub.example.org/u/x/dashboards"),
+    ],
+)
+def test_dashboards_url_is_where_the_reader_opens_them(base_path, public_url, expected):
+    state = State(ports={"api": 8058}, base_path=base_path, public_url=public_url)
+    assert state.dashboards_url == expected
+
+
+def test_server_env_hands_the_base_path_to_the_api(paths, monkeypatch):
+    monkeypatch.setenv("DEPICTIO_FASTAPI_BASE_PATH", "/from/the/shell")
+    ports = {"mongo": 1, "redis": 2, "s3": 3, "api": 4}
+    assert "DEPICTIO_FASTAPI_BASE_PATH" not in server_env(paths, ports, SECRETS, "none", False)
+    env = server_env(paths, ports, SECRETS, "none", False, base_path="/user/x/proxy/4")
+    assert env["DEPICTIO_FASTAPI_BASE_PATH"] == "/user/x/proxy/4"

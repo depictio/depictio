@@ -27,7 +27,7 @@ import { resolveSectionColor } from './SectionIcon';
 import ComponentRenderer from './ComponentRenderer';
 import { withSectionStyles } from './figureStyle';
 import { normalizeLayout, responsiveLayouts, SectionSummary } from './DashboardGrid';
-import { fitLayoutHeights, GRID_ROW_GAP_PX, SPLIT_ROW_PX, useAutofitHeights } from './autofit';
+import { fitLayoutHeights, GRID_GAP_PX, SPLIT_ROW_PX, useAutofitHeights } from './autofit';
 import { FilterStripSection, SectionFilterBar } from './interactive/strip/FilterStrip';
 import { hasSectionBar, isStripSection, sectionRuns } from './interactive/strip/stripLayout';
 import {
@@ -352,7 +352,7 @@ const PersistentSectionsHost: React.FC<PersistentSectionsHostProps> = ({
       // Same asymmetric gap as the main grid, from the same
       // constants: gridConfig.ts's header warns these two
       // surfaces must not drift.
-      margin={[12, GRID_ROW_GAP_PX]}
+      margin={[GRID_GAP_PX, GRID_GAP_PX]}
       containerPadding={[0, 0]}
       isDraggable={false}
       isResizable={false}

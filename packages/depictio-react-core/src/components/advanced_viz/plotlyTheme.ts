@@ -7,11 +7,16 @@
  * subaxis, legend, annotation, coloraxis, and trace colorbar so we don't
  * depend on Plotly's (unreliable) template-vs-layout precedence rules.
  *
- * All colour values come from the Mantine theme — no hardcoded literals.
+ * Text, grid, zero-line and hover tokens, the font and the default colorway
+ * come from depictio's shared plot palette (`plotChrome` / `PLOT_FONT_FAMILY` /
+ * `categoricalPalette`); a brand colorway on the theme wins over the palette.
  */
 import type { MantineTheme } from '@mantine/core';
+import { withReadableTitle } from './axisTitle';
 
 import { brandColorway } from '../../colors';
+import { PLOT_FONT_FAMILY, PLOT_FONT_SIZES } from '../../palettes.generated';
+import { categoricalPalette, plotChrome } from '../../palettes';
 import { applyChromePlotly } from '../../chrome/plotlyPatch';
 
 export interface PlotlyThemeColors {
@@ -19,19 +24,25 @@ export interface PlotlyThemeColors {
   gridColor: string;
   zeroLineColor: string;
   bgColor: string;
-  /** The brand's categorical hues, or undefined on an unbranded instance —
-   *  where Plotly's own default cycle is the right answer. */
-  colorway?: string[];
+  hoverBg: string;
+  hoverBorder: string;
+  hoverText: string;
+  /** The brand's categorical hues, else depictio's shared palette for the scheme. */
+  colorway: string[];
 }
 
 export function plotlyThemeColors(isDark: boolean, theme: MantineTheme): PlotlyThemeColors {
-  const colorway = brandColorway(theme);
+  const scheme = isDark ? 'dark' : 'light';
+  const chrome = plotChrome(scheme);
   return {
-    textColor: isDark ? theme.colors.gray[2] : theme.colors.gray[8],
-    gridColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-    zeroLineColor: isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)',
+    textColor: chrome.text,
+    gridColor: chrome.grid,
+    zeroLineColor: chrome.zero,
     bgColor: 'rgba(0,0,0,0)',
-    colorway: colorway ?? undefined,
+    hoverBg: chrome.hover_bg,
+    hoverBorder: chrome.hover_border,
+    hoverText: chrome.hover_text,
+    colorway: brandColorway(theme, isDark) ?? [...categoricalPalette(null, scheme)],
   };
 }
 
@@ -45,8 +56,8 @@ export function plotlyThemeFragment(isDark: boolean, theme: MantineTheme) {
     template: isDark ? 'plotly_dark' : 'plotly_white',
     plot_bgcolor: c.bgColor,
     paper_bgcolor: c.bgColor,
-    font: { color: c.textColor },
-    ...(c.colorway ? { colorway: c.colorway } : {}),
+    font: { family: PLOT_FONT_FAMILY, size: PLOT_FONT_SIZES.base, color: c.textColor },
+    colorway: c.colorway,
   };
 }
 
@@ -59,8 +70,8 @@ export function plotlyAxisOverrides(isDark: boolean, theme: MantineTheme) {
     gridcolor: c.gridColor,
     zerolinecolor: c.zeroLineColor,
     linecolor: c.gridColor,
-    tickfont: { color: c.textColor },
-    title: { font: { color: c.textColor } },
+    tickfont: { size: PLOT_FONT_SIZES.tick, color: c.textColor },
+    title: { font: { size: PLOT_FONT_SIZES.axis_title, color: c.textColor } },
   };
 }
 
@@ -71,14 +82,16 @@ function retintAxis(axis: unknown, c: PlotlyThemeColors): Record<string, unknown
   a.zerolinecolor = c.zeroLineColor;
   a.linecolor = c.gridColor;
   const tickfont = (a.tickfont || {}) as Record<string, unknown>;
-  a.tickfont = { ...tickfont, color: c.textColor };
+  // Sizes are the shared plot palette's where the figure set none of its own.
+  a.tickfont = { size: PLOT_FONT_SIZES.tick, ...tickfont, color: c.textColor };
   if (a.title != null) {
+    const size = PLOT_FONT_SIZES.axis_title;
     if (typeof a.title === 'string') {
-      a.title = { text: a.title, font: { color: c.textColor } };
+      a.title = { text: a.title, font: { size, color: c.textColor } };
     } else {
       const t = a.title as Record<string, unknown>;
       const tf = (t.font || {}) as Record<string, unknown>;
-      a.title = { ...t, font: { ...tf, color: c.textColor } };
+      a.title = { ...t, font: { size, ...tf, color: c.textColor } };
     }
   }
   return a;
@@ -87,7 +100,10 @@ function retintAxis(axis: unknown, c: PlotlyThemeColors): Record<string, unknown
 function retintColorbar(holder: Record<string, unknown>, c: PlotlyThemeColors): Record<string, unknown> {
   const cb = ((holder.colorbar || {}) as Record<string, unknown>) ?? {};
   const tickfont = (cb.tickfont || {}) as Record<string, unknown>;
-  const next: Record<string, unknown> = { ...cb, tickfont: { ...tickfont, color: c.textColor } };
+  const next: Record<string, unknown> = {
+    ...cb,
+    tickfont: { size: PLOT_FONT_SIZES.colorbar_tick, ...tickfont, color: c.textColor },
+  };
   if (cb.title != null) {
     if (typeof cb.title === 'string') {
       next.title = { text: cb.title, font: { color: c.textColor } };
@@ -118,7 +134,7 @@ export function applyLayoutTheme(
       key.startsWith('yaxis') ||
       key.startsWith('zaxis')
     ) {
-      out[key] = retintAxis(out[key], c);
+      out[key] = withReadableTitle(retintAxis(out[key], c));
     } else if (key === 'scene' || key.startsWith('scene')) {
       const scene = { ...((out[key] || {}) as Record<string, unknown>) };
       for (const sk of ['xaxis', 'yaxis', 'zaxis']) {
@@ -127,14 +143,15 @@ export function applyLayoutTheme(
       scene.bgcolor = c.bgColor;
       out[key] = scene;
     } else if (key === 'coloraxis' && typeof out[key] === 'object' && out[key] != null) {
-      out[key] = retintColorbar(out[key] as Record<string, unknown>, c);
+      const axis = retintColorbar(out[key] as Record<string, unknown>, c);
+      out[key] = axis.colorbar ? { ...axis, colorbar: withReadableTitle(axis.colorbar) } : axis;
     } else if (key === 'annotations' && Array.isArray(out[key])) {
       out[key] = (out[key] as Array<Record<string, unknown>>).map((a) => {
         const font = (a.font || {}) as Record<string, unknown>;
         // Only retint annotations that didn't pick an explicit colour — leave
         // colour-coded ones (tier badges, signed-effect labels) untouched.
         if (font.color != null) return a;
-        return { ...a, font: { ...font, color: c.textColor } };
+        return { ...a, font: { size: PLOT_FONT_SIZES.annotation, ...font, color: c.textColor } };
       });
     } else if (key === 'legend' && typeof out[key] === 'object' && out[key] != null) {
       const legend = out[key] as Record<string, unknown>;
@@ -143,7 +160,7 @@ export function applyLayoutTheme(
       const titleFont = (titleObj.font || {}) as Record<string, unknown>;
       out[key] = {
         ...legend,
-        font: { ...font, color: c.textColor },
+        font: { size: PLOT_FONT_SIZES.legend, ...font, color: c.textColor },
         bgcolor: c.bgColor,
         title:
           legend.title != null
@@ -153,7 +170,7 @@ export function applyLayoutTheme(
     } else if (key === 'title' && typeof out[key] === 'object' && out[key] != null) {
       const t = out[key] as Record<string, unknown>;
       const tf = (t.font || {}) as Record<string, unknown>;
-      out[key] = { ...t, font: { ...tf, color: c.textColor } };
+      out[key] = { ...t, font: { size: PLOT_FONT_SIZES.title, ...tf, color: c.textColor } };
     }
   }
 
@@ -165,10 +182,27 @@ export function applyLayoutTheme(
     template: isDark ? 'plotly_dark' : 'plotly_white',
     plot_bgcolor: c.bgColor,
     paper_bgcolor: c.bgColor,
-    font: { ...((out.font || {}) as Record<string, unknown>), color: c.textColor },
+    font: {
+      family: PLOT_FONT_FAMILY,
+      size: PLOT_FONT_SIZES.base,
+      ...((out.font || {}) as Record<string, unknown>),
+      color: c.textColor,
+    },
+    // A figure's own hover label keeps what it set; the rest is the palette's.
+    hoverlabel: {
+      bgcolor: c.hoverBg,
+      bordercolor: c.hoverBorder,
+      ...((out.hoverlabel || {}) as Record<string, unknown>),
+      font: {
+        size: PLOT_FONT_SIZES.hover,
+        color: c.hoverText,
+        ...(((out.hoverlabel || {}) as Record<string, unknown>).font as Record<string, unknown> | undefined),
+      },
+    },
     // Plotly only reaches for the colorway on traces that named no colour of
     // their own, so a figure that colours its traces explicitly is untouched.
-    ...(c.colorway ? { colorway: c.colorway } : {}),
+    // A brand wins; otherwise the figure's own colorway, then the shared palette.
+    colorway: brandColorway(theme, isDark) ?? out.colorway ?? c.colorway,
   }, isDark ? 'dark' : 'light');
 }
 
@@ -189,7 +223,7 @@ export function applyDataTheme(
       const retinted = retintColorbar({ colorbar: t.colorbar }, c) as {
         colorbar: Record<string, unknown>;
       };
-      t.colorbar = retinted.colorbar;
+      t.colorbar = withReadableTitle(retinted.colorbar);
     }
     if (t.marker != null && typeof t.marker === 'object') {
       const marker = { ...(t.marker as Record<string, unknown>) };
@@ -197,7 +231,7 @@ export function applyDataTheme(
         const retinted = retintColorbar({ colorbar: marker.colorbar }, c) as {
           colorbar: Record<string, unknown>;
         };
-        marker.colorbar = retinted.colorbar;
+        marker.colorbar = withReadableTitle(retinted.colorbar);
       }
       t.marker = marker;
     }

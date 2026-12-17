@@ -25,6 +25,7 @@ import {
   regenerateMigrationThumbnails,
   rejectMigrationRequest,
   revalidateMigrationRequest,
+  appUrl,
 } from 'depictio-react-core';
 import type { MigrationDashboardSummary, MigrationRequestDetail } from 'depictio-react-core';
 
@@ -368,7 +369,7 @@ export const RequestDetail: React.FC<DetailProps> = ({ requestId, onClose, onCha
           {detail.status === 'imported' && detail.result?.project_id && (
             <Button
               component="a"
-              href={`/projects/${detail.result.project_id}`}
+              href={appUrl(`/projects/${detail.result.project_id}`)}
               size="compact-sm"
               variant="light"
               leftSection={<Icon icon="mdi:open-in-new" width={14} />}

@@ -1,14 +1,17 @@
 """
 Dashboard CLI commands.
 
-Provides three simple commands for dashboard YAML management:
+Provides simple commands for dashboard YAML management:
 - validate: Validate a YAML file locally (and optionally against server schema)
 - import: Import YAML to server (project from YAML or --project override)
-- export: Export dashboard from server to YAML
+- export: Export a dashboard from the server: YAML, Quarto, rendered report or offline HTML
+- build-static: Build a backend-less static bundle from a spec + local Parquet
+- combine-report: Turn a rendered report into the combined report + dashboard file
 """
 
 import os
 import re
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import quote
@@ -17,6 +20,16 @@ import httpx
 import typer
 from rich.console import Console
 
+from depictio.cli.cli.utils.dashboard_export import (
+    DEFAULT_POLL_INTERVAL_S,
+    DEFAULT_TIMEOUT_S,
+    NOTEBOOK_FORMATS,
+    ExportError,
+    ExportFormat,
+    PdfStyle,
+    ReportTheme,
+    export_via_api,
+)
 from depictio.cli.cli.utils.server_target import (
     DEFAULT_CLI_CONFIG,
     DashboardServerOption,
@@ -721,25 +734,474 @@ def import_yaml(
         raise typer.Exit(1)
 
 
+@app.command("build-static")
+def build_static(
+    spec: Annotated[
+        Path, typer.Option("--spec", help="Dashboard spec (DashboardDataLite YAML or JSON)")
+    ],
+    data: Annotated[
+        Path,
+        typer.Option(
+            "--data",
+            help=(
+                "Data directory: {data}/{workflow_tag}/{data_collection_tag}.parquet, "
+                "or an explicit tag→path map in {data}/data.yaml"
+            ),
+        ),
+    ],
+    out: Annotated[
+        Path, typer.Option("--out", "-o", help="Output HTML path (single-file bundle)")
+    ] = Path("dashboard-static.html"),
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Preflight only: print the per-component live/frozen/omitted table, write nothing",
+        ),
+    ] = False,
+    mode: Annotated[
+        str, typer.Option("--mode", help="Bundle delivery mode (phase 1: single-file only)")
+    ] = "single-file",
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the built bundle in a browser tab")
+    ] = False,
+    python_runtime: Annotated[
+        str,
+        typer.Option(
+            "--python-runtime",
+            help=(
+                "Embed the optional Python runtime (Pyodide): 'off' (default), 'auto' when a "
+                "tile it can make live exists (a code figure the transpiler refused, a group "
+                "comparison, a PCA/PCoA/t-SNE embedding), or 'on'. Adds ~50 MB; the files "
+                "are fetched once and verified against a pin."
+            ),
+        ),
+    ] = "off",
+) -> None:
+    """Build a backend-less static dashboard bundle (serverless producer B).
+
+    Reads a DashboardDataLite spec plus local Parquet files and emits one
+    self-contained HTML file — no running Depictio instance, no Mongo, no S3.
+    Components the producer cannot serve live are frozen at the default filter
+    state or omitted with a reason; use --check to see the tier table first.
+
+    Example:
+        depictio dashboard build-static --spec dashboard.yaml --data ./parquet/ --out bundle.html
+        depictio dashboard build-static --spec dashboard.yaml --data ./parquet/ --check
+    """
+    from depictio.models.models.serverless import BundleMode
+    from depictio.serverless.preflight import classify_spec, print_links_summary, print_tier_table
+    from depictio.serverless.producer_b import (
+        ProducerBError,
+        build_link_configs,
+        build_manifest,
+        load_spec,
+        render_bundle_html,
+    )
+
+    try:
+        bundle_mode = BundleMode(mode)
+    except ValueError:
+        console.print(f"[red]Error: unknown mode {mode!r} (phase 1 supports 'single-file')[/red]")
+        raise typer.Exit(1)
+
+    try:
+        lite = load_spec(spec)
+    except (ProducerBError, ValueError) as e:
+        console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+
+    console.print(f"[cyan]Spec:[/cyan] {spec}  ({lite.title!r}, {len(lite.components)} components)")
+
+    if check:
+        print_tier_table(classify_spec(lite), console)
+        print_links_summary(build_link_configs(lite)[1], console)
+        console.print("[dim]Preflight only (--check): nothing written.[/dim]")
+        raise typer.Exit(0)
+
+    try:
+        result = build_manifest(lite, data, mode=bundle_mode, python_runtime=python_runtime)
+        html = render_bundle_html(result.manifest)
+    except ProducerBError as e:
+        console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+
+    print_tier_table(result.tier_rows, console)
+    print_links_summary(result.link_rows, console)
+
+    manifest = result.manifest
+    for dc_id, ref in manifest.data_refs.items():
+        console.print(
+            f"  [dim]dc {dc_id}[/dim]: {ref.rows} rows × {len(ref.columns)} cols, "
+            f"{ref.size_bytes / 1024:.1f} KiB parquet"
+        )
+
+    from depictio.cli.cli.commands.catalog import _emit_html
+
+    size_mb = len(html.encode("utf-8")) / 1_048_576
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _emit_html(
+        html,
+        out,
+        f"✓ Static bundle written: {out} ({size_mb:.2f} MB)",
+        no_open=not open_browser,
+    )
+
+
+@app.command("export-static")
+def export_static_cmd(
+    dashboard_id: Annotated[str, typer.Argument(help="Dashboard ID (Mongo ObjectId) to export")],
+    out: Annotated[
+        Path, typer.Option("--out", "-o", help="Output HTML path (single-file bundle)")
+    ] = Path("dashboard-static.html"),
+    mode: Annotated[
+        str, typer.Option("--mode", help="Bundle delivery mode (phase 2: single-file only)")
+    ] = "single-file",
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help=(
+                "Preflight only: print the per-component live/frozen/omitted table, write "
+                "nothing. Reads the data collections and runs the binder, so the tiers are "
+                "the real ones — a few seconds, not instant."
+            ),
+        ),
+    ] = False,
+    single_tab: Annotated[
+        bool,
+        typer.Option(
+            "--single-tab",
+            help=(
+                "Export only this tab. Default: the whole tab family it belongs to, "
+                "entered on this tab."
+            ),
+        ),
+    ] = False,
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the built bundle in a browser tab")
+    ] = False,
+    user_email: Annotated[
+        str | None,
+        typer.Option(
+            "--user",
+            help=(
+                "Email of the acting user (permission checks: viewer for --check, "
+                "owner for the build). Defaults to the instance's admin account."
+            ),
+        ),
+    ] = None,
+    python_runtime: Annotated[
+        str,
+        typer.Option(
+            "--python-runtime",
+            help=(
+                "Embed the optional Python runtime (Pyodide): 'off' (default), 'auto' when a "
+                "tile it can make live exists — a code figure the transpiler refused, a group "
+                "comparison, a PCA/PCoA/t-SNE embedding — or 'on'. Adds ~50 MB; "
+                "--check prints the exact figure."
+            ),
+        ),
+    ] = "off",
+) -> None:
+    """Export a static bundle from a RUNNING instance (serverless producer A).
+
+    `depictio dashboard export <id> --format static` builds the same file through
+    the server's API instead, with the CLI token and no access to its services.
+
+    Runs fully local against the instance's backing services — MongoDB and
+    S3/MinIO must be reachable from this process (configure via the standard
+    DEPICTIO_MONGODB_* / DEPICTIO_MINIO_* environment variables, exactly as the
+    API reads them). There is intentionally no HTTP path: the export calls the
+    server render pipeline in-process (the API-endpoint flavour is producer C,
+    RFC §3.3). Run it on the instance host, inside the backend container, or
+    anywhere with port-forwards to Mongo + S3.
+
+    Components the static runtime can serve live (cards, filters, text) ship
+    their data; everything else is frozen at the default filter state or
+    omitted with a reason — use --check to see the tier table first.
+
+    The bundle carries the dashboard's whole TAB FAMILY (one copy of each data
+    collection, however many tabs read it), entered on the tab you named. Pass
+    --single-tab for just that tab.
+
+    Example:
+        depictio dashboard export-static 6824cb3b89d2b72169309737 --check
+        depictio dashboard export-static 6824cb3b89d2b72169309737 --out bundle.html
+        depictio dashboard export-static 6824cb3b89d2b72169309737 --single-tab
+    """
+    from depictio.models.models.serverless import BundleMode
+
+    try:
+        bundle_mode = BundleMode(mode)
+    except ValueError:
+        console.print(f"[red]Error: unknown mode {mode!r} (phase 2 supports 'single-file')[/red]")
+        raise typer.Exit(1)
+
+    # Importing producer A pulls in the API's Mongo/S3 modules; DEPICTIO_CONTEXT
+    # is already "CLI" (set by the depictio entrypoint), which skips the
+    # server-only Settings secret validation.
+    from depictio.serverless.preflight import print_links_summary, print_tier_table
+    from depictio.serverless.producer_a import ProducerAError, export_static
+    from depictio.serverless.producer_b import ProducerBError
+
+    try:
+        result = export_static(
+            dashboard_id,
+            out_path=None if check else out,
+            mode=bundle_mode,
+            check=check,
+            user=user_email,
+            single_tab=single_tab,
+            python_runtime=python_runtime,
+        )
+    except (ProducerAError, ProducerBError) as e:
+        console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+    except Exception as e:  # Mongo/S3 unreachable, auth, ...
+        console.print(f"[red]Error: {e}[/red]")
+        console.print(
+            "[yellow]Hint: export-static needs the instance's MongoDB and S3 reachable "
+            "from this process (DEPICTIO_MONGODB_* / DEPICTIO_MINIO_* env vars).[/yellow]"
+        )
+        raise typer.Exit(1)
+
+    # A family export gets the per-tab breakdown; a single-tab one keeps the
+    # flat table it always had.
+    print_tier_table(result.tier_rows, console, tabs=result.tabs if len(result.tabs) > 1 else None)
+    print_links_summary(result.link_rows, console)
+    py = result.python or {}
+    if py.get("candidates"):
+        state = "embedded" if py.get("embedded") else "not embedded"
+        console.print(
+            f"Python runtime (Pyodide {py.get('version')}): {state} — "
+            f"{len(py['candidates'])} tile(s) it makes live, "
+            f"+{(py.get('bytes') or py.get('bytes_if_embedded') or 0) / 1e6:.1f} MB "
+            f"(--python-runtime {python_runtime})"
+        )
+
+    if check:
+        console.print("[dim]Preflight only (--check): nothing written.[/dim]")
+        raise typer.Exit(0)
+
+    manifest = result.manifest
+    assert manifest is not None
+    for dc_id, ref in manifest.data_refs.items():
+        console.print(
+            f"  [dim]dc {dc_id}[/dim]: {ref.rows} rows × {len(ref.columns)} cols, "
+            f"{ref.size_bytes / 1024:.1f} KiB parquet"
+        )
+
+    size_mb = out.stat().st_size / 1_048_576
+    console.print(f"[green]✓ Static bundle written: {out} ({size_mb:.2f} MB)[/green]")
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(out.resolve().as_uri())
+
+
+class DefaultView(str, Enum):
+    report = "report"
+    dashboard = "dashboard"
+
+
+@app.command("combine-report")
+def combine_report_cmd(
+    report: Annotated[
+        Path,
+        typer.Argument(
+            help=(
+                "A rendered report that embeds the dashboard's runtime (the server's "
+                "'Report only' download, or `quarto render` of an export made by an owner)"
+            ),
+            exists=True,
+            dir_okay=False,
+        ),
+    ],
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out", "-o", help="Output HTML path (default: <report>-report-dashboard.html)"
+        ),
+    ] = None,
+    default_view: Annotated[
+        DefaultView,
+        typer.Option("--default-view", help="The view the file opens on"),
+    ] = DefaultView.report,
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the combined file in a browser tab")
+    ] = False,
+) -> None:
+    """Turn a rendered report into the combined report + dashboard file.
+
+    Offline, from the file alone: a report that embeds the dashboard's runtime
+    already holds the whole interactive dashboard (one runtime serves both);
+    this turns its "Report | Dashboard" switch on — one filter state across
+    both views. The server's default export produces the same file directly.
+
+    Example:
+        depictio dashboard combine-report penguins.html --out penguins-all.html
+    """
+    from depictio.serverless import combined
+
+    html = report.read_text(encoding="utf-8")
+    try:
+        html = combined.set_output(html, "combined", default_view.value)
+    except ValueError:
+        console.print(
+            "[red]Error: this report does not embed the dashboard's runtime. Render it with "
+            "the runtime embedded (the server's report, or an export made by an owner).[/red]"
+        )
+        raise typer.Exit(1)
+    target = out or report.with_name(combined.combined_filename(report.stem))
+    target.write_text(html, encoding="utf-8")
+    size_mb = target.stat().st_size / 1_048_576
+    console.print(f"[green]✓ Report + dashboard written: {target} ({size_mb:.2f} MB)[/green]")
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(target.resolve().as_uri())
+
+
+def _export_through_api(
+    export_format: ExportFormat,
+    dashboard_id: str,
+    server: str | None,
+    config_path: str | None,
+    api_url: str | None,
+    **options: Any,
+) -> None:
+    """`export` for every format but yaml: the server's export API, then the file."""
+    config_file = resolve_server(server, config_path, legacy_option="--config")
+    try:
+        api_url, headers = _connect(config_file, api_url)
+    except typer.Exit:
+        raise
+    except Exception as e:
+        console.print(f"[red]Error loading CLI config: {e}[/red]")
+        console.print(_CONFIG_HINT)
+        raise typer.Exit(1)
+
+    try:
+        target = export_via_api(
+            export_format, dashboard_id, api_url, headers, console=console, **options
+        )
+    except ExportError as e:
+        console.print(f"[red]Error: {e.message}[/red]")
+        if e.connect_failed:
+            _say_local_server_hint(config_file)
+        raise typer.Exit(e.exit_code)
+    size_mb = target.stat().st_size / 1_048_576
+    console.print(f"[green]✓ Dashboard exported to: {target} ({size_mb:.2f} MB)[/green]")
+
+
 @app.command()
 def export(
     dashboard_id: Annotated[str, typer.Argument(help="Dashboard ID to export")],
     server: DashboardServerOption = None,
     config_path: LegacyConfigOption = None,
-    output: Annotated[Path, typer.Option("--output", "-o", help="Output file path")] = Path(
-        "dashboard.yaml"
-    ),
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Output file, or a directory to put it in. Default: dashboard.yaml for yaml, "
+                "else the name the server gives (from the dashboard's title) in the current "
+                "directory."
+            ),
+        ),
+    ] = None,
+    export_format: Annotated[
+        ExportFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            help=(
+                "yaml: the dashboard definition, for version control and re-import. "
+                "qmd: a Quarto document. html / pdf: the rendered report. combined: the "
+                "report and the interactive dashboard in one HTML file. static: the "
+                "offline dashboard HTML."
+            ),
+        ),
+    ] = ExportFormat.yaml,
+    theme: Annotated[
+        ReportTheme | None,
+        typer.Option(
+            "--theme",
+            help="Look of the report (qmd, html, pdf, combined): paper (default) or classic.",
+            show_default=False,
+        ),
+    ] = None,
+    pdf_style: Annotated[
+        PdfStyle | None,
+        typer.Option(
+            "--pdf-style",
+            help="Colours of the PDF (--format pdf): color (default) or mono (for printing).",
+            show_default=False,
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            min=1,
+            help="Seconds to wait for a rendered export (html, pdf, combined, static).",
+        ),
+    ] = DEFAULT_TIMEOUT_S,
+    poll_interval: Annotated[
+        float,
+        typer.Option(
+            "--poll-interval",
+            min=0.1,
+            help="Seconds between two checks of a rendered export's progress.",
+        ),
+    ] = DEFAULT_POLL_INTERVAL_S,
     api_url: ApiUrlOption = None,
 ) -> None:
-    """Export a dashboard from the server to a YAML file.
+    """Export a dashboard from the server: YAML, Quarto, a rendered report, or offline HTML.
 
-    Downloads the dashboard configuration and saves it as a minimal YAML file
-    suitable for version control and re-import.
+    The default, --format yaml, saves the dashboard configuration as a minimal YAML
+    file for version control and re-import. The other formats go through the server's
+    export API, as the web UI does, with the CLI token: the CLI starts the export,
+    follows its progress and downloads the file.
+
+    The reports need the server's export switched on (DEPICTIO_NOTEBOOK_EXPORT_ENABLED,
+    and DEPICTIO_NOTEBOOK_EXPORT_RENDER_ENABLED for html, pdf and combined). Static
+    export (DEPICTIO_STATIC_EXPORT_ENABLED) is limited to the owners of the project,
+    as in the UI. To build a static bundle on the server's own host without the API,
+    see `depictio dashboard export-static`.
 
     Example:
         depictio dashboard export 6824cb3b89d2b72169309737 --server local
         depictio dashboard export 6824cb3b89d2b72169309737 --server admin_config.yaml -o my-dashboard.yaml
+        depictio dashboard export 6824cb3b89d2b72169309737 --format qmd
+        depictio dashboard export 6824cb3b89d2b72169309737 --format pdf --pdf-style mono -o reports/
+        depictio dashboard export 6824cb3b89d2b72169309737 --format combined --timeout 1800
+        depictio dashboard export 6824cb3b89d2b72169309737 --format static -o offline.html
     """
+    if export_format not in NOTEBOOK_FORMATS and theme is not None:
+        raise typer.BadParameter(
+            f"has no effect with --format {export_format.value}", param_hint="--theme"
+        )
+    if export_format is not ExportFormat.pdf and pdf_style is not None:
+        raise typer.BadParameter("only applies to --format pdf", param_hint="--pdf-style")
+    if export_format is not ExportFormat.yaml:
+        _export_through_api(
+            export_format,
+            dashboard_id,
+            server,
+            config_path,
+            api_url,
+            output=output,
+            theme=theme,
+            pdf_style=pdf_style,
+            timeout=timeout,
+            interval=poll_interval,
+        )
+        return
+    output = output or Path("dashboard.yaml")
+
     config_file = resolve_server(server, config_path, legacy_option="--config")
 
     # Load CLI config for authentication. It names its server itself.

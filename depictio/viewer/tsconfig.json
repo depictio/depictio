@@ -10,6 +10,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/viewer.tsbuildinfo",
     "jsx": "react-jsx",
     "strict": true,
     "noUnusedLocals": false,
@@ -19,7 +21,8 @@
     "allowSyntheticDefaultImports": true,
     "paths": {
       "depictio-components": ["../../packages/depictio-components/src/lib"],
-      "depictio-react-core": ["../../packages/depictio-react-core/src"]
+      "depictio-react-core": ["../../packages/depictio-react-core/src"],
+      "depictio-static-core": ["../../packages/depictio-static-core/src"]
     }
   },
   "include": ["src"],

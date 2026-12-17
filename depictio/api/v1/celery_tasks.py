@@ -15,8 +15,10 @@ Tasks are auto-discovered when this module is imported by the Celery worker
 from __future__ import annotations
 
 import json
+import threading
 import time
-from typing import Any, Sequence
+from collections import Counter, OrderedDict
+from typing import Any, Iterable, Sequence
 
 from bson import ObjectId
 from celery.exceptions import SoftTimeLimitExceeded
@@ -24,6 +26,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from depictio.api.celery_app import celery_app
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import logger
+from depictio.models import palettes
+from depictio.models.palette_tracks import (
+    pins_for_column,
+    rank_by_frequency,
+    track_palette,
+    track_pins,
+)
 
 # For point plots we random-sample down to the plotted-point target, but we only
 # need to *load* a modest multiple of it for that sample to be representative —
@@ -120,6 +129,8 @@ def build_figure_preview(payload: dict) -> dict:
             "hide_legend": bool,
           },
           "category_colors": {column: {value: colour}},  # optional
+          "code_error_detail": bool,   # optional; editor may see the failure
+                                        # detail, viewer gets the generic message
           "delta_version": <int|None>   # optional; pin the read to a past
                                         # Delta commit (data time travel)
         }
@@ -157,6 +168,10 @@ def build_figure_preview(payload: dict) -> dict:
     dict_kwargs = metadata.get("dict_kwargs") or {}
     mode = metadata.get("mode", "ui")
     code_content = metadata.get("code_content", "")
+    # Whether the caller may see a code failure's detail (executor message,
+    # traceback tail). Set by the endpoints from the caller's project role;
+    # defaults to True so legacy/internal payload builders keep their behaviour.
+    code_error_detail = bool(payload.get("code_error_detail", True))
     selection_enabled = bool(metadata.get("selection_enabled", False))
     selection_column = metadata.get("selection_column")
 
@@ -167,7 +182,10 @@ def build_figure_preview(payload: dict) -> dict:
     # are whole-frame visus, whose column sets we can't reason about.
     import polars as pl
 
-    from depictio.api.v1.services.figure.figure_builder import _WHOLE_FRAME_VISU
+    from depictio.api.v1.services.figure.figure_builder import (
+        _WHOLE_FRAME_VISU,
+        draws_series_per_column,
+    )
     from depictio.api.v1.services.figure.groups import (
         CODE_GROUP_BY,
         CODE_GROUP_KWARGS,
@@ -184,11 +202,19 @@ def build_figure_preview(payload: dict) -> dict:
         sanitize_color_by_column,
         sanitize_group_defs,
         sanitize_grouping_display,
+        split_took,
         tidy_facet_layout,
         with_overall_rows,
     )
 
-    coloring_allowed = mode != "code" and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+    # Several Y columns draw one series per column and drop any colour column
+    # (#1522): a "Colour by" override would be silently ignored, and the
+    # response would still say it was applied.
+    coloring_allowed = (
+        mode != "code"
+        and (visu_type or "").lower() not in _WHOLE_FRAME_VISU
+        and not draws_series_per_column(dict_kwargs)
+    )
     # Code mode owns the figure it builds, so the server must never rewrite its
     # kwargs. What it can do is hand over the very kwargs UI mode gets and let
     # the author spread them: `**depictio_group_kwargs`. Those come out of
@@ -540,6 +566,9 @@ def build_figure_preview(payload: dict) -> dict:
             extra_globals=code_group_globals(
                 code_group_kwargs, code_group_by, payload.get("category_colors")
             ),
+            # Editors keep the executor message; viewers/anonymous get the
+            # generic figure, with no traceback lines or paths.
+            error_detail=code_error_detail,
         )
         if not ok:
             # `process_code_mode_figure` returns `(False, error_fig, None)` when
@@ -550,20 +579,29 @@ def build_figure_preview(payload: dict) -> dict:
             # normal figure, so the user sees what went wrong.
             if fig is None:
                 raise RuntimeError("Code-mode figure failed: no code provided.")
-            # Pull the human-readable error out of the annotation the helper
-            # embedded so the React Code-mode Status alert can flip to red
-            # with the actual message instead of falsely claiming success.
-            try:
-                annotations = fig.layout.annotations or ()
-                for ann in annotations:
-                    text = getattr(ann, "text", "") or ""
-                    if "Code execution error" in text:
-                        code_error = text.split("Code execution error:", 1)[-1].strip()
-                        break
-                if not code_error and annotations:
-                    code_error = str(annotations[0].text)
-            except Exception:
-                code_error = "Code execution failed."
+            if not code_error_detail:
+                # No detail for this caller: the figure annotation already
+                # carries the generic message; the alert must not differ.
+                from depictio.api.v1.services.figure.figure_builder import (
+                    CODE_ERROR_GENERIC_MESSAGE,
+                )
+
+                code_error = CODE_ERROR_GENERIC_MESSAGE
+            else:
+                # Pull the human-readable error out of the annotation the helper
+                # embedded so the React Code-mode Status alert can flip to red
+                # with the actual message instead of falsely claiming success.
+                try:
+                    annotations = fig.layout.annotations or ()
+                    for ann in annotations:
+                        text = getattr(ann, "text", "") or ""
+                        if "Code execution error" in text:
+                            code_error = text.split("Code execution error:", 1)[-1].strip()
+                            break
+                    if not code_error and annotations:
+                        code_error = str(annotations[0].text)
+                except Exception:
+                    code_error = "Code execution failed."
             logger.info(
                 f"celery_tasks.build_figure_preview: code-mode execution failed: {code_error}"
             )
@@ -601,10 +639,52 @@ def build_figure_preview(payload: dict) -> dict:
     # figure has facets is a property of the figure, not of the request, and a
     # code figure may lay its own out with grouping switched off entirely. The
     # helper reads the axes and returns untouched when there is one panel.
+    # Whether a Split asked of this figure really cut it (#1476). None when no
+    # split was asked or nothing was grouped; False tells the viewer to draw the
+    # figure once per group instead (a chart type Plotly cannot facet).
+    group_split: bool | None = None
+    if grouping_display == "facet" and (group_colored or column_colored):
+        try:
+            group_split = split_took(fig, GROUP_COLUMN if group_colored else str(column_colored))
+        except Exception as exc:
+            logger.warning(f"celery_tasks.build_figure_preview: split check skipped: {exc}")
     try:
         tidy_facet_layout(fig)
     except Exception as exc:  # never lose a figure to its own tidying
         logger.warning(f"celery_tasks.build_figure_preview: facet tidy skipped: {exc}")
+
+    # Guide lines (``reference_lines``): fixed, or at a statistic of a column
+    # over the filtered rows. The statistic is read off its own scan, never off
+    # ``df``, which is capped or sampled for point plots and absent when the
+    # aggregation path drew the figure.
+    if mode != "code" and metadata.get("reference_lines"):
+        from depictio.api.v1.services.figure.reference_lines import (
+            apply_reference_lines,
+            normalise_reference_lines,
+            resolve_reference_lines,
+            stat_requests,
+        )
+
+        try:
+            lines = normalise_reference_lines(metadata.get("reference_lines"))
+            stats_frame = None
+            requests = stat_requests(lines)
+            if requests:
+                from depictio.api.v1.deltatables_utils import open_deltatable_scan
+
+                stats_frame = open_deltatable_scan(
+                    workflow_id=wf_oid,
+                    data_collection_id=str(dc_id),
+                    metadata=filter_metadata or None,
+                    init_data=init_data,
+                    select_columns=sorted({column for column, _ in requests.values()}),
+                    delta_version=payload.get("delta_version"),
+                )
+                if stats_frame is None and df is not None and not render_stats.get("sampled"):
+                    stats_frame = df
+            fig = apply_reference_lines(fig, resolve_reference_lines(lines, stats_frame), theme)
+        except Exception as exc:  # a guide line never costs the figure
+            logger.warning(f"celery_tasks.build_figure_preview: reference lines skipped: {exc}")
 
     if hasattr(fig, "to_json"):
         fig_dict = json.loads(fig.to_json())
@@ -628,6 +708,22 @@ def build_figure_preview(payload: dict) -> dict:
             )
         except Exception as exc:  # a style never costs the figure
             logger.warning(f"celery_tasks.build_figure_preview: figure style skipped: {exc}")
+
+        # The automatic marks (``annotations``), declared or by figure type, on
+        # the styled figure: the hidden note reads what the style folded. Code
+        # figures carry no annotations (validated away) and get none.
+        if mode != "code":
+            from depictio.api.v1.services.figure.annotations import apply_annotations
+
+            try:
+                fig_dict = apply_annotations(
+                    fig_dict,
+                    metadata.get("annotations"),
+                    figure_style=style.get("figure_style"),
+                    theme=theme,
+                )
+            except Exception as exc:  # a mark never costs the figure
+                logger.warning(f"celery_tasks.build_figure_preview: annotations skipped: {exc}")
 
     if isinstance(fig_dict, dict) and "layout" in fig_dict:
         fig_dict["layout"].setdefault("uirevision", "persistent")
@@ -685,6 +781,8 @@ def build_figure_preview(payload: dict) -> dict:
         # Column the global "Color by" override actually applied to this frame
         # (None when the frame doesn't carry the column or the mode is off).
         "column_colored": column_colored,
+        # Whether the asked Split cut the figure (see above).
+        "group_split": group_split,
         # Per-stage timings ride back through both the inline and the Celery
         # result-backend paths; the render endpoint lifts them into X-* headers
         # for the benchmark harness. Unknown key — the React client ignores it.
@@ -1207,25 +1305,111 @@ def compute_embedding(payload: dict) -> dict:
 def _stable_palette_map(
     universes: dict[str, list[str]],
     palette: Sequence[str],
+    *,
+    mode: str = "light",
+    counts: dict[str, dict[str, int]] | None = None,
+    pinned: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Map each annotation column's value universe onto *palette*.
 
-    The palette index runs ACROSS the columns, not from 0 within each one.
-    Restarting per column hands the first value of every track the same hue, so
-    two strips side by side (chipseq: ``consensus_set`` and ``support``) paint
-    the same colours in the same order and read as two views of one variable.
-    Continuing the cycle keeps distinct tracks on distinct hues for as long as
-    the palette lasts.
+    Colours come from the shared ``palettes.assign_colors`` rule, ranked over the
+    UNION of every column's universe: a value gets one colour wherever it shows
+    (every strip, the legend, the viewer's group-by), reserved values (Other,
+    Unclassified, NA) take their grey, and two strips only share a colour when
+    they share a value. That is what the old running offset was for (chipseq
+    ``consensus_set`` and ``support`` painted in the same hues), without making a
+    value's colour depend on the order of the columns.
 
-    Iteration order is the caller's insertion order, so the mapping is stable
-    for a given annotation-column list.
+    *palette* is the slot list to draw from, normally ``track_palette(...)``.
+
+    *counts* (``{column: {value: rows}}``) ranks the values by frequency, summed
+    over the columns, so the commonest values take the first slots and a long
+    tail lands on the Other grey; without it values are taken in name order.
+    *pinned* (``{column: {value: colour}}``, already screened against the scale's
+    reserved colours, see ``track_pins``) always wins for its column's values, and
+    every colour any column pins — not just the one pin a shared value carries
+    into the union — is kept out of the slots the other values draw from, so an
+    unpinned value never takes a colour some column pins.
     """
-    colors: dict[str, dict[str, str]] = {}
-    offset = 0
+    if not universes:
+        return {}
+    pinned = pinned or {}
+    union = {v for universe in universes.values() for v in universe}
+    ranked = bool(counts)
+    ordered: Iterable[str] = union
+    if counts:
+        totals = dict.fromkeys(union, 0)
+        for col, universe in universes.items():
+            col_counts = counts.get(col) or {}
+            for v in universe:
+                totals[v] += int(col_counts.get(v, 0))
+        ordered = rank_by_frequency(totals)
+    union_pins: dict[str, str] = {}
     for col, universe in universes.items():
-        colors[col] = {v: palette[(offset + i) % len(palette)] for i, v in enumerate(universe)}
-        offset += len(universe)
-    return colors
+        for v, colour in (pinned.get(col) or {}).items():
+            if v in union:
+                union_pins.setdefault(v, colour)
+    # A value pinned in two columns keeps one union colour, but both pins are
+    # taken: a free value that drew the other column's pin would share a hue
+    # with a different value on the same tile.
+    pinned_colours = {c.lower() for pins in pinned.values() for c in pins.values()}
+    free_slots = [c for c in palette if c.lower() not in pinned_colours]
+    if not free_slots:
+        # Every slot pinned: an empty palette would make assign_colors fall back
+        # to the default palette, so the free values land on the Other grey.
+        free_slots = [palettes.semantic("other", mode)]
+    colour_of = palettes.assign_colors(
+        ordered, pinned=union_pins, palette=free_slots, mode=mode, ranked=ranked
+    )
+    return {
+        col: {v: (pinned.get(col) or {}).get(v) or colour_of[str(v)] for v in universe}
+        for col, universe in universes.items()
+    }
+
+
+def _fold_tail_categories(
+    values: list[str],
+    pins: dict[str, str],
+    slots: int,
+    *,
+    other: str = "Other",
+) -> tuple[list[str], set[str]]:
+    """Keep the ``slots`` most frequent free categories; the rest fold into Other.
+
+    *values* is ranked, most frequent first. Pinned and reserved values (Other,
+    Unclassified, NA) are never folded and take no slot. Returns the categories to
+    draw (ranked, with ``other`` appended when something was folded) and the set
+    of values folded away.
+    """
+    keep: list[str] = []
+    free = 0
+    folded: set[str] = set()
+    for v in values:
+        if v in pins or palettes.reserved_kind(v) is not None:
+            keep.append(v)
+        elif free < slots:
+            keep.append(v)
+            free += 1
+        else:
+            folded.add(v)
+    if folded and other not in keep:
+        keep.append(other)
+    return keep, folded
+
+
+def _heatmap_scale_kind(colorscale: Any, normalize: str | None = None) -> str:
+    """``diverging`` or ``sequential``: which ends the heatmap's colour scale uses.
+
+    No scale named means the shared default: the sequential ramp for cells on
+    their own scale (``normalize`` of ``none`` or ``log1p``: a success rate has
+    no midpoint to diverge from), the diverging ramp for z-scores, which do.
+    """
+    if not colorscale or not isinstance(colorscale, str):
+        return "sequential" if normalize in ("none", "log1p") else "diverging"
+    import plotly.colors as _pc
+
+    diverging = {n.lower() for n in dir(_pc.diverging) if not n.startswith("_")}
+    return "diverging" if colorscale.lower().removesuffix("_r") in diverging else "sequential"
 
 
 _BAKED_ANNOTATIONS_COL = "_col_annotations_json"
@@ -1386,7 +1570,7 @@ def _annotation_map_from_baked_column(
     since and every label would name the wrong sample: skip rather than mislabel.
 
     Recipe-supplied ``colors`` are deliberately dropped. The caller assigns the
-    column track its Dark2 palette so the four templates that reach this path
+    column track its palette (shared ``palettes``, minus the scale's end hues) so the four templates that reach this path
     agree with each other and stay visually distinct from the row track, which
     a per-recipe palette would not.
     """
@@ -1440,16 +1624,31 @@ def compute_complex_heatmap(payload: dict) -> dict:
           "cluster_cols": bool,
           "cluster_method": str,       # ward / single / complete / average
           "cluster_metric": str,       # euclidean / correlation / cosine
+          "row_cluster_method" / "row_cluster_metric" /
+          "col_cluster_method" / "col_cluster_metric": str | absent,
+                                       # per-axis overrides of the shared pair
+          "long_row_column" / "long_col_column" / "long_value_column": str | absent,
+          "long_aggregation": str,     # mean / sum / count / first; a long-format
+                                       # table is pivoted to the matrix first
           "normalize": str,            # none / row_z / col_z / log1p
           "colorscale": str | null,
           "filter_metadata": [...],
+          "shared_from_filters": [...] | absent,  # split panel: the filters
+                                       # WITHOUT the panel's own constraints
         }
+
+    A payload carrying ``shared_from_filters`` is one panel of a split. Its
+    columns are its own (``filter_metadata``), but its rows and colours are the
+    whole view's: the rows come in the order clustered once over every sample
+    in ``shared_from_filters``, the colour range is that matrix's, and the
+    values are normalised against it, so panels read side by side.
 
     Output:
         {
           "figure": <plotly figure dict>,   # straight to react-plotly.js
           "row_count": int,
           "col_count": int,
+          "columns": [str],                 # the value columns drawn
           "load_ms": int,
           "compute_ms": int,
         }
@@ -1466,10 +1665,19 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # dashboard config. Shape: {annotation_name: {col_label: category_value}}.
     # Aligned to value_columns order below and forwarded as a top strip.
     col_annotations_map = payload.get("col_annotations") or None
-    cluster_rows = bool(payload.get("cluster_rows", True))
-    cluster_cols = bool(payload.get("cluster_cols", True))
+    # Clustering of an axis the author never touched is automatic: on, except for
+    # an ordered axis of a long list (years, dates), which keeps its own order.
+    cluster_rows_asked = payload.get("cluster_rows")
+    cluster_cols_asked = payload.get("cluster_cols")
+    cluster_rows = True if cluster_rows_asked is None else bool(cluster_rows_asked)
+    cluster_cols = True if cluster_cols_asked is None else bool(cluster_cols_asked)
     cluster_method = str(payload.get("cluster_method") or "ward")
     cluster_metric = str(payload.get("cluster_metric") or "euclidean")
+    # Per-axis overrides; an absent one is the shared value.
+    row_cluster_method = str(payload.get("row_cluster_method") or cluster_method)
+    row_cluster_metric = str(payload.get("row_cluster_metric") or cluster_metric)
+    col_cluster_method = str(payload.get("col_cluster_method") or cluster_method)
+    col_cluster_metric = str(payload.get("col_cluster_metric") or cluster_metric)
     normalize = str(payload.get("normalize") or "none")
     colorscale = payload.get("colorscale")
     filter_metadata = payload.get("filter_metadata") or []
@@ -1516,14 +1724,30 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # pandas is its primary input).
     import polars as pl
 
+    # A long-format table (one line per row/column pair) becomes the matrix here,
+    # after the filters have narrowed its lines and before anything reads columns.
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
+
     value_columns = _resolve_heatmap_value_columns(
         df,
         value_columns,
         payload.get("value_columns_pattern") or None,
         excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
     )
     if not value_columns:
         raise ValueError("compute_complex_heatmap: no numeric value columns found")
+    if _is_long_heatmap(payload):
+        cluster_rows, cluster_cols = _auto_cluster_flags(
+            cluster_rows,
+            cluster_cols,
+            rows_asked=cluster_rows_asked is not None,
+            cols_asked=cluster_cols_asked is not None,
+            row_labels=[str(v) for v in df[index_column].to_list()],
+            col_labels=[str(c) for c in value_columns],
+        )
 
     # Wide-matrix sample subsetting: sample IDs are MATRIX COLUMNS, not rows,
     # so the row-filter skipped them silently. Mirror the subset by matching
@@ -1542,12 +1766,35 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # filter VALUES against the column names — the previous version only
     # honoured filters literally named `sample`/`sample_id`, which is not what
     # a metadata pick (`ID`) or a map lasso sends.
-    value_columns = (
-        _narrow_wide_matrix_columns(value_columns, filter_metadata, what="heatmap columns")
-        or value_columns
+    narrowed_columns = _narrow_wide_matrix_columns(
+        value_columns, filter_metadata, what="heatmap columns"
     )
+    if narrowed_columns is not None:
+        value_columns = narrowed_columns
     if filter_metadata:
         value_columns = _square_matrix_columns(df, index_column, value_columns)
+    if not value_columns:
+        # The filters name samples, and none of them is in this matrix (a split
+        # panel whose group has no sample in view).
+        import json as _json
+
+        import plotly.io as _pio
+
+        return {
+            # A dict like every other result: the task result travels as JSON.
+            "figure": _json.loads(
+                _pio.to_json(
+                    _empty_heatmap_figure("No samples in scope: the filters leave nothing to draw")
+                )
+            ),
+            "row_count": 0,
+            "col_count": 0,
+            "columns": [],
+            "load_ms": load_ms,
+            "compute_ms": 0,
+            "available_col_annotations": [],
+            "constant_col_annotations": [],
+        }
 
     # Column annotations, in priority order. Both branches produce the same
     # ``{annotation_name: {sample_column: value}}`` shape the aligner below
@@ -1593,14 +1840,51 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # task is actually invoked.
     from plotly_complexheatmap import ComplexHeatmap
 
+    # A split panel reads against the whole view: one row order, one value
+    # scale. Failing to build that reference must not blank the tile, so the
+    # panel then draws as it would unsplit.
+    shared_ref: dict | None = None
+    if payload.get("shared_from_filters") is not None and not pdf.empty:
+        try:
+            shared_ref = _shared_heatmap_reference(
+                payload,
+                init_data=init_data,
+                index_column=index_column,
+                row_annotation_cols=row_annotation_cols,
+                cluster_rows=cluster_rows,
+                cluster_method=row_cluster_method,
+                cluster_metric=row_cluster_metric,
+                normalize=normalize,
+            )
+        except Exception as exc:
+            logger.warning(
+                "compute_complex_heatmap: shared split reference failed (%s); "
+                "drawing the panel on its own",
+                exc,
+            )
+    if shared_ref is not None:
+        pdf, normalize_for_lib = _apply_shared_heatmap_reference(
+            pdf, index_column, value_columns, shared_ref, normalize_for_lib
+        )
+
     # A dendrogram needs at least two leaves. Both axes can be narrowed to one
     # by an ordinary filter — pick a single sample and the wide-matrix column
     # subset leaves one column; pick a single Phylum and the row filter leaves
     # one row — so this is a click away, not an edge case. Clustering is a
     # presentation choice, so drop it rather than failing the tile.
     cluster_rows, cluster_cols = _heatmap_clustering_flags(
-        len(pdf), len(value_columns), cluster_rows, cluster_cols, cluster_metric
+        len(pdf),
+        len(value_columns),
+        cluster_rows,
+        cluster_cols,
+        cluster_metric,
+        row_metric=row_cluster_metric,
+        col_metric=col_cluster_metric,
     )
+    if shared_ref is not None:
+        # The rows are already in the view's clustered order: the library keeps
+        # input order when it is not asked to cluster them.
+        cluster_rows = False
 
     hm_kwargs: dict = {
         "index_column": index_column,
@@ -1609,7 +1893,15 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "cluster_cols": cluster_cols,
         "cluster_method": cluster_method,
         "cluster_metric": cluster_metric,
+        "row_cluster_method": row_cluster_method,
+        "row_cluster_metric": row_cluster_metric,
+        "col_cluster_method": col_cluster_method,
+        "col_cluster_metric": col_cluster_metric,
         "normalize": normalize_for_lib,
+        # A cell with no value (a pair a long list never names) is drawn in the
+        # chrome's neutral border grey, on the theme in view, so it reads as
+        # empty rather than as a value at the scale's middle.
+        "missing_color": palettes.chrome(payload.get("theme") or "light")["hover_border"],
     }
     if row_annotation_cols:
         # Stable categorical colour map per annotation column — keyed on the
@@ -1618,18 +1910,11 @@ def compute_complex_heatmap(payload: dict) -> dict:
         # annotation track's colour for that cluster. Matches the frontend
         # ``stableColorMap`` behaviour used by the scatter / rarefaction /
         # taxonomy renderers.
-        # Set2 pastel — same palette family used by ``compute_upset`` annotation
-        # tracks. Numeric columns are left untouched (library auto-picks bars).
-        _STABLE_PALETTE = [
-            "#66c2a5",
-            "#fc8d62",
-            "#8da0cb",
-            "#e78ac3",
-            "#a6d854",
-            "#ffd92f",
-            "#e5c494",
-            "#b3b3b3",
-        ]
+        # Shared palette (palettes.assign_colors) minus the hues at the ends of
+        # the heatmap's own scale; numeric columns are left untouched (library
+        # auto-picks bars).
+        _theme = payload.get("theme") or "light"
+        _STABLE_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         # Load the UNFILTERED annotation columns once via a lazy scan so the
         # universe stays invariant under sidebar filtering. Cheap — single
         # column read, no materialisation beyond unique().
@@ -1640,20 +1925,24 @@ def compute_complex_heatmap(payload: dict) -> dict:
                 dt_doc["delta_table_location"], storage_options=polars_s3_config
             )
             anno_universes: dict[str, list[str]] = {}
+            anno_counts: dict[str, dict[str, int]] = {}
             for ann_col in row_annotation_cols:
                 if ann_col not in pdf.columns:
                     continue
                 series = pdf[ann_col]
                 if series.dtype.kind not in ("U", "S", "O"):
                     continue
-                uniq_pl = (
-                    unfiltered_lazy.select(pl.col(ann_col)).unique().collect()[ann_col].to_list()
-                )
+                # Rows per value over the UNFILTERED table: the frequency rank
+                # that hands out the slots stays put under sidebar filtering.
+                tally = unfiltered_lazy.group_by(ann_col).agg(pl.len().alias("_n")).collect().rows()
                 # Fold empty/null into the same "Unclassified" label used on the
                 # data column above so every rendered category has a colour.
-                anno_universes[ann_col] = sorted(
-                    {(str(v) if v not in ("", None) else _ANNO_PLACEHOLDER) for v in uniq_pl}
-                )
+                col_counts: dict[str, int] = {}
+                for v, n in tally:
+                    key = str(v) if v not in ("", None) else _ANNO_PLACEHOLDER
+                    col_counts[key] = col_counts.get(key, 0) + int(n)
+                anno_counts[ann_col] = col_counts
+                anno_universes[ann_col] = sorted(col_counts)
         except Exception as exc:  # pragma: no cover - logged + falls back
             logger.warning(
                 "compute_complex_heatmap: unique-value lookup for annotations failed (%s); "
@@ -1661,11 +1950,25 @@ def compute_complex_heatmap(payload: dict) -> dict:
                 exc,
             )
             anno_universes = {}
+            anno_counts = {}
 
-        # Palette offset runs across the annotation columns — see
-        # ``_stable_palette_map``. Two strips that both started at index 0 gave
-        # e.g. consensus_set=EZH2_IP and support=2 the same #66c2a5.
-        anno_colors = _stable_palette_map(anno_universes, _STABLE_PALETTE)
+        # Ranked across the annotation columns — see ``_stable_palette_map``.
+        # Two strips that both started at index 0 gave e.g. consensus_set=EZH2_IP
+        # and support=2 the same colour. The dashboard's own pins (the same
+        # ``category_colors`` every other tile reads) win, except a pin on a
+        # colour of the scale's ends, which would make a group read as "low".
+        anno_colors = _stable_palette_map(
+            anno_universes,
+            _STABLE_PALETTE,
+            mode=_theme,
+            counts=anno_counts,
+            pinned=track_pins(
+                payload.get("category_colors"),
+                anno_universes,
+                _heatmap_scale_kind(colorscale, normalize),
+                _theme,
+            ),
+        )
 
         annotations_spec: dict[str, dict[str, Any]] = {}
         for ann_col in row_annotation_cols:
@@ -1685,42 +1988,41 @@ def compute_complex_heatmap(payload: dict) -> dict:
     # Column annotations — align dashboard-supplied {col: category} maps to the
     # current value_columns order, then forward as a top strip.
     #
-    # Palette choice: Dark2 (saturated sibling of the Set2 pastel used for the
-    # row-annotation track). Same hue families, different value range — so col
-    # vs row tracks read as distinct families at a glance instead of looking
-    # like two views of the same dimension. Source: matplotlib qualitative
-    # Dark2.
+    # Palette: the shared one (``palettes.assign_colors``), minus the hues at the
+    # ends of the heatmap's scale, so a value keeps its colour in the strip, the
+    # legend and the viewer's group-by.
     #
     # Dashboards can override per-annotation via the `col_annotation_colors`
     # payload field (shape: {annotation_name: {value: hex}}), e.g. to pin
     # habitat → Set1 across PCoA + UpSet + heatmap.
     if col_annotations_map and isinstance(col_annotations_map, dict):
-        _COL_PALETTE = [
-            "#1b9e77",
-            "#d95f02",
-            "#7570b3",
-            "#e7298a",
-            "#66a61e",
-            "#e6ab02",
-            "#a6761d",
-            "#666666",
-        ]
+        _theme = payload.get("theme") or "light"
+        _COL_PALETTE = track_palette(_heatmap_scale_kind(colorscale, normalize), _theme)
         col_annotation_colors = payload.get("col_annotation_colors") or {}
-        # Universes first, palette second: the offset has to run across the
-        # annotations (same reason as the row strips above), so no colour can
-        # be assigned before every universe is known.
+        # Universes first, palette second: values are ranked over every
+        # annotation together (same reason as the row strips above), so no
+        # colour can be assigned before every universe is known.
         col_ordered, col_universes = _drawable_col_annotations(col_annotations_map, value_columns)
-        col_palette_map = _stable_palette_map(col_universes, _COL_PALETTE)
+        col_counts_map = {
+            name: dict(Counter(x for x in values if x not in ("", _COL_ANNOTATION_GAP)))
+            for name, values in col_ordered.items()
+        }
+        # Pins: the per-annotation `col_annotation_colors` and the dashboard's
+        # `category_colors` (the former wins); both are screened against the
+        # scale's ends.
+        _scale_kind = _heatmap_scale_kind(colorscale, normalize)
+        col_pins = track_pins(payload.get("category_colors"), col_universes, _scale_kind, _theme)
+        col_override_pins = track_pins(col_annotation_colors, col_universes, _scale_kind, _theme)
+        for name, pins in col_override_pins.items():
+            col_pins[name] = {**col_pins.get(name, {}), **pins}
+        col_palette_map = _stable_palette_map(
+            col_universes, _COL_PALETTE, mode=_theme, counts=col_counts_map, pinned=col_pins
+        )
 
         col_ann_kwargs: dict[str, Any] = {}
         for ann_name, ordered_values in col_ordered.items():
-            # Dashboard-supplied palette override wins; otherwise palette-cycle.
-            override = (
-                (col_annotation_colors.get(ann_name) or {})
-                if isinstance(col_annotation_colors.get(ann_name), dict)
-                else {}
-            )
-            colors = {v: override.get(v) or hex_ for v, hex_ in col_palette_map[ann_name].items()}
+            # Pins (override, then category_colors) are already in the map.
+            colors = dict(col_palette_map[ann_name])
             colors.setdefault("—", "rgba(150,150,150,0.4)")
             col_ann_kwargs[ann_name] = {
                 "values": ordered_values,
@@ -1735,23 +2037,7 @@ def compute_complex_heatmap(payload: dict) -> dict:
     if pdf.empty:
         # Filters can leave no row at all (a pick on a time point no feature
         # peaks at); the library divides by the row count, so say so instead.
-        import plotly.graph_objects as _go
-
-        fig = _go.Figure()
-        fig.update_layout(
-            xaxis={"visible": False},
-            yaxis={"visible": False},
-            annotations=[
-                {
-                    "text": "No rows in scope: the filters leave nothing to draw",
-                    "showarrow": False,
-                    "xref": "paper",
-                    "yref": "paper",
-                    "x": 0.5,
-                    "y": 0.5,
-                }
-            ],
-        )
+        fig = _empty_heatmap_figure("No rows in scope: the filters leave nothing to draw")
     else:
         try:
             fig = ComplexHeatmap.from_dataframe(pdf, **hm_kwargs).to_plotly()
@@ -1766,6 +2052,8 @@ def compute_complex_heatmap(payload: dict) -> dict:
             hm_kwargs["cluster_rows"] = False
             hm_kwargs["cluster_cols"] = False
             fig = ComplexHeatmap.from_dataframe(pdf, **hm_kwargs).to_plotly()
+    if shared_ref is not None and not pdf.empty:
+        _pin_heatmap_colour_range(fig, shared_ref["zmin"], shared_ref["zmax"])
     # Margin tweak for the React viewer: b=110 so the x-tick labels, which the
     # library sizes from a 6px-per-char approximation, aren't clipped when a
     # rotated sample id runs longer than that estimate (~14 chars @10pt).
@@ -1807,6 +2095,14 @@ def compute_complex_heatmap(payload: dict) -> dict:
         "figure": fig_dict,
         "row_count": len(pdf),
         "col_count": len(value_columns),
+        # Which axes were clustered in the end (automatic off for an ordered
+        # axis, or dropped for lack of leaves), so the toggles show what is drawn.
+        "cluster_rows": bool(hm_kwargs["cluster_rows"]),
+        "cluster_cols": bool(hm_kwargs["cluster_cols"]),
+        # The columns this tile drew, so a split can tell its panels apart by
+        # what they hold rather than by the rows (a sample group never narrows
+        # the rows of a feature-by-sample matrix).
+        "columns": list(value_columns),
         "load_ms": load_ms,
         "compute_ms": compute_ms,
         # What the viz-controls picker may offer for the column strips, and the
@@ -1819,7 +2115,14 @@ def compute_complex_heatmap(payload: dict) -> dict:
 
 
 def _heatmap_clustering_flags(
-    n_rows: int, n_cols: int, cluster_rows: bool, cluster_cols: bool, metric: str
+    n_rows: int,
+    n_cols: int,
+    cluster_rows: bool,
+    cluster_cols: bool,
+    metric: str,
+    *,
+    row_metric: str | None = None,
+    col_metric: str | None = None,
 ) -> tuple[bool, bool]:
     """Which axes of an ``n_rows`` x ``n_cols`` matrix can still carry a dendrogram.
 
@@ -1829,21 +2132,341 @@ def _heatmap_clustering_flags(
     axis is left unclustered rather than failing the tile. Both axes can be
     narrowed this far by an ordinary filter, so this is a click away, not an
     edge case. Clustering is a presentation choice.
+
+    ``row_metric`` / ``col_metric`` are the per-axis distances; each defaults to
+    ``metric``, so a caller with one shared distance is unchanged.
     """
+    row_metric = row_metric or metric
+    col_metric = col_metric or metric
     if n_cols < 2 and cluster_cols:
         logger.info("not clustering heatmap columns: %d column(s) left", n_cols)
         cluster_cols = False
     if n_rows < 2 and cluster_rows:
         logger.info("not clustering heatmap rows: %d row(s) left", n_rows)
         cluster_rows = False
-    if metric == "correlation":
-        if n_cols < 2 and cluster_rows:
-            logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
-            cluster_rows = False
-        if n_rows < 2 and cluster_cols:
-            logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
-            cluster_cols = False
+    if row_metric == "correlation" and n_cols < 2 and cluster_rows:
+        logger.info("not clustering heatmap rows by correlation: %d column(s) left", n_cols)
+        cluster_rows = False
+    if col_metric == "correlation" and n_rows < 2 and cluster_cols:
+        logger.info("not clustering heatmap columns by correlation: %d row(s) left", n_rows)
+        cluster_cols = False
     return cluster_rows, cluster_cols
+
+
+def _auto_cluster_flags(
+    cluster_rows: bool,
+    cluster_cols: bool,
+    *,
+    rows_asked: bool,
+    cols_asked: bool,
+    row_labels: list[str],
+    col_labels: list[str],
+) -> tuple[bool, bool]:
+    """Clustering of a long list's axes: an ordered axis stays ordered unless asked.
+
+    A year, a date or any numeric axis has a natural order; clustering it draws
+    2019, 2018, 2021... An axis the author did set (``cluster_*`` in the config or
+    the toggle) is honoured as given.
+    """
+    from depictio.api.v1.services.advanced_viz.heatmap_long import ordered_axis_keys
+
+    if not rows_asked and ordered_axis_keys(row_labels) is not None:
+        cluster_rows = False
+    if not cols_asked and ordered_axis_keys(col_labels) is not None:
+        cluster_cols = False
+    return cluster_rows, cluster_cols
+
+
+def _is_long_heatmap(payload: dict) -> bool:
+    """Whether the payload reads a long-format table (both axes named)."""
+    return bool(payload.get("long_row_column") and payload.get("long_col_column"))
+
+
+def _pivot_long_heatmap_frame(
+    df: Any,
+    payload: dict,
+    index_column: str,
+    row_annotation_cols: list[str],
+) -> tuple[Any, str, list[str]]:
+    """The heatmap's matrix frame: the table itself, or its long-format pivot.
+
+    Returns ``(frame, index_column, row_annotation_cols)``.
+
+    With ``long_row_column`` and ``long_col_column`` in the payload the table is
+    one line per (row, column) pair and is pivoted to one row per row value;
+    the row column becomes the index and the row annotations ride along (first
+    value per row). Without them all three come back as is.
+
+    An axis of the long list picked as a row annotation (the builder offers
+    every categorical column, those included) is dropped: the column axis and
+    the value vary along a row, so the pivot has no such column, and the row
+    axis already is the index. Kept, each failed the tile's select.
+    """
+    if not _is_long_heatmap(payload):
+        return df, index_column, row_annotation_cols
+    row_col = payload["long_row_column"]
+    col_col = payload["long_col_column"]
+    from depictio.api.v1.services.advanced_viz.heatmap_long import pivot_long_to_wide
+
+    value_col = payload.get("long_value_column") or None
+    axes = {str(row_col), str(col_col), *([str(value_col)] if value_col else [])}
+    annotations = [c for c in row_annotation_cols if c not in axes]
+    if len(annotations) != len(row_annotation_cols):
+        logger.info(
+            "long-format heatmap: not annotating rows by %s (an axis of the long list)",
+            [c for c in row_annotation_cols if c in axes],
+        )
+    wide, _ = pivot_long_to_wide(
+        df,
+        row_column=str(row_col),
+        col_column=str(col_col),
+        value_column=value_col,
+        aggregation=str(payload.get("long_aggregation") or "mean"),
+        carry_columns=annotations,
+    )
+    return wide, str(row_col), annotations
+
+
+def _empty_heatmap_figure(message: str) -> Any:
+    """A figure that says why nothing is drawn (the library divides by the row count)."""
+    import plotly.graph_objects as _go
+
+    fig = _go.Figure()
+    fig.update_layout(
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        annotations=[
+            {
+                "text": message,
+                "showarrow": False,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": 0.5,
+            }
+        ],
+    )
+    return fig
+
+
+# Split panels of one tile ask for the same reference (the view's row order and
+# value range) at the same moment; a small per-process LRU with a short life
+# lets the panels a worker handles share one load + clustering. Short, because
+# a re-ingest rewrites the table under the same key.
+_SHARED_HEATMAP_CACHE: "OrderedDict[str, tuple[float, dict | None]]" = OrderedDict()
+_SHARED_HEATMAP_CACHE_LOCK = threading.Lock()
+_SHARED_HEATMAP_CACHE_SIZE = 4
+_SHARED_HEATMAP_CACHE_TTL_S = 120.0
+# Above this many cells the normalised matrix is not kept (order and range are).
+_SHARED_HEATMAP_MAX_CELLS = 4_000_000
+
+
+def _build_shared_heatmap_reference(
+    df: Any,
+    *,
+    index_column: str,
+    value_columns: list[str],
+    cluster_rows: bool,
+    cluster_method: str,
+    cluster_metric: str,
+    normalize: str,
+) -> dict | None:
+    """What every panel of a split shares, from the matrix of ALL samples in view.
+
+    ``order``: the row labels clustered once over every sample (the input order
+    when rows do not cluster). ``zmin`` / ``zmax``: the colour range after the
+    same normalisation the panels apply. ``norm``: that normalised matrix by
+    row label, so a panel's cells are the whole view's cells (a row z-score
+    over a panel's few samples would be a different number). None when the
+    matrix is empty or holds no finite value.
+    """
+    import math
+
+    import numpy as np
+    from plotly_complexheatmap.clustering import compute_dendrogram
+    from plotly_complexheatmap.utils import normalize_data
+
+    if df.height == 0 or not value_columns:
+        return None
+    pdf = df.select([index_column] + value_columns).to_pandas()
+    if normalize == "log1p":
+        for col in value_columns:
+            pdf[col] = pdf[col].astype(float).apply(math.log1p)
+    lib_normalize = {"none": "none", "row_z": "row", "col_z": "column"}.get(normalize, "none")
+    normalized = normalize_data(pdf[value_columns].to_numpy(dtype=float), method=lib_normalize)
+    finite = normalized[np.isfinite(normalized)]
+    if finite.size == 0:
+        return None
+
+    order = np.arange(len(pdf))
+    rows_cluster, _ = _heatmap_clustering_flags(
+        len(pdf), len(value_columns), cluster_rows, False, cluster_metric
+    )
+    if rows_cluster:
+        try:
+            order = compute_dendrogram(
+                normalized, method=cluster_method, metric=cluster_metric
+            ).leaf_order
+        except (ValueError, ZeroDivisionError) as exc:
+            logger.warning("shared heatmap row order: clustering failed (%s); input order", exc)
+
+    labels = [str(v) for v in pdf[index_column]]
+    rank: dict[str, int] = {}
+    for position, i in enumerate(order):
+        rank.setdefault(labels[int(i)], position)
+
+    norm = None
+    if len(set(labels)) == len(labels) and normalized.size <= _SHARED_HEATMAP_MAX_CELLS:
+        import pandas as pd
+
+        norm = pd.DataFrame(normalized, index=labels, columns=value_columns)
+    return {
+        "rank": rank,
+        "order": [labels[int(i)] for i in order],
+        "zmin": float(finite.min()),
+        "zmax": float(finite.max()),
+        "norm": norm,
+    }
+
+
+def _shared_heatmap_reference(
+    payload: dict,
+    *,
+    init_data: dict,
+    index_column: str,
+    row_annotation_cols: list[str],
+    cluster_rows: bool,
+    cluster_method: str,
+    cluster_metric: str,
+    normalize: str,
+) -> dict | None:
+    """``_build_shared_heatmap_reference`` over ``payload["shared_from_filters"]``, cached.
+
+    The matrix is loaded and narrowed exactly as a heatmap with those filters
+    would be (same loader, same sample narrowing), so the order and range are
+    those of the unsplit tile.
+    """
+    import hashlib
+
+    from depictio.api.v1.deltatables_utils import load_deltatable_lite
+
+    shared_filters = list(payload.get("shared_from_filters") or [])
+    key = hashlib.sha256(
+        json.dumps(
+            [
+                str(payload.get("wf_id")),
+                str(payload.get("dc_id")),
+                index_column,
+                payload.get("value_columns"),
+                payload.get("value_columns_pattern"),
+                [
+                    payload.get(k)
+                    for k in (
+                        "long_row_column",
+                        "long_col_column",
+                        "long_value_column",
+                        "long_aggregation",
+                    )
+                ],
+                row_annotation_cols,
+                bool(cluster_rows),
+                cluster_method,
+                cluster_metric,
+                normalize,
+                shared_filters,
+            ],
+            sort_keys=True,
+            default=str,
+        ).encode()
+    ).hexdigest()
+    now = time.monotonic()
+    with _SHARED_HEATMAP_CACHE_LOCK:
+        hit = _SHARED_HEATMAP_CACHE.get(key)
+        if hit and now - hit[0] < _SHARED_HEATMAP_CACHE_TTL_S:
+            _SHARED_HEATMAP_CACHE.move_to_end(key)
+            return hit[1]
+
+    df = load_deltatable_lite(
+        workflow_id=ObjectId(str(payload["wf_id"])),
+        data_collection_id=str(payload["dc_id"]),
+        metadata=shared_filters or None,
+        init_data=init_data,
+    )
+    df, index_column, row_annotation_cols = _pivot_long_heatmap_frame(
+        df, payload, index_column, row_annotation_cols
+    )
+    value_columns = _resolve_heatmap_value_columns(
+        df,
+        payload.get("value_columns"),
+        payload.get("value_columns_pattern") or None,
+        excluded={index_column, *row_annotation_cols},
+        long_format=_is_long_heatmap(payload),
+    )
+    narrowed = _narrow_wide_matrix_columns(
+        value_columns, shared_filters, what="shared heatmap columns"
+    )
+    if narrowed is not None:
+        value_columns = narrowed
+    if shared_filters:
+        value_columns = _square_matrix_columns(df, index_column, value_columns)
+    ref = _build_shared_heatmap_reference(
+        df,
+        index_column=index_column,
+        value_columns=value_columns,
+        cluster_rows=cluster_rows,
+        cluster_method=cluster_method,
+        cluster_metric=cluster_metric,
+        normalize=normalize,
+    )
+    with _SHARED_HEATMAP_CACHE_LOCK:
+        _SHARED_HEATMAP_CACHE[key] = (time.monotonic(), ref)
+        _SHARED_HEATMAP_CACHE.move_to_end(key)
+        while len(_SHARED_HEATMAP_CACHE) > _SHARED_HEATMAP_CACHE_SIZE:
+            _SHARED_HEATMAP_CACHE.popitem(last=False)
+    return ref
+
+
+def _apply_shared_heatmap_reference(
+    pdf: Any,
+    index_column: str,
+    value_columns: list[str],
+    ref: dict,
+    normalize_for_lib: str,
+) -> tuple[Any, str]:
+    """A panel's frame, rows in the view's order and cells on the view's scale.
+
+    Returns the frame and the normalisation the library should still apply:
+    ``"none"`` once the cells were taken from the view's normalised matrix.
+    A row the view does not know (it cannot happen unless the data moved
+    between the two loads) goes last.
+    """
+    labels = [str(v) for v in pdf[index_column]]
+    rank = ref["rank"]
+    last = len(rank)
+    order = sorted(range(len(labels)), key=lambda i: rank.get(labels[i], last))
+    pdf = pdf.iloc[order].reset_index(drop=True)
+    labels = [labels[i] for i in order]
+    norm = ref.get("norm")
+    if (
+        normalize_for_lib != "none"
+        and norm is not None
+        and set(value_columns) <= set(norm.columns)
+        and all(label in norm.index for label in labels)
+    ):
+        pdf = pdf.copy()
+        pdf[value_columns] = norm.loc[labels, value_columns].to_numpy()
+        normalize_for_lib = "none"
+    return pdf, normalize_for_lib
+
+
+def _pin_heatmap_colour_range(fig: Any, zmin: float, zmax: float) -> None:
+    """Fix the matrix trace's colour range (not the annotation strips', which are heatmaps too)."""
+    for trace in fig.data:
+        if trace.type not in ("heatmap", "heatmapgl"):
+            continue
+        if str(getattr(trace, "hovertemplate", None) or "").startswith("row: "):
+            trace.zmin = zmin
+            trace.zmax = zmax
 
 
 def _square_matrix_columns(df: Any, index_column: str, value_columns: list[str]) -> list[str]:
@@ -1866,6 +2489,12 @@ def _square_matrix_columns(df: Any, index_column: str, value_columns: list[str])
     return [c for c in value_columns if str(c) in kept]
 
 
+def _filter_excludes(f: dict) -> bool:
+    """Whether a filter keeps what its values do NOT name (the split's "Other")."""
+    nested = f.get("metadata")
+    return bool(f.get("exclude") or (isinstance(nested, dict) and nested.get("exclude")))
+
+
 def _narrow_wide_matrix_columns(
     candidates: list[str], filter_metadata: list | None, *, what: str = "sets"
 ) -> list[str] | None:
@@ -1880,13 +2509,21 @@ def _narrow_wide_matrix_columns(
     reaches us is the source DC's (`ID`, `sample`, `sample_id`, …) and no list
     of names could be complete.
 
+    Every filter that names columns narrows, so a sample pick and a split
+    panel's group constraint compose (their intersection stays). A filter
+    flagged ``exclude`` keeps the columns its values do NOT name (a split's
+    "Other" panel: the samples in none of the groups).
+
     Returns None when no filter names columns — leave the caller's choice
-    alone — and never an empty list: a filter that selects none of them is a
-    filter about something else.
+    alone. Returns an empty list when filters name columns but their
+    combination leaves none (a group with no sample in view): the caller says
+    so rather than drawing everything.
     """
     if not candidates:
         return None
     column_names = {str(c) for c in candidates}
+    kept = set(column_names)
+    applied = False
     for f in filter_metadata or []:
         if not isinstance(f, dict):
             continue
@@ -1896,23 +2533,26 @@ def _narrow_wide_matrix_columns(
         values = {str(v) for v in val} if isinstance(val, (list, tuple, set)) else {str(val)}
         hit = column_names & values
         # An empty hit is an unrelated filter; a full hit is a no-op that would
-        # only reorder the sets.
-        if not hit or hit == column_names:
+        # only reorder the sets (but it empties an exclusion).
+        if not hit or (hit == column_names and not _filter_excludes(f)):
             continue
         nested = f.get("metadata") or {}
         col = f.get("column_name") or (
             nested.get("column_name") if isinstance(nested, dict) else None
         )
-        narrowed = [c for c in candidates if str(c) in hit]
+        kept = kept - hit if _filter_excludes(f) else kept & hit
+        applied = True
         logger.info(
-            "narrowing %s to %d of %d via the %s filter",
+            "narrowing %s to %d of %d via the %s filter%s",
             what,
-            len(narrowed),
+            len(kept),
             len(candidates),
             col or "unnamed",
+            " (excluding)" if _filter_excludes(f) else "",
         )
-        return narrowed
-    return None
+    if not applied:
+        return None
+    return [c for c in candidates if str(c) in kept]
 
 
 def _resolve_heatmap_value_columns(
@@ -1921,6 +2561,7 @@ def _resolve_heatmap_value_columns(
     value_columns_pattern: str | None,
     *,
     excluded: set[str],
+    long_format: bool = False,
 ) -> list[str]:
     """The matrix columns a heatmap draws: the listed ones, else the numeric ones.
 
@@ -1928,6 +2569,10 @@ def _resolve_heatmap_value_columns(
     `excluded` (the row labels and row annotations), in frame order. A template
     whose columns are one per sample of the run cannot list them, so it names
     them by pattern, matched with `re.search` against those candidates.
+
+    With ``long_format`` the frame is the pivot of a long list, whose columns
+    are the values of ``long_col_column``: a listed column outside it (sample
+    columns picked while the heatmap read a matrix) is named in the error.
     """
     import re
 
@@ -1951,7 +2596,17 @@ def _resolve_heatmap_value_columns(
     }
     numeric = [c for c in df.columns if c not in excluded and df[c].dtype in numeric_dtypes]
     if not value_columns_pattern:
-        return numeric if value_columns is None else list(value_columns)
+        if value_columns is None:
+            return numeric
+        if long_format:
+            absent = [c for c in value_columns if c not in df.columns]
+            if absent:
+                raise ValueError(
+                    f"compute_complex_heatmap: value_columns {absent[:20]} are not columns of "
+                    "the long-format pivot (its columns are the values of long_col_column: "
+                    f"{numeric[:20]}); clear value_columns or name values of that column"
+                )
+        return list(value_columns)
     matcher = re.compile(value_columns_pattern)
     matched = [c for c in numeric if matcher.search(c)]
     if not matched:
@@ -2011,6 +2666,10 @@ def _resolve_upset_set_columns(
     return matched
 
 
+# Categories an UpSet track draws in colour before the tail folds into "Other".
+_UPSET_MAX_FREE_CATEGORIES = 8
+
+
 def _upset_result_from_frame(
     df,
     *,
@@ -2025,6 +2684,8 @@ def _upset_result_from_frame(
     set_colors: dict | None,
     annotation_cols: list[str],
     unfiltered_universes: dict[str, list] | None = None,
+    unfiltered_counts: dict[str, dict[str, int]] | None = None,
+    category_colors: dict | None = None,
 ) -> dict:
     """Build the UpSet figure from an already-loaded frame.
 
@@ -2062,22 +2723,11 @@ def _upset_result_from_frame(
     if set_colors:
         kwargs["set_colors"] = set_colors
 
-    # Distinct categorical palette for annotation tracks — picked to avoid
-    # collision with the library's default UPSET_PALETTE that drives the
-    # set + intersection-bar colouring. Without this, the first feature_group
-    # category and the first set (contrastA) draw from the same first colour
-    # and the two legends look like they describe the same partition.
-    # Source: matplotlib Set2 (pastel qualitative).
-    _ANNOTATION_PALETTE = [
-        "#66c2a5",
-        "#fc8d62",
-        "#8da0cb",
-        "#e78ac3",
-        "#a6d854",
-        "#ffd92f",
-        "#e5c494",
-        "#b3b3b3",
-    ]
+    # Annotation tracks draw from the shared palette minus the first slots, which
+    # the library's default set + intersection colours (also the shared palette)
+    # take. Without this, the first feature_group category and the first set
+    # (contrastA) share a colour and the two legends look like one partition.
+    _ANNOTATION_PALETTE = track_palette("sets")
 
     # Route through from_dataframe when set_columns and/or annotation_cols
     # are specified — that path resolves annotation specs and wires them
@@ -2111,6 +2761,14 @@ def _upset_result_from_frame(
                 ]
 
             annotations_spec = {}
+            # Every strip's pins, and the sets' colours: a strip's free values
+            # draw from what is left, so the Phylum strip's tail never wears
+            # the Kingdom strip's violet or a set's colour on the same tile.
+            tile_held = {
+                c.lower()
+                for other in annotation_cols
+                for c in pins_for_column(category_colors, other).values()
+            } | {c.lower() for c in (set_colors or {}).values() if isinstance(c, str)}
             for col in annotation_cols:
                 if col not in pdf.columns:
                     continue
@@ -2131,7 +2789,25 @@ def _upset_result_from_frame(
                         if universe is not None
                         else [v for v in series.dropna().unique() if v not in ("", None)]
                     )
-                    cats = sorted(str(v) for v in values)
+                    # Rank by frequency (unfiltered when known, so a filter cannot
+                    # reshuffle the slots): the commonest categories take the first
+                    # slots, ties by name.
+                    counts = dict(
+                        (unfiltered_counts or {}).get(col)
+                        or pdf[col].dropna().astype(str).value_counts().to_dict()
+                    )
+                    cats = rank_by_frequency({str(v): int(counts.get(str(v), 0)) for v in values})
+                    pins = pins_for_column(category_colors, col)
+                    # Past the free slots a legend of near-identical greys says
+                    # nothing: fold the tail into one "Other" before the library
+                    # builds the track, so the strip and legend show the same set.
+                    free_palette = [c for c in _ANNOTATION_PALETTE if c.lower() not in tile_held]
+                    slots = min(_UPSET_MAX_FREE_CATEGORIES, len(free_palette))
+                    cats, folded = _fold_tail_categories(cats, pins, slots)
+                    if folded:
+                        pdf[col] = pdf[col].map(
+                            lambda v, _f=folded: "Other" if v is not None and str(v) in _f else v
+                        )
                     # Pin the track type instead of leaving it to the library.
                     # Left out, the type is re-inferred by the library's own
                     # `_infer_type` — a second heuristic, run on the FILTERED
@@ -2144,10 +2820,12 @@ def _upset_result_from_frame(
                     # that consumes them agree by construction, so the track
                     # can't change shape or palette as filters narrow the data.
                     spec["type"] = "categorical"
-                    spec["colors"] = {
-                        cat: _ANNOTATION_PALETTE[i % len(_ANNOTATION_PALETTE)]
-                        for i, cat in enumerate(cats)
-                    }
+                    spec["colors"] = palettes.assign_colors(
+                        cats,
+                        pinned=pins,
+                        palette=free_palette or [palettes.semantic("other")],
+                        ranked=True,
+                    )
                 annotations_spec[col] = spec
         else:
             # Empty, never None: `from_dataframe` reads None as "auto-detect",
@@ -2285,6 +2963,7 @@ def compute_upset(payload: dict) -> dict:
     # one category re-derives a one-entry palette and that category jumps to the
     # palette's first colour.
     unfiltered_universes: dict[str, list] = {}
+    unfiltered_counts: dict[str, dict[str, int]] = {}
     if annotation_cols:
         try:
             import polars as pl
@@ -2295,8 +2974,9 @@ def compute_upset(payload: dict) -> dict:
                 dt_doc["delta_table_location"], storage_options=polars_s3_config
             )
             for col in annotation_cols:
-                uniq = unfiltered_lazy.select(pl.col(col)).unique().collect()[col].to_list()
-                unfiltered_universes[col] = [v for v in uniq if v not in ("", None)]
+                tally = unfiltered_lazy.group_by(col).agg(pl.len().alias("_n")).collect().rows()
+                unfiltered_universes[col] = [v for v, _ in tally if v not in ("", None)]
+                unfiltered_counts[col] = {str(v): int(n) for v, n in tally if v not in ("", None)}
         except Exception as exc:  # pragma: no cover - logged + falls back
             logger.warning(
                 "compute_upset: unique-value lookup for annotations failed (%s); "
@@ -2304,11 +2984,14 @@ def compute_upset(payload: dict) -> dict:
                 exc,
             )
             unfiltered_universes = {}
+            unfiltered_counts = {}
 
     return {
         **_upset_result_from_frame(
             df,
             unfiltered_universes=unfiltered_universes,
+            unfiltered_counts=unfiltered_counts,
+            category_colors=payload.get("category_colors"),
             set_columns=set_columns,
             sort_by=sort_by,
             sort_order=sort_order,
@@ -2586,6 +3269,125 @@ def compute_coverage_track(payload: dict) -> dict:
     }
 
 
+# The renderer's node padding as a fraction of the plot height, assumed when
+# the positions are computed without one: 26px on a plot ~370px tall. Plotly
+# scales the nodes to fill the busiest column less its pads, so a stack laid
+# out for one pad only fits a plot whose pad is close to it. The live renderer
+# re-fits ``y`` once it knows its own height (``fitSankeyNodeY`` in
+# packages/depictio-react-core).
+SANKEY_PAD_FRACTION = 0.07
+
+# d3-sankey's cap: the pads of the longest column take at most this share of
+# the height, whatever ``node.pad`` asks for.
+_SANKEY_MAX_PADDED_SPACE = 2 / 3
+
+
+def _sankey_node_positions(
+    node_rows: list[dict],
+    n_steps: int,
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    pad_fraction: float = SANKEY_PAD_FRACTION,
+) -> tuple[list[float], list[float]]:
+    """Explicit ``node.x`` / ``node.y`` that pin the sort order on the canvas.
+
+    Plotly lays a Sankey out itself and pays no attention to the order of the
+    node array, so ordering the nodes alone left ``sort_mode`` without effect.
+    Each step gets a column, evenly spaced; within a step the nodes stack top
+    to bottom in sort order. ``x`` stays inside (0.001, 0.999): Plotly ignores
+    a position of exactly 0. ``arrangement: "snap"`` still lets a reader drag
+    them.
+
+    ``y`` is the node's centre, and the stack follows Plotly's own sizing, or
+    a pinned column runs off the plot: a node's height is ``value * k`` with
+    ``k = min over columns of (1 - (n - 1) * pad) / column total`` (the
+    busiest column fills the height less its pads), and Plotly only ever
+    pushes an overlapping pinned node *down*. So every column stacks its
+    nodes at that height and spreads what is left of the height evenly
+    between them: the busiest column then runs exactly from 0 to 1 with
+    ``pad_fraction`` between its nodes, the others with at least that.
+
+    Mirrored by ``sankeyNodePositions`` in packages/depictio-static-core/src/
+    sankey.ts (fixture parity) and, from the trace alone, by ``fitSankeyNodeY``
+    in packages/depictio-react-core.
+    """
+    n = len(node_rows)
+    incoming = [0.0] * n
+    outgoing = [0.0] * n
+    for s_i, t_i, v in zip(sources, targets, values):
+        outgoing[s_i] += v
+        incoming[t_i] += v
+    node_value = [max(incoming[i], outgoing[i]) for i in range(n)]
+
+    by_step: dict[int, list[int]] = {}
+    for i, row in enumerate(node_rows):
+        by_step.setdefault(int(row["step_index"]), []).append(i)
+
+    lo, span = 0.001, 0.998
+    xs = [0.0] * n
+    for step_index, members in by_step.items():
+        x = lo + span * step_index / (n_steps - 1) if n_steps > 1 else 0.5
+        for i in members:
+            xs[i] = x
+    ys = _sankey_stack_y(list(by_step.values()), node_value, pad_fraction)
+    return xs, ys
+
+
+def _sankey_stack_y(
+    columns: list[list[int]], node_value: list[float], pad_fraction: float
+) -> list[float]:
+    """Node centres, column by column, for a pad of ``pad_fraction`` of the height."""
+    ys = [0.5] * len(node_value)
+    longest = max((len(c) for c in columns), default=0)
+    pad = pad_fraction
+    if longest > 1:
+        pad = min(pad, _SANKEY_MAX_PADDED_SPACE / (longest - 1))
+    scales = [
+        (1.0 - pad * (len(c) - 1)) / total
+        for c in columns
+        if (total := sum(node_value[i] for i in c)) > 0
+    ]
+    scale = min(scales) if scales else 0.0
+    for members in columns:
+        heights = [node_value[i] * scale for i in members]
+        count = len(members)
+        slack = 1.0 - sum(heights)
+        gap = slack / (count - 1) if count > 1 else 0.0
+        cursor = 0.0 if count > 1 else slack / 2
+        for i, h in zip(members, heights):
+            ys[i] = min(0.999, max(0.001, cursor + h / 2))
+            cursor += h + gap
+    return ys
+
+
+def _sankey_drop_unlinked(
+    node_rows: list[dict],
+    sources: list[int],
+    targets: list[int],
+    values: list[float],
+    link_labels: list[str],
+) -> tuple[list[dict], list[int], list[int], list[float], list[str]]:
+    """Drop the links Plotly drops (value not > 0) and the nodes no link is left on.
+
+    Plotly removes such a node before it reads ``node.x`` / ``node.y``, and
+    indexes those arrays by the nodes it kept: one unlinked node (a category
+    whose flow sums to 0, a value every link of which ``min_link_value``
+    removed) hands every later node the position of the one after it, so a
+    pinned column runs off the plot. Without them, the arrays line up.
+    """
+    keep_links = [k for k, v in enumerate(values) if v > 0]
+    linked = sorted({sources[k] for k in keep_links} | {targets[k] for k in keep_links})
+    remap = {old: new for new, old in enumerate(linked)}
+    return (
+        [node_rows[i] for i in linked],
+        [remap[sources[k]] for k in keep_links],
+        [remap[targets[k]] for k in keep_links],
+        [values[k] for k in keep_links],
+        [link_labels[k] for k in keep_links],
+    )
+
+
 def _sankey_result_from_frame(
     df,
     *,
@@ -2654,7 +3456,7 @@ def _sankey_result_from_frame(
     link_frames: list[pl.DataFrame] = []
     for src_col, tgt_col in zip(step_cols[:-1], step_cols[1:]):
         link_frames.append(
-            df.group_by([src_col, tgt_col])
+            df.group_by([src_col, tgt_col], maintain_order=True)
             .agg(pl.col("__sk_weight").sum().alias("value"))
             .rename({src_col: "source_value", tgt_col: "target_value"})
             .with_columns(
@@ -2687,21 +3489,21 @@ def _sankey_result_from_frame(
         if sort_mode == "total_flow" and links_df.height > 0:
             outgoing = (
                 links_df.filter(pl.col("source_col") == step_col)
-                .group_by("source_value")
+                .group_by("source_value", maintain_order=True)
                 .agg(pl.col("value").sum().alias("total"))
                 .rename({"source_value": "label"})
             )
             incoming = (
                 links_df.filter(pl.col("target_col") == step_col)
-                .group_by("target_value")
+                .group_by("target_value", maintain_order=True)
                 .agg(pl.col("value").sum().alias("total"))
                 .rename({"target_value": "label"})
             )
             totals = (
                 pl.concat([outgoing, incoming], how="vertical_relaxed")
-                .group_by("label")
+                .group_by("label", maintain_order=True)
                 .agg(pl.col("total").sum())
-                .sort("total", descending=True)
+                .sort(["total", "label"], descending=[True, False])
             )
             return totals.get_column("label").to_list()
         return sorted(df.get_column(step_col).unique().to_list())
@@ -2731,6 +3533,14 @@ def _sankey_result_from_frame(
         values.append(float(row["value"]))
         link_labels.append(f"{row['source_value']} → {row['target_value']}")
 
+    node_rows, sources, targets, values, link_labels = _sankey_drop_unlinked(
+        node_rows, sources, targets, values, link_labels
+    )
+
+    # Plotly ignores the order of the node array, so the sort order is pinned
+    # with explicit positions (see `_sankey_node_positions`).
+    node_x, node_y = _sankey_node_positions(node_rows, len(step_cols), sources, targets, values)
+
     # Plotly figure — minimal layout, renderer adds template / dark mode.
     fig_dict = {
         "data": [
@@ -2739,6 +3549,8 @@ def _sankey_result_from_frame(
                 "arrangement": "snap",
                 "node": {
                     "label": [n["label"] for n in node_rows],
+                    "x": node_x,
+                    "y": node_y,
                     "pad": 14,
                     "thickness": 18,
                 },
@@ -2996,17 +3808,12 @@ def compute_contact_map(payload: dict) -> dict:
     the requested region of the whole frame, which is what the renderer got
     before the column existed.
     """
-    import polars as pl
 
     from depictio.api.v1.db import deltatables_collection
     from depictio.api.v1.deltatables_utils import load_deltatable_lite
     from depictio.api.v1.services.contact_map import (
-        DEFAULT_MAX_CELLS,
-        apply_window,
-        choose_resolution,
-        coarsest_within_budget,
+        contact_map_window,
         resolve_resolution_column,
-        summarise,
     )
 
     wf_id = payload.get("wf_id")
@@ -3079,116 +3886,20 @@ def compute_contact_map(payload: dict) -> dict:
         init_data=init_data,
     )
     load_ms = int((time.monotonic() - started) * 1000)
-    compute_started = time.monotonic()
 
-    sample = payload.get("sample")
-    if sample and sample_col:
-        df = df.filter(pl.col(sample_col) == sample)
-
-    resolutions: list[int] = []
-    if resolution_col and df.height:
-        resolutions = sorted(
-            {
-                int(v)
-                for v in df.get_column(resolution_col).unique().to_list()
-                if v is not None and int(v) > 0
-            }
-        )
-
-    chrom = payload.get("chrom") or None
-    start = payload.get("start")
-    end = payload.get("end")
-    span = (
-        float(end) - float(start)
-        if start is not None and end is not None and float(end) > float(start)
-        else None
-    )
-    max_cells = int(payload.get("max_cells") or DEFAULT_MAX_CELLS)
-
-    requested = payload.get("resolution")
-    resolution: int | None = None
-    if resolutions:
-        if requested and int(requested) in resolutions:
-            resolution = int(requested)
-        else:
-            resolution = choose_resolution(
-                resolutions, span, payload.get("pixels"), payload.get("target_bins_per_pixel")
-            )
-            resolution = coarsest_within_budget(resolutions, resolution, span, max_cells)
-        df = df.filter(pl.col(resolution_col) == resolution)
-
-    df = apply_window(
-        df,
-        chrom1_col=chrom1_col,
-        start1_col=start1_col,
-        chrom2_col=chrom2_col,
-        start2_col=start2_col,
-        end1_col=end1_col,
-        end2_col=end2_col,
-        chrom=chrom,
-        start=None if start is None else float(start),
-        end=None if end is None else float(end),
-        resolution=resolution,
-    )
-    df = df.sort([chrom1_col, start1_col, start2_col])
-
-    truncated = df.height > max_cells
-    if truncated:
-        # Only reachable on a single-resolution DC too fine for the window  -
-        # there is no coarser partition to step up to. Keep the densest cells
-        # (they are sorted by position, so this keeps a contiguous corner) and
-        # say so, rather than pretend the matrix is complete.
-        df = df.head(max_cells)
-
-    region = (
-        {"chrom": chrom, "start": start, "end": end}
-        if chrom and start is not None and end is not None
-        else ({"chrom": chrom, "start": None, "end": None} if chrom else None)
-    )
-
-    rows: dict[str, list] = {}
-    for col in project_cols:
-        if col and col not in rows:
-            rows[col] = df.get_column(col).to_list()
-
-    compute_ms = int((time.monotonic() - compute_started) * 1000)
+    # Everything after the load is a pure function of the loaded frame, shared
+    # with the serverless bundle's in-browser port (static-core contactMap.ts,
+    # pinned against it by fixtures/contact-map-expected.json).
+    out = contact_map_window(df, payload, resolution_col)
     logger.info(
         "compute_contact_map: %d cells, resolution=%s, chrom=%s in %dms (load %dms)",
-        df.height,
-        resolution,
-        chrom,
-        compute_ms,
+        out["row_count"],
+        out["summary"]["resolution"],
+        payload.get("chrom") or None,
+        out["compute_ms"],
         load_ms,
     )
-    return {
-        "rows": rows,
-        "columns": {
-            "chrom1": chrom1_col,
-            "start1": start1_col,
-            "end1": end1_col,
-            "chrom2": chrom2_col,
-            "start2": start2_col,
-            "end2": end2_col,
-            "count": count_col,
-            "sample": sample_col,
-            "resolution": resolution_col,
-        },
-        "summary": summarise(
-            df,
-            chrom1_col=chrom1_col,
-            start1_col=start1_col,
-            resolution_col=resolution_col,
-            sample_col=sample_col,
-            resolutions=resolutions,
-            resolution=resolution,
-            region=region,
-            pixels=payload.get("pixels"),
-            truncated=truncated,
-        ),
-        "row_count": int(df.height),
-        "load_ms": load_ms,
-        "compute_ms": compute_ms,
-    }
+    return {**out, "load_ms": load_ms}
 
 
 # A step in any of these statuses will never change again on its own, so the
@@ -3249,6 +3960,36 @@ def _finalize_manifest_refresh_run(run_id: str) -> None:
         current_step=None,
         error=(failed[0].get("detail") if failed else None),
     )
+    if doc.get("command") == "from_run" and status != "failed":
+        _colour_dashboards_after_run(doc)
+
+
+def _colour_dashboards_after_run(run: dict) -> None:
+    """Give the `auto` category colours of a from_run project's dashboards their values.
+
+    `POST /projects/from_run` imports the dashboards before any table exists,
+    so a column marked `auto` (the habitat of ampliseq) had nothing to read and
+    was stored uncoloured. The data is there now. Best effort, never raised: the
+    run is already closed, and a dashboard without colours still renders.
+    """
+    try:
+        from depictio.api.v1.db import users_collection
+        from depictio.api.v1.endpoints.dashboards_endpoints.routes import (
+            colour_template_dashboards,
+        )
+        from depictio.models.models.users import UserBase
+
+        user_doc = users_collection.find_one({"_id": ObjectId(str(run.get("user_id")))}) or {}
+        user = UserBase(
+            id=ObjectId(str(run["user_id"])),
+            email=user_doc.get("email") or run.get("email") or "",
+            is_admin=bool(user_doc.get("is_admin", False)),
+        )
+        coloured = colour_template_dashboards(run["project_id"], user)
+        if coloured:
+            logger.info(f"from_run {run.get('run_id')}: coloured {coloured} dashboard(s)")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"from_run {run.get('run_id')}: colouring the dashboards failed: {exc}")
 
 
 @celery_app.task(
@@ -3453,6 +4194,210 @@ def manifest_refresh_dc_task(self, payload: dict) -> dict:
     return _close_step(ok, message)
 
 
+#: Where finished static bundles are parked in S3, one prefix per dashboard.
+STATIC_EXPORT_PREFIX = "serverless-exports/"
+
+
+def static_export_key(dashboard_id: str, built_at: Any, job_id: str) -> str:
+    """The S3 key of one export's bundle.
+
+    The job id is part of it: two exports of one dashboard in the same second
+    (a double click, or two owners with different options) must not overwrite
+    each other's bundle.
+    """
+    return (
+        f"{STATIC_EXPORT_PREFIX}{dashboard_id}/{built_at.strftime('%Y%m%dT%H%M%SZ')}-{job_id}.html"
+    )
+
+
+def prune_static_exports(
+    storage: Any,
+    retention_days: int,
+    now: Any = None,
+) -> int:
+    """Delete the bundles under ``serverless-exports/`` older than the retention.
+
+    Run by every export before it builds, so the prefix stays bounded without a
+    scheduler; the job documents expire on their own (the ``static_exports``
+    TTL index, :func:`core_indexes.ensure_static_exports_ttl`). ``0`` keeps
+    everything. ``storage`` is the instance's ``StorageBackend``. Returns how
+    many objects were deleted.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    if retention_days <= 0:
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=retention_days)
+    stale = [
+        obj.key
+        for obj in storage.list_objects(STATIC_EXPORT_PREFIX)
+        if obj.last_modified is not None and obj.last_modified < cutoff
+    ]
+    storage.delete_keys(stale)
+    return len(stale)
+
+
+@celery_app.task(
+    name="depictio.serverless.export_static",
+    soft_time_limit=600,
+    time_limit=900,
+)
+def export_static_bundle(payload: dict) -> dict:
+    """Build a dashboard's static HTML bundle and park it in S3.
+
+    Producer A writes to a filesystem path, so the bundle is rendered into a
+    temp dir and uploaded from there — the worker keeps nothing on disk.
+
+    One bundle carries the dashboard's whole tab family, and the Celery-computed
+    advanced_viz kinds are computed in-process while it builds. Both are bounded
+    by producer A's own compute budget (DEPICTIO_SERVERLESS_COMPUTE_BUDGET_S /
+    _TOTAL_BUDGET_S, defaulting to 120 s per component and 300 s overall) so a
+    large family cannot run this task into its 900 s hard limit.
+
+    ProducerAError / ProducerBError are deliberately NOT caught: Celery marks the
+    task failed and the poll endpoint surfaces the message. That is the path a
+    deployment without the prebuilt static-runtime template takes (see
+    ``DEPICTIO_SERVERLESS_TEMPLATE_PATH``).
+
+    Args:
+        payload: ``{"job_id", "dashboard_id", "user": {"id", "email", "is_admin",
+            "is_anonymous", "is_temporary"?}, "single_tab"?, "python_runtime"?, "state"?}``,
+            JSON-serializable throughout. The job id is part of the S3 key.
+            ``state`` is the exported analysis state, when the dispatch was
+            sent one: the tiles freeze on it and the bundle opens on it.
+            ``public`` (a visitor's export, #1480) makes it a public build.
+
+    Returns:
+        ``{"s3_key", "bucket", "size_bytes", "built_at", "tab_count"}``.
+    """
+    import tempfile
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from uuid import uuid4
+
+    # Deferred: producer A pulls in polars / the endpoint bodies, and importing
+    # it lazily keeps the module-attribute monkeypatch seam that tests use.
+    from depictio.api.v1.s3 import instance_backend
+    from depictio.serverless import producer_a
+
+    dashboard_id = str(payload["dashboard_id"])
+    export_user = producer_a.ExportUser(**payload["user"])
+    built_at = datetime.now(timezone.utc)
+    key = static_export_key(dashboard_id, built_at, str(payload.get("job_id") or uuid4().hex))
+
+    # Retention: the bundles past their age go before a new one is added.
+    try:
+        pruned = prune_static_exports(
+            instance_backend, settings.performance.static_export_retention_days
+        )
+        if pruned:
+            logger.info("static export retention: pruned %d expired bundle(s)", pruned)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a failed prune must not fail the export
+        logger.warning(f"static export retention: prune failed: {exc}")
+
+    started = time.monotonic()
+    analysis_state = None
+    if payload.get("state"):
+        from depictio.models.models.analysis_state import AnalysisState
+
+        analysis_state = AnalysisState.model_validate(payload["state"])
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out = Path(tmpdir) / "bundle.html"
+        result = producer_a.export_static(
+            dashboard_id,
+            out_path=out,
+            user=export_user,
+            single_tab=bool(payload.get("single_tab", False)),
+            python_runtime=str(payload.get("python_runtime") or "off"),
+            state=analysis_state,
+            # A visitor's export (#1480): no figure source, no email, no Python.
+            **({"public": True} if payload.get("public") else {}),
+        )
+        html_bytes = out.read_bytes()
+
+    instance_backend.put_bytes(key, html_bytes, content_type="text/html; charset=utf-8")
+    logger.info(
+        "static export built: dashboard=%s tabs=%d components=%d key=%s bytes=%d (%.1fs)",
+        dashboard_id,
+        len(result.tabs),
+        len(result.tier_rows),
+        key,
+        len(html_bytes),
+        time.monotonic() - started,
+    )
+    return {
+        "s3_key": key,
+        "bucket": instance_backend.bucket,
+        "size_bytes": len(html_bytes),
+        "built_at": built_at.isoformat(),
+        "tab_count": len(result.tabs),
+    }
+
+
+# The public builds are acknowledged when they end: a worker killed mid-build
+# (out of memory, a rollout) hands the task back instead of leaving its copy
+# "building" for good. Both builds are idempotent, `public_bundle` gives up
+# one that keeps killing its worker, and both time limits stay under the
+# Redis broker's visibility timeout (one hour), past which a task still
+# running would be delivered twice.
+@celery_app.task(
+    name="depictio.serverless.build_public_bundle",
+    soft_time_limit=600,
+    time_limit=900,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def build_public_bundle(main_id: str) -> dict:
+    """Build the offline bundle a public project's visitors download (#1480).
+
+    Queued by ``public_bundle.schedule`` after a save, an ingestion, or the
+    owner turning the download on; never by a visitor. Rebuilds only when the
+    family's content key moved, and keeps the bundle served until the new one
+    is stored. Same limits as an owner export.
+    """
+    from depictio.serverless import public_bundle
+
+    return public_bundle.build(str(main_id))
+
+
+#: A visitor's report waits this long for a free report slot before asking again.
+_PUBLIC_REPORT_SLOT_RETRY_S = 60
+
+
+@celery_app.task(
+    bind=True,
+    name="depictio.serverless.build_public_report",
+    soft_time_limit=600 + 2 * settings.notebook_export.render_timeout_s + 60,
+    time_limit=600 + 2 * settings.notebook_export.render_timeout_s + 120,
+    max_retries=None,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def build_public_report(self, main_id: str) -> dict:
+    """Render the report + dashboard file and the PDF of a public project's
+    visitors' copy (#1480), once its bundle is built.
+
+    Queued by ``public_bundle.schedule_report``; never by a visitor. It takes
+    one of the deployment's report slots (``report_concurrency``), as an
+    owner's report does, and waits for one without holding a worker.
+    """
+    from depictio.api.v1.services.notebook_export import jobs
+    from depictio.serverless import public_bundle
+
+    holder = f"public:{main_id}"
+    hold_s = 600 + 2 * settings.notebook_export.render_timeout_s + 120
+    if not jobs.acquire_slot(
+        "report", holder, capacity=settings.notebook_export.report_concurrency, hold_s=hold_s
+    ):
+        raise self.retry(countdown=_PUBLIC_REPORT_SLOT_RETRY_S)
+    try:
+        return public_bundle.build_report(str(main_id))
+    finally:
+        jobs.release_slot("report", holder)
+
+
 __all__: list[str] = [
     "build_figure_preview",
     "analyze_figure_code",
@@ -3466,4 +4411,97 @@ __all__: list[str] = [
     "compute_sankey",
     "compute_group_compare",
     "manifest_refresh_dc_task",
+    "export_static_bundle",
+    "build_public_bundle",
+    "build_public_report",
 ]
+
+
+_EXTRACT_TIME_LIMIT_S = 200
+
+
+@celery_app.task(
+    name="depictio.embed.extract_figure", soft_time_limit=150, time_limit=_EXTRACT_TIME_LIMIT_S
+)
+def extract_component_figure_task(payload: dict) -> dict:
+    """Read a component's Plotly figure off the viewer's embed page (headless).
+
+    ``payload``: ``{dashboard_id, component_id, state, theme, expect, user_id,
+    job_id}``, where ``expect`` is ``"image"`` for a renderer that is not
+    Plotly (a PNG of the tile comes back instead of a figure). The page is
+    loaded as ``user_id``, the user who asked, through a token minted here for
+    this one pass and revoked after it: never with the admin's session.
+    Returns a ``ComponentFigureResponse``-shaped dict; failures are reported in
+    it rather than raised so the poll endpoint can hand the reason to the
+    notebook.
+    """
+    import asyncio
+
+    from beanie import init_beanie
+    from celery.exceptions import SoftTimeLimitExceeded
+    from pymongo import AsyncMongoClient
+
+    from depictio.api.v1.configs.config import MONGODB_URL, settings
+    from depictio.api.v1.services.embed.extract import extract_component_figure
+    from depictio.api.v1.services.notebook_export import jobs
+    from depictio.api.v1.services.task_tokens import (
+        browser_token_payload,
+        mint_task_token,
+        revoke,
+    )
+    from depictio.models.models.users import TokenBeanie, UserBeanie
+
+    user_id = str(payload.get("user_id") or "")
+    job_id = str(payload.get("job_id") or "")
+    if not user_id:
+        # A pass queued before passes ran as their requester: there is nobody
+        # to run it as, and the admin is not an option.
+        return {"status": "error", "figure": None, "reason": "no requester for this extraction"}
+
+    async def run() -> dict:
+        client: AsyncMongoClient = AsyncMongoClient(MONGODB_URL)
+        token = None
+        try:
+            await init_beanie(
+                database=client[settings.mongodb.db_name],
+                document_models=[TokenBeanie, UserBeanie],
+            )
+            token = await mint_task_token(
+                user_id, f"embed-extract-{job_id or 'pass'}", _EXTRACT_TIME_LIMIT_S + 300
+            )
+            return await extract_component_figure(
+                dashboard_id=str(payload.get("dashboard_id")),
+                component_id=str(payload.get("component_id")),
+                state=dict(payload.get("state") or {}),
+                theme=str(payload.get("theme") or "light"),
+                expect="image" if payload.get("expect") == "image" else "plotly",
+                token_payload=browser_token_payload(token),
+            )
+        finally:
+            try:
+                await revoke(token)
+            finally:
+                await client.close()
+
+    status = "failed"
+    try:
+        result = asyncio.run(run())
+        status = "success" if result.get("status") == "ready" else "failed"
+        return result
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:
+        # str(exc) is empty for several Playwright/asyncio exceptions (bare
+        # TimeoutError, CancelledError); repr always carries the exception
+        # type, so the log line is never silently blank. The notebook gets a
+        # sentence: the exception can carry worker paths.
+        reason = str(exc) or repr(exc)
+        logger.warning(f"embed extract failed for {payload.get('component_id')}: {reason}")
+        return {
+            "status": "error",
+            "figure": None,
+            "reason": "the component could not be extracted (the server log has the details)",
+        }
+    finally:
+        if job_id:
+            jobs.finish(job_id, status)

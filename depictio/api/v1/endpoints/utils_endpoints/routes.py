@@ -24,7 +24,10 @@ from depictio.api.v1.db import (
     runs_collection,
     workflows_collection,
 )
-from depictio.api.v1.endpoints.user_endpoints.core_functions import _async_fetch_user_from_token
+from depictio.api.v1.endpoints.user_endpoints.core_functions import (
+    _async_fetch_user_from_token,
+    _default_admin,
+)
 from depictio.api.v1.endpoints.user_endpoints.routes import (
     get_current_user,
     oauth2_scheme_optional,
@@ -135,6 +138,8 @@ async def server_info(
     newer release exists, which is operator information, so everyone else gets
     ``null``.
     """
+    from depictio.api.v1.internal_access import internal_access_active
+    from depictio.api.v1.permissions import anonymous_public_projects_active
     from depictio.api.v1.services.version_check import public_block
 
     user = None
@@ -147,7 +152,7 @@ async def server_info(
         # Same fallback as `/auth/me/optional`: with no login in single-user mode
         # (`depictio local up`) the visitor acts as the admin everywhere else, so
         # they are the one who should hear about an update.
-        user = await UserBeanie.find_one({"is_admin": True, "is_anonymous": {"$ne": True}})
+        user = await _default_admin()
 
     repository_url = f"https://github.com/{settings.version_check.repository}"
     version = get_version()
@@ -163,6 +168,28 @@ async def server_info(
         "features": {
             "migration": settings.migration.ui_enabled,
             "changes_since": settings.dashboard_versions.changes_since_enabled,
+            "static_export": settings.static_export.enabled,
+            # Visitors' download of a pre-built bundle (#1480): both switches.
+            "static_export_public_download": (
+                settings.static_export.enabled and settings.static_export.public_download_enabled
+            ),
+            # What a public project offers until its owner decides.
+            "static_export_public_download_default": (
+                settings.static_export.public_download_default
+            ),
+            "notebook_export": settings.notebook_export.enabled,
+            # The report layer's editor, which only exists when export does.
+            "report_editor": (
+                settings.notebook_export.enabled and settings.notebook_export.report_editor
+            ),
+            "usage_stats": settings.usage_stats.enabled,
+            # Internal read-only access (#1526): owners may open a project to
+            # it. Whether *this* client qualifies is /auth/me/optional's answer.
+            "internal_readonly": internal_access_active(),
+            # Owners may choose the "Public" visibility (anyone, without an
+            # account) on this instance behind sign-in. A public-mode instance
+            # needs no switch: its public projects are everyone's already.
+            "anonymous_public_projects": anonymous_public_projects_active(),
             # Where the instance keeps its data (#1358): the backend's name and
             # the scheme its stored locations carry. No bucket name.
             "storage": {"backend": instance_backend.name, "scheme": instance_backend.scheme},
@@ -646,9 +673,17 @@ async def check_service_readiness(
     return False
 
 
+def _strip_query_string(url: str) -> str:
+    """Drop the query string from a URL: it can carry credentials."""
+    return url.split("?", 1)[0]
+
+
 async def capture_network_activity(page, duration_ms: int = 5000):
     """
     Capture network activity for debugging slow page loads.
+
+    URLs are stored without their query string — request parameters can
+    carry tokens, and these entries end up in the logs below.
     """
     network_logs = []
 
@@ -656,7 +691,7 @@ async def capture_network_activity(page, duration_ms: int = 5000):
         network_logs.append(
             {
                 "type": "request",
-                "url": request.url,
+                "url": _strip_query_string(request.url),
                 "method": request.method,
                 "timestamp": datetime.now().isoformat(),
             }
@@ -666,7 +701,7 @@ async def capture_network_activity(page, duration_ms: int = 5000):
         network_logs.append(
             {
                 "type": "response",
-                "url": response.url,
+                "url": _strip_query_string(response.url),
                 "status": response.status,
                 "timestamp": datetime.now().isoformat(),
             }

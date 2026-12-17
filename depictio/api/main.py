@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -22,9 +22,9 @@ from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.security_headers import SECURITY_HEADERS
 from depictio.api.v1.endpoints.routers import router
 from depictio.api.v1.json_response import CustomJSONResponse
-from depictio.api.v1.middleware.analytics_middleware import AnalyticsMiddleware
 from depictio.api.v1.remote_fetch import RemoteFetchFailed, RemoteURLRejected
 from depictio.api.v1.services.lifespan import lifespan
+from depictio.base_path import StripBase, rebase_index
 from depictio.models.s3_access import S3AccessError
 from depictio.version import get_api_version, get_version
 
@@ -79,16 +79,11 @@ _OPENAPI_TAGS: list[dict[str, Any]] = [
         ),
     },
     {
-        "name": "Analytics",
+        "name": "Usage statistics",
         "description": (
-            "Admin/ops: usage analytics. Feature-gated by DEPICTIO_ANALYTICS_ENABLED "
-            "and has no frontend client yet (kept pending a product decision)."
-        ),
-    },
-    {
-        "name": "Analytics Data",
-        "description": (
-            "Admin/ops: analytics data maintenance. Feature-gated by DEPICTIO_ANALYTICS_ENABLED."
+            "Internal usage stats (logins, visitors, content) per week/month/year. "
+            "GET /analytics/usage takes an admin token or X-Api-Key. "
+            "DEPICTIO_USAGE_STATS_ENABLED (on by default)."
         ),
     },
     {
@@ -249,6 +244,36 @@ class EmbedPreflightMiddleware(BaseHTTPMiddleware):
 app.add_middleware(cast(Any, EmbedPreflightMiddleware))
 
 
+# Single-user mode signs everyone in as the admin: say so in the log as soon
+# as a request arrives for an address other than this machine.
+if settings.auth.is_single_user_mode:
+    from depictio.api.v1.single_user_exposure import SingleUserExposureWarning
+
+    app.add_middleware(cast(Any, SingleUserExposureWarning))
+
+
+# Behind a path-prefix proxy. Added last, so it is outermost: every other
+# middleware and route sees the path without the prefix.
+if settings.fastapi.base_path:
+    app.add_middleware(cast(Any, StripBase), base=settings.fastapi.base_path)
+
+
+# The failure limit still lets through thousands of guesses a day, so a short
+# public access code can be found by trying. Say so (never the code itself).
+# Logged as an error: the default log level (ERROR) would hide a warning.
+from depictio.api.v1.configs.logging_init import logger as _depictio_logger  # noqa: E402
+
+_PUBLIC_ACCESS_CODE_MIN_LENGTH = 12
+if settings.auth.is_public_access_code_required:
+    _code = settings.auth.public_access_code
+    if _code is not None and len(_code.get_secret_value()) < _PUBLIC_ACCESS_CODE_MIN_LENGTH:
+        _depictio_logger.error(
+            f"Security: DEPICTIO_AUTH_PUBLIC_ACCESS_CODE is shorter than "
+            f"{_PUBLIC_ACCESS_CODE_MIN_LENGTH} characters, which makes it guessable. "
+            "Use a longer one, e.g. `openssl rand -base64 12`."
+        )
+
+
 # Local folders are a single-user feature: on a shared server, reading the
 # server's own disk for whoever asks is never right, so the roots are ignored.
 if settings.local_data.root_list and not settings.auth.is_single_user_mode:
@@ -257,10 +282,6 @@ if settings.local_data.root_list and not settings.auth.is_single_user_mode:
         "stay disabled. Set DEPICTIO_AUTH_SINGLE_USER_MODE=true (as `depictio local` "
         "does) or unset DEPICTIO_LOCAL_DATA_ROOTS."
     )
-
-# Add analytics middleware if enabled
-if settings.analytics.enabled:
-    app.add_middleware(cast(Any, AnalyticsMiddleware), enabled=settings.analytics.enabled)
 
 # Include API router with versioned prefix
 api_version = get_api_version()
@@ -353,8 +374,13 @@ if _VIEWER_DIST.is_dir() and _VIEWER_ASSETS.is_dir() and _VIEWER_INDEX.is_file()
     # content-addressed — only the entry HTML needs to be revalidated.
     _SPA_INDEX_HEADERS = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 
-    def _spa_index() -> FileResponse:
-        return FileResponse(_VIEWER_DIST / "index.html", headers=_SPA_INDEX_HEADERS)
+    def _spa_index() -> Response:
+        index = _VIEWER_DIST / "index.html"
+        base = settings.fastapi.base_path
+        if not base:
+            return FileResponse(index, headers=_SPA_INDEX_HEADERS)
+        # Read each time: a rebuild of the viewer changes the hashed asset names.
+        return HTMLResponse(rebase_index(index.read_text(), base), headers=_SPA_INDEX_HEADERS)
 
     # Favicon must be registered BEFORE the catch-all SPA route, otherwise
     # the path segment matches `{_dashboard_id:path}` and returns index.html.
@@ -366,27 +392,42 @@ if _VIEWER_DIST.is_dir() and _VIEWER_ASSETS.is_dir() and _VIEWER_INDEX.is_file()
             return FileResponse(_viewer_favicon, media_type="image/svg+xml")
 
     @app.get("/dashboard/{_dashboard_id:path}")
-    async def _serve_viewer_spa(_dashboard_id: str) -> FileResponse:
+    async def _serve_viewer_spa(_dashboard_id: str) -> Response:
         """Serve the React viewer SPA. All sub-paths fall through to index.html
         so React's client-side router handles the dashboard ID segment."""
         return _spa_index()
 
+    @app.get("/embed/{_rest:path}")
+    async def _serve_embed_spa(_rest: str) -> Response:
+        """Serve the SPA for the single-component embed route
+        (`/embed/{dashboard_id}/{component_index}`), used by headless figure
+        extraction and by `depictio.notebook`."""
+        return _spa_index()
+
     @app.get("/dashboard-edit/{_dashboard_id:path}")
-    async def _serve_editor_spa(_dashboard_id: str) -> FileResponse:
+    async def _serve_editor_spa(_dashboard_id: str) -> Response:
         """Serve the React editor SPA. Same bundle as the viewer; the SPA's
         boot routing inspects window.location.pathname to render EditorApp.
         Asset paths in index.html still resolve via /dashboard/assets/."""
+        return _spa_index()
+
+    @app.get("/dashboard-report/{_dashboard_id:path}")
+    async def _serve_report_spa(_dashboard_id: str) -> Response:
+        """Serve the SPA for the report editor page (`/dashboard-report/{id}`).
+        Same bundle as the viewer; the SPA's boot routing inspects
+        window.location.pathname to render the report editor. Asset paths in
+        index.html still resolve via /dashboard/assets/."""
         return _spa_index()
 
     # /auth and /auth/* (incl. the legacy /auth/google/callback) → same React bundle. The SPA's boot
     # routing detects /auth and renders <AuthApp/>. Replaces the Dash /auth
     # page; Dash now redirects users straight here for sign-in.
     @app.get("/auth")
-    async def _serve_auth_spa_root() -> FileResponse:
+    async def _serve_auth_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/auth/{_auth_path:path}")
-    async def _serve_auth_spa(_auth_path: str) -> FileResponse:
+    async def _serve_auth_spa(_auth_path: str) -> Response:
         return _spa_index()
 
     # /dashboards → React management page (replaces the Dash /dashboards
@@ -394,30 +435,30 @@ if _VIEWER_DIST.is_dir() and _VIEWER_ASSETS.is_dir() and _VIEWER_INDEX.is_file()
     # and renders <DashboardsApp/>. Asset paths in index.html still resolve
     # via /dashboard/assets/ because Vite stamps them with that base.
     @app.get("/dashboards")
-    async def _serve_dashboards_spa_root() -> FileResponse:
+    async def _serve_dashboards_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/dashboards/{_path:path}")
-    async def _serve_dashboards_spa(_path: str) -> FileResponse:
+    async def _serve_dashboards_spa(_path: str) -> Response:
         return _spa_index()
 
     # /about and /admin → same React bundle. main.tsx detects the
     # pathname prefix and renders <AboutApp/> or <AdminApp/>. Coexists with
     # the Dash /about and /admin pages until the sidebar is flipped.
     @app.get("/about")
-    async def _serve_about_spa_root() -> FileResponse:
+    async def _serve_about_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/about/{_path:path}")
-    async def _serve_about_spa(_path: str) -> FileResponse:
+    async def _serve_about_spa(_path: str) -> Response:
         return _spa_index()
 
     @app.get("/admin")
-    async def _serve_admin_spa_root() -> FileResponse:
+    async def _serve_admin_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/admin/{_path:path}")
-    async def _serve_admin_spa(_path: str) -> FileResponse:
+    async def _serve_admin_spa(_path: str) -> Response:
         return _spa_index()
 
     # /projects → React projects management page (replaces the Dash
@@ -426,11 +467,11 @@ if _VIEWER_DIST.is_dir() and _VIEWER_ASSETS.is_dir() and _VIEWER_INDEX.is_file()
     # <ProjectsApp/>. Sub-paths (/projects/{id}, /projects/{id}/permissions)
     # all fall through to index.html so the React app can route internally.
     @app.get("/projects")
-    async def _serve_projects_spa_root() -> FileResponse:
+    async def _serve_projects_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/projects/{_path:path}")
-    async def _serve_projects_spa(_path: str) -> FileResponse:
+    async def _serve_projects_spa(_path: str) -> Response:
         return _spa_index()
 
     # /profile and /cli-agents → React-based replacements for the
@@ -439,41 +480,41 @@ if _VIEWER_DIST.is_dir() and _VIEWER_ASSETS.is_dir() and _VIEWER_INDEX.is_file()
     # served the same way and redirects client-side to /profile#cli-agents.
     # Coexists with the Dash routes during rollout.
     @app.get("/profile")
-    async def _serve_profile_spa_root() -> FileResponse:
+    async def _serve_profile_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/profile/{_path:path}")
-    async def _serve_profile_spa(_path: str) -> FileResponse:
+    async def _serve_profile_spa(_path: str) -> Response:
         return _spa_index()
 
     # /activity → React Activity page (tasks, ingestion runs and sends of the
     # projects the reader can access). Same SPA bundle; main.tsx renders
     # <ActivityApp/>.
     @app.get("/activity")
-    async def _serve_activity_spa_root() -> FileResponse:
+    async def _serve_activity_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/activity/{_path:path}")
-    async def _serve_activity_spa(_path: str) -> FileResponse:
+    async def _serve_activity_spa(_path: str) -> Response:
         return _spa_index()
 
     # /groups → React groups page (my-groups list + group-admin management).
     # Same SPA bundle; main.tsx detects the path prefix and renders
     # <GroupsApp/>.
     @app.get("/groups")
-    async def _serve_groups_spa_root() -> FileResponse:
+    async def _serve_groups_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/groups/{_path:path}")
-    async def _serve_groups_spa(_path: str) -> FileResponse:
+    async def _serve_groups_spa(_path: str) -> Response:
         return _spa_index()
 
     @app.get("/cli-agents")
-    async def _serve_cli_agents_spa_root() -> FileResponse:
+    async def _serve_cli_agents_spa_root() -> Response:
         return _spa_index()
 
     @app.get("/cli-agents/{_path:path}")
-    async def _serve_cli_agents_spa(_path: str) -> FileResponse:
+    async def _serve_cli_agents_spa(_path: str) -> Response:
         return _spa_index()
 else:
     logger = logging.getLogger(__name__)
@@ -492,7 +533,7 @@ async def _redirect_root() -> RedirectResponse:
     hook handles the anonymous case by routing to /auth, so this single
     server-side redirect serves both signed-in and signed-out visitors and
     makes the sidebar logo's `href="/"` work as a "go home" affordance."""
-    return RedirectResponse("/dashboards", status_code=307)
+    return RedirectResponse(f"{settings.fastapi.base_path}/dashboards", status_code=307)
 
 
 @app.get("/health")

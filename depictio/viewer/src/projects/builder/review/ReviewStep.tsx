@@ -34,6 +34,7 @@ import { DcTypeIcon } from '../../dcTypeIcon';
 import { DcCard } from '../collections/DcCard';
 import { downloadText } from '../download';
 import { templateFileName } from '../paths';
+import { ShownPath } from '../ShownPath';
 import { EngineBadge, WorkflowLogo } from '../workflows/WorkflowLogo';
 import { LinksSection } from './LinksSection';
 import type { TemplateState } from './useBuilderTemplate';
@@ -92,6 +93,8 @@ interface ReviewStepProps {
   onEditDc: (tag: string) => void;
   /** The mode's create panel. */
   createPanel: React.ReactNode;
+  /** Where the builder was started, to show the data root short. */
+  shownRoot?: { launchDir?: string | null; home?: string | null };
 }
 
 export const ReviewStep: React.FC<ReviewStepProps> = ({
@@ -104,6 +107,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
   onEditProject,
   onEditDc,
   createPanel,
+  shownRoot,
 }) => {
   const accent = useBrandAccents();
   const mode = useBuilderMode();
@@ -112,6 +116,10 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
   const realtime = isRealtime(state, capabilities.realtime.events_enabled);
   const { project } = state;
   const result = template.status === 'ready' ? template.result : null;
+  // The project file the builder writes; the bare template (no dashboards)
+  // only when no project file could be made.
+  const shownYaml = (result?.project_yaml ?? result?.yaml) ?? '';
+  const shownFileName = templateFileName(result?.template_id);
   const kept = baseKept(state.base);
   const removedCount = baseRemoved(state.base).size;
   const count = state.workflows.reduce((n, w) => n + w.data_collections.length, 0) + kept.length;
@@ -119,8 +127,8 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
   return (
     <Grid gutter="md" p="md" data-testid="builder-review">
       <Grid.Col span={{ base: 12, lg: 7 }}>
-        <Stack gap="md">
-          <Paper withBorder radius="md" p="md">
+        <Stack gap="sm">
+          <Paper withBorder radius="md" px="md" py="sm">
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap={4} style={{ minWidth: 0 }}>
                 <Group gap="xs">
@@ -137,7 +145,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                   )}
                 </Group>
                 {project.description.trim() && (
-                  <Text size="sm" c="dimmed">
+                  <Text size="sm" c="dimmed" lineClamp={2}>
                     {project.description.trim()}
                   </Text>
                 )}
@@ -147,9 +155,13 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                     {project.data_management_platform_project_url.trim()}
                   </Text>
                 )}
-                <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: 'break-all' }}>
-                  {root.data_root}
-                </Text>
+                <ShownPath
+                  path={root.data_root}
+                  launchDir={shownRoot?.launchDir}
+                  home={shownRoot?.home}
+                  maxLength={64}
+                  testId="builder-review-root"
+                />
               </Stack>
               <Button
                 color={accent.secondary}
@@ -170,8 +182,8 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
             collection{count === 1 ? '' : 's'}
           </Text>
           {state.workflows.map((w) => (
-            <Paper key={w.id} withBorder radius="md" p="sm" data-testid="builder-review-workflow" data-workflow={w.name}>
-              <Group gap="xs" mb={6}>
+            <Paper key={w.id} withBorder radius="md" px="sm" py={8} data-testid="builder-review-workflow" data-workflow={w.name}>
+              <Group gap="xs" mb={4}>
                 <WorkflowLogo engine={w.engine} catalog={w.catalog?.name} size={16} />
                 <Text size="sm" fw={600}>
                   {shownWorkflowName(state, w) || '(unnamed)'}
@@ -198,9 +210,9 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                 </Stack>
               )}
               {w.data_collections.length ? (
-                <Stack gap={6}>
+                <Stack gap={3}>
                   {w.data_collections.map((dc) => (
-                    <DcCard key={dc.tag} dc={dc} files={state.claimed[dc.tag]} onEdit={() => onEditDc(dc.tag)} />
+                    <DcCard key={dc.tag} dc={dc} files={state.claimed[dc.tag]} compact onEdit={() => onEditDc(dc.tag)} />
                   ))}
                 </Stack>
               ) : (
@@ -227,7 +239,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
               width={18}
               color={`var(--mantine-color-${accent.secondary}-6)`}
             />
-            <Text fw={600}>{mode === 'standalone' ? 'Write the template' : 'Create the project'}</Text>
+            <Text fw={600}>{mode === 'standalone' ? 'Write the project file' : 'Create the project'}</Text>
           </Group>
           {createPanel}
         </Stack>
@@ -239,15 +251,14 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
             <Group justify="space-between" wrap="nowrap">
               <Group gap={6} wrap="nowrap">
                 <Icon icon="mdi:file-code-outline" width={16} color={`var(--mantine-color-${accent.secondary}-6)`} />
-                {/* What the project is made from, as YAML. It can serve as a
-                    template for the next runs, but here it is this project's. */}
+                {/* What the project is made from, as YAML: the project file. */}
                 <Text size="xs" fw={700} tt="uppercase" c="dimmed">
                   Project definition
                 </Text>
                 {template.status === 'loading' && <Loader size={12} />}
               </Group>
               <Group gap={4} wrap="nowrap">
-                <CopyButton value={result?.yaml ?? ''} timeout={1500}>
+                <CopyButton value={shownYaml} timeout={1500}>
                   {({ copied, copy }) => (
                     <Tooltip label={copied ? 'Copied' : 'Copy the YAML'} withArrow>
                       <ActionIcon
@@ -268,7 +279,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                   color={accent.secondary}
                   leftSection={<Icon icon="mdi:download" width={15} />}
                   disabled={!result}
-                  onClick={() => result && downloadText(result.yaml, templateFileName(result.template_id), 'text/yaml')}
+                  onClick={() => result && downloadText(shownYaml, shownFileName, 'text/yaml')}
                   data-testid="builder-download-template"
                 >
                   Download YAML
@@ -277,7 +288,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
             </Group>
             {template.status === 'idle' && (
               <Text size="sm" c="dimmed">
-                The template shows here once the draft has no errors left.
+                The project file shows here once the draft has no errors left.
               </Text>
             )}
             {template.status === 'error' && (
@@ -308,7 +319,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
               // A fixed height, not Autosize: Autosize's inner box takes the
               // width of the longest line and pushes its vertical bar off screen.
               <ScrollArea h="calc(100vh - 300px)" mih={240} type="always" scrollbars="xy" offsetScrollbars>
-                <YamlBlock code={result.yaml} testId="builder-review-yaml" />
+                <YamlBlock code={shownYaml} testId="builder-review-yaml" />
               </ScrollArea>
             )}
             {realtime && (

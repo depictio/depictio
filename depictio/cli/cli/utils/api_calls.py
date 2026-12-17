@@ -10,6 +10,7 @@ import typer
 from pydantic import validate_call
 from rich.markup import escape
 
+from depictio.cli.cli.utils.abort import in_current_context
 from depictio.cli.cli.utils.common import (
     generate_api_headers,
     get_http_client,
@@ -440,7 +441,12 @@ def api_create_files_chunked(
     responses: list[httpx.Response] = []
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [
-            executor.submit(api_create_files, files=chunk, CLI_config=CLI_config, update=update)
+            executor.submit(
+                in_current_context(api_create_files),
+                files=chunk,
+                CLI_config=CLI_config,
+                update=update,
+            )
             for chunk in chunks
         ]
         for future in as_completed(futures):
@@ -477,7 +483,7 @@ def _delete_concurrently(
         return sum(deleted_one(item) for item in ids)
 
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        return sum(executor.map(deleted_one, ids))
+        return sum(executor.map(in_current_context(deleted_one), ids))
 
 
 def _delete_batch_or_fallback(
@@ -1285,6 +1291,42 @@ def api_check_duplicate_multiqc_report(
 
     except Exception as e:
         logger.warning(f"Error checking for duplicate report: {e}")
+        return None
+
+
+def api_list_multiqc_reports(data_collection_id: str, CLI_config: "CLIConfig") -> list[dict] | None:
+    """Return every stored MultiQC report of a data collection (all pages).
+
+    ``None`` on any error, so a caller that deletes by what it finds here never
+    acts on a partial listing.
+    """
+    url = (
+        f"{CLI_config.api_base_url}/depictio/api/v1/multiqc/reports/"
+        f"data-collection/{data_collection_id}"
+    )
+    headers = generate_api_headers(CLI_config)
+    page_size = 100
+    reports: list[dict] = []
+    try:
+        while True:
+            response = get_http_client().get(
+                url,
+                params={"limit": page_size, "offset": len(reports)},
+                headers=headers,
+                timeout=30.0,
+            )
+            if response.status_code != 200:
+                logger.warning(
+                    f"Failed to list MultiQC reports: HTTP {response.status_code} - {response.text}"
+                )
+                return None
+            body = response.json()
+            page = [entry["report"] for entry in body.get("reports", [])]
+            reports.extend(page)
+            if not page or len(reports) >= int(body.get("total_count", 0)):
+                return reports
+    except Exception as e:
+        logger.warning(f"Error listing MultiQC reports: {e}")
         return None
 
 

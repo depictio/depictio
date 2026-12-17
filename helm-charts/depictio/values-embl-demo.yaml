@@ -79,6 +79,11 @@ backend:
       memory: "4Gi"
       cpu: "2"
   env:
+    # Per-address limits and usage stats read the visitor from X-Forwarded-For
+    # only when it comes from these proxies: the cluster's pod network, where
+    # the Traefik ingress and the viewer's nginx run. EMBL clients come from
+    # other ranges (10.11.x), so they cannot forge their address.
+    DEPICTIO_AUTH_TRUSTED_PROXIES: "10.133.0.0/16"
     # 2 gunicorn workers per pod × 2 pods = 4 total (same as the single-pod
     # default), sized to the 2-CPU per-pod limit.
     DEPICTIO_FASTAPI_WORKERS: "2"

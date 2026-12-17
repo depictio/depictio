@@ -148,3 +148,24 @@ class TestAuthStatusPayload:
         monkeypatch.setattr(user_routes, "_async_fetch_user_from_token", fake_fetch)
         body = await user_routes.get_current_user_info_optional(token="t")
         assert body["user"]["avatar_updated_at"] is None
+
+    async def test_avatar_read_runs_off_the_event_loop(self, world, monkeypatch):
+        """The avatar lookup is a sync pymongo read. Run on the event loop, it held
+        every other request of the worker behind each `/auth/me/optional`."""
+        import threading
+
+        user = _user()
+        loop_thread = threading.get_ident()
+        seen: list[int] = []
+
+        def fake_meta(user_id):
+            seen.append(threading.get_ident())
+            return None
+
+        async def fake_fetch(token):
+            return user
+
+        monkeypatch.setattr(avatars, "get_avatar_meta", fake_meta)
+        monkeypatch.setattr(user_routes, "_async_fetch_user_from_token", fake_fetch)
+        await user_routes.get_current_user_info_optional(token="t")
+        assert seen and all(ident != loop_thread for ident in seen)

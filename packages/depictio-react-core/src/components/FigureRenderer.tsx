@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { themeReferenceGuides } from '../referenceGuideTheme';
 import { Paper, Text, Stack, Badge, Group, useMantineColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 
@@ -30,6 +31,7 @@ import { useNewItemIds } from '../hooks/useNewItemIds';
 import { useTransientFlag } from '../hooks/useTransientFlag';
 import { panelsForGrouping, type PanelSpec } from '../splitPanels';
 import SplitPanels from './advanced_viz/SplitPanels';
+import { drawnOncePerPanel, splitPanelsUsable } from '../figureSplit';
 import { InSplitPanelContext } from './advanced_viz/AdvancedVizExtras';
 import { ActiveHighlight } from '../highlight';
 import { asNumberArray, extractCustomdataIds } from '../plotlyData';
@@ -40,6 +42,7 @@ import { tintSingleSeries } from '../figureTint';
 import { useTabHue } from '../tabColor';
 import { useUiScale } from '../uiScale';
 import { applyChromePlotly } from '../chrome/plotlyPatch';
+import { PLOT_FONT_SIZES } from '../palettes.generated';
 import { useChromeStyle } from '../chrome/chromeStyle';
 import { useContentDemand } from './autofit';
 import { usePlotlyFollowsBox } from './usePlotlyFollowsBox';
@@ -92,10 +95,6 @@ interface FigureRendererProps {
 
 const NOOP = () => {};
 
-/** A code figure that does not spread the group kwargs itself. */
-const codeIgnoresGroups = (metadata: StoredMetadata): boolean =>
-  metadata.mode === 'code' && !/depictio_group|__depictio_group__/.test(String(metadata.code_content ?? ''));
-
 /**
  * Renders a Plotly figure component. Server-side path: FastAPI calls
  * `_create_figure_from_data` (the same function the Dash callback uses) and
@@ -122,18 +121,21 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   sourceLink,
   bare = false,
 }) => {
-  // The "what's new" split of a code figure (#1397): the server never rewrites
-  // code, so the whole figure is drawn once per side instead, each from that
-  // side's rows (the advanced viz `SplitPanels`, one filter per panel). A code
-  // figure that spreads `depictio_group_kwargs` splits itself.
+  const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
+  const [renderMeta, setRenderMeta] = useState<FigureResponse['metadata'] | null>(null);
+  // Split a figure the server cannot cut (#1397, #1476): the whole figure is
+  // drawn once per group instead, each from that group's rows (the advanced
+  // viz `SplitPanels`, one filter per panel). A code figure that never names
+  // the groups, or a chart type with no facets, splits at once; any other UI
+  // figure after the server answered that its split did not take.
   const splitPanelsKey =
-    !bare && groupRender?.keepColor && groupRender.display === 'facet' && codeIgnoresGroups(metadata)
+    !bare && groupRender?.display === 'facet'
       ? JSON.stringify(panelsForGrouping(groupRender, filters))
       : '[]';
   const codePanels = useMemo(() => JSON.parse(splitPanelsKey) as PanelSpec[], [splitPanelsKey]);
-  const splitting = codePanels.length > 0;
-  const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
-  const [renderMeta, setRenderMeta] = useState<FigureResponse['metadata'] | null>(null);
+  const splitting =
+    splitPanelsUsable(codePanels.length, Boolean(groupRender?.keepColor)) &&
+    drawnOncePerPanel(metadata, renderMeta?.group_split);
   // User opted to render every point for this component (bypasses the cap).
   // Reset whenever the filters change so a new slice starts capped again.
   const [fullLoad, setFullLoad] = useState(false);
@@ -534,8 +536,10 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   const baseLayout = useMemo<Record<string, unknown>>(() => {
     // The chrome style's Plotly patch (fonts, backgrounds, grid) lands over the
     // server template, under everything this renderer decides below.
+    // Reference lines first take the scheme on show: a figure drawn once for
+    // both (the catalog) carries the other scheme's label colour otherwise.
     const srcLayout = applyChromePlotly(
-      tinted.layout,
+      themeReferenceGuides(tinted.layout, theme),
       theme,
       chromeStyle,
     );
@@ -555,13 +559,14 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
       base.margin = { ...(base.margin as Record<string, unknown>), t: 10 };
     }
     if (effectiveFontScale !== 1) {
-      // The mantine templates set font family only, so server figures land at
-      // Plotly's default 12px base. Scale it with the dashboard-wide font
+      // The mantine templates set the shared plot base size
+      // (`PLOT_FONT_SIZES.base`). Scale it with the dashboard-wide font
       // preference times this figure's own `font_scale` (labels, ticks and
       // legend all inherit layout.font); per-figure size overrides (if any)
       // are preserved by scaling whatever base the server sent.
       const serverFont = (srcLayout.font as Record<string, unknown>) || {};
-      const serverSize = typeof serverFont.size === 'number' ? serverFont.size : 12;
+      const serverSize =
+        typeof serverFont.size === 'number' ? serverFont.size : PLOT_FONT_SIZES.base;
       base.font = { ...serverFont, size: serverSize * effectiveFontScale };
     }
     if (selectionEnabled && !base.dragmode && selectsByDrag(metadata.visu_type)) {
@@ -644,7 +649,9 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   if (!groupedBadgeLabel && renderMeta?.column_colored) {
     groupedBadgeLabel = `by ${renderMeta.column_colored}`;
   }
-  const groupedBadge = groupedBadgeLabel ? (
+  // Drawn once per group, the tile is split whatever an earlier whole render
+  // said about it: no badge, and it counts as grouped in the Analysis panel.
+  const groupedBadge = groupedBadgeLabel && !splitting ? (
     <GroupStatusBadge
       label={groupedBadgeLabel}
       colored={groupColored || Boolean(renderMeta?.column_colored)}
@@ -660,7 +667,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   // server has answered for them. A column override is a different question.
   useReportGroupReach(
     metadata.index,
-    groupRender?.colorByGroup && groupStatus ? groupColored : null,
+    groupRender?.colorByGroup && (splitting || groupStatus) ? splitting || groupColored : null,
   );
 
   // Publish the sample/full state so the chrome can render the "load all points"

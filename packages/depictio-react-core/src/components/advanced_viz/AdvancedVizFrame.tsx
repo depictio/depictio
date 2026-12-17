@@ -42,6 +42,8 @@ import {
 import { frameTiers } from './frameTiers';
 import type { OpenLocusReader } from '../jbrowse/locusForAction';
 import { usePlotSlotResize } from './plotSlotResize';
+import { categoricalPalette, semanticColor } from '../../palettes';
+import { DIRECTION_COLORS } from '../../palettes.generated';
 
 /**
  * Server-side downsampling state, mirroring the scatter-figure reduction badge
@@ -115,6 +117,9 @@ interface AdvancedVizFrameProps {
   error?: string | null;
   /** Empty-state message when data fetched but row_count === 0. */
   emptyMessage?: string;
+  /** Nothing to draw, for a renderer that draws its own empty state rather
+   *  than passing `emptyMessage` (the complex heatmap's server figure). */
+  empty?: boolean;
   /**
    * Optional column-oriented row data. Published via the same context so a
    * "Show data" ActionIcon appears in the chrome row with a 50-row preview
@@ -179,15 +184,30 @@ interface AdvancedVizFrameProps {
  *  Plotly markers with the same Mantine palette names — the chip, table
  *  tint, and dot colours all stay in sync without each renderer
  *  reinventing the mapping. */
-export const TIER_COLORS: Record<string, string> = {
-  UP: 'pink',
-  DN: 'blue',
-  HIT: 'teal',
-  ABOVE: 'teal',
-  BELOW: 'orange',
-  NS: 'gray',
-  MISS: 'gray',
-};
+/** A tier's colour from the shared palette: a direction keeps its red and
+ *  blue, a hit the palette's teal against an orange "below", the rest grey.
+ *  Mantine's own pink/blue/teal read as one more data colour beside it. */
+export function tierColour(tier: string, scheme: 'light' | 'dark' = 'light'): string {
+  const slots = categoricalPalette(null, scheme);
+  switch (tier) {
+    case 'UP':
+      return DIRECTION_COLORS.up[scheme];
+    case 'DN':
+      return DIRECTION_COLORS.down[scheme];
+    case 'HIT':
+    case 'ABOVE':
+      return slots[2];
+    case 'BELOW':
+      return slots[1];
+    default:
+      return semanticColor('other', scheme);
+  }
+}
+
+/** Light-scheme tier colours, for the count chips (Mantine shades them). */
+export const TIER_COLORS: Record<string, string> = Object.fromEntries(
+  ['UP', 'DN', 'HIT', 'ABOVE', 'BELOW', 'NS', 'MISS'].map((t) => [t, tierColour(t)]),
+);
 
 /** "10,000 / 5,000,000 pts" on a chart that sums its rows reads as a display
  *  cap. It isn't: the values themselves are off by the sampling stride, and
@@ -250,6 +270,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   loading,
   error,
   emptyMessage,
+  empty,
   dataRows,
   dataColumns,
   highlightColumn,
@@ -400,6 +421,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     if (docked) payload.docked = true;
     if (zoomSync) payload.zoomSync = true;
     if (hasOpenLocus) payload.openLocus = stableOpenLocus;
+    if (!loading && !error && (empty || emptyMessage)) payload.empty = true;
     if (dataRows) {
       payload.data = { rows: dataRows, columns: dataColumns, tierAnnotation };
       if (highlightColumn) payload.highlightColumn = highlightColumn;
@@ -421,6 +443,10 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     zoomSync,
     hasOpenLocus,
     stableOpenLocus,
+    loading,
+    error,
+    empty,
+    emptyMessage,
     dataRows,
     dataColumns,
     highlightColumn,
@@ -538,9 +564,9 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
           const isSelected = respectSelection ? selected.includes(label) : true;
           const color = respectSelection
             ? isSelected
-              ? TIER_COLORS[label] ?? 'teal'
+              ? TIER_COLORS[label] ?? tierColour('HIT')
               : 'gray'
-            : TIER_COLORS[label] ?? 'gray';
+            : TIER_COLORS[label] ?? tierColour('NS');
           return (
             <Badge
               key={label}

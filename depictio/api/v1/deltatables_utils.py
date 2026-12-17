@@ -15,6 +15,19 @@ from depictio.api.v1.configs.config import API_BASE_URL
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.s3 import polars_s3_config
 from depictio.models.components.constants import TEXT_MATCH_MODES
+
+# Predicate semantics live in the FastAPI-free models package so the
+# serverless producer builds the exact same expressions (see
+# depictio/models/components/predicates.py). Re-imported here so existing
+# callers (and tests) keep importing them from this module unchanged.
+from depictio.models.components.predicates import (  # noqa: F401  (re-exported)
+    LINK_NO_MATCH,
+    _categorical_predicate,
+    datetime_range_predicate,
+)
+from depictio.models.components.predicates import (
+    parse_datetime_boundary as parse_iso_datetime,  # noqa: F401  (the notebook export's name)
+)
 from depictio.models.storage import is_object_url
 
 # FEATURE FLAGS
@@ -132,6 +145,10 @@ def _generate_filter_hash(metadata: list[dict] | None) -> str:
         # A region pair compares chromosome names loosely (see GENOME_SELECTION_SOURCE).
         if component.get("source") == GENOME_SELECTION_SOURCE:
             filter_dict["src"] = GENOME_SELECTION_SOURCE
+        # "In none of these" holds the same values as "in these": without the flag
+        # in the key, a split's "Other" panel would be served its group's rows.
+        if filter_excludes(component):
+            filter_dict["not"] = True
         filter_repr.append(filter_dict)
 
     # Sort for stability
@@ -149,102 +166,26 @@ def _generate_filter_hash(metadata: list[dict] | None) -> str:
 # comes from an assembly or another collection that may spell them differently.
 GENOME_SELECTION_SOURCE = "genome_selection"
 
-# Synthetic ``interactive_component_type`` for "a cross-DC link resolved to no
-# target values". Not a user-facing component: it exists so an empty resolution
-# can be carried through the ordinary filter payload and still mean "no rows",
-# which an empty value list cannot express (see ``add_filter``).
-LINK_NO_MATCH = "__link_no_match__"
+
+def filter_excludes(component: dict) -> bool:
+    """Whether a categorical filter keeps the rows its values do NOT name.
+
+    Set by a split's "Other" panel (``splitPanels.ts``): the samples in none of
+    the analysis groups, which an ``is_in`` cannot say. Read from
+    ``metadata.exclude`` or the filter itself, like every other filter option.
+    """
+    meta = component.get("metadata") or {}
+    return bool(meta.get("exclude", component.get("exclude")))
+
+
+# NOTE: ``LINK_NO_MATCH`` and ``_categorical_predicate`` moved to
+# ``depictio.models.components.predicates`` (imported at the top of this
+# module) so the serverless producer shares the exact same predicate
+# semantics. Their behaviour is unchanged.
 
 #: The column every run-tagged row carries its run in (epic #1399). Mirrors
 #: ``depictio.cli.cli.utils.delta_versioning.RUN_ID_COLUMN``.
 RUN_ID_COLUMN = "depictio_run_id"
-
-
-def _categorical_predicate(column_name: str, values: list, dtype: pl.DataType | None) -> pl.Expr:
-    """Build the ``is_in`` predicate for Select/MultiSelect/SegmentedControl.
-
-    The values arrive stringified: ``unique_values`` stringifies for the React
-    MultiSelect, and scatter/table selections round-trip through the same path.
-    So an ``int64`` column compared against ``["1", "2"]`` must still match.
-
-    The obvious way to get that — ``pl.col(c).cast(pl.Utf8).is_in([...])`` — is
-    a performance trap. Wrapping the *column* in a cast makes the predicate
-    opaque to Polars' parquet reader: row-group min/max statistics can no
-    longer be used to skip, and dictionary pushdown is lost, so every filtered
-    read fully decodes the filter column across the whole table. Measured on
-    the 1 GB benchmark tier that turned a 100-row filtered table page into an
-    18-second load.
-
-    So we cast the *values* to the column's dtype instead, which leaves
-    ``pl.col(c)`` bare and keeps the predicate pushable. ``dtype`` comes from
-    the cached Delta schema; when it is unknown (no schema available) or of a
-    kind we don't convert confidently, we fall back to the original
-    column-cast form — correctness first, speed only when it is free.
-
-    How a value is converted depends on the dtype, and getting this wrong is
-    how a filter silently empties a component:
-
-    - numerics and ``Date`` — ``cast`` parses their string form directly.
-    - ``Datetime`` and ``Time`` — ``cast`` from string is a *numeric* parse and
-      returns null without raising, so casting is not merely slow, it drops
-      every row. They need the real parsers (``str.to_datetime`` /
-      ``str.to_time``), which also accept every rendering a client sends:
-      ``str()`` (``"2024-01-01 12:30:45"``), ``isoformat()`` (with ``T``), and
-      Polars' own ``cast(Utf8)`` (with microseconds). Note the column-cast form
-      matched *none* of those — it renders microseconds while clients send
-      seconds — so temporal categorical filters never matched anything before;
-      routing them through a parser fixes that as well as making them pushable.
-    - ``Duration`` — no parser, and its string form isn't castable at all, so
-      it keeps the fallback (which raises on contact; pre-existing).
-    - everything else (Boolean, Categorical, nested) keeps the fallback: the
-      conversion rules aren't obvious enough to risk a silent behaviour change.
-
-    A value that cannot be converted is dropped rather than matched: an int
-    column genuinely has no row equal to ``"abc"``, which is what the
-    column-cast form returned too. But if *nothing* converts we fall back
-    instead of returning "matches nothing" — an all-null conversion is far more
-    likely to mean "this dtype doesn't parse from text" than "the user picked
-    values this column cannot hold", and guessing wrong empties the component.
-    """
-    str_values = [str(v) for v in values]
-    fallback = pl.col(column_name).cast(pl.Utf8, strict=False).is_in(str_values)
-
-    if dtype is None:
-        return fallback
-
-    # Already text: no conversion needed on either side, and the bare column
-    # is directly pushable. The common case for categorical filters.
-    if dtype == pl.String:  # pl.Utf8 is the same dtype under an older name
-        return pl.col(column_name).is_in(str_values)
-
-    raw = pl.Series(str_values, dtype=pl.Utf8)
-    base = dtype.base_type()
-    try:
-        if dtype.is_numeric() or dtype == pl.Date:
-            converted = raw.cast(dtype, strict=False)
-        elif base == pl.Datetime:
-            # Parse naive, then cast to the column's own unit/zone. Verified to
-            # round-trip for naive, UTC and offset zones.
-            converted = raw.str.to_datetime(strict=False).cast(dtype, strict=False)
-        elif base == pl.Time:
-            converted = raw.str.to_time(strict=False)
-        else:
-            return fallback
-    except Exception as e:
-        logger.debug(
-            f"_categorical_predicate: cannot convert values to {dtype} for column "
-            f"{column_name!r} ({e}); using the string-cast predicate"
-        )
-        return fallback
-
-    typed_values = converted.drop_nulls().to_list()
-    if not typed_values:
-        logger.debug(
-            f"_categorical_predicate: no value converted to {dtype} for column "
-            f"{column_name!r}; using the string-cast predicate"
-        )
-        return fallback
-    return pl.col(column_name).is_in(typed_values)
 
 
 #: How a single-value ``Slider`` compares the column to its value. A slider is a
@@ -469,70 +410,12 @@ def add_filter(
         if value and isinstance(value, list) and len(value) == 2:
             logger.info(f"[DEBUG] {interactive_component_type} validation passed, applying filter")
             try:
-                from datetime import date as _date
-                from datetime import datetime as _dt
-
-                # Parse the React-supplied ISO strings (or pass through if
-                # already a date/datetime) into Python ``datetime`` objects.
-                # Timeline accepts richer ISO formats (yyyy-mm-ddTHH:MM:SS) so
-                # try a list of formats; DateRangePicker historically used
-                # day-precision strings.
-                def _parse_iso(raw: object) -> object:
-                    if isinstance(raw, (_dt, _date)):
-                        return raw
-                    if not isinstance(raw, str):
-                        return raw
-                    for fmt in (
-                        "%Y-%m-%dT%H:%M:%S.%f",
-                        "%Y-%m-%dT%H:%M:%S",
-                        "%Y-%m-%d %H:%M:%S",
-                        "%Y-%m-%d",
-                    ):
-                        try:
-                            return _dt.strptime(raw, fmt)
-                        except ValueError:
-                            continue
-                    # Fall back to ISO 8601 parser (handles trailing 'Z' etc).
-                    return _dt.fromisoformat(raw.rstrip("Z"))
-
-                start_dt = _parse_iso(value[0])
-                end_dt = _parse_iso(value[1])
-
-                # Robust column expression: works for Date, Datetime, AND
-                # Utf8 columns. ``cast(pl.Datetime)`` alone fails at
-                # evaluation when the column is stored as a string (which
-                # ampliseq's ``sampling_date`` is). Casting to Utf8 first
-                # then coalesce-parsing across formats covers all three
-                # dtypes plus full ISO timestamps (``2026-05-05T16:10:27Z``,
-                # which the React Timeline emits and earlier code rejected
-                # because it only tried the date-only ``%Y-%m-%d`` format).
-                col_str = pl.col(column_name).cast(pl.Utf8, strict=False)
-                # Strip any inferred timezone so the `pl.lit(start_dt)`
-                # comparison literals (naive Python `datetime`s) match.
-                # Polars treats `datetime[μs, UTC]` and `datetime[μs]` as
-                # incompatible for `>=` even when the wall-clock values are
-                # identical — strings like `2026-05-05T16:10:27Z` parse with
-                # tz, plain `2026-05-05` parses without. Coalescing requires
-                # both branches to share a dtype, so we normalize.
-                parsed_iso = col_str.str.to_datetime(strict=False).dt.replace_time_zone(None)
-                parsed_date = col_str.str.strptime(pl.Datetime, "%Y-%m-%d", strict=False)
-                date_col = pl.coalesce([parsed_iso, parsed_date])
-                # Strip tz from the literals too in case some caller hands
-                # us tz-aware datetimes (DateRangePicker historically sent
-                # date-only strings, but Timeline now emits ISO with `Z`).
-                start_naive = (
-                    start_dt.replace(tzinfo=None)
-                    if isinstance(start_dt, _dt) and start_dt.tzinfo
-                    else start_dt
-                )
-                end_naive = (
-                    end_dt.replace(tzinfo=None)
-                    if isinstance(end_dt, _dt) and end_dt.tzinfo
-                    else end_dt
-                )
-                filter_list.append(
-                    (date_col >= pl.lit(start_naive)) & (date_col <= pl.lit(end_naive))
-                )
+                # Pure expression construction (ISO boundary parsing, the
+                # Date/Datetime/Utf8-tolerant coalesce column expression, and
+                # tz normalisation on both sides) lives in
+                # ``depictio.models.components.predicates``; only the payload
+                # validation and error logging stay here.
+                filter_list.append(datetime_range_predicate(column_name, value[0], value[1]))
 
             except Exception as e:
                 logger.warning(
@@ -588,16 +471,37 @@ def process_metadata_and_filter(
 
             value = chrom_name_variants(value)
 
-        add_filter(
-            filter_list,
-            interactive_component_type=interactive_component_type,
-            column_name=column_name,
-            value=value,
-            dtype=schema.get(column_name) if schema else None,
-            slider_mode=slider_mode,
-            case_sensitive=text_source.get("case_sensitive"),
-            match_mode=text_source.get("match_mode"),
-        )
+        if filter_excludes(component) and interactive_component_type in (
+            "Select",
+            "MultiSelect",
+            "SegmentedControl",
+            LINK_NO_MATCH,
+        ):
+            # "In none of these": the negated value test. A row with no value is
+            # in no group either, so it stays (``~is_in`` alone would be null and
+            # drop it). Excluding nothing (no values, or a link that matched
+            # nothing) keeps every row.
+            own: list = []
+            if interactive_component_type != LINK_NO_MATCH:
+                add_filter(
+                    own,
+                    interactive_component_type=interactive_component_type,
+                    column_name=column_name,
+                    value=value,
+                    dtype=schema.get(column_name) if schema else None,
+                )
+            filter_list.extend((~predicate).fill_null(True) for predicate in own)
+        else:
+            add_filter(
+                filter_list,
+                interactive_component_type=interactive_component_type,
+                column_name=column_name,
+                value=value,
+                dtype=schema.get(column_name) if schema else None,
+                slider_mode=slider_mode,
+                case_sensitive=text_source.get("case_sensitive"),
+                match_mode=text_source.get("match_mode"),
+            )
 
         if filter_expr:
             try:
@@ -805,6 +709,12 @@ def _get_aggregation_version(data_collection_id_str: str) -> str | None:
     dataframe cache leaves the other workers still pointing at the old key,
     so we discriminate the keys by version instead.
 
+    The id of the table's record is part of the salt: a table deleted and
+    created again under the same id (a join re-created under its name) starts
+    its counter again at 1, and a key of the version alone served the first
+    table's cached scan, whose files were gone. A new record has a new id, so
+    every worker reads the new table, whether the invalidation reached it or not.
+
     Returns ``None`` on lookup failure so callers can fall back to unsalted
     keys (preserves prior behavior on errors).
     """
@@ -818,7 +728,9 @@ def _get_aggregation_version(data_collection_id_str: str) -> str | None:
         agg_list = (dt or {}).get("aggregation") or []
         if not agg_list:
             return None
-        return str(agg_list[-1].get("aggregation_version") or "")
+        version = str(agg_list[-1].get("aggregation_version") or "")
+        record = (dt or {}).get("_id")
+        return f"{version}.{record}" if record is not None else version
     except Exception as e:
         logger.debug(f"_get_aggregation_version({data_collection_id_str}) failed: {e}")
         return None
@@ -903,6 +815,36 @@ def _get_dc_type_from_db(data_collection_id: ObjectId) -> str | None:
         return None
 
 
+class DeltaTableUnavailable(Exception):
+    """The Delta location of a data collection could not be read.
+
+    Raised when the loader's own ``GET /deltatables/get/{dc}`` is refused (401,
+    403) or finds nothing (404): the collection exists but has no registered
+    Delta table for this reader, typically because an ingest is still running.
+    It is not a server fault, so the render routes answer it with a 4xx instead
+    of the 500 a bare ``Exception`` became. ``args`` carries every field so the
+    exception survives a Celery round trip.
+    """
+
+    def __init__(
+        self,
+        message: str = "Error loading deltatable",
+        upstream_status: int | None = None,
+        data_collection_id: str | None = None,
+    ):
+        super().__init__(message, upstream_status, data_collection_id)
+        self.message = message
+        self.upstream_status = upstream_status
+        self.data_collection_id = data_collection_id
+
+    def __str__(self) -> str:
+        return self.message
+
+
+#: Upstream answers meaning "no Delta table to read here", not "the API is broken".
+_DELTA_UNAVAILABLE_STATUSES = frozenset({401, 403, 404})
+
+
 def _get_delta_location(
     data_collection_id_str: str,
     workflow_id_str: str,
@@ -957,6 +899,11 @@ def _get_delta_location(
             f"HTTP error loading deltatable for workflow {workflow_id_str} "
             f"and data collection {data_collection_id_str}: {e}"
         )
+        status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+        if status in _DELTA_UNAVAILABLE_STATUSES:
+            raise DeltaTableUnavailable(
+                "Error loading deltatable", status, data_collection_id_str
+            ) from e
         raise Exception("Error loading deltatable") from e
 
     file_id = response.json().get("delta_table_location")
@@ -1520,6 +1467,16 @@ def clean_filter_payload(filters: list[dict] | None) -> list[dict]:
             entry["filter_expr"] = filter_expr
         if (f.get("source") or meta.get("source")) == GENOME_SELECTION_SOURCE:
             entry["source"] = GENOME_SELECTION_SOURCE
+        # A split's "Other" panel keeps the rows NOT in these values.
+        if filter_excludes(f):
+            entry["exclude"] = True
+        if entry["interactive_component_type"] == "Slider":
+            # The comparison the component asked for (``gte`` when absent):
+            # dropping it here made every dashboard render apply ``>=`` whatever
+            # the component's ``slider_mode`` said.
+            slider_mode = f.get("slider_mode") or meta.get("slider_mode")
+            if slider_mode:
+                entry["slider_mode"] = slider_mode
         if entry["interactive_component_type"] == "TextInput":
             # The options change which rows a pattern keeps, so they travel with it.
             for key in ("case_sensitive", "match_mode"):
@@ -2484,16 +2441,15 @@ def apply_runtime_filters(df: pl.DataFrame, metadata: list[dict] | None) -> pl.D
             valid_metadata.append(component)
 
     if skipped_filters:
-        logger.warning(
-            f"⚠️ FILTER MISMATCH: Skipping {len(skipped_filters)} filter(s) - columns not present in DataFrame"
+        # Expected, not a fault: a tab's filters reach every figure of the tab,
+        # and one on a column this table lacks targets another table. A select
+        # with a default value would otherwise log on every render of every
+        # figure beside it.
+        logger.debug(
+            "filters skipped, their columns are not in this table: "
+            + ", ".join(f"{s['column']}={s['value']}" for s in skipped_filters)
+            + f" (table columns: {sorted(df_columns)})"
         )
-        for skip in skipped_filters:
-            logger.warning(
-                f"  ❌ Column '{skip['column']}' (type={skip['type']}, value={skip['value']}) not in DataFrame"
-            )
-        logger.warning(f"  📋 Available columns in DataFrame: {sorted(df_columns)}")
-        if valid_metadata:
-            logger.info(f"  ✅ Continuing with {len(valid_metadata)} valid filter(s)")
 
     # The frame is materialised, so its schema is free — and passing it keeps
     # this path's categorical semantics identical to the lazy scan path, which
@@ -2572,6 +2528,10 @@ def invalidate_data_collection_cache(data_collection_id: str) -> int:
     endpoints continue to read the stale DataFrame after the CLI rewrites the
     delta. Called from the realtime event path so that a re-fetch after a
     ``data_collection_updated`` event sees the newly written delta rows.
+
+    The collection's open scans and schemas go too: they are keyed by location
+    (or id) and version, and a table deleted then created again under the same
+    id restarts its version, so a kept scan pointed at deleted files.
     """
     global _total_memory_usage
 
@@ -2582,6 +2542,12 @@ def invalidate_data_collection_cache(data_collection_id: str) -> int:
             _total_memory_usage = max(0, _total_memory_usage - int(meta.get("size_bytes", 0)))
         _dataframe_memory_cache.pop(key, None)
 
+    with _BASE_SCAN_LOCK:
+        for key in [k for k in list(_BASE_SCAN_CACHE) if data_collection_id in k[0]]:
+            _BASE_SCAN_CACHE.pop(key, None)
+    for key in [k for k in list(_DELTA_SCHEMA_CACHE) if k[0] == data_collection_id]:
+        _DELTA_SCHEMA_CACHE.pop(key, None)
+
     redis_dropped = 0
     try:
         from depictio.api.cache import invalidate_dataframe_cache_pattern
@@ -2589,6 +2555,15 @@ def invalidate_data_collection_cache(data_collection_id: str) -> int:
         redis_dropped = invalidate_dataframe_cache_pattern(data_collection_id)
     except Exception as e:
         logger.warning(f"Redis cache invalidation failed for dc_id={data_collection_id}: {e}")
+
+    # Every path that changes a collection's data ends here (an upsert's
+    # finalize, a table edit, a join rebuild, a MultiQC replace or append, a
+    # migration import, a realtime event), so this is where a public project's
+    # pre-built offline bundle learns it is stale (#1480). Queues a rebuild only
+    # for a project whose visitors may download it; never raises.
+    from depictio.serverless import public_bundle
+
+    public_bundle.notify_data_changed(data_collection_id)
 
     return len(affected) + redis_dropped
 

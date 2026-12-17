@@ -29,9 +29,8 @@ from typing import Any
 
 from depictio.api.v1.services.advanced_viz.color_scale import plotly_colorscale
 from depictio.api.v1.services.advanced_viz.figure_registry import register
-from depictio.api.v1.services.advanced_viz.palette import TAB10_PALETTE, stable_color_map
-
-_DEFAULT_COLOR = "#4C72B0"
+from depictio.api.v1.services.advanced_viz.palette import stable_color_map
+from depictio.models import palettes
 
 
 def _columns(config: dict[str, Any]) -> list[str | None]:
@@ -61,20 +60,21 @@ def _as_float(value: Any) -> float | None:
     return result if math.isfinite(result) else None
 
 
-@register("embedding", columns=_columns)
+@register("embedding", columns=_columns, category_colors=True)
 def build(
     *,
     rows: dict[str, list[Any]],
     config: dict[str, Any],
     controls: dict[str, Any],
     theme: str,
+    category_colors: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     dim1_key = config.get("dim_1_col") or "dim_1"
     dim2_key = config.get("dim_2_col") or "dim_2"
     sample_col = config.get("sample_id_col")
     color_col = controls.get("color_by") or _default_color_column(config)
 
-    point_size = float(controls.get("point_size", config.get("point_size", 6)))
+    point_size = float(controls.get("point_size") or config.get("point_size") or 6)
 
     xs = [_as_float(v) for v in (rows.get(dim1_key) or [])]
     ys = [_as_float(v) for v in (rows.get(dim2_key) or [])]
@@ -102,7 +102,18 @@ def build(
 
     if is_categorical and color_values:
         categories = sorted({str(v) for v in color_values})
-        colors = stable_color_map(color_values, TAB10_PALETTE, config.get("category_palette"))
+        # The dashboard's pins for the column, the tile's own palette over them
+        # value by value (``columnCategoryColors``), never the ``"*"`` auto marker.
+        layer = (category_colors or {}).get(color_col) if color_col else None
+        pinned = {
+            str(v): c
+            for v, c in (layer if isinstance(layer, dict) else {}).items()
+            if v != "*" and isinstance(c, str) and c
+        }
+        own = config.get("category_palette")
+        colors = stable_color_map(
+            color_values, None, {**pinned, **(own if isinstance(own, dict) else {})}, mode=theme
+        )
         for category in categories:
             indices = [i for i, v in enumerate(color_values) if str(v) == category]
             data.append(
@@ -133,7 +144,7 @@ def build(
                 }
             )
         else:
-            marker["color"] = _DEFAULT_COLOR
+            marker["color"] = palettes.categorical(None, theme)[0]
         data.append(
             {
                 "type": "scatter",

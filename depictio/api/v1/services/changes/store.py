@@ -12,7 +12,7 @@ from pymongo import ASCENDING
 
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import logger
-from depictio.api.v1.db import reader_marks_collection
+from depictio.api.v1.db import reader_marks_collection, safe_create_index
 from depictio.models.models.reader_marks import (
     DismissedComponent,
     MarkMode,
@@ -28,14 +28,17 @@ PREFS_SCOPE_ID = "_"
 def ensure_reader_marks_storage() -> None:
     """Create the indexes. Idempotent, never raises."""
     try:
-        reader_marks_collection.create_index(
+        safe_create_index(
+            reader_marks_collection,
             [("user_id", ASCENDING), ("scope_kind", ASCENDING), ("scope_id", ASCENDING)],
             unique=True,
             name="reader_scope",
         )
         # Cascades on dashboard and project delete.
-        reader_marks_collection.create_index(
-            [("scope_kind", ASCENDING), ("scope_id", ASCENDING)], name="scope"
+        safe_create_index(
+            reader_marks_collection,
+            [("scope_kind", ASCENDING), ("scope_id", ASCENDING)],
+            name="scope",
         )
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"reader_marks: failed to ensure indexes: {exc}")

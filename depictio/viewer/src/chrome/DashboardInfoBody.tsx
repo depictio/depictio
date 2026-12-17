@@ -28,7 +28,9 @@ import {
   fetchProject,
   readTemplateRevision,
   templateRevisionMismatch,
+  useIsStaticBundle,
   Z_LAYERS,
+  appUrl,
 } from 'depictio-react-core';
 import {
   parseTemplateOrigin,
@@ -143,6 +145,10 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
   const isMainTab =
     typeof dashboard?.is_main_tab === 'boolean' ? (dashboard.is_main_tab as boolean) : null;
   const parentDashboardId = (dashboard?.parent_dashboard_id as string | undefined) || null;
+  // In a static bundle the project link opens the bundle's own project page
+  // (the runtime intercepts `/projects/<id>`), but there is no ingestion
+  // report to open: those links are left out rather than left dead.
+  const isStaticBundle = useIsStaticBundle();
 
   // Resolve project_id → project.name + template_origin asynchronously.
   // Skip enrichment to keep the request small (we only need name +
@@ -204,13 +210,15 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             projectName && projectId ? (
               <Tooltip label={`Open project: ${projectName}`} withArrow withinPortal>
                 <Anchor
-                  href={`/projects/${projectId}`}
+                  href={appUrl(`/projects/${projectId}`)}
                   size="sm"
                   fw={500}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
                   {projectName}
-                  <Icon icon="mdi:open-in-new" width={12} />
+                  {/* In a bundle the link opens the file's own project page,
+                      in place: no "new tab" glyph. */}
+                  <Icon icon={isStaticBundle ? 'mdi:arrow-right' : 'mdi:open-in-new'} width={12} />
                 </Anchor>
               </Tooltip>
             ) : projectName ? (
@@ -240,13 +248,13 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             }
           />
         )}
-        {projectId && (
+        {projectId && !isStaticBundle && (
           <MetaRow
             icon="mdi:clipboard-check-outline"
             color="indigo"
             label="Ingestion"
             value={
-              <Anchor href={`/projects/${projectId}#ingestion`} size="sm" fw={500}>
+              <Anchor href={appUrl(`/projects/${projectId}#ingestion`)} size="sm" fw={500}>
                 View ingestion report
               </Anchor>
             }
@@ -261,7 +269,7 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
               <RunParameters
                 entries={runProvenance}
                 files={runProvenanceFiles}
-                projectId={projectId}
+                projectId={isStaticBundle ? null : projectId}
                 template={parsedTemplate}
               />
             }
@@ -275,6 +283,8 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             value={<Text size="sm">{ownerEmail}</Text>}
           />
         )}
+        {/* Who may open the live dashboard: an ACL a file does not have. */}
+        {!isStaticBundle && (
         <MetaRow
           icon={isPublic ? 'mdi:earth' : 'mdi:lock'}
           color={isPublic ? 'teal' : 'violet'}
@@ -285,6 +295,7 @@ const DashboardInfoBody: React.FC<DashboardInfoBodyProps> = ({ dashboard, active
             </Badge>
           }
         />
+        )}
         {lastSaved && (
           <MetaRow
             icon="mdi:clock-outline"
@@ -528,7 +539,7 @@ const RunParameters: React.FC<{
                 All {entries.length} parameters →
               </Anchor>
               {projectId && (
-                <Anchor href={`/projects/${projectId}#ingestion`} size="xs" fw={500}>
+                <Anchor href={appUrl(`/projects/${projectId}#ingestion`)} size="xs" fw={500}>
                   Ingestion report →
                 </Anchor>
               )}

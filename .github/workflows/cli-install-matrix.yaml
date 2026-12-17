@@ -1,0 +1,212 @@
+name: CLI install on learners' systems
+
+# Installs the published CLI from PyPI the way the workshop Setup page tells learners
+# to, on the systems they bring: macOS (Apple silicon and Intel), Linux, Windows with
+# WSL2, and the workshop-cli codespace. Each install then runs `depictio --version` and
+# the dry run of the nf-core/viralrecon run of episode 2, which needs no server: the
+# dry run counts the data collections before it asks for one.
+#
+# It tests what PyPI serves, not this checkout: run it by hand for a version, or let
+# it run after each PyPI release and every Monday. Like the Setup page, it installs an
+# exact version (the input, else the latest on PyPI) and checks that version is the
+# one installed: without a pin, pip quietly falls back to an old release when a
+# dependency refuses the Python in use.
+#
+# Python 3.14 is expected to be refused: beanie (every release since 2.0.1) declares
+# Requires-Python <3.14, and the Setup page asks for 3.11 to 3.13. The job checks pip
+# says so. When it fails because the install worked, update the Setup page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Depictio version on PyPI (empty: the latest)"
+        required: false
+        default: ""
+  workflow_run:
+    workflows: ["Publish to PyPI"]
+    types: [completed]
+  schedule:
+    - cron: "0 6 * * 1"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/cli-install-matrix.yaml"
+      - ".devcontainer/workshop-cli/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The run of episode 2 of the course "Depictio: build and share" (3 samples, 1.3 MB).
+  VIRALRECON_ZIP: https://raw.githubusercontent.com/depictio/depictio-docs/main/docs/tutorials/workshop-cli/viralrecon.zip
+  # What the dry run must print for that run.
+  EXPECTED: "15 data collection(s) will ingest, 0 empty, 0 missing sources"
+  DEPICTIO_TELEMETRY_ENABLED: "false"
+
+jobs:
+  pip:
+    # After a PyPI release, only when the publish succeeded.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: pip · ${{ matrix.os }} · Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15: Apple silicon; macos-15-intel: Intel.
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Version to install
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: echo "version=${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the CLI (Setup page, pip tab)
+        if: matrix.python != '3.14'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m venv depictio-env
+          source depictio-env/bin/activate
+          pip install --quiet --upgrade pip
+          pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
+
+      - name: Python 3.14 is refused with a clear message
+        if: matrix.python == '3.14'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m venv depictio-env
+          source depictio-env/bin/activate
+          pip install --quiet --upgrade pip
+          if pip install "depictio[multiqc]==$VERSION" > install.log 2>&1; then
+            cat install.log
+            echo "::error::depictio $VERSION installs on Python 3.14: update the Setup page (Python 3.11 to 3.13) and this job"
+            exit 1
+          fi
+          cat install.log
+          grep -qF "require a different python version" install.log
+
+      - name: Dry run of the viralrecon run
+        if: matrix.python != '3.14'
+        run: |
+          source depictio-env/bin/activate
+          curl -fsSL -o viralrecon.zip "$VIRALRECON_ZIP"
+          unzip -q viralrecon.zip
+          # No CLI.yaml here: the dry run counts the collections, then stops on the
+          # missing server, so its exit code is not the test; the count is.
+          depictio ingest viralrecon/ --dry-run > dry-run.log 2>&1 || true
+          cat dry-run.log
+          grep -qF "$EXPECTED" dry-run.log
+
+  uv:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # Ubuntu 22.04 ships Python 3.10, too old for the CLI: the uv tab must still work,
+    # since uv fetches the Python it is asked for.
+    name: uv · ubuntu-22.04 (system Python 3.10)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Version to install
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: echo "version=${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the CLI (Setup page, uv tab)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 --version
+          uv venv --python 3.12 depictio-env
+          source depictio-env/bin/activate
+          uv pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
+
+      - name: Dry run of the viralrecon run
+        run: |
+          source depictio-env/bin/activate
+          curl -fsSL -o viralrecon.zip "$VIRALRECON_ZIP"
+          unzip -q viralrecon.zip
+          depictio ingest viralrecon/ --dry-run > dry-run.log 2>&1 || true
+          cat dry-run.log
+          grep -qF "$EXPECTED" dry-run.log
+
+  wsl:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # Windows learners use WSL2 with Ubuntu. Its Python is 3.12, and `python3 -m venv`
+    # needs the python3-venv package, which a learner installs with sudo apt.
+    name: pip · Windows WSL2 · Ubuntu 24.04
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: wsl-bash {0}
+    steps:
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 2
+          additional-packages: python3-venv curl unzip
+
+      - name: Install the CLI and dry run
+        env:
+          VERSION: ${{ inputs.version }}
+          WSLENV: VERSION:VIRALRECON_ZIP:EXPECTED:DEPICTIO_TELEMETRY_ENABLED
+        run: |
+          set -euo pipefail
+          cd ~
+          python3 --version
+          VERSION="${VERSION:-$(curl -fsSL https://pypi.org/pypi/depictio/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')}"
+          python3 -m venv depictio-env
+          source depictio-env/bin/activate
+          pip install --quiet --upgrade pip
+          pip install "depictio[multiqc]==$VERSION"
+          depictio --version | tee version.txt
+          grep -qF "$VERSION" version.txt
+          curl -fsSL -o viralrecon.zip "$VIRALRECON_ZIP"
+          unzip -q viralrecon.zip
+          depictio ingest viralrecon/ --dry-run > dry-run.log 2>&1 || true
+          cat dry-run.log
+          grep -qF "$EXPECTED" dry-run.log
+
+  codespace:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # The workshop-cli codespace, built and set up as GitHub Codespaces does, then the
+    # same check from inside it. It pins its own version (devcontainer.json).
+    name: Codespace · workshop-cli
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the codespace and run the check inside
+        uses: devcontainers/ci@v0.3
+        with:
+          configFile: .devcontainer/workshop-cli/devcontainer.json
+          push: never
+          runCmd: |
+            set -euo pipefail
+            cd ~/depictio-workshop
+            source depictio-env/bin/activate
+            depictio --version | grep -F "$DEPICTIO_VERSION"
+            unzip -q viralrecon.zip
+            DEPICTIO_TELEMETRY_ENABLED=false depictio ingest viralrecon/ --dry-run > dry-run.log 2>&1 || true
+            cat dry-run.log
+            grep -qF "15 data collection(s) will ingest, 0 empty, 0 missing sources" dry-run.log

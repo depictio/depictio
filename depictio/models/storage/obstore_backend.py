@@ -260,9 +260,12 @@ class ObstoreBackend:
 
     # -- handing the store to other libraries --------------------------------
 
-    def presign_get(self, key: str, expires_in: int) -> str:
+    def presign_get(self, key: str, expires_in: int, *, filename: str | None = None) -> str:
         import obstore
 
+        if filename:
+            # obstore cannot sign a response-content-disposition override.
+            raise StorageError(f"{self.name} cannot presign a download name for {self.url(key)}")
         try:
             return obstore.sign(self.store, "GET", key, timedelta(seconds=expires_in))
         except Exception as exc:

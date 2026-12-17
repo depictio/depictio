@@ -2,7 +2,7 @@
  * EditorApp — React SPA root for the editor experience.
  *
  * Data flow:
- *   1. Mount → fetchDashboard(id) + fetchAllDashboards() in parallel.
+ *   1. Mount → fetchDashboard(id) + fetchAllDashboards({ familyOf: id }) in parallel.
  *   2. Filter state changes → debounced bulkComputeCards (same as App.tsx).
  *   3. Layout drag (left or right panel) → debounced 500ms POST to
  *      /depictio/api/v1/dashboards/save/{id} with the FULL DashboardData,
@@ -41,11 +41,13 @@ import {
   Stack,
   Title,
   Tooltip,
+  useComputedColorScheme,
 } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 import { useSidebarOpen } from './hooks/useSidebarOpen';
+import { readCachedTabFamily, writeCachedTabFamily } from './hooks/tabFamilyCache';
 import { useContentScaleStyle } from './hooks/useUiScalePref';
 import TabLinkProvider from './chrome/TabLinkProvider';
 import GenomeBrowserTargetProvider from './chrome/GenomeBrowserTargetProvider';
@@ -93,6 +95,7 @@ import {
   useRealtimeJournal,
   batchIdsFromPayload,
   authFetch,
+  ChromeButton,
   uploadDashboardLogo,
   updateDashboardAppearance,
   useMapPanel,
@@ -108,6 +111,7 @@ import {
   readEditorFilters,
   writeEditorFilters,
   useSelectionGroups,
+  useArmAnalysisOnCompare,
   withShared,
   emptyAnnotations,
   annotationColumnBudget,
@@ -140,10 +144,14 @@ import {
   fetchDashboardVersion,
   fetchDashboardChanges,
   panelsFromGroups,
+  panelsForGrouping,
+  buildAnalysisState,
   isCurrentDataOnlyType,
   isHttpStatus,
   DATA_VERSION_GONE_EVENT,
   HighlightProvider,
+  appUrl,
+  appPathname,
 } from 'depictio-react-core';
 import type {
   DataVersionGoneDetail,
@@ -216,7 +224,7 @@ import { useLayoutOverride } from './layoutOverride';
 import type { GuideAuthorSettings, SettingsSectionKey } from './chrome/SettingsDrawer';
 import { focusComponent } from './lib/focusComponent';
 
-const API_BASE = '/depictio/api/v1';
+const API_BASE = appUrl('/depictio/api/v1');
 const SAVE_DEBOUNCE_MS = 500;
 
 /** Analysis and Metadata share the right edge: the Drawer slide (250 ms) and a
@@ -306,7 +314,11 @@ const SectionActionButton: React.FC<{
 
 const EditorApp: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>([]);
+  // Seeded like the viewer's (see `tabFamilyCache`), so the tab rail is drawn
+  // before the dashboard lands. Every tab write refetches it from the server.
+  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>(() =>
+    readCachedTabFamily(extractDashboardId()),
+  );
   const [error, setError] = useState<string | null>(null);
   // What the dashboard fetch threw, kept as thrown so the error page can tell a
   // missing dashboard from a refused one from a server that is down.
@@ -705,7 +717,7 @@ const EditorApp: React.FC = () => {
     if (userLoading) return;
     if (!dashboard || !dashboardId) return;
     if (!isOwner) {
-      window.location.replace(`/dashboard/${dashboardId}`);
+      window.location.replace(appUrl(`/dashboard/${dashboardId}`));
       return;
     }
     // Published read-only (#1303): the editor is closed to everyone.
@@ -715,7 +727,7 @@ const EditorApp: React.FC = () => {
         title: 'Read-only',
         message: 'Editing of this dashboard is locked. An administrator must unlock it to edit.',
       });
-      window.location.replace(`/dashboard/${dashboardId}`);
+      window.location.replace(appUrl(`/dashboard/${dashboardId}`));
     }
   }, [userLoading, dashboard, dashboardId, isOwner]);
 
@@ -732,10 +744,11 @@ const EditorApp: React.FC = () => {
       setLoading(false);
       return;
     }
-    Promise.all([fetchDashboard(dashboardId), fetchAllDashboards()])
+    Promise.all([fetchDashboard(dashboardId), fetchAllDashboards({ familyOf: dashboardId })])
       .then(([dash, all]) => {
         applyServerDashboard(dash);
         setAllDashboards(all);
+        writeCachedTabFamily(all);
         // Drop seeded filters whose emitting component no longer exists (it
         // was deleted while the user was in the builder) — a ghost filter
         // would keep narrowing the grid with nothing on screen to release it.
@@ -945,6 +958,8 @@ const EditorApp: React.FC = () => {
   useEffect(() => {
     if (annotationsState.loaded) syncAnnotationGroups(annotationView);
   }, [annotationsState.loaded, annotationView, syncAnnotationGroups]);
+  // "Compare in the charts" on a label column arms Analysis, coloured by its groups.
+  useArmAnalysisOnCompare(annotationView?.activeColumnId, annotationsState.loaded, groupsApi);
   const annotationPins = useMemo(
     () => (timeTravelling ? dataPinBody({ asOfVersionId, pins: dataPins }) : null),
     [timeTravelling, asOfVersionId, dataPins],
@@ -1862,9 +1877,10 @@ const EditorApp: React.FC = () => {
 
   // Tab family: parent dashboard + its child tabs (mirrors App.tsx).
   const tabSiblings = useMemo(() => {
-    if (!dashboard || !allDashboards.length) return [] as DashboardSummary[];
+    // Not gated on `dashboard`: the seeded family draws the rail before it lands.
+    if (!allDashboards.length) return [] as DashboardSummary[];
     const dashId = String(
-      dashboard.dashboard_id || dashboard._id || dashboardId || '',
+      dashboard?.dashboard_id || dashboard?._id || dashboardId || '',
     );
     const current = allDashboards.find((d) => d.dashboard_id === dashId);
     const parentId = current?.parent_dashboard_id || dashId;
@@ -1934,7 +1950,7 @@ const EditorApp: React.FC = () => {
                       'Above that tab’s sections, in none of them: “Move to section” there files it.'
                     : 'At the bottom of that tab.'}
               </Text>
-              <Anchor href={dashboardHref(targetId, 'edit')} size="sm" fw={600}>
+              <Anchor href={appUrl(dashboardHref(targetId, 'edit'))} size="sm" fw={600}>
                 Open “{targetName}”
               </Anchor>
             </Stack>
@@ -1993,7 +2009,7 @@ const EditorApp: React.FC = () => {
                   ? 'Above that tab’s sections: “Move to section” there files it, its menu’s Edit sets its title and style.'
                   : 'At the bottom of that tab. Its menu’s Edit sets its title and style.'}
               </Text>
-              <Anchor href={dashboardHref(targetId, 'edit')} size="sm" fw={600}>
+              <Anchor href={appUrl(dashboardHref(targetId, 'edit'))} size="sm" fw={600}>
                 Open “{targetName}”
               </Anchor>
             </Stack>
@@ -2078,6 +2094,46 @@ const EditorApp: React.FC = () => {
       groupsApi.showOther,
       runSplit,
       runOverlay,
+    ],
+  );
+  // The view on screen as the one object the exports take (mirrors App.tsx),
+  // so Settings > Export works from the editor too: it is where the author
+  // customises the report.
+  const computedColorScheme = useComputedColorScheme('light');
+  const getAnalysisState = useCallback(
+    () =>
+      buildAnalysisState({
+        filters: combinedFilters,
+        groups: groupsApi.groups,
+        colorBy: groupsApi.colorBy,
+        displayMode: groupsApi.displayMode,
+        showOther: groupsApi.showOther,
+        showOverall: groupsApi.showOverall,
+        compareInCards: groupsApi.compareInCards,
+        funnel: { enabled: dashboard?.funnel_filtering ?? true, order: [] },
+        splitPanels: groupRender ? panelsForGrouping(groupRender, combinedFilters) : [],
+        // Time travel in the editor exports the data it shows.
+        dataVersions: timeTravelling ? { asOfVersionId, pins: dataPins } : null,
+        dashboardId: dashboardId ?? '',
+        familyId: groupingScopeId ?? null,
+        theme: computedColorScheme,
+      }),
+    [
+      combinedFilters,
+      groupsApi.groups,
+      groupsApi.colorBy,
+      groupsApi.displayMode,
+      groupsApi.showOther,
+      groupsApi.showOverall,
+      groupsApi.compareInCards,
+      dashboard?.funnel_filtering,
+      groupRender,
+      timeTravelling,
+      asOfVersionId,
+      dataPins,
+      dashboardId,
+      groupingScopeId,
+      computedColorScheme,
     ],
   );
   // A view that redraws the canvas is no edit. The click that turned it on
@@ -2226,23 +2282,25 @@ const EditorApp: React.FC = () => {
         : fallbackUuid();
     // React-side stepper page (was: cross-origin Dash editor).
     window.location.assign(
-      `/dashboard-edit/${dashboardId}/component/add/${newId}`,
+      appUrl(`/dashboard-edit/${dashboardId}/component/add/${newId}`),
     );
   }, [dashboardId]);
 
-  /** Refetch the global dashboard list so tab edits show up in the sidebar
+  /** Refetch the family's tab list so tab edits show up in the sidebar
    *  without a full page reload. Called after every tab write (edit, delete,
    *  reorder, regroup), each of which also records a version of the family on
    *  the server, so the version list follows along. */
   const refreshTabList = useCallback(async () => {
     void reloadVersions();
     try {
-      const all = await fetchAllDashboards();
+      const all = dashboardId ? await fetchAllDashboards({ familyOf: dashboardId }) : [];
       setAllDashboards(all);
+      // A renamed, added or removed tab is what the viewer should seed next.
+      writeCachedTabFamily(all);
     } catch (err) {
       console.warn('[EditorApp] refresh tab list failed:', err);
     }
-  }, [reloadVersions]);
+  }, [reloadVersions, dashboardId]);
 
   const openCreateTabModal = useCallback((group?: string | null) => {
     setTabModalState({
@@ -2310,7 +2368,7 @@ const EditorApp: React.FC = () => {
           });
           // Navigate to the new tab — preserves edit mode via the same
           // `/dashboard-edit/{id}` route we're already on.
-          window.location.assign(`/dashboard-edit/${newId}`);
+          window.location.assign(appUrl(`/dashboard-edit/${newId}`));
           return;
         }
 
@@ -2381,7 +2439,7 @@ const EditorApp: React.FC = () => {
         // sit on a now-deleted dashboard id.
         const parentId = tab.parent_dashboard_id;
         if (tab.dashboard_id === dashboardId && parentId) {
-          window.location.assign(`/dashboard-edit/${parentId}`);
+          window.location.assign(appUrl(`/dashboard-edit/${parentId}`));
         } else {
           await refreshTabList();
         }
@@ -2512,7 +2570,7 @@ const EditorApp: React.FC = () => {
    *  would drop a pending layout save. */
   const goToOwnerTab = (ownerDashboardId: string) => {
     flushSectionSave();
-    window.location.assign(`/dashboard-edit/${ownerDashboardId}`);
+    window.location.assign(appUrl(`/dashboard-edit/${ownerDashboardId}`));
   };
   const renderPersistentSectionAction = (section: PersistentSection) => (
     <SectionActionButton
@@ -2608,7 +2666,7 @@ const EditorApp: React.FC = () => {
           clearTimeout(saveTimer.current);
           saveTimer.current = null;
         }
-        window.location.assign(dashboardHref(String(familyMainId), 'edit'));
+        window.location.assign(appUrl(dashboardHref(String(familyMainId), 'edit')));
       };
       const removed =
         outcome?.removesCurrentTab ||
@@ -3280,6 +3338,11 @@ const EditorApp: React.FC = () => {
           ) : undefined
         }
         initialSection={settingsSection}
+        dashboardId={dashboardId}
+        staticExport
+        getAnalysisState={getAnalysisState}
+        previewing={false}
+        canEditReport={!dashboard?.published_lock}
       />
       {/* Opens on a dashboard's `params:` links. */}
       <RunParametersHost dashboard={dashboard} />
@@ -3640,13 +3703,13 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
               width: 72,
               height: 72,
               borderRadius: '50%',
-              background: 'var(--mantine-color-gray-1)',
+              background: 'light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5))',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Icon icon="mdi:view-dashboard-outline" width={36} color="var(--mantine-color-gray-5)" />
+            <Icon icon="mdi:view-dashboard-outline" width={36} color="light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))" />
           </Box>
           <Stack gap={4} align="center">
             <Title order={4} fw={700} ta="center">No components yet</Title>
@@ -3654,15 +3717,12 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
               Add your first component to start building this dashboard.
             </Text>
           </Stack>
-          <Button
-            leftSection={<Icon icon="mdi:plus-circle" width={18} />}
-            color="green"
-            variant="filled"
-            size="md"
+          <ChromeButton
+            role="primary"
+            icon="add"
+            label="Add component"
             onClick={onAddComponent}
-          >
-            Add component
-          </Button>
+          />
         </Stack>
       </Center>
       </>
@@ -3727,7 +3787,7 @@ const RightComponentGrid: React.FC<RightComponentGridProps> = ({
 // ---------------------------------------------------------------------------
 
 function extractDashboardId(): string | null {
-  const path = window.location.pathname;
+  const path = appPathname();
   const match = path.match(/\/dashboard-edit\/([^/?#]+)/);
   return match?.[1] || null;
 }

@@ -5,7 +5,8 @@ the theme and brand templates have done their work, so it reaches every figure
 the same way: UI mode, code mode and the scan-level aggregation path all end in
 the same figure dict.
 
-``minimal`` is the "showcase" look of a landing page: a transparent plot, faint
+``default`` is the overview look (``overview_style.apply_overview``) and
+``classic`` the figure as built; ``minimal`` is the "showcase" look of a landing page: a transparent plot, faint
 dashed grid lines and no axis lines, small grey ticks, set in Inter with the
 category names in medium weight, the legend in one line under the plot, tight
 margins, large markers without outlines, bars without edges. The card header carries the title, so the plot drops its own. Grouped
@@ -26,39 +27,41 @@ import copy
 import re
 from typing import Any
 
+from depictio.api.v1.services.figure.overview_style import apply_overview
 from depictio.cli.cli.utils.mantine_templates import FONT_FAMILY as STOCK_FONT_FAMILY
+from depictio.models import palettes
 
-FIGURE_STYLES: tuple[str, ...] = ("default", "minimal")
+FIGURE_STYLES: tuple[str, ...] = ("default", "minimal", "classic")
 DEFAULT_FIGURE_STYLE = "default"
 
-# Mantine gray-6 / dark-2 for ticks and axis titles, gray-7 / dark-0 for labels
-# a reader reads (legend, group names). The grid is a near-transparent ink so it
-# sits on whatever the card's background is.
+
+# Chrome tokens come from the shared plot palette (``depictio.models.palettes``),
+# the same ones the viewer's Plotly theme reads: ``muted`` for ticks and axis
+# titles, ``text`` for labels a reader reads (legend, group names). The grid is a
+# near-transparent ink so it sits on whatever the card's background is.
+def _preset_palette(mode: str) -> dict[str, str]:
+    chrome = palettes.chrome(mode)
+    return {
+        "grid": chrome["grid"],
+        "tick": chrome["muted"],
+        "label": chrome["text"],
+        "hover_bg": chrome["hover_bg"],
+        "hover_border": chrome["hover_border"],
+        "hover_font": chrome["hover_text"],
+        "fallback_group": palettes.semantic("other", mode),
+        # The card a minimal figure sits on.
+        "surface": chrome["surface"],
+    }
+
+
 _PALETTE: dict[str, dict[str, str]] = {
-    "light": {
-        "grid": "rgba(15, 23, 42, 0.09)",
-        "tick": "#868e96",
-        "label": "#495057",
-        "hover_bg": "#ffffff",
-        "hover_border": "#dee2e6",
-        "hover_font": "#212529",
-        "fallback_group": "#adb5bd",
-        # The card a minimal figure sits on (Mantine's body colour).
-        "surface": "#ffffff",
-    },
-    "dark": {
-        "grid": "rgba(255, 255, 255, 0.09)",
-        "tick": "#909296",
-        "label": "#c1c2c5",
-        "hover_bg": "#25262b",
-        "hover_border": "#373a40",
-        "hover_font": "#c1c2c5",
-        "fallback_group": "#5c5f66",
-        "surface": "#242424",
-    },
+    "light": _preset_palette("light"),
+    "dark": _preset_palette("dark"),
 }
 
 _AXIS_KEY = re.compile(r"^([xy])axis(\d*)$")
+# How ``colour_axes_by_series`` colours each series name in an axis title.
+_SERIES_SPAN = "<span style='color:"
 
 # Inter, which the viewer bundles (@fontsource-variable/inter), then the system
 # stack for anywhere it isn't loaded (an exported image, another client).
@@ -66,6 +69,9 @@ MINIMAL_FONT_FAMILY = (
     '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, '
     "Helvetica, Arial, sans-serif"
 )
+# Text sizes, from the shared plot palette (``chrome.font_sizes``), the same
+# ones the viewer's Plotly themes read.
+_FONT_SIZES = palettes.font_sizes()
 # Medium weight for what a reader reads first: the category names and the
 # values printed on bars. Ticks and the legend stay regular.
 _EMPHASIS_WEIGHT = 500
@@ -144,9 +150,11 @@ def apply_figure_style(
 
     Args:
         figure: A serialised Plotly figure (``{"data": [...], "layout": {...}}``).
-        style: A name from ``FIGURE_STYLES``. ``default`` and unknown names
-            keep the drawing as it is (bar ``hide_legend``, and the tooltips
-            that wear their series colour).
+        style: A name from ``FIGURE_STYLES``. ``default`` (and unknown names)
+            is the overview look (``overview_style``) with tooltips that wear
+            their series colour; ``classic`` keeps the drawing as the figure
+            builds it, with those tooltips; ``minimal`` is the landing-page
+            look on top of the overview look.
         theme: ``light`` or ``dark``, for the grid, tick and hover colours.
         header_title: The card header shows the figure's title, so the plot
             drops its own rather than printing it twice.
@@ -156,23 +164,27 @@ def apply_figure_style(
     """
     if not isinstance(figure, dict):
         return figure
-    if normalize_figure_style(style) != "minimal":
-        # The default style leaves the drawing alone; only the tooltips follow
-        # the series colours, whatever the style (see ``_style_hover``).
-        out = dict(figure)
-        traces = [dict(t) if isinstance(t, dict) else t for t in (figure.get("data") or [])]
-        _style_hover([t for t in traces if isinstance(t, dict)])
-        out["data"] = traces
-        if hide_legend:
-            out["layout"] = {**(figure.get("layout") or {}), "showlegend": False}
-        return out
-    return _apply_minimal(
-        figure,
-        palette=_PALETTE["dark" if theme == "dark" else "light"],
-        header_title=header_title,
-        hide_legend=hide_legend,
-        category_colors=category_colors or {},
-    )
+    chosen = normalize_figure_style(style) or DEFAULT_FIGURE_STYLE
+    if chosen == "minimal":
+        return _apply_minimal(
+            apply_overview(figure, theme=theme, set_font=False, category_colors=category_colors),
+            palette=_PALETTE["dark" if theme == "dark" else "light"],
+            header_title=header_title,
+            hide_legend=hide_legend,
+            category_colors=category_colors or {},
+        )
+    if chosen == "default":
+        figure = apply_overview(figure, theme=theme, category_colors=category_colors)
+    # ``classic`` leaves the drawing alone (``default`` has just been drawn in the
+    # overview look); only the tooltips follow the series colours, whatever the
+    # style (see ``_style_hover``).
+    out = dict(figure)
+    traces = [dict(t) if isinstance(t, dict) else t for t in (figure.get("data") or [])]
+    _style_hover([t for t in traces if isinstance(t, dict)])
+    out["data"] = traces
+    if hide_legend:
+        out["layout"] = {**(figure.get("layout") or {}), "showlegend": False}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +220,7 @@ def _apply_minimal(
         **(layout.get("hoverlabel") or {}),
         "bgcolor": palette["hover_bg"],
         "bordercolor": palette["hover_border"],
-        "font": {"size": 12, "color": palette["hover_font"]},
+        "font": {"size": _FONT_SIZES["hover"], "color": palette["hover_font"]},
     }
     # The toolbar shows on hover only (the viewer's Plotly config); with no
     # band of its own it floats over the card like the chrome's icons do.
@@ -497,7 +509,7 @@ def _style_title(layout: dict, header_title: bool, palette: dict[str, str]) -> b
         "x": 0,
         "xanchor": "left",
         "xref": "paper",
-        "font": {"size": 13, "color": palette["label"]},
+        "font": {"size": _FONT_SIZES["title"], "color": palette["label"]},
     }
     return True
 
@@ -523,7 +535,7 @@ def _is_category_side(trace: dict, letter: str) -> bool:
 
 
 def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> None:
-    tick_font = {"size": 11, "color": palette["tick"]}
+    tick_font = {"size": _FONT_SIZES["tick"], "color": palette["tick"]}
     for key in list(layout):
         match = _AXIS_KEY.match(key)
         if not match or not isinstance(layout[key], dict):
@@ -535,8 +547,14 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
         no_grid = categories or any(t.get("type") == "heatmap" for t in on_axis)
         # Category names are what the reader reads: label ink, medium weight.
         names = {"color": palette["label"], "weight": _EMPHASIS_WEIGHT} if categories else {}
+        own_tick = (axis.get("tickfont") or {}).get("color")
+        series_ink = bool(own_tick) and axis.get("linecolor") == own_tick
+        if series_ink:
+            # A series-coloured axis (``colour_axes_by_series``): its ink is
+            # what pairs it with its series, the preset's grey would lose it.
+            names = {**names, "color": own_tick}
         axis.update(
-            showline=False,
+            showline=series_ink,
             zeroline=False,
             ticks="",
             showgrid=not no_grid,
@@ -548,7 +566,17 @@ def _style_axes(layout: dict, traces: list[dict], palette: dict[str, str]) -> No
         )
         title = axis.get("title")
         if isinstance(title, dict) and title.get("text"):
-            axis["title"] = {**title, "font": {"size": 11, "color": palette["tick"]}, "standoff": 8}
+            own_title = (title.get("font") or {}).get("color") if series_ink else None
+            # An axis carrying several series names each in its colour
+            # (``colour_axes_by_series``): the rest of the title is read as a
+            # title, in label ink, not the faint tick grey.
+            series_names = _SERIES_SPAN in str(title.get("text"))
+            ink = own_title or (palette["label"] if series_names else palette["tick"])
+            axis["title"] = {
+                **title,
+                "font": {"size": _FONT_SIZES["axis_title"], "color": ink},
+                "standoff": 8,
+            }
         layout[key] = axis
     # A figure with no explicit axis blocks still gets the look on its first pair.
     for letter in ("x", "y"):
@@ -583,7 +611,7 @@ def _style_legend(layout: dict, palette: dict[str, str], hide_legend: bool) -> N
         yref="container",
         yanchor="bottom",
         title={"text": ""},
-        font={"size": 11, "color": palette["label"]},
+        font={"size": _FONT_SIZES["legend"], "color": palette["label"]},
         itemsizing="constant",
         itemwidth=30,
         bgcolor="rgba(0,0,0,0)",
@@ -598,7 +626,7 @@ def _style_colorbars(layout: dict, traces: list[dict], palette: dict[str, str]) 
         "thickness": 10,
         "outlinewidth": 0,
         "len": 0.85,
-        "tickfont": {"size": 10, "color": palette["tick"]},
+        "tickfont": {"size": _FONT_SIZES["colorbar_tick"], "color": palette["tick"]},
     }
     for key in list(layout):
         if key.startswith("coloraxis") and isinstance(layout[key], dict):
@@ -624,7 +652,11 @@ def _style_annotations(layout: dict, palette: dict[str, str]) -> None:
         if isinstance(annotation, dict) and annotation.get("showarrow") is False:
             annotation = {
                 **annotation,
-                "font": {**(annotation.get("font") or {}), "size": 12, "color": palette["label"]},
+                "font": {
+                    **(annotation.get("font") or {}),
+                    "size": _FONT_SIZES["annotation"],
+                    "color": palette["label"],
+                },
             }
         styled.append(annotation)
     layout["annotations"] = styled
@@ -773,7 +805,7 @@ def _underline_groups(
                 "xanchor": "center",
                 "yanchor": "middle",
                 "showarrow": False,
-                "font": {"size": 12, "color": palette["label"]},
+                "font": {"size": _FONT_SIZES["annotation"], "color": palette["label"]},
             }
         )
     layout["annotations"] = kept_annotations

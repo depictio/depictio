@@ -136,6 +136,11 @@ backend:
       cpu: "2"
 
   env:
+    # Per-address limits and usage stats read the visitor from X-Forwarded-For
+    # only when it comes from these proxies: the cluster's pod network, where
+    # the Traefik ingress and the viewer's nginx run. EMBL clients come from
+    # other ranges (10.11.x), so they cannot forge their address.
+    DEPICTIO_AUTH_TRUSTED_PROXIES: "10.133.0.0/16"
     # Phase 1: private, login-required. Nobody but the bootstrap admin can
     # sign in yet — see the rollout plan above for the phase 2 flip.
     DEPICTIO_AUTH_PUBLIC_MODE: "false"
@@ -197,7 +202,9 @@ redis:
       memory: "256Mi"
       cpu: "100m"
     limits:
-      memory: "512Mi"
+      # 1Gi as deployed: the DataFrame cache of 50 dashboards and their
+      # public bundles; maxmemory follows (768mb, cache evicted first).
+      memory: "1Gi"
       cpu: "500m"
   securityContext:
     runAsNonRoot: true

@@ -13,7 +13,7 @@ import {
   InteractiveFilter,
   StoredMetadata,
 } from '../../api';
-import { resolveCategoricalPalette, stableColorMap, TAB10_PALETTE } from '../../colors';
+import { resolveCategoricalPalette, plotOverflow, stableColorMap, TAB10_PALETTE } from '../../colors';
 import { usePinnedCategoryColors } from '../../hooks/useCategoryColors';
 import {
   advancedVizSelectionColumn,
@@ -44,8 +44,16 @@ import {
   plotlyThemeFragment,
 } from './plotlyTheme';
 import { usePersistedVizControl } from './usePersistedVizControl';
+import {
+  resolveScatterReference,
+  scatterReferenceRequests,
+  type ReferenceStat,
+  type ReferenceStatValues,
+} from './referenceStats';
 import { extentFraction, labelPlacement } from './scatterLabels';
 import { highlightPredicate, ReferenceHighlight, ReferenceLine } from './scatterReference';
+import { referenceTint } from '../../figureTint';
+import { referenceGuide } from '../../palettes';
 import { useGestureGuardedSelection, useSelectionRevision } from './selectionGesture';
 import { applyHighlight, highlightLayout } from './highlight/highlightTraces';
 import { isAdditiveClick, selectionFromClick } from './highlight/highlightModel';
@@ -74,6 +82,10 @@ interface ScatterXyConfig {
   y_title?: string | null;
   reference_line?: ReferenceLine;
   reference_value?: number | null;
+  /** Place a horizontal line at this statistic of y, a vertical one of x, over
+   *  the rows on show; computed by the server (`reference_stats`). An explicit
+   *  `reference_value` wins. */
+  reference_stat?: ReferenceStat | null;
   min_size?: number;
   max_size?: number;
   marker_size?: number;
@@ -199,7 +211,7 @@ ScatterXyPlot.displayName = 'ScatterXyPlot';
 const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, onFilterChange, groupRender }) => {
   const { colorScheme } = useMantineColorScheme();
   const theme = useMantineTheme();
-  const palette = resolveCategoricalPalette(theme, PALETTE);
+  const palette = resolveCategoricalPalette(theme, PALETTE, colorScheme === 'dark');
   const config = (metadata.config || {}) as ScatterXyConfig;
   const isDark = colorScheme === 'dark';
   const themeColors = plotlyThemeColors(isDark, theme);
@@ -231,11 +243,18 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
   );
   // The value a horizontal or vertical guide sits at. Persisted with the line
   // itself: a guide the reader cannot place is a guide they cannot use.
-  const [refValue, setRefValue] = usePersistedVizControl<number | null>(
+  const [refValueControl, setRefValue] = usePersistedVizControl<number | null>(
     metadata,
     'reference_value',
     null,
   );
+  // A `reference_stat` puts the line at a statistic of the axis it crosses,
+  // computed by the server on the filtered, unsampled rows; the value the
+  // reader or the author sets wins over it.
+  const [referenceStats, setReferenceStats] = useState<ReferenceStatValues | null>(null);
+  const resolvedRef = resolveScatterReference(config, refLine, refValueControl, referenceStats);
+  const refValue = resolvedRef.value;
+  const refLabel = resolvedRef.label;
   // The side of the guide the reader is asked to look at; the other side is
   // dimmed, as the Manhattan plot does around its score threshold.
   const [refHighlight, setRefHighlight] = usePersistedVizControl<ReferenceHighlight>(
@@ -318,6 +337,12 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
   const [error, setError] = useState<string | null>(null);
   const [estimated, setEstimated] = useState(false);
 
+  // Asked of the axis the line crosses now, so a reader who flips the line
+  // from horizontal to vertical gets the statistic of x, not of y. Only the
+  // author's `reference_value` suppresses it: a reader's own value wins on the
+  // plot without costing a refetch, and clearing it falls back at once.
+  const statRequests = scatterReferenceRequests(config, refLine, config.reference_value);
+
   useEffect(() => {
     if (!metadata.wf_id || !metadata.dc_id || requiredCols.length < 2) {
       setError('Scatter: missing data binding');
@@ -334,10 +359,12 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
       filters: filtersForFetch,
       vizKind: SCATTER_XY_VIZ_KIND,
       roles: { x: config.x_col, y: config.y_col },
+      referenceStats: statRequests,
     })
       .then((res) => {
         if (cancelled) return;
         setRows(res.rows);
+        setReferenceStats(res.reference_stats ?? null);
         setEstimated(Boolean(res.sampling?.degraded));
       })
       .catch((err: unknown) => {
@@ -355,6 +382,7 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     JSON.stringify(requiredCols),
     JSON.stringify(filtersForFetch),
     refreshTick,
+    JSON.stringify(statRequests ?? null),
   ]);
 
   const points = useMemo(() => {
@@ -484,6 +512,17 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
         : markerSize;
     };
     const highlightedCount = highlighted ? points.filter(highlighted).length : null;
+    // Which side of the reference each point is on, for the colour.
+    const sideOf = densityView ? null : highlightPredicate(refLine, refValue, 'above');
+    // A colour column with one value per point (a report id) names nothing the
+    // label and hover do not already say, unless the dashboard pins its values.
+    const colourValues = points.map((p) => String(p.colour ?? ''));
+    const identityOnly =
+      !!config.color_col &&
+      !numericColour &&
+      points.length > 1 &&
+      new Set(colourValues).size === points.length &&
+      !(pinnedColours && colourValues.every((v) => v in pinnedColours));
 
     const markerCommon = {
       opacity,
@@ -556,6 +595,34 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
           });
         }
       }
+    } else if (sideOf && (!config.color_col || identityOnly)) {
+      // Colour that would only name each point (or no colour at all) is spent
+      // on the reference instead: the hue above the line, its tint at or
+      // below, as the overview look does on server figures. Neither side is
+      // called good: a median is no verdict.
+      const tint = referenceTint(palette[0]);
+      const sideName = (above: boolean) =>
+        `${above ? 'Above' : 'At or below'} ${refLabel ? (/^[a-z]+ of /.test(refLabel) ? `the ${refLabel}` : refLabel) : 'the reference'}`;
+      for (const above of [true, false]) {
+        const group = points.filter((p) => sideOf(p) === above);
+        if (group.length === 0) continue;
+        data.push({
+          type: 'scattergl' as const,
+          mode: 'markers' as const,
+          name: sideName(above),
+          x: group.map((p) => p.x),
+          y: group.map((p) => p.y),
+          text: group.map((p) => p.label),
+          customdata: group.map((p) => [p.key]),
+          marker: {
+            ...markerCommon,
+            opacity: pointOpacity(group),
+            color: above ? palette[0] : tint,
+            size: pointSize(group),
+          },
+          hovertemplate: `%{text}<br>${hoverTail}`,
+        });
+      }
     } else if (config.color_col && numericColour) {
       // `customdata` is one array per point: slot 0 is the selection key.
       // `extractScatterSelection` and `splitFigureByGroups` both index slot 0,
@@ -591,7 +658,7 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
         else groups.set(k, [p]);
       }
       const names = Array.from(groups.keys()).sort();
-      const colourMap = stableColorMap(names, palette, pinnedColours);
+      const colourMap = stableColorMap(names, palette, pinnedColours, isDark ? 'dark' : 'light', plotOverflow(theme));
       for (const name of names) {
         const group = groups.get(name) as typeof points;
         data.push({
@@ -697,12 +764,13 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     // Guide lines. The diagonal is drawn in paper-free data coordinates over
     // the shared range of both axes, so it stays the identity line under zoom.
     const shapes: Record<string, unknown>[] = [];
-    const guide = { color: themeColors.zeroLineColor, width: 1, dash: 'dash' as const };
+    const guideStyle = referenceGuide(isDark ? 'dark' : 'light');
+    const guide = guideStyle.line;
     // A guide line is named on the plot itself: it has no legend entry, and an
     // unnamed dashed line reads as data.
     const guideLabel = {
       showarrow: false,
-      font: { size: 10, color: themeColors.zeroLineColor },
+      font: guideStyle.font,
     };
     if (refLine === 'diagonal') {
       // One shared range drives both ends, so under either log axis the line
@@ -742,7 +810,7 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
           xref: 'paper',
           x: 1,
           y: a,
-          text: config.reference_label || `y = ${refValue}`,
+          text: refLabel || `y = ${refValue}`,
           xanchor: 'right',
           yanchor: 'bottom',
         });
@@ -757,7 +825,7 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
           yref: 'paper',
           x: a,
           y: 1,
-          text: config.reference_label || `x = ${refValue}`,
+          text: refLabel || `x = ${refValue}`,
           xanchor: 'left',
           yanchor: 'top',
         });
@@ -845,6 +913,7 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     config.reference_label,
     config.y_title,
     refValue,
+    refLabel,
     config.quadrants,
     logX,
     logY,
@@ -976,8 +1045,14 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
         {refLine === 'horizontal' || refLine === 'vertical' ? (
           <VizNumberInput
             label="Reference value"
-            placeholder={refLine === 'horizontal' ? 'y =' : 'x ='}
-            value={refValue ?? ''}
+            placeholder={
+              resolvedRef.stat && refValue != null
+                ? `${refLabel}: ${refValue}`
+                : refLine === 'horizontal'
+                  ? 'y ='
+                  : 'x ='
+            }
+            value={refValueControl ?? ''}
             onChange={(v) => setRefValue(v === '' || v === null ? null : Number(v))}
             decimalScale={6}
           />

@@ -29,7 +29,7 @@ import {
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
-import { useBrandAccents } from 'depictio-react-core';
+import { useBrandAccents, appUrl } from 'depictio-react-core';
 import { LinkSuggestions } from '../create/LinkSuggestions';
 import type { DetectedTemplate, FromRunReport, ManifestRefreshReport } from 'depictio-react-core';
 
@@ -438,7 +438,7 @@ export const RunCreatedModal: React.FC<{
               <Button
                 color={accent.secondary}
                 leftSection={<Icon icon="mdi:folder-open-outline" width={16} />}
-                onClick={() => window.location.assign(`/projects/${report?.project_id}`)}
+                onClick={() => window.location.assign(appUrl(`/projects/${report?.project_id}`))}
                 data-testid="run-created-open-project"
               >
                 Open the project
@@ -449,7 +449,7 @@ export const RunCreatedModal: React.FC<{
                 leftSection={<Icon icon="mdi:view-dashboard-outline" width={16} />}
                 reason={dashboardReason}
                 onClick={() => {
-                  if (dashboardId) window.location.assign(`/dashboard/${dashboardId}`);
+                  if (dashboardId) window.location.assign(appUrl(`/dashboard/${dashboardId}`));
                 }}
                 data-testid="run-created-open-dashboard"
               >

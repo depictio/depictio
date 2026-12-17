@@ -503,3 +503,266 @@ def test_flag_is_cleared_after_failure():
     )
     assert not ok
     assert ce._IN_CODE_FIGURE.get() is False
+
+
+# --- shared module state: mutator calls are refused --------------------------
+#
+# The palette lists under `px.colors` and the `pl.Config` class are shared by
+# every render in the process. A figure that appended to a palette or called
+# `pl.Config.set_tbl_rows(...)` patched them for every later figure on the
+# same worker. Reads and private copies keep working.
+
+
+def test_palette_append_is_denied_and_the_palette_untouched():
+    import plotly.express as px
+
+    before = len(px.colors.qualitative.Plotly)
+    code = "px.colors.qualitative.Plotly.append('hotpink')\n" + FIG
+    ok, _, message = SimpleCodeExecutor().execute_code(code, _frame())
+    assert not ok
+    assert "append" in message
+    assert len(px.colors.qualitative.Plotly) == before
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "px.colors.qualitative.Plotly.extend(['hotpink'])",
+        "px.colors.qualitative.Plotly.insert(0, 'hotpink')",
+        "px.colors.qualitative.Plotly.pop()",
+        "px.colors.qualitative.Plotly.clear()",
+        "px.colors.qualitative.Plotly.update(['hotpink'])",
+        "px.colors.qualitative.Plotly.remove('#636EFA')",
+    ],
+)
+def test_palette_mutator_family_is_denied(call):
+    ok, _, message = SimpleCodeExecutor().execute_code(f"{call}\n{FIG}", _frame())
+    assert not ok
+    assert "shared module object" in message
+
+
+def test_pl_config_setters_are_denied():
+    code = "pl.Config.set_tbl_rows(99)\n" + FIG
+    ok, _, message = SimpleCodeExecutor().execute_code(code, _frame())
+    assert not ok
+    assert "set_tbl_rows" in message
+    assert "shared module object" in message
+
+
+def test_a_copied_palette_stays_writable():
+    """`list(...)` makes a private palette: mutating it is the figure's business."""
+    code = (
+        "pal = list(px.colors.qualitative.Plotly)\n"
+        "pal.append('hotpink')\n"
+        "fig = px.scatter(df.to_pandas(), x='x', y='y', color_discrete_sequence=pal)"
+    )
+    ok, fig, message = SimpleCodeExecutor().execute_code(code, _frame())
+    assert ok, message
+    assert fig is not None
+
+
+def test_a_rebound_palette_stays_writable():
+    """`scale = palette + [...]` rebinding (the += path) keeps its copy private."""
+    code = (
+        "scale = px.colors.qualitative.Plotly\n"
+        "scale = scale + ['hotpink']\n"
+        "fig = px.scatter(df.to_pandas(), x='x', y='y', color_discrete_sequence=scale)"
+    )
+    ok, fig, message = SimpleCodeExecutor().execute_code(code, _frame())
+    assert ok, message
+    assert fig is not None
+
+
+# --- memory cap --------------------------------------------------------------
+#
+# User code runs with RLIMIT_AS lowered to current usage + the configured
+# budget (default from the cgroup limit, else 8 GiB, env DEPICTIO_CODE_MODE_MAX_MEMORY_MB), restored after.
+# Only in a Celery prefork child (enable_memory_cap); the tests act as one.
+
+
+@pytest.fixture
+def prefork_child(monkeypatch):
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setattr(ce, "_memory_cap_enabled", True)
+    # The default budget is far above what these tests allocate (#1483).
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "1024")
+
+
+def test_no_cap_outside_a_prefork_child(monkeypatch):
+    """The API process and a threads pool run several figures at once: no cap."""
+    import resource
+
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setattr(ce, "_memory_cap_enabled", False)
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    with ce._MemoryCap():
+        assert resource.getrlimit(resource.RLIMIT_AS) == before
+
+
+def test_no_resource_module_runs_code_uncapped(monkeypatch):
+    """Pyodide and Windows have no ``resource`` module: figures still run."""
+    import sys
+
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setattr(ce, "_memory_cap_enabled", True)
+    monkeypatch.setitem(sys.modules, "resource", None)
+    with ce._MemoryCap() as cap:
+        assert cap._capped is False
+
+
+def test_no_cap_outside_a_prefork_child_needs_no_resource_module(monkeypatch):
+    """Outside a prefork child the ``resource`` module is never imported."""
+    import sys
+
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setattr(ce, "_memory_cap_enabled", False)
+    monkeypatch.setitem(sys.modules, "resource", None)
+    with ce._MemoryCap() as cap:
+        assert cap._capped is False
+
+
+def test_linux_address_space_is_read_in_bytes(monkeypatch):
+    """/proc/self/stat's vsize is already in bytes (no kB conversion)."""
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    stat = b"1 (python) S " + b" ".join(b"0" for _ in range(19)) + b" 123456789 0 0"
+    monkeypatch.setattr("builtins.open", lambda *a, **k: __import__("io").BytesIO(stat))
+    assert ce._current_address_space_bytes() == 123456789
+
+
+@pytest.mark.usefixtures("prefork_child")
+def test_runaway_allocation_is_stopped():
+    """A multi-GB list blows the budget and fails the figure, not the process."""
+    code = "big = [0.0] * 400_000_000\n" + FIG
+    ok, _, message = SimpleCodeExecutor().execute_code(code, _frame())
+    assert not ok
+    assert "MemoryError" in message
+
+
+def test_rlimit_is_restored_after_a_run():
+    import resource
+
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    ok, _, _ = SimpleCodeExecutor().execute_code(FIG, _frame())
+    assert ok
+    assert resource.getrlimit(resource.RLIMIT_AS) == before
+
+
+@pytest.mark.usefixtures("prefork_child")
+def test_rlimit_is_restored_after_a_failure():
+    import resource
+
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    ok, _, _ = SimpleCodeExecutor().execute_code("big = [0.0] * 400_000_000\n" + FIG, _frame())
+    assert not ok
+    assert resource.getrlimit(resource.RLIMIT_AS) == before
+
+
+def _cgroup_file(tmp_path, monkeypatch, content):
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    path = tmp_path / "memory.max"
+    if content is not None:
+        path.write_text(content)
+    monkeypatch.setattr(ce, "_CGROUP_MEMORY_FILES", (str(path),))
+    monkeypatch.delenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", raising=False)
+    return ce
+
+
+def test_default_cap_without_a_cgroup_limit(tmp_path, monkeypatch):
+    for content in (None, "max\n", str(1 << 62)):
+        ce = _cgroup_file(tmp_path, monkeypatch, content)
+        assert ce._code_mode_max_memory_mb() == 8192
+
+
+def test_default_cap_follows_the_cgroup_limit(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, str(16 * 1024**3))
+    assert ce._code_mode_max_memory_mb() == 16384
+    # a tiny container still gets room for the allocators' reservations
+    ce = _cgroup_file(tmp_path, monkeypatch, str(256 * 1024**2))
+    assert ce._code_mode_max_memory_mb() == 1024
+
+
+def test_env_override_wins_over_the_cgroup_limit(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, str(16 * 1024**3))
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "2048")
+    assert ce._code_mode_max_memory_mb() == 2048
+
+
+def test_invalid_cap_setting_falls_back_to_the_default(tmp_path, monkeypatch):
+    ce = _cgroup_file(tmp_path, monkeypatch, None)
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "not-a-number")
+    assert ce._code_mode_max_memory_mb() == 8192
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "0")
+    assert ce._code_mode_max_memory_mb() == 8192
+
+
+# --- malloc arenas under the cap ---------------------------------------------
+#
+# RLIMIT_AS counts reserved address space. On glibc each new thread reserves a
+# 64 MiB malloc arena (+ an 8 MiB stack), and pyarrow/polars size their thread
+# pools by the host's cores, so on a big node ``to_pandas`` alone overruns the
+# 1 GiB growth budget: ``ArrowMemoryError: malloc of size N failed`` or a
+# SIGABRT of the child (``std::system_error``). ``enable_memory_cap`` therefore
+# caps the number of arenas.
+
+_THREADS_UNDER_CAP = """
+import resource, sys, threading
+from depictio.api.v1.services.figure import code_executor as ce
+
+if sys.argv[1] == "capped":
+    ce.enable_memory_cap()
+now = ce._current_address_space_bytes()
+resource.setrlimit(resource.RLIMIT_AS, (now + 512 * 1024 * 1024, resource.RLIM_INFINITY))
+n = 24
+barrier = threading.Barrier(n)
+def work():
+    buf = bytearray(100_000)  # > pymalloc's limit: goes through glibc malloc
+    barrier.wait(timeout=30)
+    del buf
+threads = [threading.Thread(target=work, daemon=True) for _ in range(n)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(timeout=60)
+print("ok")
+"""
+
+
+def _run_threads_under_cap(mode: str, env_extra: dict[str, str] | None = None):
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "MALLOC_ARENA_MAX"}
+    env.update(env_extra or {})
+    return subprocess.run(
+        [sys.executable, "-c", _THREADS_UNDER_CAP, mode],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+
+
+@pytest.mark.skipif(
+    not __import__("sys").platform.startswith("linux"), reason="glibc malloc arenas are Linux-only"
+)
+def test_many_threads_fit_in_the_budget_once_arenas_are_capped():
+    """24 threads each allocating (a 48-core node's pools) stay within +512 MiB."""
+    result = _run_threads_under_cap("capped")
+    assert result.returncode == 0, result.stderr[-500:]
+    assert "ok" in result.stdout
+
+
+def test_arena_cap_defers_to_malloc_arena_max_and_rejects_nonsense(monkeypatch):
+    from depictio.api.v1.services.figure import code_executor as ce
+
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "8")
+    assert ce._limit_malloc_arenas() is False  # an explicit setting wins
+    monkeypatch.delenv("MALLOC_ARENA_MAX")
+    monkeypatch.setenv("DEPICTIO_CODE_MODE_MALLOC_ARENAS", "0")
+    assert ce._limit_malloc_arenas() is False  # 0 switches it off
