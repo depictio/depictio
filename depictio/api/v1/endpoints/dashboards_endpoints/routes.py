@@ -375,6 +375,30 @@ def _render_component(
     )
 
 
+DELTA_TABLE_UNAVAILABLE_CODE = "delta_table_unavailable"
+DELTA_TABLE_UNAVAILABLE_MESSAGE = (
+    "The data for this component is not available yet. It may still be loading."
+)
+
+
+def _delta_table_unavailable(exc: Exception) -> HTTPException:
+    """404 for a collection whose Delta table the loader could not read.
+
+    The loader's self-call answers 401 (no bearer on the fallback), 403 or 404
+    when nothing is registered for the collection yet. Passing the 401 on would
+    make the browser renew a perfectly good session; a 500 would blame the
+    server. A 404 with a stable ``code`` says what is missing.
+    """
+    logger.warning(f"render: delta table unavailable ({exc.__class__.__name__}): {exc}")
+    return HTTPException(
+        status_code=404,
+        detail={
+            "code": DELTA_TABLE_UNAVAILABLE_CODE,
+            "message": DELTA_TABLE_UNAVAILABLE_MESSAGE,
+        },
+    )
+
+
 DATA_COLLECTION_DELETED_CODE = "data_collection_deleted"
 DATA_COLLECTION_DELETED_MESSAGE = "The data collection this component reads was deleted."
 
@@ -4315,6 +4339,8 @@ async def render_figure_endpoint(
                 payload["group_overall"] = True
     import time as _time
 
+    from depictio.api.v1.deltatables_utils import DeltaTableUnavailable
+
     _t0 = _time.perf_counter()
     try:
         result = await offload_or_run(
@@ -4325,6 +4351,8 @@ async def render_figure_endpoint(
         )
     except HTTPException:
         raise
+    except DeltaTableUnavailable as e:
+        raise _delta_table_unavailable(e) from e
     except Exception as e:
         logger.error(f"render_figure: build failed for {component_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Figure render failed: {e}")
