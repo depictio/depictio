@@ -162,6 +162,10 @@ const SPARSE_POINTS_CAP = 1500;
 const DEFAULT_DENSITY_BINS = 60;
 // Opacity kept by the points on the side of the guide not being looked at.
 const DIMMED_OPACITY = 0.2;
+// Opacity kept by the points a pick leaves out. Higher than the guide's: a
+// selector scatter is used to pick the next point, so the others must stay
+// readable (at 0.2 of an already light marker they all but vanished).
+const UNPICKED_OPACITY = 0.45;
 // How much bigger a point named by a filter on the selection column is drawn:
 // a diameter factor for fixed-size markers, an area factor when a size column
 // drives them (Plotly scales area there).
@@ -498,9 +502,11 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     const pointOpacity = (pts: typeof points): number | number[] =>
       highlighted || marked
         ? pts.map((p) =>
-            (highlighted && !highlighted(p)) || (marked && !marked(p))
+            highlighted && !highlighted(p)
               ? opacity * DIMMED_OPACITY
-              : opacity,
+              : marked && !marked(p)
+                ? opacity * UNPICKED_OPACITY
+                : opacity,
           )
         : opacity;
     const pointSize = (pts: typeof points): number | number[] => {
