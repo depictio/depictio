@@ -61,3 +61,48 @@ describe('buildNumericScale', () => {
     expect(scale.marks.map((m) => m.label)).toEqual(['1', '2', '3', '4']);
   });
 });
+
+import { typedRangeBound, typedToDomain } from './numericScale';
+
+describe('typedToDomain', () => {
+  const o = { min: 4.3, max: 7.9 };
+  it('keeps an in-range value exactly', () => {
+    expect(typedToDomain('5.123', o)).toBe(5.123);
+  });
+  it('clamps to the column range', () => {
+    expect(typedToDomain(100, o)).toBe(7.9);
+    expect(typedToDomain(-3, o)).toBe(4.3);
+  });
+  it('refuses what is not a number', () => {
+    expect(typedToDomain('', o)).toBeNull();
+    expect(typedToDomain('abc', o)).toBeNull();
+    expect(typedToDomain(Infinity, o)).toBeNull();
+  });
+  it('rounds on a whole-number column', () => {
+    expect(typedToDomain(5.4, { min: 1, max: 9, integer: true })).toBe(5);
+    expect(typedToDomain(99, { min: 1, max: 9, integer: true })).toBe(9);
+  });
+  it('maps a log10 slider and refuses non-positive values', () => {
+    const l = { min: 0, max: 3, log: true };
+    expect(typedToDomain(100, l)).toBeCloseTo(2);
+    expect(typedToDomain(1e6, l)).toBe(3);
+    expect(typedToDomain(0, l)).toBeNull();
+    expect(typedToDomain(-5, l)).toBeNull();
+  });
+});
+
+describe('typedRangeBound', () => {
+  const o = { min: 0, max: 10 };
+  it('moves only the typed end', () => {
+    expect(typedRangeBound('low', 2, [0, 10], o)).toEqual([2, 10]);
+    expect(typedRangeBound('high', 8, [0, 10], o)).toEqual([0, 8]);
+  });
+  it('never lets the ends cross', () => {
+    expect(typedRangeBound('low', 9, [2, 5], o)).toEqual([5, 5]);
+    expect(typedRangeBound('high', 1, [2, 5], o)).toEqual([2, 2]);
+  });
+  it('clamps then keeps the range when the input is unusable', () => {
+    expect(typedRangeBound('high', 99, [2, 5], o)).toEqual([2, 10]);
+    expect(typedRangeBound('low', '', [2, 5], o)).toEqual([2, 5]);
+  });
+});

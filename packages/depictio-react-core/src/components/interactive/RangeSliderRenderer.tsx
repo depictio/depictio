@@ -5,7 +5,13 @@ import ComponentSkeleton from '../ComponentSkeleton';
 
 import { fetchAdvancedVizData, InteractiveFilter, StoredMetadata } from '../../api';
 import { InteractiveFrame, InteractiveTitle, interactiveAccent, interactiveAccentRaw } from './frame';
-import { buildNumericScale, formatSliderValue, rangeSliderBounds } from './numericScale';
+import BoundHoverEditor from './BoundHoverEditor';
+import {
+  buildNumericScale,
+  formatSliderValue,
+  rangeSliderBounds,
+  typedRangeBound,
+} from './numericScale';
 import { useColumnRange } from './useInteractiveData';
 
 /** Bars in the distribution sparkline. Enough to show a mode and a tail inside
@@ -218,6 +224,25 @@ const RangeSliderRenderer: React.FC<{
   }
 
   const currentRange: [number, number] = selectedValue || [bounds.min, bounds.max];
+  const emit = (next: [number, number]) =>
+    onChange?.({
+      index: metadata.index,
+      value: next,
+      column_name: metadata.column_name,
+      interactive_component_type: 'RangeSlider',
+      filter_expr: metadata.filter_expr,
+    });
+  // A whole-number column takes whole numbers; anything else keeps the exact
+  // value typed (that is what the box is for).
+  const typedOptions = {
+    min: bounds.min,
+    max: bounds.max,
+    integer: scale.step === 1 && Number.isInteger(bounds.min) && Number.isInteger(bounds.max),
+  };
+  const typeBound = (end: 'low' | 'high') => (typed: number | string) => {
+    const next = typedRangeBound(end, typed, currentRange, typedOptions);
+    if (next[0] !== currentRange[0] || next[1] !== currentRange[1]) emit(next);
+  };
 
   return (
     <InteractiveFrame compact={compact}>
@@ -234,6 +259,21 @@ const RangeSliderRenderer: React.FC<{
           color={interactiveAccent(metadata) ?? 'var(--mantine-primary-color-filled)'}
         />
       ) : null}
+      <BoundHoverEditor
+        format={formatSliderValue}
+        fields={[
+          {
+            label: `${metadata.column_name ?? 'Range'} minimum`,
+            value: currentRange[0],
+            onCommit: typeBound('low'),
+          },
+          {
+            label: `${metadata.column_name ?? 'Range'} maximum`,
+            value: currentRange[1],
+            onCommit: typeBound('high'),
+          },
+        ]}
+      >
       <CompactControlSlot compact={compact}>
       <DepictioRangeSlider
         bare
@@ -261,17 +301,10 @@ const RangeSliderRenderer: React.FC<{
         }
         show_mark_labels={metadata.show_mark_labels !== false}
         compact={compact}
-        onChange={(next) =>
-          onChange?.({
-            index: metadata.index,
-            value: next,
-            column_name: metadata.column_name,
-            interactive_component_type: 'RangeSlider',
-            filter_expr: metadata.filter_expr,
-          })
-        }
+        onChange={emit}
       />
       </CompactControlSlot>
+      </BoundHoverEditor>
     </InteractiveFrame>
   );
 };
