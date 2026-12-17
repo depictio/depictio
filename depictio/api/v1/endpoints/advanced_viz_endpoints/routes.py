@@ -587,6 +587,38 @@ def _aggregate_frame(df, aggregate: Any):
     return df.group_by(group_by, maintain_order=True).agg(pl.col(sum_col).sum())
 
 
+# Kinds that draw one entity's residues as an ordered whole. Their renderer lists
+# the entities of the rows it is handed (a picker, the opening entity), so a table
+# that is small enough to ship is served whole. One no filter narrowed, a residue
+# table of thousands of entities, is not (#1491: 684 MB of JSON, past what a
+# browser can parse): past this many rows with several entities, only the lead
+# entity is served, which is what a filter naming one entity would have done.
+_ONE_ENTITY_KINDS = {"molecule_3d"}
+_ONE_ENTITY_MAX_ROWS = 100_000
+
+
+def _lead_entity(scan, entity_col: str):
+    """The entity to serve alone, or ``None`` when the scan may be served whole.
+
+    The lead is the entity with the most rows, ties broken by name, so the same
+    table always yields the same one whatever order Delta hands its rows back in
+    (the renderer opens on that same entity, ``entitiesByRowCount``). A null
+    entity is no entity: it is never the lead, and ``col == None`` would match
+    nothing.
+    """
+    import polars as pl
+
+    counts = (
+        scan.filter(pl.col(entity_col).is_not_null())
+        .group_by(entity_col)
+        .agg(pl.len().alias("_rows"))
+        .collect()
+    )
+    if counts.height < 2 or int(counts["_rows"].sum()) <= _ONE_ENTITY_MAX_ROWS:
+        return None
+    return counts.sort(["_rows", entity_col], descending=[True, False]).row(0)[0]
+
+
 def _load_reduced(
     wf_oid,
     dc_oid,
@@ -649,6 +681,12 @@ def _load_reduced(
         )
         if scan is None:
             return None, None, None
+
+        entity_col = (roles or {}).get("entity")
+        if viz_kind in _ONE_ENTITY_KINDS and entity_col and entity_col in projection:
+            lead = _lead_entity(scan, entity_col)
+            if lead is not None:
+                scan = scan.filter(pl.col(entity_col) == lead)
 
         total = int(scan.select(pl.len()).collect().item())
 
