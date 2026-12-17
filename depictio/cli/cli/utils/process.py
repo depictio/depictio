@@ -4,6 +4,7 @@ import os
 
 from rich.markup import escape
 
+from depictio.cli.cli.utils.abort import in_current_context
 from depictio.cli.cli.utils.rich_utils import (
     rich_print_checked_statement,
 )
@@ -268,7 +269,7 @@ def _ingest_data_collections(
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # ``map`` yields in submission order, which is what the reporting pass wants.
-        return list(pool.map(run_one, data_collections))
+        return list(pool.map(in_current_context(run_one), data_collections))
 
 
 def process_single_data_collection(

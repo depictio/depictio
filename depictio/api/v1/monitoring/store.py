@@ -232,16 +232,52 @@ STALE_STEP_ERROR = (
     "No report from this step for over {minutes} min: its worker most likely hung or was lost."
 )
 
+#: Slack kept above the step deadline, so a step that runs right up to it is
+#: never swept before the task itself has failed it.
+STEP_STALE_MARGIN_MINUTES = 30
+
+
+def step_stale_minutes() -> int:
+    """Minutes of silence after which a ``running`` step is failed; 0 = never.
+
+    Never below the task's own step deadline plus a margin: a step that is merely
+    slow (a large Delta write writes nothing until it ends) is the task's to
+    judge, not the sweep's.
+    """
+    configured = settings.monitoring.ingestion_step_stale_after_minutes
+    if configured <= 0:
+        return 0
+    deadline_s = settings.ingestion.step_deadline_seconds
+    floor = -(-deadline_s // 60) + STEP_STALE_MARGIN_MINUTES if deadline_s > 0 else 0
+    return max(configured, floor)
+
+
+def touch_ingestion_run(run_id: str) -> None:
+    """Bump ``updated_at`` of a running run: the heartbeat of a task that is waiting.
+
+    Best-effort, never raises. Only a ``running`` run is touched, so a heartbeat
+    arriving after the run was failed cannot make it look alive again.
+    """
+    try:
+        ingestion_runs_collection.update_one(
+            {"run_id": run_id, "status": "running"}, {"$set": {"updated_at": datetime.now()}}
+        )
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug(f"monitoring: heartbeat for {run_id} not recorded: {exc}")
+
 
 def mark_stale_ingestion_steps(now: Optional[datetime] = None) -> int:
-    """Fail the ``running`` steps of runs that stopped reporting. Returns the runs changed.
+    """Fail the ``running`` steps of server-run ingestions that stopped reporting.
 
-    A hung task under the threads pool holds its worker and never closes its
-    step; the run-level sweep waits hours. Every step write bumps the run's
-    ``updated_at``, so a run silent for ``ingestion_step_stale_after_minutes``
-    has no live step. The run is failed with it. Never raises.
+    Returns the runs changed. Only browser-triggered runs (``trigger="ui"``) are
+    swept: their task has a deadline and heartbeats while it waits, so silence
+    past :func:`step_stale_minutes` means the worker is gone (the stack was
+    restarted, the thread was lost). A CLI-driven run has neither, and may sit
+    silent through one long step: it is left to the run-level sweep below.
+    Every step write bumps ``updated_at``, so a run still reporting is never
+    touched. Never raises.
     """
-    minutes = settings.monitoring.ingestion_step_stale_after_minutes
+    minutes = step_stale_minutes()
     if minutes <= 0:
         return 0
     now = now or datetime.now()
@@ -250,6 +286,7 @@ def mark_stale_ingestion_steps(now: Optional[datetime] = None) -> int:
     try:
         query = {
             **stale_ingestion_query(now - timedelta(minutes=minutes)),
+            "trigger": "ui",
             "steps.status": "running",
         }
         for doc in list(ingestion_runs_collection.find(query)):

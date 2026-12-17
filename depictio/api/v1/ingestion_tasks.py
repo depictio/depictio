@@ -272,6 +272,12 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
     user_id = payload["user_id"]
     overwrite = bool(payload.get("overwrite", False))
 
+    def cancelled() -> bool:
+        try:
+            return (jobs_store.get_job(job_id) or {}).get("status") == "cancelled"
+        except Exception:  # noqa: BLE001 - a lookup hiccup is not a cancel
+            return False
+
     run_opened = False
     try:
         if not jobs_store.mark_job_running(job_id, step="prepare", detail="Loading project"):
@@ -339,6 +345,7 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                     data_collection_tag=None,
                 ),
                 detail=workflow.name,
+                is_cancelled=cancelled,
             )
             scan_signal = _merge_scan_signals(scan_signal, result)
         _step(run_id, "scan", "success", f"{len(project.workflows)} workflow(s) scanned")
@@ -390,6 +397,7 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                             },
                         ),
                         detail=tag,
+                        is_cancelled=cancelled,
                     )
                     # A DC that fails inside the helper is reported, not raised.
                     if isinstance(process_result, dict) and process_result.get("total_failed"):
@@ -406,10 +414,11 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                         upload_collection_images(image_dc, cli_config, overwrite=overwrite)
                     processed += 1
                 except (SoftTimeLimitExceeded, StepDeadlineExceeded):
-                    # A hung step may hold MultiQC's lock, so the next collection
-                    # would hang too: stop the run. A cancel (SIGUSR1) or the soft time limit: stop the run
-                    # here rather than count one failed collection and go on
-                    # to the next.
+                    # A cancel (SIGUSR1 on prefork, the watchdog elsewhere), the
+                    # soft time limit, or a step past its deadline (a hung one
+                    # may hold MultiQC's lock, so the next collection would
+                    # hang too): stop the run here rather than count one
+                    # failed collection and go on to the next.
                     raise
                 except _OutsideRoots as exc:
                     logger.error(f"run_project: DC {tag} refused: {exc}")
@@ -456,6 +465,7 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                     overwrite=overwrite,
                     auto_process_dependencies=True,
                 ),
+                is_cancelled=cancelled,
             )
             n_ok = len(join_result.get("processed") or [])
             failed_joins = [
@@ -605,6 +615,33 @@ class StepDeadlineExceeded(TimeoutError):
     """An ingestion step ran past ``ingestion.step_deadline_seconds``."""
 
 
+#: How often the watchdog looks at the step's thread, the job's cancel flag, and
+#: how often it tells the run ledger the task is alive.
+_WATCHDOG_POLL_S = 2.0
+_WATCHDOG_HEARTBEAT_S = 60.0
+
+
+def _celery_enforces_time_limit() -> bool:
+    """Whether Celery can interrupt this task: a prefork child, on its main thread.
+
+    Prefork installs a SIGUSR1 handler that raises ``SoftTimeLimitExceeded`` in
+    the task, which is how both the soft time limit and a cancel stop it. The
+    threads pool (``depictio local up`` on macOS) and the solo pool install
+    none, so there nothing can interrupt a task and it needs its own watchdog.
+    """
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    try:
+        from billiard.pool import soft_timeout_sighandler
+
+        return signal.getsignal(signal.SIGUSR1) is soft_timeout_sighandler
+    except Exception:  # noqa: BLE001 - no billiard / no SIGUSR1: no limit either
+        return False
+
+
 def _run_step(
     run_id: str,
     name: str,
@@ -612,42 +649,81 @@ def _run_step(
     *,
     deadline_s: float | None = None,
     detail: str | None = None,
+    is_cancelled: Any = None,
+    inline: bool | None = None,
+    poll_s: float | None = None,
+    heartbeat_s: float | None = None,
 ) -> Any:
-    """Run one long step with a deadline, so a hung one cannot hold the worker.
+    """Run one long step so that a hung one cannot hold the worker (#1402).
 
-    The threads pool of ``depictio local up`` enforces no Celery time limit, and
-    a thread cannot be killed: the step runs in a daemon thread and the task
-    stops waiting for it. Past the deadline the step is recorded ``failed`` and
-    :class:`StepDeadlineExceeded` is raised (the run then fails); the stuck
-    thread is left to finish alone. A step's own error is raised unchanged.
+    Where Celery can interrupt the task (prefork) the step runs right here, in
+    the task's thread: the soft time limit and a cancel (SIGUSR1) raise inside
+    the work itself, as they always did, and stop it.
+
+    Where it cannot (the threads pool) the step runs in a daemon thread and the
+    task watches it, every ``poll_s``: past ``deadline_s`` the step is recorded
+    ``failed`` and :class:`StepDeadlineExceeded` is raised; a cancelled job
+    raises ``SoftTimeLimitExceeded``, the exception a prefork cancel would have
+    raised; the run's ``updated_at`` is bumped every ``heartbeat_s`` so the stale
+    sweep can tell a waiting task from a lost one. A thread cannot be killed, so
+    on any of these the step's abort event is set: the thread stops at its next
+    Delta commit or mutating API call (``cli.utils.abort``) instead of writing
+    into a table the next run is rebuilding. A step's own error is raised as is.
     """
     if deadline_s is None:
         from depictio.api.v1.configs.config import settings
 
         deadline_s = settings.ingestion.step_deadline_seconds
-    if not deadline_s or deadline_s <= 0:
+    if inline is None:
+        inline = _celery_enforces_time_limit()
+    if inline or not deadline_s or deadline_s <= 0:
         return func()
 
     import contextvars
     import threading
+    import time
 
+    from depictio.api.v1.monitoring import store as monitoring_store
+    from depictio.cli.cli.utils.abort import abort_scope
+
+    poll_s = _WATCHDOG_POLL_S if poll_s is None else poll_s
+    heartbeat_s = _WATCHDOG_HEARTBEAT_S if heartbeat_s is None else heartbeat_s
+    abort = threading.Event()
     outcome: dict[str, Any] = {}
 
     def target() -> None:
-        try:
-            outcome["value"] = func()
-        except BaseException as exc:  # noqa: BLE001 - handed to the waiting task
-            outcome["error"] = exc
+        with abort_scope(abort):
+            try:
+                outcome["value"] = func()
+            except BaseException as exc:  # noqa: BLE001 - handed to the waiting task
+                outcome["error"] = exc
 
     thread = threading.Thread(
         target=contextvars.copy_context().run, args=(target,), name=f"ingest-{name}", daemon=True
     )
+    started = last_beat = time.monotonic()
     thread.start()
-    thread.join(deadline_s)
-    if thread.is_alive():
-        message = f"No result after the {deadline_s:g} s step deadline"
-        _step(run_id, name, "failed", f"{detail}: {message}" if detail else message)
-        raise StepDeadlineExceeded(f"{name}: {message}")
+    try:
+        while True:
+            thread.join(max(0.0, min(poll_s, started + deadline_s - time.monotonic())))
+            if not thread.is_alive():
+                break
+            now = time.monotonic()
+            if now - started >= deadline_s:
+                message = f"No result after the {deadline_s:g} s step deadline"
+                _step(run_id, name, "failed", f"{detail}: {message}" if detail else message)
+                raise StepDeadlineExceeded(f"{name}: {message}")
+            if is_cancelled is not None and is_cancelled():
+                _step(run_id, name, "failed", "Cancelled")
+                raise SoftTimeLimitExceeded("Cancelled")
+            if now - last_beat >= heartbeat_s:
+                monitoring_store.touch_ingestion_run(run_id)
+                last_beat = now
+    finally:
+        if thread.is_alive():
+            # The deadline, a cancel, or an exception in the task itself: the
+            # thread is no longer wanted and may not change anything more.
+            abort.set()
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("value")
