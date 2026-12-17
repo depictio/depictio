@@ -619,9 +619,7 @@ def compute_verdict(
     if not new_data:
         return Verdict("unverified", "no usable megatest run for this release")
     if diff_errors:
-        return Verdict(
-            "review", f"{diff_errors} error(s) when the template is run on both runs"
-        )
+        return Verdict("review", f"{diff_errors} error(s) when the template is run on both runs")
     if structure is not None and structure.lost_paths:
         return Verdict(
             "review", f"{len(structure.lost_paths)} path(s) the template reads left the run folder"
@@ -1207,12 +1205,104 @@ def build_wave_summary(reports: list[PipelineReport]) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Reviewed releases: what a person already closed is not reported again
+# ---------------------------------------------------------------------------
+WAVE_BRANCH = "nfcore-monitor/wave"
+WAVE_PR_MAX_PAGES = 5  # 500 closed wave PRs: ten years of weekly waves
+ACKNOWLEDGED_FILE = _SCRIPTS_DIR / "nfcore_monitor_acknowledged.txt"
+
+
+# A closed wave PR vouches only for a verdict a person could act on: ✅ and 🟡.
+# A ⚪ row waits for a real run ("wait for a real run before bumping a ⚪") and a
+# ❌ row may have been closed without a bump, so both are reported again.
+_REVIEWED_MARKERS = (
+    VERDICT_LABELS["verified"].split()[0],
+    VERDICT_LABELS["probable"].split()[0],
+)
+
+
+def _wave_row(line: str) -> tuple[str, str, str] | None:
+    """``(pipeline, release, verdict cell)`` of one summary-table row, else ``None``."""
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    if len(cells) < 3 or not cells[0].startswith("`") or "→" not in cells[1]:
+        return None
+    return cells[0].strip("`"), cells[1].split("→")[-1].strip(), cells[2]
+
+
+def reviewed_releases(
+    closed_bodies: list[str], acknowledged: list[str] | None = None
+) -> set[tuple[str, str]]:
+    """Every ``(pipeline, release)`` a closed wave PR listed with a verified (✅)
+    or probable (🟡) verdict, plus the acknowledged ``pipeline@version`` entries:
+    a person has seen those. ⚪ and ❌ rows are not reviewed (see above)."""
+    reviewed: set[tuple[str, str]] = set()
+    for body in closed_bodies:
+        for line in (body or "").splitlines():
+            if (row := _wave_row(line)) and row[2].startswith(_REVIEWED_MARKERS):
+                reviewed.add((row[0], row[1]))
+    for entry in acknowledged or []:
+        pipeline, sep, version = entry.strip().partition("@")
+        if sep and pipeline and version:
+            reviewed.add((pipeline, version))
+    return reviewed
+
+
+def drop_reviewed(
+    targets: list[tuple[str, str]], reviewed: set[tuple[str, str]], force: str = ""
+) -> list[tuple[str, str]]:
+    """``targets`` without the reviewed releases; ``force`` is always kept."""
+    return [t for t in targets if t not in reviewed or t[0] == force]
+
+
+def read_acknowledged(path: Path = ACKNOWLEDGED_FILE) -> list[str]:
+    if not path.is_file():
+        return []
+    lines = (ln.split("#", 1)[0].strip() for ln in path.read_text().splitlines())
+    return [ln for ln in lines if ln]
+
+
+def fetch_closed_wave_bodies(token: str | None, repo: str | None) -> list[str]:
+    """Bodies of the closed wave PRs. Fails open (warns, returns nothing): a
+    missed lookup may repeat a report, it never hides a release."""
+    if not repo:
+        return []
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "depictio-nfcore-monitor"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    owner = repo.split("/")[0]
+    url = f"{GITHUB_API}/repos/{repo}/pulls?state=closed&head={owner}:{WAVE_BRANCH}&per_page=100"
+    bodies: list[str] = []
+    try:
+        for page in range(1, WAVE_PR_MAX_PAGES + 1):
+            prs = json.loads(http_get(f"{url}&page={page}", headers=headers))
+            if not isinstance(prs, list):
+                raise ValueError(f"unexpected GitHub answer: {type(prs).__name__}")
+            bodies += [str(pr.get("body") or "") for pr in prs if isinstance(pr, dict)]
+            if len(prs) < 100:
+                break
+    except (urllib.error.URLError, ValueError, TimeoutError) as exc:
+        print(f"  ! could not read the closed wave PRs: {exc}", file=sys.stderr)
+        return []
+    return bodies
+
+
 def cmd_wave(args: argparse.Namespace) -> int:
     index = load_index_or_none()
     updates = check_updates(token=os.environ.get("GITHUB_TOKEN"), index=index)
     targets = [(str(u["pipeline"]), str(u["remote"])) for u in updates if u["update_available"]]
     if args.force_pipeline and args.force_pipeline not in {p for p, _ in targets}:
         targets.append((args.force_pipeline, ""))
+    reviewed = reviewed_releases(
+        fetch_closed_wave_bodies(
+            os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+        ),
+        read_acknowledged(),
+    )
+    for pipeline, version in targets:
+        if (pipeline, version) in reviewed and pipeline != args.force_pipeline:
+            print(f"  = {pipeline} {version}: already reviewed, not reported", file=sys.stderr)
+    targets = drop_reviewed(targets, reviewed, args.force_pipeline)
     reports: list[PipelineReport] = []
     for pipeline, version in targets:
         try:
