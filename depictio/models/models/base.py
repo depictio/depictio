@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import bleach
-from bson import ObjectId
+from bson import DBRef, ObjectId
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -60,6 +60,9 @@ class PyObjectId(ObjectId):
     def validate(cls, v):
         if isinstance(v, ObjectId):
             return v
+        if isinstance(v, DBRef):
+            # Some deployments store references (e.g. group members) as DBRefs.
+            return cls.validate(v.id)
         if isinstance(v, str) and ObjectId.is_valid(v):
             return ObjectId(v)
         if isinstance(v, PyObjectId):
