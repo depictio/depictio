@@ -39,52 +39,23 @@ def _get_redis_client() -> Any:
 
 
 def _client_ip(request: Request) -> str:
-    """The visitor's address.
+    """The visitor's address, as far as this server can trust it.
 
-    Behind the bundled nginx / an ingress the TCP peer is the proxy (a private
-    address), so its ``X-Real-IP`` names the visitor. A client reaching the API
-    directly has a public peer address and could forge that header to dodge
-    per-IP limits, so the headers are only honoured from a private or loopback peer.
-
-    When a proxy in the chain did not resolve the visitor, ``X-Real-IP`` is itself
-    a private address (the previous hop): the right-most public address of
-    ``X-Forwarded-For`` is then used, as that is the one the outermost trusted
-    proxy appended.
+    The TCP peer, unless it is one of the configured trusted proxies
+    (``DEPICTIO_AUTH_TRUSTED_PROXIES``): only then are ``X-Forwarded-For`` /
+    ``X-Real-IP`` believed, and ``X-Forwarded-For`` is walked from the right past
+    the trusted hops (``internal_access.resolve_client_ip``, the rule the
+    read-only access already uses). Being on a private address is *not* a reason
+    to believe a header: an internal client can send any ``X-Forwarded-For``,
+    and a proxy appends to it rather than replacing it. With no trusted proxy
+    configured the peer is the key, so every visitor behind a proxy shares the
+    proxy's address (set the list to tell them apart). A forwarded header that
+    is not an address falls back to the peer.
     """
+    from depictio.api.v1.internal_access import resolve_client_ip
+
     peer = request.client.host if request.client else None
-    if peer is not None and not _is_proxy_peer(peer):
-        return peer
-    real_ip = (request.headers.get("x-real-ip") or "").strip()
-    if real_ip and not _is_proxy_peer(real_ip):
-        return real_ip
-    public = _rightmost_public(request.headers.get("x-forwarded-for"))
-    if public:
-        return public
-    return real_ip or peer or "unknown"
-
-
-def _rightmost_public(forwarded_for: str | None) -> str | None:
-    import ipaddress
-
-    for entry in reversed((forwarded_for or "").split(",")):
-        entry = entry.strip()
-        try:
-            addr = ipaddress.ip_address(entry)
-        except ValueError:
-            continue
-        if not (addr.is_private or addr.is_loopback):
-            return entry
-    return None
-
-
-def _is_proxy_peer(host: str) -> bool:
-    import ipaddress
-
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return addr.is_private or addr.is_loopback
+    return resolve_client_ip(request) or peer or "unknown"
 
 
 def _window_key(endpoint: str, scope: str, window_s: int = _RATE_WINDOW_SECS) -> str:
@@ -169,82 +140,130 @@ def enforce_rate_limit(
 # ---------------------------------------------------------------------------
 
 
-def _failure_counts(
-    client: Any, endpoint: str, client_ip: str, window_s: int, *, overall: bool
-) -> tuple[int, int]:
-    per_ip = client.get(_window_key(endpoint, client_ip, window_s))
-    total = client.get(_window_key(endpoint, "*", window_s)) if overall else 0
-    return int(per_ip or 0), int(total or 0)
+def _failure_counts(client: Any, endpoint: str, client_ip: str) -> tuple[int, int]:
+    per_ip = client.get(_window_key(endpoint, client_ip))
+    overall = client.get(_window_key(endpoint, "*"))
+    return int(per_ip or 0), int(overall or 0)
 
 
 def enforce_failure_limit(
-    request: Request,
-    endpoint: str,
-    *,
-    max_per_ip: int,
-    max_overall: int | None,
-    window_s: int = _RATE_WINDOW_SECS,
-    fail_closed: bool = False,
-    log_as: str | None = None,
+    request: Request, endpoint: str, *, max_per_ip: int, max_overall: int
 ) -> None:
-    """Refuse with 429 while this IP, or the whole instance, has failed too often.
-
-    ``max_overall=None`` drops the instance-wide cap: for a door where anyone can
-    fail on purpose (password sign-in), a shared cap would let one visitor lock
-    everybody out. ``fail_closed`` turns a Redis outage into a 503 instead of
-    letting the request through. ``log_as`` replaces the log line's lead-in and
-    adds the proxy headers, to see which address the limit was keyed on.
-    """
+    """Refuse with 429 while this IP, or the whole instance, has failed too often."""
     client = _get_redis_client()
     if client is None:
-        _limiter_down(None, fail_closed=fail_closed)
         return
     client_ip = _client_ip(request)
     try:
-        per_ip, overall = _failure_counts(
-            client, endpoint, client_ip, window_s, overall=max_overall is not None
-        )
+        per_ip, overall = _failure_counts(client, endpoint, client_ip)
     except Exception as e:
-        _limiter_down(e, fail_closed=fail_closed)
+        logger.warning(f"Auth rate limiter Redis error ({e}); allowing request (fail-open).")
         return
-    if per_ip >= max_per_ip or (max_overall is not None and overall >= max_overall):
-        if log_as:
-            peer = request.client.host if request.client else None
-            logger.warning(
-                f"{log_as}: scope={client_ip} peer={peer} "
-                f"x-real-ip={request.headers.get('x-real-ip')} "
-                f"x-forwarded-for={request.headers.get('x-forwarded-for')} "
-                f"({per_ip} failures in {window_s}s)"
-            )
-        else:
-            logger.warning(
-                f"Failure limit reached for {endpoint} from {client_ip} "
-                f"({per_ip} from this address, {overall} in all, in {window_s}s)."
-            )
+    if per_ip >= max_per_ip or overall >= max_overall:
+        logger.warning(
+            f"Failure limit reached for {endpoint} from {client_ip} "
+            f"({per_ip} from this address, {overall} in all, in {_RATE_WINDOW_SECS}s)."
+        )
         raise HTTPException(
             status_code=429,
             detail="Too many failed attempts; please wait a minute before retrying.",
         )
 
 
-def record_failure(
-    request: Request,
-    endpoint: str,
-    *,
-    overall: bool = True,
-    window_s: int = _RATE_WINDOW_SECS,
-) -> None:
-    """Count one failed attempt for this IP and, unless ``overall`` is off, the instance."""
+def record_failure(request: Request, endpoint: str) -> None:
+    """Count one failed attempt for this IP and for the whole instance."""
     client = _get_redis_client()
     if client is None:
         return
     try:
-        for scope in (_client_ip(request), *(("*",) if overall else ())):
-            key = _window_key(endpoint, scope, window_s)
+        for scope in (_client_ip(request), "*"):
+            key = _window_key(endpoint, scope)
             if client.incr(key) == 1:
-                client.expire(key, window_s)
+                client.expire(key, _RATE_WINDOW_SECS)
     except Exception as e:
         logger.warning(f"Auth rate limiter Redis error ({e}); failure not counted.")
+
+
+# ---------------------------------------------------------------------------
+# Wrong-password limit with a reservation, for password sign-in.
+#
+# Checking the count, verifying the password (slow), then counting a failure
+# lets N concurrent guesses all see "under the limit" before any of them is
+# counted. So the attempt takes its place first, atomically (one INCR), and is
+# refused when that place is over the limit; a correct password gives the place
+# back (DECR), a wrong one keeps it. At most ``max_per_ip`` attempts per address
+# and window can therefore be in flight or failed, however many arrive at once.
+# ---------------------------------------------------------------------------
+
+
+class FailureSlot:
+    """One reserved attempt. Keep it for a wrong password, ``release()`` it otherwise."""
+
+    def __init__(self, client: Any = None, key: str | None = None, window_s: int = 0) -> None:
+        self._client = client
+        self._key = key
+        self._window_s = window_s
+
+    def release(self) -> None:
+        """Give the place back: the attempt was not a wrong password."""
+        client, key = self._client, self._key
+        self._client = self._key = None
+        if client is None or key is None:
+            return
+        try:
+            if int(client.decr(key)) < 0:
+                # The window ended while the attempt ran and Redis recreated the
+                # key at -1 without a TTL: let it go (nothing reads that window).
+                client.expire(key, self._window_s)
+        except Exception as e:
+            logger.warning(f"Auth rate limiter Redis error ({e}); attempt stays counted.")
+
+
+def reserve_failure_slot(
+    request: Request,
+    endpoint: str,
+    *,
+    max_per_ip: int,
+    window_s: int = _RATE_WINDOW_SECS,
+    fail_closed: bool = False,
+    log_as: str | None = None,
+) -> FailureSlot:
+    """Take one attempt from this address's budget, or refuse with 429.
+
+    There is no instance-wide cap: for a door anyone can fail on purpose, a shared
+    cap would let one visitor lock everybody out. ``fail_closed`` turns a Redis
+    outage into a 503 instead of letting the request through. ``log_as`` is the
+    lead-in of the log line, which then also shows the peer and the proxy headers
+    (which address the limit was keyed on).
+    """
+    client = _get_redis_client()
+    if client is None:
+        _limiter_down(None, fail_closed=fail_closed)
+        return FailureSlot()
+    client_ip = _client_ip(request)
+    key = _window_key(endpoint, client_ip, window_s)
+    try:
+        count = int(client.incr(key))
+        if count == 1:
+            client.expire(key, window_s)
+    except Exception as e:
+        _limiter_down(e, fail_closed=fail_closed)
+        return FailureSlot()
+    slot = FailureSlot(client, key, window_s)
+    if count > max_per_ip:
+        slot.release()  # a refused attempt is not a failure; it must not stretch the lock
+        peer = request.client.host if request.client else None
+        logger.warning(
+            f"{log_as or 'Failure limit reached'}: scope={client_ip} peer={peer} "
+            f"x-real-ip={request.headers.get('x-real-ip')} "
+            f"x-forwarded-for={request.headers.get('x-forwarded-for')} "
+            f"({max_per_ip} failures in {window_s}s)"
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed attempts; please wait a minute before retrying.",
+        )
+    return slot
 
 
 # ---------------------------------------------------------------------------

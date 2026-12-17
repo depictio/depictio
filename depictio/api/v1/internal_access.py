@@ -99,6 +99,7 @@ __all__ = [
     "readonly_offer",
     "relayed_by_untrusted_proxy",
     "resolve_client_ip",
+    "trusted_proxy_networks",
 ]
 
 #: Header carrying the browser tab's random session id. It only separates two
@@ -266,6 +267,18 @@ def _configured_networks(field: str) -> tuple[_IPNetwork, ...] | None:
         return None
 
 
+def trusted_proxy_networks() -> tuple[_IPNetwork, ...]:
+    """Every proxy whose forwarded headers are believed.
+
+    ``DEPICTIO_AUTH_TRUSTED_PROXIES`` (every per-address limit) plus
+    ``..._INTERNAL_ANONYMOUS_TRUSTED_PROXIES`` (the read-only access that named
+    them first). Empty: no forwarded header is believed.
+    """
+    return (_configured_networks("trusted_proxies") or ()) + (
+        _configured_networks("internal_anonymous_trusted_proxies") or ()
+    )
+
+
 def _configured_hosts() -> frozenset[str]:
     """The host names internal visitors may address, lowercased."""
     raw = getattr(settings.auth, "internal_anonymous_allowed_hosts", None) or []
@@ -338,6 +351,16 @@ def _in_networks(address: _IPAddress, networks: tuple[_IPNetwork, ...]) -> bool:
     return any(address.version == n.version and address in n for n in networks)
 
 
+def _header_values(request: Request, name: str) -> list[str]:
+    """Every value of a header (a proxy may repeat it), tolerating a plain dict."""
+    headers = request.headers
+    getlist = getattr(headers, "getlist", None)
+    if getlist is not None:
+        return list(getlist(name))
+    value = headers.get(name)
+    return [] if value is None else [value]
+
+
 def resolve_client_ip(request: Request) -> str | None:
     """The visitor's address as far as this server can trust it, or ``None``.
 
@@ -352,11 +375,11 @@ def resolve_client_ip(request: Request) -> str | None:
     peer = _parse_ip(getattr(client, "host", None))
     if peer is None:
         return None
-    trusted = _configured_networks("internal_anonymous_trusted_proxies") or ()
+    trusted = trusted_proxy_networks()
     if not trusted or not _in_networks(peer, trusted):
         return str(peer)
 
-    forwarded = request.headers.getlist("x-forwarded-for")
+    forwarded = _header_values(request, "x-forwarded-for")
     if forwarded:
         hops = [_parse_ip(hop) for value in forwarded for hop in value.split(",")]
         if not hops or any(hop is None for hop in hops):
@@ -420,7 +443,7 @@ def relayed_by_untrusted_proxy(request: Request) -> bool:
     """
     client = getattr(request, "client", None)
     peer = _parse_ip(getattr(client, "host", None))
-    trusted = _configured_networks("internal_anonymous_trusted_proxies") or ()
+    trusted = trusted_proxy_networks()
     if peer is not None and trusted and _in_networks(peer, trusted):
         return False
     return any(request.headers.get(name) is not None for name in _FORWARDING_HEADERS)
@@ -457,7 +480,7 @@ def client_ip_if_internal(request: Request | None) -> str | None:
     # called without forwarding anyone), nobody vouches for who is behind it.
     # This is also what keeps an allowed range that overlaps the cluster's own
     # proxies from admitting whatever they relay.
-    trusted = _configured_networks("internal_anonymous_trusted_proxies") or ()
+    trusted = trusted_proxy_networks()
     if trusted and _in_networks(address, trusted):
         return None
     return str(address)

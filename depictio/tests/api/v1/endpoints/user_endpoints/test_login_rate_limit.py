@@ -7,6 +7,8 @@ out. These tests pin the three fixes: the address is the visitor's, only wrong
 passwords count, and the limit is a setting.
 """
 
+import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,11 +16,13 @@ import pytest
 from bson import ObjectId
 from fastapi import HTTPException
 
+from depictio.api.v1.configs.config import settings as real_settings
 from depictio.api.v1.configs.settings_models import AuthConfig
 from depictio.api.v1.endpoints.user_endpoints import rate_limit
 from depictio.api.v1.endpoints.user_endpoints import routes as user_routes
 
-PROXY = "10.133.101.203"
+PROXY = "10.133.101.203"  # the ingress / viewer nginx pod
+PROXY_NET = "10.133.0.0/16"
 
 
 def _req(peer, **headers):
@@ -28,44 +32,73 @@ def _req(peer, **headers):
     )
 
 
+@pytest.fixture
+def trusted(monkeypatch):
+    """The ingress and nginx pods are the configured trusted proxies."""
+    monkeypatch.setattr(real_settings.auth, "trusted_proxies", [PROXY_NET])
+    monkeypatch.setattr(real_settings.auth, "internal_anonymous_trusted_proxies", [])
+
+
+@pytest.fixture(autouse=True)
+def _no_trusted_proxies_by_default(monkeypatch):
+    monkeypatch.setattr(real_settings.auth, "trusted_proxies", [])
+    monkeypatch.setattr(real_settings.auth, "internal_anonymous_trusted_proxies", [])
+
+
 # --- _client_ip -------------------------------------------------------------
 
 
-def test_private_peer_uses_x_real_ip():
-    assert rate_limit._client_ip(_req(PROXY, x_real_ip="93.184.216.7")) == "93.184.216.7"
+def test_no_trusted_proxy_means_the_peer_whatever_the_headers_say():
+    request = _req(PROXY, x_real_ip="93.184.216.7", x_forwarded_for="8.8.8.8, 93.184.216.7")
+    assert rate_limit._client_ip(request) == PROXY
 
 
-def test_private_x_real_ip_falls_back_to_rightmost_public_forwarded_for():
-    request = _req(
-        PROXY,
-        x_real_ip="10.133.101.203",
-        x_forwarded_for="93.184.215.9, 93.184.216.7, 10.1.2.3",
-    )
-    assert rate_limit._client_ip(request) == "93.184.216.7"
+def test_forged_forwarded_for_from_a_private_untrusted_peer_does_not_change_the_key(trusted):
+    # An EMBL client (10.x, not a proxy) sends its own X-Forwarded-For / X-Real-IP.
+    keys = {
+        rate_limit._client_ip(
+            _req("10.20.30.40", x_forwarded_for=f"8.8.8.{i}", x_real_ip=f"8.8.8.{i}")
+        )
+        for i in range(20)
+    }
+    assert keys == {"10.20.30.40"}
 
 
-def test_private_x_real_ip_without_forwarded_for_is_kept():
-    assert rate_limit._client_ip(_req(PROXY, x_real_ip="10.1.1.1")) == "10.1.1.1"
-
-
-def test_private_x_real_ip_and_only_private_forwarded_for_is_kept():
-    request = _req(PROXY, x_real_ip="10.1.1.1", x_forwarded_for="10.2.2.2, 192.168.0.4")
-    assert rate_limit._client_ip(request) == "10.1.1.1"
-
-
-def test_no_x_real_ip_uses_forwarded_for_from_a_private_peer():
-    request = _req(PROXY, x_forwarded_for="93.184.216.7, 10.1.2.3")
-    assert rate_limit._client_ip(request) == "93.184.216.7"
-
-
-def test_public_peer_ignores_both_headers():
+def test_forged_forwarded_for_from_a_public_peer_does_not_change_the_key(trusted):
     request = _req("8.8.8.8", x_real_ip="1.2.3.4", x_forwarded_for="5.6.7.8")
     assert rate_limit._client_ip(request) == "8.8.8.8"
 
 
-def test_junk_forwarded_for_entries_are_skipped():
-    request = _req(PROXY, x_real_ip="10.0.0.1", x_forwarded_for="unknown, 93.184.216.7")
+def test_trusted_proxy_forwarded_for_is_honoured(trusted):
+    request = _req(PROXY, x_forwarded_for="93.184.216.7")
     assert rate_limit._client_ip(request) == "93.184.216.7"
+
+
+def test_trusted_proxy_chain_is_walked_from_the_right(trusted):
+    # client-written 8.8.8.8, then the real client the ingress saw, then the
+    # ingress pod itself (appended by the viewer's nginx)
+    request = _req(PROXY, x_forwarded_for="8.8.8.8, 93.184.216.7, 10.133.4.4")
+    assert rate_limit._client_ip(request) == "93.184.216.7"
+
+
+def test_a_private_client_behind_trusted_proxies_is_keyed_by_its_own_address(trusted):
+    # forged left entry cannot replace the private client the ingress appended
+    request = _req(PROXY, x_forwarded_for="8.8.8.8, 10.20.30.40, 10.133.4.4")
+    assert rate_limit._client_ip(request) == "10.20.30.40"
+
+
+def test_trusted_proxy_x_real_ip_is_used_without_forwarded_for(trusted):
+    assert rate_limit._client_ip(_req(PROXY, x_real_ip="93.184.216.7")) == "93.184.216.7"
+
+
+def test_the_read_only_access_proxies_are_trusted_too(monkeypatch):
+    monkeypatch.setattr(real_settings.auth, "internal_anonymous_trusted_proxies", [PROXY_NET])
+    assert rate_limit._client_ip(_req(PROXY, x_forwarded_for="93.184.216.7")) == "93.184.216.7"
+
+
+def test_malformed_forwarded_for_falls_back_to_the_peer(trusted):
+    request = _req(PROXY, x_forwarded_for="unknown, 93.184.216.7")
+    assert rate_limit._client_ip(request) == PROXY
 
 
 # --- settings ---------------------------------------------------------------
@@ -92,6 +125,10 @@ class FakeRedis:
         self.data[key] = self.data.get(key, 0) + 1
         return self.data[key]
 
+    def decr(self, key):
+        self.data[key] = self.data.get(key, 0) - 1
+        return self.data[key]
+
     def expire(self, key, ttl):
         return True
 
@@ -100,55 +137,100 @@ class FakeRedis:
 
 
 @pytest.fixture
-def redis(monkeypatch):
+def redis(monkeypatch, trusted):
     fake = FakeRedis()
     monkeypatch.setattr(rate_limit, "_get_redis_client", lambda: fake)
     return fake
 
 
-def test_no_overall_cap_when_disabled(redis):
+def test_a_reserved_attempt_is_counted_and_a_correct_password_gives_it_back(redis):
     request = _req(PROXY, x_real_ip="93.184.216.7")
-    for _ in range(50):
-        rate_limit.record_failure(request, "login/failures", overall=False)
+    kwargs = {"max_per_ip": 3}
+    wrong = rate_limit.reserve_failure_slot(request, "login/failures", **kwargs)
+    (count,) = redis.data.values()
+    assert count == 1  # a wrong password keeps its place
+    right = rate_limit.reserve_failure_slot(request, "login/failures", **kwargs)
+    assert list(redis.data.values()) == [2]
+    right.release()
+    assert list(redis.data.values()) == [1]
+    right.release()  # idempotent
+    assert list(redis.data.values()) == [1]
+    del wrong
+
+
+def test_reservations_are_bounded_when_attempts_arrive_at_once(redis):
+    """N concurrent guesses: only max_per_ip of them get to check a password."""
+    request = _req(PROXY, x_real_ip="93.184.216.7")
+    admitted, refused = [], []
+    barrier = threading.Barrier(40)
+
+    def attempt():
+        barrier.wait()
+        try:
+            rate_limit.reserve_failure_slot(request, "login/failures", max_per_ip=5)
+            admitted.append(1)
+        except HTTPException as exc:
+            assert exc.status_code == 429
+            refused.append(1)
+
+    threads = [threading.Thread(target=attempt) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert (len(admitted), len(refused)) == (5, 35)
+    # refused attempts are not failures: the count stays at the limit
+    assert list(redis.data.values()) == [5]
+
+
+def test_no_instance_wide_bucket_is_written(redis):
+    request = _req(PROXY, x_real_ip="93.184.216.7")
+    for _ in range(5):
+        rate_limit.reserve_failure_slot(request, "login/failures", max_per_ip=50)
     assert not any(key.split(":")[3] == "*" for key in redis.data)
-    # another visitor is not locked out by the 50 failures of the first
-    other = _req(PROXY, x_real_ip="93.184.216.8")
-    rate_limit.enforce_failure_limit(other, "login/failures", max_per_ip=10, max_overall=None)
+    # another visitor is not limited by the first one's failures
+    rate_limit.reserve_failure_slot(
+        _req(PROXY, x_real_ip="93.184.216.8"), "login/failures", max_per_ip=5
+    )
 
 
-def test_window_is_honoured_by_count_and_check(redis):
+def test_the_window_is_honoured(redis):
     request = _req(PROXY, x_real_ip="93.184.216.7")
-    rate_limit.record_failure(request, "login/failures", overall=False, window_s=120)
-    rate_limit.record_failure(request, "login/failures", overall=False, window_s=120)
+    for _ in range(2):
+        rate_limit.reserve_failure_slot(request, "login/failures", max_per_ip=2, window_s=120)
     with pytest.raises(HTTPException) as exc:
-        rate_limit.enforce_failure_limit(
-            request, "login/failures", max_per_ip=2, max_overall=None, window_s=120
-        )
+        rate_limit.reserve_failure_slot(request, "login/failures", max_per_ip=2, window_s=120)
     assert exc.value.status_code == 429
 
 
 def test_fail_closed_when_redis_is_down(monkeypatch):
     monkeypatch.setattr(rate_limit, "_get_redis_client", lambda: None)
     request = _req(PROXY, x_real_ip="93.184.216.7")
-    rate_limit.enforce_failure_limit(request, "x", max_per_ip=1, max_overall=None)  # open
+    rate_limit.reserve_failure_slot(request, "x", max_per_ip=1)  # open
     with pytest.raises(HTTPException) as exc:
-        rate_limit.enforce_failure_limit(
-            request, "x", max_per_ip=1, max_overall=None, fail_closed=True
-        )
+        rate_limit.reserve_failure_slot(request, "x", max_per_ip=1, fail_closed=True)
     assert exc.value.status_code == 503
 
 
 def test_fail_closed_when_redis_raises(monkeypatch):
     broken = MagicMock()
-    broken.get.side_effect = RuntimeError("boom")
+    broken.incr.side_effect = RuntimeError("boom")
     monkeypatch.setattr(rate_limit, "_get_redis_client", lambda: broken)
     request = _req(PROXY, x_real_ip="93.184.216.7")
-    rate_limit.enforce_failure_limit(request, "x", max_per_ip=1, max_overall=None)  # open
+    rate_limit.reserve_failure_slot(request, "x", max_per_ip=1)  # open
     with pytest.raises(HTTPException) as exc:
-        rate_limit.enforce_failure_limit(
-            request, "x", max_per_ip=1, max_overall=None, fail_closed=True
-        )
+        rate_limit.reserve_failure_slot(request, "x", max_per_ip=1, fail_closed=True)
     assert exc.value.status_code == 503
+
+
+def test_release_after_the_window_ended_does_not_leave_a_key_without_ttl(redis):
+    expiries: dict[str, int] = {}
+    redis.expire = lambda key, ttl: expiries.__setitem__(key, ttl) or True
+    slot = rate_limit.reserve_failure_slot(_req(PROXY), "x", max_per_ip=3, window_s=60)
+    redis.data.clear()  # the window rolled over: Redis dropped the key
+    expiries.clear()
+    slot.release()
+    assert len(expiries) == 1  # the recreated -1 key was given a TTL
 
 
 def test_default_failure_limit_keeps_the_overall_cap(redis):
@@ -164,7 +246,7 @@ def test_default_failure_limit_keeps_the_overall_cap(redis):
 
 
 @pytest.fixture
-def login_env(redis):
+def login_env(redis, trusted):
     settings = MagicMock()
     settings.auth.is_public_mode = False
     settings.auth.is_single_user_mode = False
@@ -193,7 +275,7 @@ async def test_successful_logins_are_never_limited(login_env):
     request = _req(PROXY, x_real_ip="93.184.216.7")
     for _ in range(25):  # well above the limit of 3 failures
         await user_routes.login(request, _form())
-    assert login_env.redis.data == {}
+    assert set(login_env.redis.data.values()) == {0}  # every place was given back
 
 
 @pytest.mark.asyncio
@@ -261,7 +343,7 @@ async def test_private_instance_stays_fail_open_when_redis_is_down(login_env, mo
 @pytest.mark.asyncio
 async def test_limit_hit_is_logged_with_the_headers(login_env):
     login_env.settings.auth.login_failures_per_ip_max = 1
-    request = _req(PROXY, x_real_ip="93.184.216.7", x_forwarded_for="93.184.216.7, 10.1.2.3")
+    request = _req(PROXY, x_real_ip="93.184.216.7", x_forwarded_for="93.184.216.7, 10.133.4.4")
     with pytest.raises(HTTPException):
         await user_routes.login(request, _form("bad"))
     messages: list[str] = []
@@ -271,5 +353,59 @@ async def test_limit_hit_is_logged_with_the_headers(login_env):
             await user_routes.login(request, _form("bad"))
     assert (
         "Login limit reached: scope=93.184.216.7 peer=10.133.101.203 "
-        "x-real-ip=93.184.216.7 x-forwarded-for=93.184.216.7, 10.1.2.3 (1 failures in 60s)"
+        "x-real-ip=93.184.216.7 x-forwarded-for=93.184.216.7, 10.133.4.4 (1 failures in 60s)"
     ) in messages
+
+
+@pytest.mark.asyncio
+async def test_a_correct_password_leaves_the_failure_count_unchanged(login_env):
+    request = _req(PROXY, x_real_ip="93.184.216.7")
+    for _ in range(2):
+        with pytest.raises(HTTPException):
+            await user_routes.login(request, _form("bad"))
+    (before,) = login_env.redis.data.values()
+    login_env.password.return_value = True
+    await user_routes.login(request, _form())
+    assert list(login_env.redis.data.values()) == [before] == [2]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_wrong_guesses_are_bounded_by_the_limit(login_env):
+    """The password check is slow: every guess is in flight before any fails."""
+    gate = asyncio.Event()
+
+    async def slow_wrong(*_args):
+        await gate.wait()
+        return False
+
+    login_env.password.side_effect = slow_wrong
+    request = _req(PROXY, x_real_ip="93.184.216.7")  # limit is 3
+    tasks = [asyncio.create_task(user_routes.login(request, _form("bad"))) for _ in range(20)]
+    await asyncio.sleep(0.05)
+    gate.set()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    statuses = sorted(r.status_code for r in results if isinstance(r, HTTPException))
+    assert statuses == [401] * 3 + [429] * 17
+    assert login_env.password.await_count == 3  # only 3 guesses reached the check
+
+
+@pytest.mark.asyncio
+async def test_forged_forwarded_for_from_a_private_client_cannot_dodge_the_limit(login_env):
+    for i in range(3):
+        forged = _req("10.20.30.40", x_forwarded_for=f"8.8.8.{i}", x_real_ip=f"8.8.8.{i}")
+        with pytest.raises(HTTPException) as exc:
+            await user_routes.login(forged, _form("bad"))
+        assert exc.value.status_code == 401
+    with pytest.raises(HTTPException) as exc:
+        await user_routes.login(_req("10.20.30.40", x_forwarded_for="8.8.8.99"), _form("bad"))
+    assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_an_error_during_the_check_is_not_counted_as_a_failure(login_env):
+    login_env.password.side_effect = RuntimeError("mongo down")
+    request = _req(PROXY, x_real_ip="93.184.216.7")
+    for _ in range(10):
+        with pytest.raises(RuntimeError):
+            await user_routes.login(request, _form())
+    assert set(login_env.redis.data.values()) == {0}
