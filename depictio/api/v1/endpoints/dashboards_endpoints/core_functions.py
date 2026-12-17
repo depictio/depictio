@@ -261,8 +261,24 @@ def effective_category_colors(dashboard_dict: dict) -> dict[str, dict[str, str]]
     return merged or None
 
 
-def load_dashboards_from_db(owner, admin_mode=False, user=None, include_child_tabs=False):
-    """Load dashboards from MongoDB with project-based permissions."""
+def _family_root_id(tab_id) -> ObjectId | None:
+    """The main tab of the family `tab_id` belongs to, or None when it does not exist."""
+    doc = dashboards_collection.find_one({"dashboard_id": tab_id}, {"parent_dashboard_id": 1})
+    if not doc:
+        return None
+    return doc.get("parent_dashboard_id") or tab_id
+
+
+def load_dashboards_from_db(
+    owner, admin_mode=False, user=None, include_child_tabs=False, family_of=None
+):
+    """Load dashboards from MongoDB with project-based permissions.
+
+    ``family_of`` (any tab id) narrows the result to that tab's family: its
+    main tab and every child tab, still under the caller's project access. The
+    viewer's tab list needs only that, and the whole listing grows with the
+    instance rather than with the dashboard.
+    """
     projection = {
         "_id": 1,
         "dashboard_id": 1,
@@ -364,6 +380,11 @@ def load_dashboards_from_db(owner, admin_mode=False, user=None, include_child_ta
         # diverge from fetch — project viewers/editors got an empty list for
         # dashboards they could open by URL.
         query: dict = {"project_id": {"$in": accessible_project_ids}}
+        if family_of is not None:
+            root = _family_root_id(ObjectId(family_of))
+            if root is None:
+                return {"dashboards": [], "success": True}
+            query["$or"] = [{"dashboard_id": root}, {"parent_dashboard_id": root}]
         if not include_child_tabs:
             # Show only main tabs (backward compatible - default behavior)
             query["is_main_tab"] = {"$ne": False}

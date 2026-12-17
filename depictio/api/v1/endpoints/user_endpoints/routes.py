@@ -887,7 +887,9 @@ async def get_current_user_info_optional(
                 "is_temporary": bool(getattr(user, "is_temporary", False)),
                 "must_change_password": bool(getattr(user, "must_change_password", False)),
                 "credentials_claimed": bool(getattr(user, "credentials_claimed", False)),
-                **_avatar_payload(user.id),
+                # Sync pymongo read: off the event loop, or every request this
+                # worker holds waits behind it (the SPA used to send a dozen).
+                **(await asyncio.to_thread(_avatar_payload, user.id)),
             }
 
     # Single-user mode: the data endpoints (`get_user_or_anonymous`) auto-resolve
@@ -903,7 +905,7 @@ async def get_current_user_info_optional(
                 "email": admin_user.email,
                 "is_admin": True,
                 "credentials_claimed": bool(getattr(admin_user, "credentials_claimed", False)),
-                **_avatar_payload(admin_user.id),
+                **(await asyncio.to_thread(_avatar_payload, admin_user.id)),
             }
 
     # DEPICTIO_DEV_MODE is consumed by the React viewer to suppress the

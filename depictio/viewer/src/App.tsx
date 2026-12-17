@@ -145,6 +145,7 @@ import TabLinkProvider from './chrome/TabLinkProvider';
 import GenomeBrowserTargetProvider from './chrome/GenomeBrowserTargetProvider';
 import { combinedInitialFilters, useCombinedFilterSync } from './hooks/useCombinedFilterSync';
 import { useSidebarOpen } from './hooks/useSidebarOpen';
+import { readCachedTabFamily, writeCachedTabFamily } from './hooks/tabFamilyCache';
 import { useReportEditable } from './hooks/useReportEditable';
 import { useContentScaleStyle } from './hooks/useUiScalePref';
 import { setContentWidthScope, useContentMaxWidth } from './hooks/useContentWidthPref';
@@ -214,7 +215,11 @@ import { useFocusFromUrl } from './lib/focusComponent';
  */
 const App: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>([]);
+  // Seeded from the family this browser tab last saw, so a tab switch draws the
+  // header and tab rail on its first frame (see `tabFamilyCache`).
+  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>(() =>
+    readCachedTabFamily(extractDashboardId()),
+  );
   const [error, setError] = useState<string | null>(null);
   // What the dashboard fetch threw, kept as thrown so the error page can tell a
   // missing dashboard from a refused one from a server that is down.
@@ -539,7 +544,11 @@ const App: React.FC = () => {
       setLoading(false);
       return;
     }
-    Promise.all([fetchDashboard(dashboardId, previewVersionId), fetchAllDashboards()])
+    Promise.all([
+      fetchDashboard(dashboardId, previewVersionId),
+      // The tab list needs this family only, not every dashboard on the instance.
+      fetchAllDashboards({ familyOf: dashboardId }),
+    ])
       .then(([dash, all]) => {
         setDashboard(dash);
         // Declared filter defaults (`default_value` / `default_range`) land in
@@ -564,6 +573,9 @@ const App: React.FC = () => {
           setFilters((prev) => withInteractiveDefaults(prev, dash.stored_metadata));
         }
         setAllDashboards(all);
+        // Not under a `?version=` preview: the tab list is live either way,
+        // but a preview is no visit worth seeding the next one from.
+        if (!previewVersionId) writeCachedTabFamily(all);
       })
       .catch((err) => {
         setError(`Failed to load dashboard: ${err.message || err}`);
@@ -1268,8 +1280,10 @@ const App: React.FC = () => {
 
   // Group tabs: parent dashboard + all its child tabs.
   const tabSiblings = useMemo(() => {
-    if (!dashboard || !allDashboards.length) return [] as DashboardSummary[];
-    const dashId = String(dashboard.dashboard_id || dashboard._id || dashboardId || '');
+    // Not gated on `dashboard`: the seeded family draws the tab rail and the
+    // header before the document lands.
+    if (!allDashboards.length) return [] as DashboardSummary[];
+    const dashId = String(dashboard?.dashboard_id || dashboard?._id || dashboardId || '');
     const current = allDashboards.find((d) => d.dashboard_id === dashId);
     const parentId = current?.parent_dashboard_id || dashId;
     const family = allDashboards.filter(
@@ -2485,6 +2499,7 @@ const App: React.FC = () => {
         filters={filters}
         onApplyViewState={handleApplyViewState}
         currentUser={currentUser}
+        currentUserLoading={userLoading}
       >
       <ShellHost
         mode="view"
