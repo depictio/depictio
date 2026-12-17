@@ -6,7 +6,7 @@ import { InteractiveFilter, StoredMetadata } from '../../api';
 import { useAvailableSet, useFunnelState } from '../../availableValues';
 import ComponentSkeleton from '../ComponentSkeleton';
 import { optionOrderOf, orderCategoricalOptions } from './categoricalOptions';
-import ExcludeSwitch, { excludeFlag, useExcludeMode } from './ExcludeSwitch';
+import ExcludeSwitch, { EXCLUDE_HOST_CLASS, excludeFlag, useExcludeMode } from './ExcludeSwitch';
 import { FunnelAvailabilityBadge, FunnelOptionMarker } from './funnelDecorations';
 import { InteractiveFrame, InteractiveTitle, interactiveAccent, interactiveAccentRaw } from './frame';
 import SwitchCards from './SwitchCards';
@@ -105,10 +105,11 @@ const SegmentedControlRenderer: React.FC<{
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
       <CompactControlSlot compact={compact}>
-        <Group gap={6} wrap="nowrap" align="center">
+        <Group gap={6} wrap="nowrap" align="center" className={EXCLUDE_HOST_CLASS}>
           <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
           {withSwitch && !cards ? (
             <ExcludeSwitch
+              color={interactiveAccentRaw(metadata)}
               exclude={exclude}
               onChange={(next) => {
                 setExclude(next);

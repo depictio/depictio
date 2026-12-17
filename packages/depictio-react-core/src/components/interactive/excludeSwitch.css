@@ -1,0 +1,9 @@
+/* Include mode: the toggle stays out of the way until the control is in use. */
+.depictio-exclude-toggle[data-active='false'] {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.depictio-exclude-host:hover .depictio-exclude-toggle,
+.depictio-exclude-host:focus-within .depictio-exclude-toggle {
+  opacity: 1;
+}

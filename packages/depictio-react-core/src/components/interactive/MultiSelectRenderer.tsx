@@ -12,13 +12,14 @@ import {
   singlePick,
 } from './alwaysSelected';
 import { optionOrderOf, orderCategoricalOptions } from './categoricalOptions';
-import ExcludeSwitch, { excludeFlag, useExcludeMode } from './ExcludeSwitch';
+import ExcludeSwitch, { EXCLUDE_HOST_CLASS, excludeFlag, useExcludeMode } from './ExcludeSwitch';
 import { FunnelAvailabilityBadge, FunnelOptionMarker } from './funnelDecorations';
 import {
   INTERACTIVE_FRAME,
   InteractiveFrame,
   InteractiveTitle,
   interactiveAccent,
+  interactiveAccentRaw,
 } from './frame';
 import { optionLabel } from './scope';
 import { useRankedValues, useSearchedValues, useUniqueValues } from './useInteractiveData';
@@ -109,7 +110,7 @@ const MultiSelectRenderer: React.FC<{
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
       <CompactControlSlot compact={compact}>
-        <Group gap={6} wrap="nowrap" align="center">
+        <Group gap={6} wrap="nowrap" align="center" className={EXCLUDE_HOST_CLASS}>
         <div style={{ flex: 1, minWidth: 0 }}>
         <DepictioMultiSelect
           bare
@@ -145,6 +146,7 @@ const MultiSelectRenderer: React.FC<{
         </div>
         {alwaysSelected ? null : (
           <ExcludeSwitch
+              color={interactiveAccentRaw(metadata)}
               exclude={exclude}
               onChange={(next) => {
                 setExclude(next);

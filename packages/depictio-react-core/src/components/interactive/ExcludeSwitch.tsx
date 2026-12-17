@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { SegmentedControl, Tooltip } from '@mantine/core';
+import { ActionIcon, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import type { InteractiveFilter, StoredMetadata } from '../../api';
+import { INTERACTIVE_FRAME } from './frame';
+import './excludeSwitch.css';
 
 /**
  * Include / Exclude mode of a categorical filter (#1396).
@@ -43,43 +45,44 @@ export function excludeFlag(exclude: boolean): { exclude?: true } {
 // Icon-only: the control row of a 280px panel has room for a select and a
 // ~60px switch, not for two words. The tile's hover toolbar covers the title
 // row's right edge, which is why the switch is not placed there.
-const MODES = [
-  {
-    value: 'include',
-    label: (
-      <Tooltip label="Include: keep the selected values" withinPortal>
-        <span style={{ display: 'flex' }} aria-label="Include the selected values">
-          <Icon icon="mdi:plus-circle-outline" width={16} height={16} />
-        </span>
-      </Tooltip>
-    ),
-  },
-  {
-    value: 'exclude',
-    label: (
-      <Tooltip label="Exclude: remove the selected values, keep everything else" withinPortal>
-        <span style={{ display: 'flex' }} aria-label="Exclude the selected values">
-          <Icon icon="mdi:minus-circle-outline" width={16} height={16} />
-        </span>
-      </Tooltip>
-    ),
-  },
-];
+/**
+ * One small toggle beside the control, in the control's own colour. Include is
+ * the default and needs no chrome, so in Include mode the button only shows
+ * while the control is hovered or focused (the parent carries
+ * `EXCLUDE_HOST_CLASS`); in Exclude mode it stays visible and filled, so a
+ * reader always sees that the selection is removed rather than kept.
+ */
+export const EXCLUDE_HOST_CLASS = 'depictio-exclude-host';
 
 const ExcludeSwitch: React.FC<{
   exclude: boolean;
   onChange: (exclude: boolean) => void;
-}> = ({ exclude, onChange }) => (
-  <SegmentedControl
-    size="xs"
-    data={MODES}
-    value={exclude ? 'exclude' : 'include'}
-    onChange={(v) => onChange(v === 'exclude')}
-    color={exclude ? 'red' : undefined}
-    styles={{ label: { padding: '2px 8px' } }}
-    style={{ flexShrink: 0 }}
-    data-testid="exclude-switch"
-  />
+  /** The control's accent colour; the theme's primary colour when unset. */
+  color?: string;
+}> = ({ exclude, onChange, color }) => (
+  <Tooltip
+    label={
+      exclude
+        ? 'Excluding the selected values. Click to keep them instead'
+        : 'Keeping the selected values. Click to exclude them instead'
+    }
+    withinPortal
+  >
+    <ActionIcon
+      className="depictio-exclude-toggle"
+      data-active={exclude}
+      variant={exclude ? 'light' : 'subtle'}
+      color={color}
+      size={`input-${INTERACTIVE_FRAME.controlSize}`}
+      onClick={() => onChange(!exclude)}
+      aria-pressed={exclude}
+      aria-label={exclude ? 'Exclude the selected values' : 'Include the selected values'}
+      style={{ flexShrink: 0 }}
+      data-testid="exclude-switch"
+    >
+      <Icon icon={exclude ? 'mdi:filter-remove-outline' : 'mdi:filter-outline'} width={16} height={16} />
+    </ActionIcon>
+  </Tooltip>
 );
 
 export default ExcludeSwitch;
