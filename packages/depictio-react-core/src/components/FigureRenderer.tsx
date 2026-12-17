@@ -81,6 +81,9 @@ interface FigureRendererProps {
   /** Reports the sample/full state so the chrome can render a "load all points"
    *  action icon. ``null`` when the figure isn't downsampled. */
   onLoadAllState?: (state: LoadAllState | null) => void;
+  /** Receives the sort menu for the tile's action row (#1488); null when the
+   *  figure has nothing to sort. Without it the menu sits in the header. */
+  onSortMenu?: (menu: React.ReactNode | null) => void;
   /** Selection groups to color the figure by. Folded into the render request;
    *  the server annotates rows and colors traces by group membership. */
   groupRender?: GroupRenderState;
@@ -120,6 +123,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   refreshTick,
   activeHighlight,
   onLoadAllState,
+  onSortMenu,
   groupRender,
   renderSource,
   styleRequest,
@@ -614,10 +618,24 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
     () => applyPlotSort(figure?.data, baseLayout, sort, sortGroups),
     [figure, baseLayout, sort, sortGroups],
   );
-  const sortMenu =
-    !bare && !splitting && figure && isSortable(figure.data) ? (
-      <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={Boolean(sortGroups)} kind="figure" />
-    ) : null;
+  const sortable = !bare && !splitting && !!figure && isSortable(figure.data);
+  const groupsKnown = Boolean(sortGroups);
+  const sortMenu = sortable ? (
+    <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={groupsKnown} kind="figure" />
+  ) : null;
+  // A tile hands the menu to its action row (`onSortMenu`), next to
+  // fullscreen and download; a figure drawn without that row keeps it in its
+  // header.
+  const headerSortMenu = onSortMenu ? null : sortMenu;
+  useEffect(() => {
+    if (!onSortMenu) return;
+    onSortMenu(
+      sortable ? (
+        <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={groupsKnown} kind="figure" tileAction />
+      ) : null,
+    );
+  }, [onSortMenu, sortable, sort, groupsKnown]);
+  useEffect(() => () => onSortMenu?.(null), [onSortMenu]);
 
   // ── Annotation layer ──────────────────────────────────────────────────────
   // Datawrapper-style annotations (ranges, reference lines, marked points,
@@ -741,7 +759,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
     !bare &&
     !showcase &&
     Boolean(
-      metadata.title || reductionBadge || groupedBadge || missingPointsBadges.length > 0 || sortMenu,
+      metadata.title || reductionBadge || groupedBadge || missingPointsBadges.length > 0 || headerSortMenu,
     );
 
   return (
@@ -772,12 +790,12 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
           iconColor={iconColor || undefined}
           source={sourceLink}
           badges={
-            reductionBadge || groupedBadge || missingPointsBadges.length > 0 || sortMenu ? (
+            reductionBadge || groupedBadge || missingPointsBadges.length > 0 || headerSortMenu ? (
               <>
                 {reductionBadge}
                 {groupedBadge}
                 {missingPointsBadges}
-                {sortMenu}
+                {headerSortMenu}
               </>
             ) : undefined
           }
@@ -794,7 +812,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
                 {reductionBadge}
                 {groupedBadge}
                 {missingPointsBadges}
-                {sortMenu}
+                {headerSortMenu}
               </>
             }
           />
@@ -816,7 +834,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
             {reductionBadge}
             {groupedBadge}
             {missingPointsBadges}
-            {sortMenu && <div style={{ marginLeft: 'auto', paddingRight: 28 }}>{sortMenu}</div>}
+            {headerSortMenu && <div style={{ marginLeft: 'auto', paddingRight: 28 }}>{headerSortMenu}</div>}
           </Group>
         )
       )}

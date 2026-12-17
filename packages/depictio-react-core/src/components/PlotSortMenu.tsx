@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActionIcon, Menu, Tooltip } from '@mantine/core';
+import { TILE_ACTION_STYLE } from './chrome/actionStyles';
 import { Icon } from '@iconify/react';
 
 import { groupSortReason } from '../plotSort';
@@ -17,6 +18,8 @@ export interface PlotSortMenuProps {
   /** Whether the group of each category is known on this plot. */
   groupsKnown: boolean;
   kind: 'multiqc' | 'figure';
+  /** Drawn in the tile's action row: that row's size and colour. */
+  tileAction?: boolean;
 }
 
 const KEYS: { key: PlotSortKey; label: string; needsGroups?: boolean }[] = [
@@ -27,7 +30,7 @@ const KEYS: { key: PlotSortKey; label: string; needsGroups?: boolean }[] = [
   { key: 'group_value', label: 'By group, then value', needsGroups: true },
 ];
 
-const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ sort, onChange, groupsKnown, kind }) => {
+const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ sort, onChange, groupsKnown, kind, tileAction = false }) => {
   const active = sort.key !== 'report';
   const reason = groupSortReason(groupsKnown, kind);
   const check = (on: boolean) => on ? <Icon icon="mdi:check" width={14} /> : <span style={{ display: 'inline-block', width: 14 }} />;
@@ -37,12 +40,13 @@ const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ sort, onChange, groupsKnown
         <Tooltip label="Sort categories" openDelay={400}>
           <ActionIcon
             variant={active ? 'light' : 'subtle'}
-            color={active ? undefined : 'gray'}
+            color={tileAction ? TILE_ACTION_STYLE.sort.color : active ? undefined : 'gray'}
             size="sm"
             aria-label="Sort categories"
             data-testid="plot-sort-menu"
+            data-tile-action={tileAction ? 'sort' : undefined}
           >
-            <Icon icon="mdi:sort" width={16} />
+            <Icon icon={TILE_ACTION_STYLE.sort.icon} width={16} />
           </ActionIcon>
         </Tooltip>
       </Menu.Target>

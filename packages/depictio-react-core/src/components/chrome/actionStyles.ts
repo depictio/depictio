@@ -34,6 +34,8 @@ export const TILE_ACTION_STYLE = {
   export: { icon: 'mdi:code-json', color: 'blue', label: 'Export / embed' },
   description: { icon: 'mdi:information-outline', color: 'teal', label: 'About this component' },
   metadata: { icon: 'mdi:format-list-bulleted', color: 'cyan', label: 'Data source and settings' },
+  /** View-only category sort of a bar, box or heatmap (#1488). */
+  sort: { icon: 'mdi:sort', color: 'pink', label: 'Sort categories' },
   fullscreen: { icon: 'mdi:fullscreen', color: 'indigo', label: 'Toggle fullscreen' },
   download: { icon: 'mdi:download', color: 'green', label: 'Download CSV' },
   reset: { icon: 'bx:reset', color: 'orange', label: 'Reset selection' },

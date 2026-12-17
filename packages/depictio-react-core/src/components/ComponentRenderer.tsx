@@ -763,6 +763,7 @@ const FigureBlock: React.FC<{
   sourceLink,
 }) => {
   const [loadAllState, setLoadAllState] = React.useState<LoadAllState | null>(null);
+  const [sortMenu, setSortMenu] = React.useState<React.ReactNode | null>(null);
   // A figure that summarises another tab (`link: tab:<name>`) links to it the
   // way a highlight links to the tab its figure comes from.
   const resolveTab = useTabLinkResolver();
@@ -793,8 +794,9 @@ const FigureBlock: React.FC<{
       : undefined;
   const sourceFilterActive = isSourceFilterActive(filters, metadata.index, 'scatter_selection');
   const combinedExtras =
-    loadAllState || actionLink || extraActions ? (
+    loadAllState || sortMenu || actionLink || extraActions ? (
       <>
+        {sortMenu}
         {loadAllState && <LoadAllButton state={loadAllState} />}
         {actionLink && <SourceTabAction link={actionLink} />}
         {extraActions}
@@ -814,6 +816,7 @@ const FigureBlock: React.FC<{
         activeHighlight={activeHighlight}
         groupRender={groupRender}
         onLoadAllState={setLoadAllState}
+        onSortMenu={setSortMenu}
         renderSource={renderSource}
         styleRequest={styleRequest}
         sourceLink={headerLink}
