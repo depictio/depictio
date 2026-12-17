@@ -1,6 +1,7 @@
 /**
  * The render switcher of a catalog output: the kinds (Plots, Cards, Filters,
- * Tables) as an underlined tab row, each in its component type's colour, then
+ * Tables, and one tab per plot type: Figure, Advanced viz...) as an underlined
+ * tab row, each in its component type's colour, then
  * the open kind's renders as pills named by their title.
  *
  * One component for the two surfaces that show a catalog output, the catalog
@@ -97,7 +98,7 @@ const RenderSwitcher: React.FC<RenderSwitcherProps> = ({
                   </Text>
                 }
               >
-                {g.label}
+                {g.label || visual.label}
               </Tabs.Tab>
             );
           })}
