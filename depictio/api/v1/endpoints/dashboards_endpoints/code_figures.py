@@ -10,12 +10,18 @@ that merely round-trips a figure keeps working: saving a dashboard, moving a til
 duplicating a dashboard, adding a catalogue figure. Only code nobody trusted before
 is refused. Templates reach the database through the in-process import, which does
 not come through here.
+
+Whatever the lock says, figure code runs on a server worker only for the people
+who may edit the project (and administrators): ``can_run_figure_code``. Saving a
+dashboard is not enough, because a viewer of a project can own a copy of one of
+its dashboards and save it.
 """
 
 from collections.abc import Iterator
 from functools import lru_cache
 from typing import Any
 
+from bson import ObjectId
 from fastapi import HTTPException
 
 from depictio.api.v1.configs.config import settings
@@ -26,6 +32,8 @@ CODE_FIGURES_LOCKED = (
     "Writing figure code is turned off on this server. Existing code figures keep "
     "working, and UI mode is available for new figures."
 )
+
+NO_FIGURE_CODE_RIGHTS = "Running figure code requires editor rights on this project."
 
 
 def _figure_code_in(value: Any) -> Iterator[str]:
@@ -66,3 +74,45 @@ def refuse_new_figure_code(document: Any, current_user: Any) -> None:
         return
     if not all(_is_trusted(code) for code in set(_figure_code_in(document))):
         raise HTTPException(status_code=403, detail=CODE_FIGURES_LOCKED)
+
+
+def can_run_figure_code(user: Any, project_id: Any) -> bool:
+    """Whether ``user`` may write figure code that runs on this project's data.
+
+    The one rule behind the preview and the save: an administrator or an editor
+    of the project. The instance lock is separate (``refuse_new_figure_code``).
+    """
+    if getattr(user, "is_admin", False):
+        return True
+    # Imported here: the dashboards routes import this module.
+    from depictio.api.v1.endpoints.dashboards_endpoints.routes import check_project_permission
+
+    return bool(project_id) and check_project_permission(project_id, user, "editor")
+
+
+def _is_in_project(code: str, project_id: Any) -> bool:
+    """Whether a dashboard of the project already holds exactly this code."""
+    ids: list[Any] = [project_id, str(project_id)]
+    if ObjectId.is_valid(str(project_id)):
+        ids.append(ObjectId(str(project_id)))
+    stored = {
+        "project_id": {"$in": ids},
+        "stored_metadata": {"$elemMatch": {"mode": "code", "code_content": code}},
+    }
+    return dashboards_collection.find_one(stored, {"_id": 1}) is not None
+
+
+def refuse_figure_code_without_rights(document: Any, current_user: Any, project_id: Any) -> None:
+    """Answer 403 when ``document`` carries code its author may not add to this project.
+
+    Saving a dashboard needs less than running code does (a viewer owns the copy
+    it duplicates), so a figure's code is compared to what the project already
+    holds: the catalogue's, or a dashboard of the project's. A copy keeps saving
+    with the code it came with; code nobody who could run it wrote is refused.
+    """
+    if can_run_figure_code(current_user, project_id):
+        return
+    for code in set(_figure_code_in(document)):
+        if code in _catalog_code() or _is_in_project(code, project_id):
+            continue
+        raise HTTPException(status_code=403, detail=NO_FIGURE_CODE_RIGHTS)

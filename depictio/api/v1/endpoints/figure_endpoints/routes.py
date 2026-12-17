@@ -25,7 +25,11 @@ from depictio.api.v1.celery_tasks import (
     build_figure_preview as build_figure_preview_task,
 )
 from depictio.api.v1.configs.config import settings
-from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import refuse_new_figure_code
+from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import (
+    NO_FIGURE_CODE_RIGHTS,
+    can_run_figure_code,
+    refuse_new_figure_code,
+)
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.models.models.users import User
 
@@ -198,19 +202,14 @@ async def preview_figure(
     # serves from the dashboard component (it ignores request-supplied code).
     # This preview body carries no component id, so code mode is editor-only
     # here; the saved-figure render path stays open at viewer level.
-    from depictio.api.v1.endpoints.dashboards_endpoints.routes import check_project_permission
-
     has_code = (
         metadata.get("mode") == "code"
         and isinstance(metadata.get("code_content"), str)
         and bool(metadata.get("code_content").strip())
     )
-    is_editor = check_project_permission(project_id, current_user, "editor")
+    is_editor = can_run_figure_code(current_user, project_id)
     if has_code and not is_editor:
-        raise HTTPException(
-            status_code=403,
-            detail="Running figure code requires editor rights on this project.",
-        )
+        raise HTTPException(status_code=403, detail=NO_FIGURE_CODE_RIGHTS)
     # Editors keep code failure detail; viewers and anonymous visitors get a
     # generic message with no traceback lines or paths.
     code_error_detail = is_editor
