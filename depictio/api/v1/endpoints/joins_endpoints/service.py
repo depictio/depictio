@@ -29,7 +29,6 @@ from bson import ObjectId
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
-from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.logging_init import logger
 from depictio.api.v1.db import dashboards_collection, deltatables_collection, projects_collection
 from depictio.api.v1.endpoints.datacollections_endpoints.utils import (
@@ -202,12 +201,10 @@ def join_producing(doc: dict, dc_id: str) -> str | None:
 
 def _read_source(cli_config, dc: dict, side: str) -> pl.DataFrame:
     from depictio.cli.cli.utils.deltatables import read_delta_table
-    from depictio.models.s3_utils import turn_S3_config_into_polars_storage_options
+    from depictio.models.storage import instance_polars_options, instance_storage
 
-    location = f"s3://{cli_config.s3_storage.bucket}/{_dc_id(dc)}"
-    result = read_delta_table(
-        location, turn_S3_config_into_polars_storage_options(cli_config.s3_storage)
-    )
+    location = instance_storage(cli_config).url(_dc_id(dc))
+    result = read_delta_table(location, instance_polars_options(cli_config))
     frame = result.get("data")
     if result.get("result") != "success" or not isinstance(frame, pl.DataFrame):
         raise _refuse(
@@ -809,19 +806,11 @@ def _undo_create(project_oid: ObjectId, join_def: JoinDefinition) -> None:
 
 
 def _delete_delta_files(dc_id: str) -> None:
-    """The Delta files under ``s3://{bucket}/{dc_id}/``; logged, never raised."""
-    from depictio.api.v1.s3 import s3_client
-    from depictio.models.s3_utils import delete_keys
+    """The Delta files under ``<bucket>/{dc_id}/``; logged, never raised."""
+    from depictio.api.v1.s3 import instance_backend
 
     try:
-        paginator = s3_client.get_paginator("list_objects_v2")
-        keys = [
-            obj["Key"]
-            for page in paginator.paginate(Bucket=settings.s3.bucket, Prefix=f"{dc_id}/")
-            for obj in page.get("Contents", []) or []
-        ]
-        if keys:
-            delete_keys(s3_client, settings.s3.bucket, iter(keys))
+        instance_backend.delete_prefix(f"{dc_id}/")
     except Exception as exc:  # noqa: BLE001 - leftover files cost space, not correctness
         logger.warning(f"Joined table files of {dc_id} not removed: {exc}")
 
@@ -975,11 +964,10 @@ class _NotRebuilt(Exception):
 def _frame_or_none(cli_config, dc_id: str) -> pl.DataFrame | None:
     """The table's rows, or None when it holds none (cleared, never filled)."""
     from depictio.cli.cli.utils.deltatables import read_delta_table
-    from depictio.models.s3_utils import turn_S3_config_into_polars_storage_options
+    from depictio.models.storage import instance_polars_options, instance_storage
 
     result = read_delta_table(
-        f"s3://{cli_config.s3_storage.bucket}/{dc_id}",
-        turn_S3_config_into_polars_storage_options(cli_config.s3_storage),
+        instance_storage(cli_config).url(dc_id), instance_polars_options(cli_config)
     )
     frame = result.get("data")
     if result.get("result") != "success" or not isinstance(frame, pl.DataFrame):

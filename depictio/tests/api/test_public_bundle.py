@@ -23,6 +23,7 @@ from depictio.api.v1.endpoints.user_endpoints import rate_limit
 from depictio.models.models.base import PyObjectId
 from depictio.models.models.users import User
 from depictio.serverless import public_bundle
+from depictio.tests.storage_fakes import s3_backend_on
 
 PROJECT_OID = ObjectId("646b0f3c1e4a2d7f8e5b8c9d")
 MAIN_OID = ObjectId("6824cb3b89d2b72169309737")
@@ -42,6 +43,9 @@ class _Body:
 
     def iter_chunks(self, chunk_size: int = 8192):
         yield self.payload
+
+    def close(self):
+        pass
 
 
 class _FakeS3:
@@ -158,8 +162,9 @@ def mongo(monkeypatch: pytest.MonkeyPatch, switches):
 @pytest.fixture
 def s3(monkeypatch: pytest.MonkeyPatch) -> _FakeS3:
     fake = _FakeS3()
-    monkeypatch.setattr(public_bundle, "_s3", lambda: fake)
-    monkeypatch.setattr(routes_mod, "_s3", lambda: fake)
+    backend = s3_backend_on(fake)
+    monkeypatch.setattr(public_bundle, "_storage", lambda: backend)
+    monkeypatch.setattr(routes_mod, "_storage", lambda: backend)
     monkeypatch.setattr(routes_mod, "_presigned_download_url", lambda *a, **k: None)
     return fake
 

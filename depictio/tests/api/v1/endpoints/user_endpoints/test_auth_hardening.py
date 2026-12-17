@@ -188,7 +188,7 @@ class TestAnonymousAdminDemotion:
             patch.object(initialization, "settings") as mock_settings,
             patch.object(initialization, "initialize_db", new_callable=AsyncMock) as mock_init,
             patch.object(initialization, "create_bucket"),
-            patch.object(initialization, "S3_storage_checks"),
+            patch.object(initialization, "check_instance_storage"),
             patch.object(
                 initialization, "_create_anonymous_user", new_callable=AsyncMock
             ) as mock_create,
@@ -215,7 +215,7 @@ class TestAnonymousAdminDemotion:
             patch.object(initialization, "settings") as mock_settings,
             patch.object(initialization, "initialize_db", new_callable=AsyncMock) as mock_init,
             patch.object(initialization, "create_bucket"),
-            patch.object(initialization, "S3_storage_checks"),
+            patch.object(initialization, "check_instance_storage"),
             patch.object(
                 initialization, "_create_anonymous_user", new_callable=AsyncMock
             ) as mock_create,

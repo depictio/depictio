@@ -46,10 +46,10 @@ def _require_public_download_enabled() -> None:
 public_bundle_router = APIRouter(dependencies=[Depends(_require_public_download_enabled)])
 
 
-def _s3() -> Any:
-    from depictio.api.v1.s3 import s3_client
+def _storage() -> Any:
+    from depictio.api.v1.s3 import instance_backend
 
-    return s3_client
+    return instance_backend
 
 
 def _record_download(dashboard_id: str, request: Request) -> None:
@@ -160,21 +160,20 @@ def public_bundle_download(
     stamp = str(entry.get("built_at") or "")[:10]
     slug = name.strip("-").lower() or "dashboard"
     filename = f"depictio-{slug}-{main_id[-6:]}-{stamp}{suffix}.{ext}"
-    bucket = settings.s3.bucket
-    url = _presigned_download_url(bucket, key, expires_in=PRESIGN_SECONDS, filename=filename)
+    storage = _storage()
+    url = _presigned_download_url(
+        storage.bucket, key, expires_in=PRESIGN_SECONDS, filename=filename
+    )
     if url:
         return RedirectResponse(url, status_code=302)
     try:
-        response = _s3().get_object(Bucket=bucket, Key=key)
+        chunks = storage.iter_chunks(key, chunk_size=64 * 1024)
     except Exception as exc:
         logger.error(f"public bundle: {key} unreadable: {exc}")
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
 
-    def iterfile():
-        yield from response["Body"].iter_chunks(chunk_size=64 * 1024)
-
     return StreamingResponse(
-        iterfile(),
+        chunks,
         media_type=media_type,
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

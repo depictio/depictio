@@ -425,7 +425,9 @@ def env(tmp_path) -> Iterator[JoinEnv]:
         stack.enter_context(patch.object(table_manage, "User", fake_user))
         stack.enter_context(patch.object(table_manage, "_delta_location_for", e.where))
         stack.enter_context(patch.object(table_manage, "polars_s3_config", {}))
-        stack.enter_context(patch.object(table_manage, "s3_client", MagicMock()))
+        stack.enter_context(
+            patch.object(table_manage, "instance_storage", lambda _settings: MagicMock())
+        )
         stack.enter_context(patch.object(table_manage, "_begin_ui_ingestion_run", lambda **_: None))
         stack.enter_context(
             patch.object(

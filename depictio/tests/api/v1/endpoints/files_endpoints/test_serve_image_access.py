@@ -32,6 +32,7 @@ from depictio.api.v1.services import signed_media
 from depictio.api.v1.services.signed_media import SCOPE_SERVE_IMAGE
 from depictio.models.models.base import PyObjectId
 from depictio.models.models.users import UserBase
+from depictio.tests.storage_fakes import s3_backend_on
 
 BUCKET = routes.settings.s3.bucket
 
@@ -97,11 +98,14 @@ class _FakeS3Client:
             def iter_chunks(self, chunk_size=8192):  # noqa: ANN001, ARG001
                 return iter([body])
 
+            def close(self):
+                pass
+
         return {"Body": _Body()}
 
 
 def _serve(s3_path, current_user, exp=None, sig=None):
-    with patch.object(routes, "s3_client", _FakeS3Client()):
+    with patch.object(routes, "_instance_storage", lambda: s3_backend_on(_FakeS3Client(), BUCKET)):
         return asyncio.run(
             routes.serve_image(s3_path=s3_path, exp=exp, sig=sig, current_user=current_user)
         )
@@ -213,7 +217,7 @@ def test_other_bucket_is_still_rejected(database):
 
 
 def _sign(payload, user, database):
-    with patch.object(routes, "s3_client", _FakeS3Client()):
+    with patch.object(routes, "_instance_storage", lambda: s3_backend_on(_FakeS3Client(), BUCKET)):
         return asyncio.run(routes.sign_serve_images(payload, current_user=user))
 
 
