@@ -129,6 +129,25 @@ class TestAttachRunFlags:
         assert harness.scan.call_args.kwargs["command_parameters"]["rescan_folders"] is True
         assert harness.process.call_args.kwargs["command_parameters"]["overwrite"] is True
 
+    def test_a_refresh_drops_the_files_that_left_the_runs(
+        self, app, runner, data_root, make_harness
+    ):
+        """A rescan that does not prune leaves a deleted file registered and counted (#1381)."""
+        harness = make_harness(data_root, remote_locations=["/data/run_a"])
+        result = _invoke(
+            app, runner, harness, {"data_root": data_root, "flags": ["--update-config"]}
+        )
+        assert result.exit_code == 0, result.output
+        assert harness.scan.call_args.kwargs["command_parameters"]["prune_missing"] is True
+
+    def test_attach_never_prunes_the_runs_it_did_not_walk(
+        self, app, runner, data_root, make_harness
+    ):
+        harness = make_harness(data_root, remote_locations=["/data/run_a"])
+        result = _invoke(app, runner, harness, {"data_root": data_root, "flags": ["--attach-run"]})
+        assert result.exit_code == 0, result.output
+        assert harness.scan.call_args.kwargs["command_parameters"]["prune_missing"] is False
+
     def test_attach_to_a_missing_project_stops_before_writing(
         self, app, runner, data_root, make_harness
     ):

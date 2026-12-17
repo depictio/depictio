@@ -328,12 +328,17 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
             # The CLI helpers filter workflows by ``workflow_tag`` (e.g.
             # "python/iris"), never by bare name: a name matches nothing and
             # the helper raises "not found in project".
-            result = process_project_helper(
-                CLI_config=cli_config,
-                project_config=project,
-                mode="scan",
-                workflow_name=workflow.workflow_tag,
-                data_collection_tag=None,
+            result = _run_step(
+                run_id,
+                "scan",
+                lambda workflow=workflow: process_project_helper(
+                    CLI_config=cli_config,
+                    project_config=project,
+                    mode="scan",
+                    workflow_name=workflow.workflow_tag,
+                    data_collection_tag=None,
+                ),
+                detail=workflow.name,
             )
             scan_signal = _merge_scan_signals(scan_signal, result)
         _step(run_id, "scan", "success", f"{len(project.workflows)} workflow(s) scanned")
@@ -362,24 +367,29 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                             f"{escaped} registered file(s) resolve outside the "
                             "directories this server may ingest from"
                         )
-                    process_result = process_project_helper(
-                        CLI_config=cli_config,
-                        project_config=project,
-                        mode="process",
-                        workflow_name=workflow.workflow_tag,
-                        data_collection_tag=tag,
-                        command_parameters={
-                            "overwrite": overwrite,
-                            # Without these the Delta commits this task writes
-                            # carry no provenance at all, so the commit history
-                            # cannot be joined back to the run ledger — for the
-                            # one trigger that has a run ledger entry by
-                            # construction.
-                            "ingestion_run_id": run_id,
-                            "project_id": project_id,
-                            "trigger": "ui",
-                            "scan_signal": scan_signal,
-                        },
+                    process_result = _run_step(
+                        run_id,
+                        "process",
+                        lambda workflow=workflow, tag=tag: process_project_helper(
+                            CLI_config=cli_config,
+                            project_config=project,
+                            mode="process",
+                            workflow_name=workflow.workflow_tag,
+                            data_collection_tag=tag,
+                            command_parameters={
+                                "overwrite": overwrite,
+                                # Without these the Delta commits this task writes
+                                # carry no provenance at all, so the commit history
+                                # cannot be joined back to the run ledger — for the
+                                # one trigger that has a run ledger entry by
+                                # construction.
+                                "ingestion_run_id": run_id,
+                                "project_id": project_id,
+                                "trigger": "ui",
+                                "scan_signal": scan_signal,
+                            },
+                        ),
+                        detail=tag,
                     )
                     # A DC that fails inside the helper is reported, not raised.
                     if isinstance(process_result, dict) and process_result.get("total_failed"):
@@ -395,8 +405,9 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
                         _refuse_images_outside_roots(image_dc, roots)
                         upload_collection_images(image_dc, cli_config, overwrite=overwrite)
                     processed += 1
-                except SoftTimeLimitExceeded:
-                    # A cancel (SIGUSR1) or the soft time limit: stop the run
+                except (SoftTimeLimitExceeded, StepDeadlineExceeded):
+                    # A hung step may hold MultiQC's lock, so the next collection
+                    # would hang too: stop the run. A cancel (SIGUSR1) or the soft time limit: stop the run
                     # here rather than count one failed collection and go on
                     # to the next.
                     raise
@@ -434,13 +445,17 @@ def run_project_ingestion(self, payload: dict[str, Any]) -> dict[str, Any]:
             _step(run_id, "joins", "running", "Executing joins")
             from depictio.cli.cli.utils.joins import process_project_joins
 
-            join_result = process_project_joins(
-                project=project,
-                CLI_config=cli_config,
-                join_name=None,
-                preview_only=False,
-                overwrite=overwrite,
-                auto_process_dependencies=True,
+            join_result = _run_step(
+                run_id,
+                "joins",
+                lambda: process_project_joins(
+                    project=project,
+                    CLI_config=cli_config,
+                    join_name=None,
+                    preview_only=False,
+                    overwrite=overwrite,
+                    auto_process_dependencies=True,
+                ),
             )
             n_ok = len(join_result.get("processed") or [])
             failed_joins = [
@@ -584,6 +599,58 @@ def _merge_scan_signals(accumulated: dict, result: Any) -> dict:
         ),
         "complete": bool(accumulated.get("complete", True)) and bool(result.get("complete")),
     }
+
+
+class StepDeadlineExceeded(TimeoutError):
+    """An ingestion step ran past ``ingestion.step_deadline_seconds``."""
+
+
+def _run_step(
+    run_id: str,
+    name: str,
+    func: Any,
+    *,
+    deadline_s: float | None = None,
+    detail: str | None = None,
+) -> Any:
+    """Run one long step with a deadline, so a hung one cannot hold the worker.
+
+    The threads pool of ``depictio local up`` enforces no Celery time limit, and
+    a thread cannot be killed: the step runs in a daemon thread and the task
+    stops waiting for it. Past the deadline the step is recorded ``failed`` and
+    :class:`StepDeadlineExceeded` is raised (the run then fails); the stuck
+    thread is left to finish alone. A step's own error is raised unchanged.
+    """
+    if deadline_s is None:
+        from depictio.api.v1.configs.config import settings
+
+        deadline_s = settings.ingestion.step_deadline_seconds
+    if not deadline_s or deadline_s <= 0:
+        return func()
+
+    import contextvars
+    import threading
+
+    outcome: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            outcome["value"] = func()
+        except BaseException as exc:  # noqa: BLE001 - handed to the waiting task
+            outcome["error"] = exc
+
+    thread = threading.Thread(
+        target=contextvars.copy_context().run, args=(target,), name=f"ingest-{name}", daemon=True
+    )
+    thread.start()
+    thread.join(deadline_s)
+    if thread.is_alive():
+        message = f"No result after the {deadline_s:g} s step deadline"
+        _step(run_id, name, "failed", f"{detail}: {message}" if detail else message)
+        raise StepDeadlineExceeded(f"{name}: {message}")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
 
 
 def _step(run_id: str, name: str, status: str, detail: str | None = None, **extra: Any) -> None:

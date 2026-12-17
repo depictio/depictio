@@ -1983,6 +1983,13 @@ class MonitoringConfig(BaseSettings):
         "swept; keep this above the longest silent stretch of one step (a single large "
         "Delta write, for instance). 0 disables the sweep.",
     )
+    ingestion_step_stale_after_minutes: int = Field(
+        default=60,
+        description="Mark an ingestion step still 'running' as 'failed' once its run has seen "
+        "no write for this many minutes (a hung task under the threads pool of `depictio "
+        "local up`: Celery enforces no time limit there), so the UI stops showing it as "
+        "running. Keep it above the longest silent stretch of one step. 0 disables it.",
+    )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_MONITORING_")
 
@@ -2102,6 +2109,15 @@ class IngestionConfig(BaseSettings):
             "resolve (symlinks followed) inside one of these roots, and so must every file "
             "the scan registers. Empty by default, which refuses every trigger."
         ),
+    )
+
+    step_deadline_seconds: int = Field(
+        default=7200,
+        description="Longest a browser-triggered ingestion waits for one step (a workflow scan, "
+        "one data collection, the joins). Past it the step is marked failed and the task "
+        "returns, so a hung step (a stuck MultiQC parse, a stalled S3 read) does not hold its "
+        "worker thread: the threads pool of `depictio local up` has no Celery time limit. "
+        "The stuck thread itself cannot be killed and is left to finish alone. 0 disables it.",
     )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_INGESTION_")

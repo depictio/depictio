@@ -228,6 +228,55 @@ def stale_ingestion_query(cutoff: datetime) -> dict[str, Any]:
     }
 
 
+STALE_STEP_ERROR = (
+    "No report from this step for over {minutes} min: its worker most likely hung or was lost."
+)
+
+
+def mark_stale_ingestion_steps(now: Optional[datetime] = None) -> int:
+    """Fail the ``running`` steps of runs that stopped reporting. Returns the runs changed.
+
+    A hung task under the threads pool holds its worker and never closes its
+    step; the run-level sweep waits hours. Every step write bumps the run's
+    ``updated_at``, so a run silent for ``ingestion_step_stale_after_minutes``
+    has no live step. The run is failed with it. Never raises.
+    """
+    minutes = settings.monitoring.ingestion_step_stale_after_minutes
+    if minutes <= 0:
+        return 0
+    now = now or datetime.now()
+    message = STALE_STEP_ERROR.format(minutes=minutes)
+    changed = 0
+    try:
+        query = {
+            **stale_ingestion_query(now - timedelta(minutes=minutes)),
+            "steps.status": "running",
+        }
+        for doc in list(ingestion_runs_collection.find(query)):
+            steps = [
+                {**step, "status": "failed", "detail": message, "finished_at": now}
+                if step.get("status") == "running"
+                else step
+                for step in doc.get("steps") or []
+            ]
+            result = ingestion_runs_collection.update_one(
+                # Still the record read: a write since then means it is alive.
+                {"_id": doc["_id"], "updated_at": doc.get("updated_at")},
+                {
+                    "$set": {
+                        "steps": steps,
+                        "status": "failed",
+                        "current_step": None,
+                        "error": message,
+                    }
+                },
+            )
+            changed += result.modified_count
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(f"monitoring: stale step sweep failed: {exc}")
+    return changed
+
+
 def mark_stale_ingestion_runs(now: Optional[datetime] = None) -> int:
     """Flip stale ``running`` runs to ``abandoned``. Returns how many changed.
 
@@ -236,10 +285,11 @@ def mark_stale_ingestion_runs(now: Optional[datetime] = None) -> int:
     the ``status`` filter truthful. ``finished_at`` stays unset, since nobody
     knows when the process actually died. Never raises.
     """
+    now = now or datetime.now()
+    stale_steps = mark_stale_ingestion_steps(now)
     hours = settings.monitoring.ingestion_stale_after_hours
     if hours <= 0:
-        return 0
-    now = now or datetime.now()
+        return stale_steps
     try:
         result = ingestion_runs_collection.update_many(
             stale_ingestion_query(now - timedelta(hours=hours)),
@@ -251,10 +301,10 @@ def mark_stale_ingestion_runs(now: Optional[datetime] = None) -> int:
                 }
             },
         )
-        return result.modified_count
+        return result.modified_count + stale_steps
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"monitoring: stale ingestion sweep failed: {exc}")
-        return 0
+        return stale_steps
 
 
 def upsert_ingestion_step(

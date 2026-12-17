@@ -2458,6 +2458,9 @@ def run_ingest(opts: IngestOptions, ingestion: _IngestionRecord) -> IngestOutcom
                             "rescan_folders": rescan_folders,
                             "sync_files": sync_files,
                             "sync_changed": sync_changed,
+                            # A refresh re-walks every run, so a file gone from
+                            # one is unregistered; an attach walks the new run only.
+                            "prune_missing": bool(overwrite and not attach_run),
                             "legacy_scan_depth": legacy_scan_depth,
                             "dry_run": scan_dry_run,
                             "state_cache": state_cache,

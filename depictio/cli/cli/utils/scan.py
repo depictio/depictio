@@ -665,25 +665,26 @@ def scan_run_for_multiple_data_collections(
                             "Files are only partially registered: re-run the scan."
                         )
 
-            # Handle missing files
-            missing_files = [
-                str(existing_files_for_dc[file_location]["_id"])
-                for file_location in missing_files_location
-            ]
-
-            if missing_files and remove_missing:
-                logger.info(f"Files to remove for DC {dc.data_collection_tag}: {missing_files}")
-                if dry_run:
-                    rich_print_checked_statement(
-                        f"[dry-run] Would remove {len(missing_files)} stale file(s) "
-                        f"from {escape(dc.data_collection_tag)}",
-                        "info",
-                    )
-                else:
-                    api_delete_files(missing_files, CLI_config, concurrency=concurrency)
-
             # Collect all files for this run
             all_processed_files.extend(files_to_upload)
+
+        # Handle missing files: also when nothing matched, the case where the last
+        # file of the collection left this run (#1381).
+        missing_files = [
+            str(existing_files_for_dc[file_location]["_id"])
+            for file_location in missing_files_location
+        ]
+
+        if missing_files and remove_missing:
+            logger.info(f"Files to remove for DC {dc.data_collection_tag}: {missing_files}")
+            if dry_run:
+                rich_print_checked_statement(
+                    f"[dry-run] Would remove {len(missing_files)} stale file(s) "
+                    f"from {escape(dc.data_collection_tag)}",
+                    "info",
+                )
+            else:
+                api_delete_files(missing_files, CLI_config, concurrency=concurrency)
 
         # Store file IDs for this data collection. ``changed_files`` is worth
         # persisting because it is small and actionable; ``unchanged_files`` is

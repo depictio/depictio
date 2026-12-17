@@ -208,7 +208,14 @@ If you are defining a `JBrowse2` type data collection, you need to provide the f
 - **Description**: Location of the JBrowse template for the data collection.
 - **Required**: No
 
-## Server settings
+## Server settings: ingestion watchdog
+
+Under `depictio local up`'s threads pool Celery enforces no time limit, so a hung task would hold its worker and leave its ingestion "running".
+
+- `DEPICTIO_INGESTION_STEP_DEADLINE_SECONDS` (default `7200`, `0` disables): a browser-triggered ingestion stops waiting for a scan, data collection or join step after this long, marks it `failed` and returns.
+- `DEPICTIO_MONITORING_INGESTION_STEP_STALE_AFTER_MINUTES` (default `60`, `0` disables): a `running` step whose run has reported nothing for this long is marked `failed` (and the run with it) the next time the admin monitoring view is read.
+
+## Server settings: code-mode memory
 
 ### `DEPICTIO_CODE_MODE_MAX_MEMORY_MB`
 
