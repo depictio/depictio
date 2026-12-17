@@ -62,6 +62,9 @@ import { figurePlotConfig, resolveFigureStyle } from './figureStyle';
 import type { TabLinkTarget } from './tabLinks';
 import { stripOverlayPoints, supportsAnnotation } from '../annotations/layer';
 import { clearDrawnSelection, usePlotAnnotationLayer } from './annotations/usePlotAnnotationLayer';
+import { PLOT_SORT_DEFAULT, applyPlotSort, isSortable } from '../plotSort';
+import type { PlotSort } from '../plotSort';
+import PlotSortMenu from './PlotSortMenu';
 
 interface FigureRendererProps {
   dashboardId: string;
@@ -78,6 +81,9 @@ interface FigureRendererProps {
   /** Reports the sample/full state so the chrome can render a "load all points"
    *  action icon. ``null`` when the figure isn't downsampled. */
   onLoadAllState?: (state: LoadAllState | null) => void;
+  /** Receives the sort menu for the tile's action row (#1488); null when the
+   *  figure has nothing to sort. Without it the menu sits in the header. */
+  onSortMenu?: (menu: React.ReactNode | null) => void;
   /** Selection groups to color the figure by. Folded into the render request;
    *  the server annotates rows and colors traces by group membership. */
   groupRender?: GroupRenderState;
@@ -91,6 +97,8 @@ interface FigureRendererProps {
   sourceLink?: TabLinkTarget | null;
   /** One panel of a split: the plot alone, no frame, header or caption. */
   bare?: boolean;
+  /** View-only category sort (#1488), handed to a split's panels by the tile. */
+  sort?: PlotSort;
 }
 
 const NOOP = () => {};
@@ -115,12 +123,17 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   refreshTick,
   activeHighlight,
   onLoadAllState,
+  onSortMenu,
   groupRender,
   renderSource,
   styleRequest,
   sourceLink,
   bare = false,
+  sort: sortProp,
 }) => {
+  // View-only category sort (#1488, #360): this tile's state, never saved.
+  const [ownSort, setSort] = useState<PlotSort>(PLOT_SORT_DEFAULT);
+  const sort = sortProp ?? ownSort;
   const [figure, setFigure] = useState<{ data?: unknown[]; layout?: Record<string, unknown> } | null>(null);
   const [renderMeta, setRenderMeta] = useState<FigureResponse['metadata'] | null>(null);
   // Split a figure the server cannot cut (#1397, #1476): the whole figure is
@@ -587,6 +600,43 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
     // annotate mode, or adding an annotation, must not reset the user's zoom.
   }, [tinted, selectionEnabled, metadata.visu_type, metadata.selection_mode, refreshTick, effectiveFontScale, theme, chromeStyle, inSplitPanel]);
 
+  // Sort menu (#1488). "By group" is offered where the group of each category
+  // is known: the figure's category axis is the column the groups were made on.
+  const categoryColumn = useMemo(() => {
+    const kw = (metadata.dict_kwargs ?? {}) as Record<string, unknown>;
+    const col = kw.orientation === 'h' ? kw.y : kw.x;
+    return typeof col === 'string' ? col : null;
+  }, [metadata.dict_kwargs]);
+  const sortGroups = useMemo(() => {
+    if (!categoryColumn || !groupRender?.colorByGroup) return undefined;
+    const matching = groupRender.groups.filter((g) => g.column_name === categoryColumn && g.values?.length);
+    return matching.length
+      ? matching.map((g) => ({ name: g.name, members: new Set(g.values.map(String)) }))
+      : undefined;
+  }, [categoryColumn, groupRender]);
+  const sortedLayout = useMemo(
+    () => applyPlotSort(figure?.data, baseLayout, sort, sortGroups),
+    [figure, baseLayout, sort, sortGroups],
+  );
+  const sortable = !bare && !splitting && !!figure && isSortable(figure.data);
+  const groupsKnown = Boolean(sortGroups);
+  const sortMenu = sortable ? (
+    <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={groupsKnown} kind="figure" />
+  ) : null;
+  // A tile hands the menu to its action row (`onSortMenu`), next to
+  // fullscreen and download; a figure drawn without that row keeps it in its
+  // header.
+  const headerSortMenu = onSortMenu ? null : sortMenu;
+  useEffect(() => {
+    if (!onSortMenu) return;
+    onSortMenu(
+      sortable ? (
+        <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={groupsKnown} kind="figure" tileAction />
+      ) : null,
+    );
+  }, [onSortMenu, sortable, sort, groupsKnown]);
+  useEffect(() => () => onSortMenu?.(null), [onSortMenu]);
+
   // ── Annotation layer ──────────────────────────────────────────────────────
   // Datawrapper-style annotations (ranges, reference lines, marked points,
   // arrow notes) are drawn client-side on top of the server figure, and in
@@ -597,7 +647,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
     componentIndex: String(metadata.index),
     enabled: supportsAnnotation(metadata),
     data: figureData,
-    layout: baseLayout,
+    layout: sortedLayout,
     sourceData: figure?.data,
     pointIdIndex: selectionColumnIndex,
     pointIdColumn: selectionColumn,
@@ -708,7 +758,9 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
   const plainHeader =
     !bare &&
     !showcase &&
-    Boolean(metadata.title || reductionBadge || groupedBadge || missingPointsBadges.length > 0);
+    Boolean(
+      metadata.title || reductionBadge || groupedBadge || missingPointsBadges.length > 0 || headerSortMenu,
+    );
 
   return (
     <Paper
@@ -738,11 +790,12 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
           iconColor={iconColor || undefined}
           source={sourceLink}
           badges={
-            reductionBadge || groupedBadge || missingPointsBadges.length > 0 ? (
+            reductionBadge || groupedBadge || missingPointsBadges.length > 0 || headerSortMenu ? (
               <>
                 {reductionBadge}
                 {groupedBadge}
                 {missingPointsBadges}
+                {headerSortMenu}
               </>
             ) : undefined
           }
@@ -759,6 +812,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
                 {reductionBadge}
                 {groupedBadge}
                 {missingPointsBadges}
+                {headerSortMenu}
               </>
             }
           />
@@ -780,6 +834,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
             {reductionBadge}
             {groupedBadge}
             {missingPointsBadges}
+            {headerSortMenu && <div style={{ marginLeft: 'auto', paddingRight: 28 }}>{headerSortMenu}</div>}
           </Group>
         )
       )}
@@ -812,6 +867,7 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
                 refreshTick={refreshTick}
                 renderSource={renderSource}
                 styleRequest={styleRequest}
+                sort={sort}
                 bare
               />
             )}

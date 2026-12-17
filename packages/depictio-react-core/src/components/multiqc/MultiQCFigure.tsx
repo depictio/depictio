@@ -41,6 +41,9 @@ import MultiQCGeneralStats from './MultiQCGeneralStats';
 import { multiqcLogoSrc } from '../Glyph';
 import { rowsForHeight, useContentDemand } from '../autofit';
 import { appUrl } from '../../basePath';
+import { PLOT_SORT_DEFAULT, applyPlotSort, isSortable } from '../../plotSort';
+import type { PlotSort } from '../../plotSort';
+import PlotSortMenu from '../PlotSortMenu';
 
 interface MultiQCFigureProps {
   dashboardId: string;
@@ -60,6 +63,12 @@ interface MultiQCFigureProps {
   overlay?: { panels: PanelSpec[]; showOther: boolean } | null;
   /** How the overlay went: `null` while unknown or when there is none. */
   onOverlayReach?: (outcome: 'ok' | 'unreachable' | 'unsupported' | null) => void;
+  /** View-only category sort (#1488), held by the wrapper so a Split's panels share it. */
+  sort?: PlotSort;
+  /** The sort menu, drawn in the header; reads what the plot reports below. */
+  sortMenu?: React.ReactNode;
+  /** What the drawn plot offers the sort menu. */
+  onSortInfo?: (info: { sortable: boolean; groups: boolean }) => void;
 }
 
 const NOOP = (): void => {};
@@ -102,6 +111,18 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   // Analysis mode (#1476). The "What's new" split wins when it is on: both
   // ask for panels and the two cannot share a tile.
   const analysis = props.bare || newsActive ? undefined : props.groupRender;
+  // Sort menu (#1488): view only, in this tile's state, reset on reload.
+  const [sort, setSort] = useState<PlotSort>(PLOT_SORT_DEFAULT);
+  const [sortInfo, setSortInfo] = useState({ sortable: false, groups: false });
+  const reportSortInfo = useCallback(
+    (info: { sortable: boolean; groups: boolean }) =>
+      setSortInfo((prev) => (prev.sortable === info.sortable && prev.groups === info.groups ? prev : info)),
+    [],
+  );
+  const sortMenu =
+    !props.bare && !isGeneralStats && sortInfo.sortable ? (
+      <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" />
+    ) : null;
   const { groupRender: linkedGroups } = useGroupsForDc(analysis, props.dashboardId, dcId || undefined);
   const plan = useMemo(
     () => planMultiQCGroups(analysis ? linkedGroups : undefined, props.filters, isGeneralStats),
@@ -159,7 +180,14 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
 
   if (panels.length > 1) {
     return (
-      <MultiQCSplit {...props} panels={panels} isGeneralStats={isGeneralStats} />
+      <MultiQCSplit
+        {...props}
+        panels={panels}
+        isGeneralStats={isGeneralStats}
+        sort={sort}
+        sortMenu={sortMenu}
+        onSortInfo={reportSortInfo}
+      />
     );
   }
   if (plan.kind === 'split' && !splitIneffective) {
@@ -169,6 +197,9 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
         {...props}
         panels={plan.panels}
         isGeneralStats={isGeneralStats}
+        sort={sort}
+        sortMenu={sortMenu}
+        onSortInfo={reportSortInfo}
         onIneffective={() => setIneffectiveKey(splitKey)}
       />
     );
@@ -193,6 +224,9 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
       {...props}
       filters={filters}
       badge={badge}
+      sort={sort}
+      sortMenu={sortMenu}
+      onSortInfo={reportSortInfo}
       overlay={plan.kind === 'overlay' ? { panels: plan.panels, showOther: plan.showOther } : null}
       onOverlayReach={plan.kind === 'overlay' ? setOverlayOutcome : undefined}
     />
@@ -207,7 +241,14 @@ const MultiQCSplit: React.FC<
     onIneffective?: () => void;
   }
 > = ({ panels, isGeneralStats, onIneffective, ...props }) => {
-  const { bare: _bare, groupRender: _groupRender, badge: _badge, onSignature: _sig, ...rest } = props;
+  const {
+    bare: _bare,
+    groupRender: _groupRender,
+    badge: _badge,
+    onSignature: _sig,
+    sortMenu,
+    ...rest
+  } = props;
   const titleText = multiqcTitle(props.metadata);
   // What each panel drew, to tell a split that narrowed from one that did not.
   const signatures = useRef<Record<string, string | null>>({});
@@ -235,10 +276,13 @@ const MultiQCSplit: React.FC<
       radius="md"
       style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}
     >
-      {titleText && (
-        <Text fw={600} size="sm" mb="xs">
-          {titleText}
-        </Text>
+      {(titleText || sortMenu) && (
+        <Group gap="xs" mb="xs" wrap="nowrap" justify="space-between">
+          <Text fw={600} size="sm">
+            {titleText}
+          </Text>
+          {sortMenu}
+        </Group>
       )}
       <div style={{ flex: 1, minHeight: 0 }}>
         <SplitPanels
@@ -350,6 +394,9 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   onSignature,
   overlay,
   onOverlayReach,
+  sort = PLOT_SORT_DEFAULT,
+  sortMenu,
+  onSortInfo,
 }) => {
   const [figure, setFigure] = useState<
     { data?: unknown[]; layout?: Record<string, unknown> } | null
@@ -490,17 +537,37 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlayKey, inView, figureReady, refreshTick]);
   const members = overlay && overlayMembers?.key === overlayKey ? overlayMembers.members : null;
+  // The sort (#1488) reorders the category axis of the figure as drawn; the
+  // overlay's strips read that order, so they follow it. "By group" reads the
+  // same per-group renders the overlay does.
+  const sortGroups = useMemo(
+    () =>
+      overlay && members
+        ? overlay.panels.map((panel, i) => ({ name: panel.name, members: members[i] }))
+        : undefined,
+    [overlay, members],
+  );
+  const sortedLayout = useMemo(
+    () => applyPlotSort(sampleData, (figure?.layout as Record<string, unknown>) ?? {}, sort, sortGroups),
+    [sampleData, figure, sort, sortGroups],
+  );
+  const sortable = figure != null && isSortable(sampleData);
+  const reportSort = useRef(onSortInfo);
+  reportSort.current = onSortInfo;
+  useEffect(() => {
+    reportSort.current?.({ sortable, groups: Boolean(sortGroups) });
+  }, [sortable, sortGroups]);
   const groupView = useMemo(
     () =>
       overlay && members && figure
         ? overlayGroupsOnFigure(
             sampleData,
-            (figure.layout as Record<string, unknown>) ?? {},
+            sortedLayout,
             overlay.panels.map((panel, i) => ({ name: panel.name, color: panel.color, members: members[i] })),
             overlay.showOther,
           )
         : null,
-    [overlay, members, figure, sampleData],
+    [overlay, members, figure, sampleData, sortedLayout],
   );
   const reportOverlay = useRef(onOverlayReach);
   reportOverlay.current = onOverlayReach;
@@ -526,7 +593,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   const shownData = useMemo(() => diffView.apply(plotData), [diffView.apply, plotData]);
   const plotLayout = useMemo(
     () => ({
-      ...((drawn?.layout ?? (figure?.layout as Record<string, unknown>)) || {}),
+      ...((drawn?.layout ?? sortedLayout) || {}),
       autosize: true,
       margin: {
         l: 50,
@@ -541,7 +608,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       // uirevision means Plotly skips repaint even on data changes.
       uirevision: `tick-${refreshTick ?? 0}`,
     }),
-    [figure, drawn, refreshTick],
+    [figure, drawn, sortedLayout, refreshTick],
   );
 
   // ── Annotation layer ──────────────────────────────────────────────────────
@@ -579,7 +646,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
         position: 'relative',
       }}
     >
-      {(titleText || badge || annotations.badges.length > 0) && (
+      {(titleText || badge || annotations.badges.length > 0 || sortMenu) && (
         <Group gap="xs" mb="xs" wrap="nowrap">
           {titleText && (
             <Text fw={600} size="sm">
@@ -588,6 +655,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
           )}
           {badge}
           {annotations.badges}
+          {sortMenu && <div style={{ marginLeft: 'auto', paddingRight: 28 }}>{sortMenu}</div>}
         </Group>
       )}
       {comparing && (
