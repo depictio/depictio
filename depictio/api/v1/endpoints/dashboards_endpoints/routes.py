@@ -11738,6 +11738,125 @@ async def text_filter_matches_endpoint(
     return await run_in_threadpool(_run)
 
 
+def _compare_frame(
+    *,
+    dc_id: str,
+    dc_info: dict[str, Any],
+    y_column: str | None,
+    groups: list[dict],
+    delta_version: int | None,
+) -> Any:
+    """The rows a comparison reads: the measure and the columns the groups name."""
+    import polars as pl
+
+    from depictio.api.v1.db import deltatables_collection
+    from depictio.api.v1.deltatables_utils import open_deltatable_scan
+    from depictio.api.v1.services.figure.groups import group_source_columns
+
+    dc_type = dc_info.get("dc_type") or "table"
+    if versioning._classify_dc(dc_type) != "delta":
+        raise HTTPException(
+            status_code=400,
+            detail=f"A comparison needs a table; '{dc_type or 'unknown'}' collections are not.",
+        )
+    deltatable = deltatables_collection.find_one(
+        {"data_collection_id": ObjectId(dc_id)}, {"delta_table_location": 1}
+    )
+    location = (deltatable or {}).get("delta_table_location")
+    if not location:
+        raise HTTPException(status_code=404, detail=f"No Delta table for data collection {dc_id}.")
+    scan = open_deltatable_scan(
+        workflow_id=str(dc_info.get("workflow_id")),
+        data_collection_id=dc_id,
+        init_data={dc_id: {"delta_location": location, "dc_type": dc_type, "size_bytes": 0}},
+        delta_version=delta_version,
+    )
+    if scan is None:
+        raise HTTPException(status_code=500, detail=f"Could not read data collection {dc_id}.")
+    schema = scan.collect_schema()
+    if y_column is not None:
+        if y_column not in schema.names():
+            raise HTTPException(
+                status_code=404, detail=f"Column '{y_column}' not found in data collection {dc_id}."
+            )
+        if not schema[y_column].is_numeric():
+            raise HTTPException(status_code=400, detail=f"Column '{y_column}' is not numeric.")
+    wanted = [
+        c
+        for c in (group_source_columns(groups) | ({y_column} if y_column else set()))
+        if c in schema.names()
+    ]
+    return scan.select([pl.col(c) for c in wanted]).collect()
+
+
+@dashboards_endpoint_router.post("/compare_figure/{dashboard_id}")
+async def compare_figure_endpoint(
+    dashboard_id: PyObjectId,
+    request: dict,
+    current_user: User = Depends(get_user_or_anonymous),
+    access_token: Annotated[str | None, Depends(oauth2_scheme_optional)] = None,
+):
+    """A temporary figure comparing one measure across a reader's label (#1376).
+
+    Request body (nothing else is accepted; see
+    ``services.figure.compare.sanitize_compare_request``):
+        {"type": "box" | "violin" | "bar" | "count", "dc_id": str,
+         "y_column": str (a numeric column; unused by "count"),
+         "groups": [{"name", "column_name", "values", "color", "dc_id"}, ...],
+         "theme": "light" | "dark",
+         "as_of_version": str, "data_versions": {"<dc_id>": int | null}}
+
+    Response: ``{"figure": <plotly dict>, "metadata": {type, rows, group_status}}``.
+
+    Read-only and session-bound: nothing is stored and the dashboard definition
+    never changes. The body never carries a figure, a component definition or
+    code; the server draws the figure itself. Viewer permission on the dashboard;
+    ``dc_id`` must belong to its project. The groups are pointed at ``dc_id``
+    through the project's declared links, like any figure's, and the pins resolve
+    as for ``filter_options``.
+    """
+    from depictio.api.v1.services.figure.compare import (
+        CompareRequestError,
+        build_compare_figure,
+        sanitize_compare_request,
+    )
+
+    try:
+        params = sanitize_compare_request(request)
+    except CompareRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    dc_id = params["dc_id"]
+
+    def _run() -> dict[str, Any]:
+        dashboard_data = _viewable_dashboard(dashboard_id, current_user)
+        project_id = dashboard_data.get("project_id")
+        dc_info = _project_collections(project_id).get(dc_id)
+        if dc_info is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Data collection {dc_id} is not part of this dashboard's project.",
+            )
+        groups, status = _resolve_group_defs(
+            params["groups"], dc_id, project_id, access_token, "figure"
+        )
+        frame = _compare_frame(
+            dc_id=dc_id,
+            dc_info=dc_info,
+            y_column=params["y_column"],
+            groups=groups,
+            delta_version=_data_pins(request, dashboard_data).for_dc(dc_id),
+        )
+        figure = build_compare_figure(
+            frame, params["type"], params["y_column"], groups, params["theme"]
+        )
+        return {
+            "figure": figure,
+            "metadata": {"type": params["type"], "rows": frame.height, "group_status": status},
+        }
+
+    return await run_in_threadpool(_run)
+
+
 @dashboards_endpoint_router.post("/resolve_groups/{dashboard_id}")
 async def resolve_groups_endpoint(
     dashboard_id: PyObjectId,

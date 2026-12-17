@@ -141,6 +141,8 @@ export type {
   MarkdownRendering,
 } from './components/markdownCheatsheet';
 export { formatTextValue, hasLiveValues, splitPlaceholders } from './components/textValues';
+export { listTextVariables } from './components/textVariables';
+export type { TextVariableRow } from './components/textVariables';
 export type { TextSegment } from './components/textValues';
 export { default as JBrowseRenderer } from './components/JBrowseRenderer';
 export { default as MultiQCRenderer } from './components/MultiQCRenderer';
@@ -2058,3 +2060,7 @@ export {
 export { CategoryCellStyleContext } from './components/tableCategoryCell';
 export type { CategoryCellStyle } from './components/tableCategoryCell';
 export { appPathname, appUrl, BASE_PATH, stripBasePath, withBasePath } from './basePath';
+export { COMPARE_TYPES, compareGroups, numericMeasures } from './compareFigure';
+export type { CompareGroup } from './compareFigure';
+export { fetchCompareFigure } from './api';
+export type { CompareFigureResponse, CompareType } from './api';

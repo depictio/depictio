@@ -1532,6 +1532,7 @@ export async function fetchAnnotationTables() {
 }
 export const saveDashboardAnnotations = refuse(`Annotations are ${READ_ONLY}.`);
 export const saveSharedLabels = refuse(`Shared labels are ${READ_ONLY}.`);
+export const fetchCompareFigure = refuse(`Comparison figures are ${READ_ONLY}.`);
 export const fetchTableEditStatus = refuse(`Table editing is ${READ_ONLY}.`);
 export const fetchTableForEdit = refuse(`Table editing is ${READ_ONLY}.`);
 export const patchTableCells = refuse(`Table editing is ${READ_ONLY}.`);

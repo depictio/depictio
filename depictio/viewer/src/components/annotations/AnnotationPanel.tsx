@@ -83,6 +83,7 @@ import LabelColumnHeader, {
   type LabelColumnActions,
   type LabelColumnKind,
 } from './LabelColumnHeader';
+import CompareFigureModal, { type MeasureCollection } from './CompareFigureModal';
 import './AnnotationPanel.css';
 import {
   cachedEditStatus,
@@ -151,6 +152,8 @@ export interface AnnotationPanelProps {
   groups: SelectionGroup[];
   /** A real write landed: re-render the dashboard. */
   onDataWritten: () => void;
+  /** Tables a comparison's measure may come from. */
+  measureCollections?: MeasureCollection[];
 }
 
 /**
@@ -170,6 +173,7 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
   state,
   groups,
   onDataWritten,
+  measureCollections = [],
 }) => {
   const scheme = useComputedColorScheme('light');
   const { annotations, setAnnotations } = state;
@@ -515,6 +519,9 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
       activeColumnId: base.activeColumnId === id ? null : base.activeColumnId,
     });
   };
+  // The label column whose temporary comparison figure is open: in this page's
+  // memory only, like the labels.
+  const [compareFigureFor, setCompareFigureFor] = useState<string | null>(null);
   const toggleCompare = (id: string) => {
     const base = ensureBound();
     if (!base) return;
@@ -1177,6 +1184,7 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
           canShare,
           saveBlocked: writeBlocked,
           onCompare: () => toggleCompare(c.id),
+          onCompareFigure: () => setCompareFigureFor(c.id),
           onRename: () => setNaming({ id: c.id, value: c.name, error: null }),
           onKeepOnAccount: () => keepOnAccount(c.id),
           onShare: () => shareColumn(c.id),
@@ -1626,6 +1634,13 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
         </>
       )}
 
+      <CompareFigureModal
+        dashboardId={dashboardId}
+        column={(bound?.columns ?? []).find((c) => c.id === compareFigureFor) ?? null}
+        collections={measureCollections}
+        pins={pins}
+        onClose={() => setCompareFigureFor(null)}
+      />
       <Modal
         opened={naming !== null}
         onClose={() => setNaming(null)}
