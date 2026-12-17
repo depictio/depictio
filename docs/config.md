@@ -208,7 +208,14 @@ If you are defining a `JBrowse2` type data collection, you need to provide the f
 - **Description**: Location of the JBrowse template for the data collection.
 - **Required**: No
 
-## Server settings
+## Server settings: ingestion watchdog
+
+Under `depictio local up`'s threads pool (macOS) Celery enforces no time limit and cannot cancel a running task, so a hung task would hold its worker and leave its ingestion "running". A prefork worker (Linux, Docker, Kubernetes) keeps Celery's 2 h soft time limit and its cancel, which interrupt the work itself, so the watchdog below is not used there.
+
+- `DEPICTIO_INGESTION_STEP_DEADLINE_SECONDS` (default `7200`, `0` disables): on the threads pool, a browser-triggered ingestion stops waiting for a scan, data collection or join step after this long, marks it `failed` and fails the run. The step's thread cannot be killed; it is told to stop and writes nothing more (it stops at its next Delta commit or API write). The same watchdog makes a cancel of the job stop the run, and heartbeats the run while it waits.
+- `DEPICTIO_MONITORING_INGESTION_STEP_STALE_AFTER_MINUTES` (default `240`, `0` disables): a `running` step of a browser-triggered run whose run has reported nothing for this long (its worker was lost) is marked `failed`, and the run with it, the next time the admin monitoring view is read. The value is never below the step deadline plus 30 minutes, so a slow step is the task's to fail. CLI-driven runs are left to `DEPICTIO_MONITORING_INGESTION_STALE_AFTER_HOURS` (default `24`).
+
+## Server settings: code-mode memory
 
 ### `DEPICTIO_CODE_MODE_MAX_MEMORY_MB`
 

@@ -1312,18 +1312,30 @@ def client_aggregate_data(
         try:
             files, lazy_frames = _read(set(plan.run_tags))
             aggregated_df = _collect(lazy_frames, probe.schema if probe else None)
-        except NoFilesForRunsError:
+        except NoFilesForRunsError as exc:
             if attach is None:
-                raise
-            # The attached run brings no file of this collection (a file
-            # shared by every run, or a step that did not run there): the
-            # table already holds everything, and writing it again would
-            # only record a commit that changes nothing.
-            message = "the attached run brings no file of its own to it"
-            rich_print_checked_statement(
-                f"Left {escape(data_collection.data_collection_tag)} unchanged: {message}", "info"
-            )
-            return {"result": "success", "skipped": True, "message": f"Left unchanged: {message}."}
+                # Every file of a changed run is gone (#1381): the rows it left
+                # cannot be written, so rebuild the table from the files that remain.
+                logger.warning(
+                    f"{data_collection.data_collection_tag}: {exc}. Rebuilding every run instead."
+                )
+                plan = ScopedWritePlan(scoped=False, declined=str(exc))
+                files, lazy_frames = _read(None)
+            else:
+                # The attached run brings no file of this collection (a file
+                # shared by every run, or a step that did not run there): the
+                # table already holds everything, and writing it again would
+                # only record a commit that changes nothing.
+                message = "the attached run brings no file of its own to it"
+                rich_print_checked_statement(
+                    f"Left {escape(data_collection.data_collection_tag)} unchanged: {message}",
+                    "info",
+                )
+                return {
+                    "result": "success",
+                    "skipped": True,
+                    "message": f"Left unchanged: {message}.",
+                }
         except (SchemaConflictError, NoFilesForRunsError) as exc:
             # Both are found before anything large is read: the type conflict
             # from the lazy frames' headers, the empty fetch from the file list.

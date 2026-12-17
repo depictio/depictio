@@ -1983,6 +1983,16 @@ class MonitoringConfig(BaseSettings):
         "swept; keep this above the longest silent stretch of one step (a single large "
         "Delta write, for instance). 0 disables the sweep.",
     )
+    ingestion_step_stale_after_minutes: int = Field(
+        default=240,
+        description="Mark a browser-triggered ingestion step still 'running' as 'failed' once "
+        "its run has seen no write for this many minutes (the worker was lost, e.g. the local "
+        "stack was restarted), so the UI stops showing it as running. The task's watchdog "
+        "heartbeats while it waits on a step (threads pool), and the effective value is never below "
+        "`DEPICTIO_INGESTION_STEP_DEADLINE_SECONDS` + 30 min, so a slow step is the task's "
+        "to fail, not the sweep's. CLI-driven runs are not covered (see "
+        "`ingestion_stale_after_hours`). 0 disables it.",
+    )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_MONITORING_")
 
@@ -2102,6 +2112,18 @@ class IngestionConfig(BaseSettings):
             "resolve (symlinks followed) inside one of these roots, and so must every file "
             "the scan registers. Empty by default, which refuses every trigger."
         ),
+    )
+
+    step_deadline_seconds: int = Field(
+        default=7200,
+        description="Longest a browser-triggered ingestion waits for one step (a workflow scan, "
+        "one data collection, the joins). Past it the step is marked failed and the task "
+        "returns, so a hung step (a stuck MultiQC parse, a stalled S3 read) does not hold its "
+        "worker thread: the threads pool of `depictio local up` has no Celery time limit. "
+        "The stuck thread cannot be killed: it is told to stop and writes nothing more (it "
+        "stops at its next Delta commit or API write). Only used where Celery cannot "
+        "interrupt the task (the threads pool); a prefork worker keeps the task's soft time "
+        "limit instead. 0 disables it.",
     )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_INGESTION_")

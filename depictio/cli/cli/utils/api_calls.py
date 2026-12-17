@@ -10,6 +10,7 @@ import typer
 from pydantic import validate_call
 from rich.markup import escape
 
+from depictio.cli.cli.utils.abort import in_current_context
 from depictio.cli.cli.utils.common import (
     generate_api_headers,
     get_http_client,
@@ -440,7 +441,12 @@ def api_create_files_chunked(
     responses: list[httpx.Response] = []
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [
-            executor.submit(api_create_files, files=chunk, CLI_config=CLI_config, update=update)
+            executor.submit(
+                in_current_context(api_create_files),
+                files=chunk,
+                CLI_config=CLI_config,
+                update=update,
+            )
             for chunk in chunks
         ]
         for future in as_completed(futures):
@@ -477,7 +483,7 @@ def _delete_concurrently(
         return sum(deleted_one(item) for item in ids)
 
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        return sum(executor.map(deleted_one, ids))
+        return sum(executor.map(in_current_context(deleted_one), ids))
 
 
 def _delete_batch_or_fallback(

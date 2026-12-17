@@ -39,6 +39,7 @@ import polars as pl
 from deltalake import DeltaTable
 from deltalake.exceptions import TableNotFoundError
 
+from depictio.cli.cli.utils.abort import raise_if_aborted
 from depictio.cli.cli_logging import logger
 from depictio.models.models.s3 import PolarsStorageOptions
 
@@ -916,6 +917,8 @@ def _write_versioned(
     )
     from deltalake import write_deltalake
 
+    # The commit point: a step the server gave up on (#1402) must not write.
+    raise_if_aborted(f"Delta write to {destination_file}")
     try:
         write_deltalake(
             _delta_uri(destination_file),

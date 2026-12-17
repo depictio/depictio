@@ -26,6 +26,8 @@ def runs():
         patch.object(store, "settings") as settings,
     ):
         settings.monitoring.ingestion_stale_after_hours = 24
+        settings.monitoring.ingestion_step_stale_after_minutes = 0
+        settings.ingestion.step_deadline_seconds = 0
         yield collection
 
 
