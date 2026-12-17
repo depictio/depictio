@@ -861,9 +861,14 @@ async def _select_output(ctx: ShotContext, output_id: str, render_index: int | N
     panel = ctx.page.locator(f'[data-testid="catalog-preview-panel"][data-output-id="{output_id}"]')
     await panel.wait_for(state="visible", timeout=20_000)
     if render_index is not None:
+        # Two levels: the kind holding the render, then its pill when the kind has several.
         await ctx.page.locator(
-            f'[data-testid="catalog-render-tab"][data-render-index="{render_index}"]'
+            f'[data-testid="catalog-render-kind"][data-render-indices~="{render_index}"]'
         ).click()
+        if await panel.get_attribute("data-selected-index") != str(render_index):
+            await ctx.page.locator(
+                f'[data-testid="catalog-render-tab"][data-render-index="{render_index}"]'
+            ).click()
         await panel.and_(ctx.page.locator(f'[data-selected-index="{render_index}"]')).wait_for(
             state="visible", timeout=20_000
         )
