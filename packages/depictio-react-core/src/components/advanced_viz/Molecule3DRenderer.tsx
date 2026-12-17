@@ -9,7 +9,7 @@ import {
   useMantineTheme,
 } from '@mantine/core';
 
-import { fetchAdvancedVizData, InteractiveFilter, StoredMetadata } from '../../api';
+import { fetchAdvancedVizData, fetchUniqueValues, InteractiveFilter, StoredMetadata } from '../../api';
 import { mantineCategoricalPalette, resolveCategoricalPalette, plotOverflow, stableColorMap } from '../../colors';
 import { useHighlight, usePublishHighlight } from '../../highlight/bus';
 import { useSharedOpeningEntity } from '../../highlight/openingEntity';
@@ -83,7 +83,13 @@ import { type FollowBounds, useStructureZoomFollow } from './molecule/zoomFollow
 import { textKey, type TextResidue } from './molecule/sequenceLines';
 import { plddtIsFractional } from './protein/residueColours';
 import { chainRangeToConcat, concatRangeToChain } from './protein/alignment';
-import { chainSelectionFilter, withoutOwnChainPick } from './protein/rendererData';
+import {
+  chainSelectionFilter,
+  compareEntityNames,
+  scopeToEntity,
+  withoutOwnChainPick,
+} from './protein/rendererData';
+import { ENTITY_LIST_LIMIT } from './protein/useEntityPicker';
 
 type Layout = 'structure' | 'structure_sequence' | 'structure_msa' | 'structure_text';
 
@@ -370,6 +376,88 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
     () => residueEntityFromFilters(filters, entityCol),
     [filters, entityCol],
   );
+
+  // Every entity of the table, for the picker. Past the size the server
+  // serves whole, a read no filter narrows to one entity gets the lead
+  // entity's rows only (#1491), so the rows no longer list them all. The
+  // list is the column's distinct values, as the other protein tiles read it.
+  const [listedEntities, setListedEntities] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (fileMode || !metadata.dc_id || !entityCol) {
+      setListedEntities(null);
+      return undefined;
+    }
+    let cancelled = false;
+    fetchUniqueValues(metadata.dc_id, entityCol, null, null, ENTITY_LIST_LIMIT)
+      .then((values) => {
+        if (cancelled) return;
+        const clean = Array.from(
+          new Set(values.filter((v) => v != null && v !== '').map(String)),
+        );
+        setListedEntities(clean.sort(compareEntityNames));
+      })
+      .catch(() => {
+        if (!cancelled) setListedEntities(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fileMode, metadata.dc_id, entityCol, refreshTick]);
+
+  // A picked entity the rows do not hold is read on its own, scoped to it, so
+  // the tile's main read (and the opening it shares with the other protein
+  // tiles) stays as it was.
+  const pickedOutsideRows =
+    !fileMode &&
+    Boolean(entityCol) &&
+    pickedEntity !== null &&
+    fromFilters === null &&
+    !rowsLoading &&
+    !rowEntities.includes(pickedEntity);
+  const [pickedFrame, setPickedFrame] = useState<{
+    entity: string;
+    rows: Record<string, unknown[]>;
+  } | null>(null);
+  useEffect(() => {
+    if (!pickedOutsideRows || !pickedEntity || !metadata.wf_id || !metadata.dc_id) return undefined;
+    let cancelled = false;
+    fetchAdvancedVizData({
+      wfId: metadata.wf_id,
+      dcId: metadata.dc_id,
+      columns: fetchCols,
+      filters: scopeToEntity(filtersForFetch, index, metadata.dc_id, entityCol, pickedEntity),
+      vizKind: 'molecule_3d',
+      roles: entityCol ? { position: positionCol, entity: entityCol } : { position: positionCol },
+    })
+      .then((res) => {
+        if (!cancelled) setPickedFrame({ entity: pickedEntity, rows: res.rows });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setRowsError(errorMessage(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // The JSON keys stand for the arrays' content.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    pickedOutsideRows,
+    pickedEntity,
+    metadata.wf_id,
+    metadata.dc_id,
+    JSON.stringify(fetchCols),
+    JSON.stringify(filtersForFetch),
+    positionCol,
+    entityCol,
+    refreshTick,
+  ]);
+  const pickedRows = useMemo(
+    () =>
+      pickedOutsideRows && pickedFrame && pickedFrame.entity === pickedEntity
+        ? parseResidueRows(pickedFrame.rows, cols)
+        : null,
+    [pickedOutsideRows, pickedFrame, pickedEntity, cols],
+  );
   // Proteins the resolver has nothing to draw (resolve mode: no accession, no
   // gene, and a sequence longer than ESMFold folds). Only the automatic
   // choices below steer clear of them; a filter or a pick is honoured as is.
@@ -404,7 +492,8 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
     fromFilters,
     picked: pickedEntity,
     rowEntities,
-    available,
+    // A pick read on its own is drawable once its rows are in.
+    available: pickedRows && pickedEntity ? [...available, pickedEntity] : available,
     opening,
     unrenderable,
   });
@@ -415,8 +504,11 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
       ? fromFilters
       : null;
   const entityRows = useMemo(
-    () => rowsForEntity(rows, entity, hasEntityColumn),
-    [rows, entity, hasEntityColumn],
+    () =>
+      pickedRows && entity === pickedEntity
+        ? pickedRows
+        : rowsForEntity(rows, entity, hasEntityColumn),
+    [pickedRows, pickedEntity, rows, entity, hasEntityColumn],
   );
 
   const ask = useMemo(() => {
@@ -1222,7 +1314,14 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
   // ---- Controls -------------------------------------------------------------------
   // Encoding tier: which protein, what the colour means, how it is drawn and
   // what sits beside it. Marks, labels, following and spin are the second tier.
-  const entityOptions = useMemo(() => available.map((e) => ({ value: e, label: e })), [available]);
+  // The table's whole list when it is known (see `listedEntities`), with the
+  // drawable ones it may lack.
+  const entityOptions = useMemo(() => {
+    const names = listedEntities
+      ? Array.from(new Set([...listedEntities, ...available])).sort(compareEntityNames)
+      : available;
+    return names.map((e) => ({ value: e, label: e }));
+  }, [listedEntities, available]);
   const colourOptions = COLOUR_MODES.filter(
     (m) =>
       (m.value !== 'value' || Boolean(config.value_col)) &&

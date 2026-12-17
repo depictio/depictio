@@ -162,6 +162,10 @@ const SPARSE_POINTS_CAP = 1500;
 const DEFAULT_DENSITY_BINS = 60;
 // Opacity kept by the points on the side of the guide not being looked at.
 const DIMMED_OPACITY = 0.2;
+// Opacity kept by the points a pick leaves out. Higher than the guide's: a
+// selector scatter is used to pick the next point, so the others must stay
+// readable: they keep most of their colour, and the picked ones grow.
+const UNPICKED_OPACITY = 0.75;
 // How much bigger a point named by a filter on the selection column is drawn:
 // a diameter factor for fixed-size markers, an area factor when a size column
 // drives them (Plotly scales area there).
@@ -498,9 +502,11 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
     const pointOpacity = (pts: typeof points): number | number[] =>
       highlighted || marked
         ? pts.map((p) =>
-            (highlighted && !highlighted(p)) || (marked && !marked(p))
+            highlighted && !highlighted(p)
               ? opacity * DIMMED_OPACITY
-              : opacity,
+              : marked && !marked(p)
+                ? opacity * UNPICKED_OPACITY
+                : opacity,
           )
         : opacity;
     const pointSize = (pts: typeof points): number | number[] => {
@@ -900,6 +906,14 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
       autosize: true,
     };
 
+    // A lasso or click selection is dimmed by Plotly itself, to 0.2 of the
+    // marker opacity unless the trace says otherwise: the points left out stay
+    // at the same level as those a pick leaves out.
+    for (const trace of data) {
+      if (String(trace.mode ?? '').includes('markers')) {
+        trace.unselected = { marker: { opacity: opacity * UNPICKED_OPACITY } };
+      }
+    }
     return { data, layout, highlightedCount };
   }, [
     points,
@@ -1199,9 +1213,15 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
   const highlightedData = useMemo(
     () =>
       highlightColumn && plotData
-        ? (applyHighlight(plotData, pickedKeys, { slot: 0, ringColor, hoverKey: tableHover }) as unknown[])
+        ? (applyHighlight(plotData, pickedKeys, {
+            slot: 0,
+            ringColor,
+            hoverKey: tableHover,
+            // The family list a reader picks the next one from: keep it legible.
+            dimOpacity: opacity * UNPICKED_OPACITY,
+          }) as unknown[])
         : plotData,
-    [plotData, highlightColumn, pickedKeys, ringColor, tableHover],
+    [plotData, highlightColumn, pickedKeys, ringColor, tableHover, opacity],
   );
   const { hoverKey } = highlight;
   const handleHover = useCallback(
