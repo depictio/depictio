@@ -68,7 +68,14 @@ export interface GroupRenderState {
   colorByGroup: boolean;
   /** Global "color by <real column>" override. The color map is the stable
    *  palette computed client-side from the column's unfiltered universe. */
-  colorByColumn?: { columnName: string; colorMap?: Record<string, string> };
+  colorByColumn?: {
+    columnName: string;
+    colorMap?: Record<string, string>;
+    /** A collection that carries the column. Only a tile with no such column of
+     *  its own needs it (a MultiQC report is narrowed on its samples through a
+     *  link from this collection); the render request does not send it. */
+    dcId?: string;
+  };
   /** Omitted means "color" (the default overlay display). */
   display?: GroupingDisplay;
   /** Groups mode only: false drops ungrouped rows ("Other") from figures

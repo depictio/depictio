@@ -71,6 +71,42 @@ describe('planMultiQCGroups', () => {
     }
   });
 
+  describe('a categorical column of the metadata (Color by column)', () => {
+    const byColumn = (extra: Partial<GroupRenderState> = {}): GroupRenderState => ({
+      groups: [],
+      colorByGroup: false,
+      display: 'facet',
+      colorByColumn: {
+        columnName: 'habitat',
+        colorMap: { forest: '#2b8a3e', lake: '#1c7ed6' },
+        dcId: 'meta1',
+      },
+      ...extra,
+    });
+
+    it('names the collection the column lives on in every panel, so the server can reach the samples', () => {
+      const plan = planMultiQCGroups(byColumn(), [], false);
+      expect(plan.kind).toBe('split');
+      if (plan.kind !== 'split') return;
+      expect(plan.panels.map((p) => p.name)).toEqual(['forest', 'lake']);
+      for (const panel of plan.panels) {
+        for (const c of panel.constraints) expect(c.metadata?.dc_id).toBe('meta1');
+      }
+    });
+
+    it('does the same for the bands and the overlay', () => {
+      const overlay = byColumn({ display: 'color' });
+      for (const isGeneralStats of [true, false]) {
+        const plan = planMultiQCGroups(overlay, [], isGeneralStats);
+        expect(['bands', 'overlay']).toContain(plan.kind);
+        if (plan.kind !== 'bands' && plan.kind !== 'overlay') return;
+        for (const panel of plan.panels) {
+          for (const c of panel.constraints) expect(c.metadata?.dc_id).toBe('meta1');
+        }
+      }
+    });
+  });
+
   it('carries showOther=false to the bands', () => {
     const plan = planMultiQCGroups(groups(2, { display: 'color', showOther: false }), [], true);
     expect(plan).toMatchObject({ kind: 'bands', showOther: false });
