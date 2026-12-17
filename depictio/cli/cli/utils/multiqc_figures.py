@@ -85,6 +85,39 @@ def _patch_colorscale_alpha():
         setattr(ColorscaleValidator, "validate_coerce", original)
 
 
+# Where a figure says which view switches its plot config declares (#1501).
+SWITCHES_META_KEY = "depictio_switches"
+
+# Bumped when a stored figure lacks something the viewer now reads from it
+# (2: the view switches stamp). Part of the cache key, so figures rendered or
+# prerendered before are not served again: they are drawn anew, once.
+FIGURE_RENDER_VERSION = "2"
+
+
+def _switches_stamp(plot_obj: object) -> Optional[dict]:
+    """The view switches a MultiQC plot declares, or ``None`` when it has none.
+
+    Read from the plot itself (``cpswitch`` on bar plots, ``logswitch`` on line and
+    bar plots), so a report that turns them off draws no toggle. The viewer redraws
+    the figure from this stamp alone: ``axes`` are the axes the switches act on.
+    """
+    cp = bool(getattr(plot_obj, "add_pct_tab", False))
+    log = bool(getattr(plot_obj, "add_log_tab", False))
+    if not (cp or log):
+        return None
+    pconfig = getattr(plot_obj, "pconfig", None)
+    return {
+        "cp": cp,
+        "log": log,
+        "pct_active": bool(getattr(plot_obj, "p_active", False)),
+        "log_active": bool(getattr(plot_obj, "l_active", False)),
+        "counts_label": getattr(pconfig, "cpswitch_counts_label", "Counts"),
+        "percent_label": getattr(pconfig, "cpswitch_percent_label", "Percentages"),
+        "log_label": getattr(pconfig, "logswitch_label", "Log10"),
+        "axes": list(getattr(plot_obj, "axis_controlled_by_switches", None) or []),
+    }
+
+
 def multiqc_figure_cache_key(
     s3_locations: List[str],
     module: str,
@@ -106,6 +139,7 @@ def multiqc_figure_cache_key(
     """
     sorted_locations = sorted(s3_locations)
     key_parts = [
+        FIGURE_RENDER_VERSION,
         "|".join(sorted_locations),
         module,
         plot,
@@ -166,4 +200,8 @@ def build_multiqc_figure(
         height=None,
         margin=dict(t=60, l=60, r=60, b=60),
     )
+    stamp = _switches_stamp(plot_obj)
+    if stamp:
+        meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+        fig.update_layout(meta={**meta, SWITCHES_META_KEY: stamp})
     return fig

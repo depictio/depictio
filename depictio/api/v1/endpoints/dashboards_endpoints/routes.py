@@ -6485,6 +6485,21 @@ def _resolve_selected_keys(component: dict) -> tuple[str | None, str | None, str
     return module, plot, dataset, is_gs
 
 
+def _check_reader_dataset(asked: object, dc_id: object, plot: str | None) -> str:
+    """The dataset a render request asks for, when the plot has it; else a 400."""
+    from depictio.api.v1.endpoints.multiqc_endpoints.utils import (
+        fetch_multiqc_builder_options_sync,
+    )
+
+    offered: list[str] = []
+    if isinstance(asked, str) and dc_id and plot:
+        datasets = fetch_multiqc_builder_options_sync(str(dc_id)).get("datasets") or {}
+        offered = [str(d) for d in datasets.get(plot) or []]
+    if not isinstance(asked, str) or asked not in offered:
+        raise HTTPException(status_code=400, detail="This plot has no such dataset.")
+    return asked
+
+
 def _empty_gs_stub_figure(
     selected_module: str | None,
     selected_plot: str | None,
@@ -7096,6 +7111,18 @@ def render_multiqc_endpoint(
 
     dc_id = component.get("dc_id") or component.get("data_collection_id")
 
+    # A reader may show another dataset of the same plot (the tile's view
+    # menu); the stored one stays the default. Only a dataset the reports
+    # list for this plot is accepted.
+    asked_dataset = request.get("dataset")
+    # Only the stored dataset is prerendered: another one a reader picks is
+    # built on its own, like a pinned report set, or the poll never ends.
+    reader_dataset = False
+    if asked_dataset is not None and not is_gs:
+        asked_dataset = _check_reader_dataset(asked_dataset, dc_id, selected_plot)
+        reader_dataset = asked_dataset != selected_dataset
+        selected_dataset = asked_dataset
+
     # Prefer live MongoDB resolution when dc_id is known so append/replace
     # mutations are picked up immediately (the component's stored snapshot
     # `s3_locations` goes stale otherwise — that's what made the figure
@@ -7378,7 +7405,7 @@ def render_multiqc_endpoint(
                     # ``set_nx``-locked prerender task and 202 so the React poll
                     # loop retries once the figure lands on disk/Redis.
                     rebuild_lock_key = f"multiqc:prerender_build_lock:dc={dc_id}"
-                    if pinned_differs:
+                    if pinned_differs or reader_dataset:
                         _start_pinned_multiqc_build(
                             cache,
                             dc_id,
@@ -7395,7 +7422,9 @@ def render_multiqc_endpoint(
                                 "status": "preparing",
                                 "dc_id": str(dc_id),
                                 "component_id": component_id,
-                                "message": "MultiQC figure of the selected version is being prepared.",
+                                "message": "MultiQC figure of the selected version is being prepared."
+                                if pinned_differs
+                                else "MultiQC figure of the selected dataset is being prepared.",
                             },
                         )
                     if dc_id and cache.get(rebuild_lock_key) is None:

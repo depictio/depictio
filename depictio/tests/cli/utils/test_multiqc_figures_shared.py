@@ -34,7 +34,10 @@ def test_cache_key_is_order_independent():
 
 
 def test_cache_key_golden_value():
-    """Pin the exact key format so already-cached figures keep resolving."""
+    """Pin the exact key format so already-cached figures keep resolving.
+
+    A change here re-renders every stored figure once: only on purpose, by
+    bumping ``FIGURE_RENDER_VERSION``."""
     key = multiqc_figure_cache_key(
         ["s3://bucket/dc/hash/multiqc.parquet"],
         "fastqc",
@@ -43,7 +46,7 @@ def test_cache_key_golden_value():
         "light",
         dc_id="DC1",
     )
-    assert key == "multiqc:figure:dc=DC1:2734826375549f6f"
+    assert key == "multiqc:figure:dc=DC1:065770808976263d"
 
 
 def test_cache_key_varies_by_theme_dataset_filter_dc():

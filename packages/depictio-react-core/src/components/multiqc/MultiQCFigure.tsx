@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Paper, Text, Stack, useMantineColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 
-import { renderMultiQC, InteractiveFilter, StoredMetadata } from '../../api';
+import { fetchMultiQCBuilderOptionsShared, renderMultiQC, InteractiveFilter, StoredMetadata } from '../../api';
 import { useInView } from '../../hooks/useInView';
 import { useDataVersionRequest } from '../../dataVersions';
 import { useChangeMark, useNewsSplitGroups } from '../../changeMarks';
@@ -38,6 +38,9 @@ import {
   withSampleCustomdata,
 } from '../../annotations/multiqc';
 import MultiQCGeneralStats from './MultiQCGeneralStats';
+import MultiQCSwitchToggle from './MultiQCSwitchToggle';
+import { applySwitches, readSwitches, switchDefaults } from './multiqcSwitches';
+import type { MultiQCSwitches, MultiQCView } from './multiqcSwitches';
 import { multiqcLogoSrc } from '../Glyph';
 import { rowsForHeight, useContentDemand } from '../autofit';
 import { appUrl } from '../../basePath';
@@ -69,6 +72,18 @@ interface MultiQCFigureProps {
   sortMenu?: React.ReactNode;
   /** What the drawn plot offers the sort menu. */
   onSortInfo?: (info: { sortable: boolean; groups: boolean }) => void;
+  /** Counts/Percentages and Log10 (#1501): the switches the plot declares, as
+   *  the figure reports them, and the reader's view. Owned by the wrapper so a
+   *  Split's panels share one. */
+  switches?: MultiQCSwitches | null;
+  switchView?: MultiQCView | null;
+  onSwitches?: (switches: MultiQCSwitches | null) => void;
+  onSwitchView?: (view: MultiQCView) => void;
+  /** Where a tile takes the plot view and sort menus: its action row. Without
+   *  it (a highlight, an embed) they stay in the figure's header. */
+  onTileActions?: (actions: React.ReactNode | null) => void;
+  /** The dataset a reader picked in the view menu; the stored one when unset. */
+  dataset?: string | null;
 }
 
 const NOOP = (): void => {};
@@ -102,6 +117,41 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   // side's sample filter appended, which the render route resolves like the
   // dashboard's own "Sample ID" filter.
   const meta = props.metadata as Record<string, unknown>;
+  // Counts/Percentages and Log10 (#1501): a reader's view, never saved.
+  const [switches, setSwitches] = useState<MultiQCSwitches | null>(null);
+  const [pickedView, setPickedView] = useState<MultiQCView | null>(null);
+  const switchView = pickedView ?? (switches ? switchDefaults(switches) : null);
+  const onTileActions = props.bare ? undefined : props.onTileActions;
+  // The plot's datasets (MultiQC's tabs): the one picked at creation is the
+  // default, a reader may show another. A view setting, never saved.
+  const selection = readMultiqcSelection(meta);
+  const [datasets, setDatasets] = useState<string[]>([]);
+  const [pickedDataset, setPickedDataset] = useState<string | null>(null);
+  const dcForOptions = String(meta.dc_id ?? meta.data_collection_id ?? '');
+  useEffect(() => {
+    if (props.bare || isGeneralStats || !dcForOptions || !selection.plot) return;
+    let cancelled = false;
+    fetchMultiQCBuilderOptionsShared(dcForOptions)
+      .then((opts) => {
+        if (!cancelled) setDatasets(opts.datasets?.[selection.plot as string] ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setDatasets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.bare, isGeneralStats, dcForOptions, selection.plot]);
+  const shownDataset = pickedDataset ?? selection.dataset ?? datasets[0] ?? null;
+  const datasetMenu = datasets.length > 1 ? { datasets, dataset: shownDataset, onDataset: setPickedDataset } : null;
+  // On a tile, the menus go to its action row and the header draws neither.
+  const switchProps = {
+    dataset: pickedDataset,
+    switches,
+    switchView,
+    onSwitches: setSwitches,
+    onSwitchView: onTileActions ? undefined : setPickedView,
+  };
   const dcId = String(meta.dc_id ?? meta.data_collection_id ?? '');
   const splitGroups = useNewsSplitGroups(props.bare ? null : dcId);
   // Two sides mean the Split: the whole report first, as for the runs.
@@ -119,10 +169,29 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
       setSortInfo((prev) => (prev.sortable === info.sortable && prev.groups === info.groups ? prev : info)),
     [],
   );
+  const sortable = !props.bare && !isGeneralStats && sortInfo.sortable;
   const sortMenu =
-    !props.bare && !isGeneralStats && sortInfo.sortable ? (
+    sortable && !onTileActions ? (
       <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" />
     ) : null;
+  useEffect(() => {
+    if (!onTileActions) return;
+    const view = Boolean(switches && switchView) || datasetMenu !== null;
+    // One menu for everything a reader may change in how the plot is drawn.
+    onTileActions(
+      view || sortable ? (
+        <MultiQCSwitchToggle
+          switches={switches}
+          view={switchView}
+          onChange={setPickedView}
+          {...datasetMenu}
+          sortMenu={sortable ? { sort, onChange: setSort, groupsKnown: sortInfo.groups, kind: 'multiqc' } : null}
+          tileAction
+        />
+      ) : null,
+    );
+  }, [onTileActions, switches, switchView, sortable, sort, sortInfo.groups, datasetMenu?.dataset, datasets]);
+  useEffect(() => () => onTileActions?.(null), [onTileActions]);
   const { groupRender: linkedGroups } = useGroupsForDc(analysis, props.dashboardId, dcId || undefined);
   const plan = useMemo(
     () => planMultiQCGroups(analysis ? linkedGroups : undefined, props.filters, isGeneralStats),
@@ -182,6 +251,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
     return (
       <MultiQCSplit
         {...props}
+        {...switchProps}
         panels={panels}
         isGeneralStats={isGeneralStats}
         sort={sort}
@@ -195,6 +265,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
       <MultiQCSplit
         key={panelsKey}
         {...props}
+        {...switchProps}
         panels={plan.panels}
         isGeneralStats={isGeneralStats}
         sort={sort}
@@ -222,6 +293,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   return (
     <MultiQCFigureBody
       {...props}
+      {...switchProps}
       filters={filters}
       badge={badge}
       sort={sort}
@@ -247,6 +319,9 @@ const MultiQCSplit: React.FC<
     badge: _badge,
     onSignature: _sig,
     sortMenu,
+    switches,
+    switchView,
+    onSwitchView,
     ...rest
   } = props;
   const titleText = multiqcTitle(props.metadata);
@@ -276,11 +351,18 @@ const MultiQCSplit: React.FC<
       radius="md"
       style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}
     >
-      {(titleText || sortMenu) && (
+      {(titleText || sortMenu || switches) && (
         <Group gap="xs" mb="xs" wrap="nowrap" justify="space-between">
-          <Text fw={600} size="sm">
-            {titleText}
-          </Text>
+          <Group gap="xs" wrap="nowrap">
+            {titleText && (
+              <Text fw={600} size="sm">
+                {titleText}
+              </Text>
+            )}
+            {switches && switchView && onSwitchView && (
+              <MultiQCSwitchToggle switches={switches} view={switchView} onChange={onSwitchView} />
+            )}
+          </Group>
           {sortMenu}
         </Group>
       )}
@@ -293,6 +375,8 @@ const MultiQCSplit: React.FC<
             <MultiQCFigureBody
               key={key}
               {...rest}
+              switches={switches}
+              switchView={switchView}
               filters={filters}
               bare
               onSignature={(sig) => reportSignature(key, sig)}
@@ -397,6 +481,11 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   sort = PLOT_SORT_DEFAULT,
   sortMenu,
   onSortInfo,
+  switches,
+  switchView,
+  onSwitches,
+  onSwitchView,
+  dataset,
 }) => {
   const [figure, setFigure] = useState<
     { data?: unknown[]; layout?: Record<string, unknown> } | null
@@ -436,7 +525,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       // position = priority) instead of firing every MultiQC panel at once —
       // mirrors FigureRenderer. Each 202-poll retry re-enqueues.
       enqueueFetch(
-        () => renderMultiQC(dashboardId, metadata.index, filters, theme, versionBody),
+        () => renderMultiQC(dashboardId, metadata.index, filters, theme, versionBody, dataset),
         metadata.layout?.y ?? 0,
       )
         .then((res) => {
@@ -474,7 +563,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       if (timeoutId !== null) clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardId, metadata.index, JSON.stringify(filters), theme, inView, refreshTick, versionKey]);
+  }, [dashboardId, metadata.index, JSON.stringify(filters), theme, inView, refreshTick, versionKey, dataset]);
 
   const titleText = bare ? '' : multiqcTitle(metadata);
 
@@ -495,16 +584,31 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   // client-side cost on big MultiQC figures.
   // Each point carries its sample in customdata, so marked points are stored
   // as sample ids (see annotations/multiqc.ts).
-  const sampleData = useMemo(
-    () => withSampleCustomdata((figure?.data as unknown[]) || []),
+  // The view the reader picked (#1501): the figure as the server sent it,
+  // redrawn in Counts/Percentages and/or Log10. Everything below reads this.
+  const reportSwitches = useRef(onSwitches);
+  reportSwitches.current = onSwitches;
+  const figureSwitches = useMemo(
+    () => readSwitches(figure?.layout as Record<string, unknown> | undefined),
     [figure],
+  );
+  useEffect(() => {
+    if (figure) reportSwitches.current?.(figureSwitches);
+  }, [figure, figureSwitches]);
+  const viewed = useMemo(
+    () => (figure && switchView ? applySwitches(figure, switchView as MultiQCView) : figure),
+    [figure, switchView],
+  );
+  const sampleData = useMemo(
+    () => withSampleCustomdata((viewed?.data as unknown[]) || []),
+    [viewed],
   );
 
   // Overlay of Analysis mode: each group's samples, as this plot names them,
   // read off the plot rendered for that group alone (the render a Split panel
   // makes, so the two agree on every sample). Fetched once the plot is drawn,
   // when the report's figures are known to be built.
-  const overlayKey = overlay ? JSON.stringify([overlay.panels, filters, theme, versionKey]) : '';
+  const overlayKey = overlay ? JSON.stringify([overlay.panels, filters, theme, versionKey, dataset]) : '';
   const [overlayMembers, setOverlayMembers] = useState<{ key: string; members: Set<string>[] | null } | null>(
     null,
   );
@@ -515,7 +619,8 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
     Promise.all(
       overlay.panels.map((panel) =>
         enqueueFetch(
-          () => renderMultiQC(dashboardId, metadata.index, panelFilters(filters, panel), theme, versionBody),
+          () =>
+            renderMultiQC(dashboardId, metadata.index, panelFilters(filters, panel), theme, versionBody, dataset),
           metadata.layout?.y ?? 0,
         ),
       ),
@@ -548,8 +653,8 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
     [overlay, members],
   );
   const sortedLayout = useMemo(
-    () => applyPlotSort(sampleData, (figure?.layout as Record<string, unknown>) ?? {}, sort, sortGroups),
-    [sampleData, figure, sort, sortGroups],
+    () => applyPlotSort(sampleData, (viewed?.layout as Record<string, unknown>) ?? {}, sort, sortGroups),
+    [sampleData, viewed, sort, sortGroups],
   );
   const sortable = figure != null && isSortable(sampleData);
   const reportSort = useRef(onSortInfo);
@@ -646,7 +751,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
         position: 'relative',
       }}
     >
-      {(titleText || badge || annotations.badges.length > 0 || sortMenu) && (
+      {(titleText || badge || annotations.badges.length > 0 || sortMenu || (!bare && figureSwitches)) && (
         <Group gap="xs" mb="xs" wrap="nowrap">
           {titleText && (
             <Text fw={600} size="sm">
@@ -655,6 +760,9 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
           )}
           {badge}
           {annotations.badges}
+          {!bare && figureSwitches && switchView && onSwitchView && (
+            <MultiQCSwitchToggle switches={figureSwitches} view={switchView} onChange={onSwitchView} />
+          )}
           {sortMenu && <div style={{ marginLeft: 'auto', paddingRight: 28 }}>{sortMenu}</div>}
         </Group>
       )}
