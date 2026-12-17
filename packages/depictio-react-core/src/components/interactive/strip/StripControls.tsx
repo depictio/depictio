@@ -36,6 +36,7 @@ import {
 import { isAlwaysSelected, isMultipleAlwaysSelected } from '../alwaysSelected';
 import { coerceBool } from '../CheckboxSwitchRenderer';
 import DatePickerRenderer from '../DatePickerRenderer';
+import { excludeFlag, excludeModeOf } from '../ExcludeSwitch';
 import {
   buildNumericScale,
   formatSliderValue,
@@ -115,8 +116,17 @@ export const StripCategorical: React.FC<StripControlProps> = ({
     type,
     isAlwaysSelected(metadata) && !isMultipleAlwaysSelected(metadata),
   );
+  // The bar offers no mode switch, but a pick keeps the mode the filter is in
+  // (declared in the YAML, or chosen on the panel's control).
+  const excluding = excludeModeOf(
+    metadata,
+    filters.find((f) => f.index === metadata.index),
+  );
   const emit = (next: string[]) =>
-    onFilterChange?.(filterEvent(metadata, chipFilterValue(next, type)));
+    onFilterChange?.({
+      ...filterEvent(metadata, chipFilterValue(next, type)),
+      ...excludeFlag(excluding),
+    });
 
   if (loading) return <ControlSkeleton />;
   if (error) return <ControlMessage error>Could not load values</ControlMessage>;

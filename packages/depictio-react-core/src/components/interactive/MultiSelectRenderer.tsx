@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { Group } from '@mantine/core';
 import { CompactControlSlot, DepictioMultiSelect } from 'depictio-components';
 import ComponentSkeleton from '../ComponentSkeleton';
 
@@ -11,6 +12,7 @@ import {
   singlePick,
 } from './alwaysSelected';
 import { optionOrderOf, orderCategoricalOptions } from './categoricalOptions';
+import ExcludeSwitch, { excludeFlag, useExcludeMode } from './ExcludeSwitch';
 import { FunnelAvailabilityBadge, FunnelOptionMarker } from './funnelDecorations';
 import {
   INTERACTIVE_FRAME,
@@ -37,8 +39,9 @@ const MultiSelectRenderer: React.FC<{
     metadata.order_by,
   );
 
-  const selected =
-    (filters.find((f) => f.index === metadata.index)?.value as string[]) || [];
+  const entry = filters.find((f) => f.index === metadata.index);
+  const selected = (entry?.value as string[]) || [];
+  const [exclude, setExclude] = useExcludeMode(metadata, entry);
   // Past the server's limit the typed text is searched on the server, and the
   // selection stays listed (a pill needs its option) (#1418).
   const { values: options, onSearchChange } = useSearchedValues(
@@ -106,6 +109,8 @@ const MultiSelectRenderer: React.FC<{
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
       <CompactControlSlot compact={compact}>
+        <Group gap={6} wrap="nowrap" align="center">
+        <div style={{ flex: 1, minWidth: 0 }}>
         <DepictioMultiSelect
           bare
           size={compact ? 'xs' : INTERACTIVE_FRAME.controlSize}
@@ -133,9 +138,29 @@ const MultiSelectRenderer: React.FC<{
               column_name: metadata.column_name,
               interactive_component_type: metadata.interactive_component_type,
               filter_expr: metadata.filter_expr,
+              ...excludeFlag(exclude && !alwaysSelected),
             })
           }
         />
+        </div>
+        {alwaysSelected ? null : (
+          <ExcludeSwitch
+              exclude={exclude}
+              onChange={(next) => {
+                setExclude(next);
+                // Same values, other mode: switching keeps the selection.
+                onChange?.({
+                  index: metadata.index,
+                  value: selected,
+                  column_name: metadata.column_name,
+                  interactive_component_type: metadata.interactive_component_type,
+                  filter_expr: metadata.filter_expr,
+                  ...excludeFlag(next),
+                });
+              }}
+            />
+        )}
+        </Group>
         {funnelHighlight && (
           <FunnelAvailabilityBadge
             available={availableCount ?? 0}

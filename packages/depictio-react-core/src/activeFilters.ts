@@ -44,6 +44,16 @@ export function countActiveFilters(
   return activeFiltersFor(filters, components).length;
 }
 
+const CATEGORICAL_TYPES = new Set(['Select', 'MultiSelect', 'SegmentedControl']);
+
+/** True when a categorical filter keeps the rows its values do NOT name (the
+ *  Exclude mode, or a split's "Other" panel). Absent means Include. */
+export function isExcludeFilter(filter: InteractiveFilter): boolean {
+  const type = filter.interactive_component_type ?? filter.metadata?.interactive_component_type;
+  if (!type || !CATEGORICAL_TYPES.has(type)) return false;
+  return Boolean(filter.metadata?.exclude ?? filter.exclude);
+}
+
 const MAX_INLINE_VALUES = 2;
 const MAX_LABEL_CHARS = 28;
 
@@ -54,6 +64,11 @@ const MAX_LABEL_CHARS = 28;
  * or date arrays read as a range, which covers RangeSlider and DateRangePicker.
  */
 export function formatFilterValue(filter: InteractiveFilter): string {
+  const text = formatFilterValueText(filter);
+  return text && isExcludeFilter(filter) ? `not in: ${text}` : text;
+}
+
+function formatFilterValueText(filter: InteractiveFilter): string {
   const v = filter.value;
   if (v == null) return '';
 

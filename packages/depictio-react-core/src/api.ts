@@ -665,6 +665,8 @@ export interface StoredMetadata {
   default_state?: { default_value?: unknown; default_range?: unknown; options?: unknown[] };
   /** Slider only: comparison with the value (gte when absent). */
   slider_mode?: string;
+  /** Select / MultiSelect / SegmentedControl: the filter starts in Exclude mode (YAML `exclude: true`). */
+  exclude?: boolean;
   /** TextInput only: hint shown in the empty box. */
   placeholder?: string;
   /** TextInput only: match letter case exactly (off when absent). */
@@ -2186,6 +2188,10 @@ export interface InteractiveFilter {
   column_name?: string;
   interactive_component_type?: string;
   source?: InteractiveFilterSource;
+  /** Categorical filters (Select / MultiSelect / SegmentedControl): Exclude mode.
+   *  The values are removed and every other row is kept, values ingested later
+   *  included. Absent means Include. The server also reads `metadata.exclude`. */
+  exclude?: boolean;
   /** Set on a selection a tile emitted in the same gesture as its residue
    *  pick (a domain's label beside its span): it is dropped with that pick
    *  when another gesture replaces it (`pairedWithResiduePick` in

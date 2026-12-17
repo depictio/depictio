@@ -23,7 +23,7 @@
  * they stay tab-wide wherever that component sits.
  */
 import type { FilterSectionSpec, InteractiveFilter, StoredMetadata } from './api';
-import { isFilterActive } from './activeFilters';
+import { isExcludeFilter, isFilterActive } from './activeFilters';
 import {
   barSectionNames,
   hasSectionBar,
@@ -101,7 +101,7 @@ export function activeFilterSignature(filters: InteractiveFilter[]): string {
   return JSON.stringify(
     filters
       .filter(isFilterActive)
-      .map((f) => [f.index, f.source ?? null, f.value] as const)
+      .map((f) => [f.index, f.source ?? null, f.value, isExcludeFilter(f)] as const)
       .sort((a, b) =>
         a[0] === b[0] ? String(a[1]).localeCompare(String(b[1])) : a[0].localeCompare(b[0]),
       ),

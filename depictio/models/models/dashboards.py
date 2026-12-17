@@ -1713,6 +1713,8 @@ class DashboardDataLite(BaseModel):
                     lite_comp["case_sensitive"] = True
                 if comp.get("match_mode") and comp["match_mode"] != "regex":
                     lite_comp["match_mode"] = comp["match_mode"]
+                if comp.get("exclude"):
+                    lite_comp["exclude"] = True
                 if comp.get("always_selected"):
                     lite_comp["always_selected"] = True
                     if comp.get("multiple"):
@@ -2238,6 +2240,8 @@ class DashboardDataLite(BaseModel):
                     full_comp["case_sensitive"] = True
                 if comp_dict.get("match_mode") and comp_dict["match_mode"] != "regex":
                     full_comp["match_mode"] = comp_dict["match_mode"]
+                if comp_dict.get("exclude"):
+                    full_comp["exclude"] = True
                 if comp_dict.get("always_selected"):
                     full_comp["always_selected"] = True
                     if comp_dict.get("multiple"):

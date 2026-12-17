@@ -17,7 +17,7 @@ import httpx
 
 from depictio.api.v1.configs.config import API_BASE_URL
 from depictio.api.v1.configs.logging_init import logger
-from depictio.api.v1.deltatables_utils import LINK_NO_MATCH
+from depictio.api.v1.deltatables_utils import LINK_NO_MATCH, filter_excludes
 from depictio.models.models.links import resolve_link_tag_refs
 
 # Cache for link resolution results
@@ -884,7 +884,7 @@ def extend_filters_via_links(
             # like any set, then excludes them on the target. Excluding
             # nothing keeps every row, so a link that matched nothing adds
             # no filter at all rather than LINK_NO_MATCH.
-            excludes = bool((source_filter.get("metadata") or {}).get("exclude"))
+            excludes = filter_excludes(source_filter)
             if excludes and not resolved_values:
                 return True, None
             logger.debug(

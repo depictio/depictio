@@ -995,6 +995,15 @@ class InteractiveLiteComponent(BaseLiteComponent):
         "fits any run, where a ``default_value`` would name one run's unit.",
     )
 
+    exclude: bool = Field(
+        default=False,
+        description="Select / MultiSelect / SegmentedControl: start in Exclude mode. The "
+        "selected values are removed and every other value is kept, including values "
+        "ingested later. Default False (Include: keep the selected values). The reader "
+        "can switch the mode on the filter; it is saved with the filter state and in "
+        "shared links.",
+    )
+
     multiple: bool = Field(
         default=False,
         description="always_selected Select only: the filter may hold several values, "
@@ -1146,6 +1155,11 @@ class InteractiveLiteComponent(BaseLiteComponent):
         if isinstance(self.default_value, list) and kind != "MultiSelect" and kind != "Select":
             raise ValueError(
                 f"A list default_value is only valid for Select / MultiSelect, not {kind}."
+            )
+        if self.exclude and kind not in _ORDERABLE_TYPES:
+            raise ValueError(
+                f"exclude removes the selected values of {', '.join(_ORDERABLE_TYPES)}, "
+                f"not of a {kind}."
             )
         if self.option_cards is not None and not (
             kind == "SegmentedControl" or (kind == "Select" and self.always_selected)

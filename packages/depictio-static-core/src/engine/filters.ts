@@ -57,8 +57,10 @@ export type BoundFilter =
    * `keepNull` also keeps the rows whose cell is null — the server's
    * `| is_null()` on `depictio_run_id` (add_filter: a row with no run
    * aggregates several runs and belongs to each of them).
+   * `exclude` keeps the rows the values do NOT name (a null cell stays): the
+   * server's `(~predicate).fill_null(True)`.
    */
-  | { kind: 'in'; column: string; values: unknown[]; keepNull?: boolean }
+  | { kind: 'in'; column: string; values: unknown[]; keepNull?: boolean; exclude?: boolean }
   /** RangeSlider — inclusive on both ends; a missing bound is unbounded. */
   | { kind: 'range'; column: string; min?: number; max?: number }
   /**
