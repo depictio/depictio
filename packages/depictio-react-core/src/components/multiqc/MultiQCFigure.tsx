@@ -177,22 +177,17 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   useEffect(() => {
     if (!onTileActions) return;
     const view = Boolean(switches && switchView) || datasetMenu !== null;
+    // One menu for everything a reader may change in how the plot is drawn.
     onTileActions(
       view || sortable ? (
-        <>
-          {view && (
-            <MultiQCSwitchToggle
-              switches={switches}
-              view={switchView}
-              onChange={setPickedView}
-              {...datasetMenu}
-              tileAction
-            />
-          )}
-          {sortable && (
-            <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" tileAction />
-          )}
-        </>
+        <MultiQCSwitchToggle
+          switches={switches}
+          view={switchView}
+          onChange={setPickedView}
+          {...datasetMenu}
+          sortMenu={sortable ? { sort, onChange: setSort, groupsKnown: sortInfo.groups, kind: 'multiqc' } : null}
+          tileAction
+        />
       ) : null,
     );
   }, [onTileActions, switches, switchView, sortable, sort, sortInfo.groups, datasetMenu?.dataset, datasets]);

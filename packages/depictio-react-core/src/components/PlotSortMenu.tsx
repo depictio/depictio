@@ -30,10 +30,68 @@ const KEYS: { key: PlotSortKey; label: string; needsGroups?: boolean }[] = [
   { key: 'group_value', label: 'By group, then value', needsGroups: true },
 ];
 
-const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ sort, onChange, groupsKnown, kind, tileAction = false }) => {
+/** The menu's items, for a menu that holds the sort with other view settings. */
+export const PlotSortItems: React.FC<Omit<PlotSortMenuProps, 'tileAction'>> = ({
+  sort,
+  onChange,
+  groupsKnown,
+  kind,
+}) => {
   const active = sort.key !== 'report';
   const reason = groupSortReason(groupsKnown, kind);
   const check = (on: boolean) => on ? <Icon icon="mdi:check" width={14} /> : <span style={{ display: 'inline-block', width: 14 }} />;
+  return (
+    <>
+      <Menu.Label>Sort categories</Menu.Label>
+      {KEYS.map(({ key, label, needsGroups }) => {
+        const off = Boolean(needsGroups) && !groupsKnown;
+        const item = (
+          <Menu.Item
+            key={key}
+            leftSection={check(sort.key === key)}
+            disabled={off}
+            closeMenuOnClick={false}
+            onClick={() => onChange({ ...sort, key })}
+            data-testid={`plot-sort-${key}`}
+          >
+            {label}
+          </Menu.Item>
+        );
+        // A disabled item takes no pointer events: the hover sits on a wrapper.
+        return off && reason ? (
+          <Tooltip key={key} label={reason} multiline w={220} position="left" withArrow>
+            <div>{item}</div>
+          </Tooltip>
+        ) : (
+          item
+        );
+      })}
+      <Menu.Divider />
+      <Menu.Label>Direction</Menu.Label>
+      {(['asc', 'desc'] as const).map((dir) => (
+        <Menu.Item
+          key={dir}
+          leftSection={check(sort.dir === dir)}
+          disabled={sort.key === 'report'}
+          closeMenuOnClick={false}
+          onClick={() => onChange({ ...sort, dir })}
+          data-testid={`plot-sort-${dir}`}
+        >
+          {dir === 'asc' ? 'Ascending' : 'Descending'}
+        </Menu.Item>
+      ))}
+      {active && (
+        <>
+          <Menu.Divider />
+          <Menu.Item onClick={() => onChange(PLOT_SORT_DEFAULT)}>Reset sort</Menu.Item>
+        </>
+      )}
+    </>
+  );
+};
+
+const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ tileAction = false, ...items }) => {
+  const active = items.sort.key !== 'report';
   return (
     <Menu shadow="md" width={210} position="bottom-end" withinPortal>
       <Menu.Target>
@@ -51,50 +109,7 @@ const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ sort, onChange, groupsKnown
         </Tooltip>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Label>Sort categories</Menu.Label>
-        {KEYS.map(({ key, label, needsGroups }) => {
-          const off = Boolean(needsGroups) && !groupsKnown;
-          const item = (
-            <Menu.Item
-              key={key}
-              leftSection={check(sort.key === key)}
-              disabled={off}
-              closeMenuOnClick={false}
-              onClick={() => onChange({ ...sort, key })}
-              data-testid={`plot-sort-${key}`}
-            >
-              {label}
-            </Menu.Item>
-          );
-          // A disabled item takes no pointer events: the hover sits on a wrapper.
-          return off && reason ? (
-            <Tooltip key={key} label={reason} multiline w={220} position="left" withArrow>
-              <div>{item}</div>
-            </Tooltip>
-          ) : (
-            item
-          );
-        })}
-        <Menu.Divider />
-        <Menu.Label>Direction</Menu.Label>
-        {(['asc', 'desc'] as const).map((dir) => (
-          <Menu.Item
-            key={dir}
-            leftSection={check(sort.dir === dir)}
-            disabled={sort.key === 'report'}
-            closeMenuOnClick={false}
-            onClick={() => onChange({ ...sort, dir })}
-            data-testid={`plot-sort-${dir}`}
-          >
-            {dir === 'asc' ? 'Ascending' : 'Descending'}
-          </Menu.Item>
-        ))}
-        {active && (
-          <>
-            <Menu.Divider />
-            <Menu.Item onClick={() => onChange(PLOT_SORT_DEFAULT)}>Reset</Menu.Item>
-          </>
-        )}
+        <PlotSortItems {...items} />
       </Menu.Dropdown>
     </Menu>
   );
