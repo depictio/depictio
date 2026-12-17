@@ -289,14 +289,21 @@ export async function addCatalogRender(
     });
   }).toPass({ timeout: 30_000 });
 
-  // The switcher is always present, single render included, so the click is
-  // unconditional. Same treatment as the row: the tab strip wraps and reflows as
-  // the preview loads, so a click can hit a node that is being re-laid-out.
+  // The switcher is two levels: the kind (Plots, Cards...) that holds the
+  // render, then, when that kind has several renders, the render's own pill.
+  // Same treatment as the row: the strip reflows as the preview loads, so a
+  // click can hit a node that is being re-laid-out.
+  const kind = page.locator(
+    `[data-testid='catalog-render-kind'][data-render-indices~='${offer.renderIndex}']`,
+  );
   const tab = page.locator(
     `[data-testid='catalog-render-tab'][data-render-index='${offer.renderIndex}']`,
   );
   await expect(async () => {
-    await tab.click({ timeout: 5_000 });
+    await kind.click({ timeout: 5_000 });
+    if ((await panel.getAttribute("data-selected-index")) !== String(offer.renderIndex)) {
+      await tab.click({ timeout: 5_000 });
+    }
     await expect(panel).toHaveAttribute("data-selected-index", String(offer.renderIndex), {
       timeout: 3_000,
     });

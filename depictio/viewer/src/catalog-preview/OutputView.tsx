@@ -8,7 +8,7 @@
  * each render's copyable `renders_as` YAML, and a collapsible fixture-data preview.
  * Styling mirrors the Depictio viewer (Card/ThemeIcon/Mantine tokens, no hex chrome).
  */
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Accordion,
   ActionIcon,
@@ -28,7 +28,6 @@ import {
   Popover,
   Stack,
   Switch,
-  Tabs,
   Text,
   ThemeIcon,
   Title,
@@ -58,11 +57,13 @@ import { CategoryTag } from './shared';
 import type { CatalogGlobal, FixturePreview, OutputEntry, OutputInfo } from './shared';
 import ChunkErrorBoundary from './ChunkErrorBoundary';
 import { ModuleHistoryModal, useModuleHistory } from './ModuleVersions';
+import RenderSwitcher from '../catalog-shared/RenderSwitcher';
+import type { SwitcherRender } from '../catalog-shared/RenderSwitcher';
 import { ensureOutputLoaded, isLazy, isOutputLoaded } from './lazyOutput';
 import CatalogHeader from './CatalogHeader';
 import { figureHasMarks, setPreviewMarks, usePreviewMarks } from '../offline/previewMarks';
 import VersionChip from './VersionChip';
-import { firstRender, groupRenders, renderButtonLabel } from './renderGroups';
+import { firstRender } from './renderGroups';
 
 
 /** The colours the output's figures give a card's breakdown values (`_category_colors`,
@@ -307,14 +308,18 @@ const OutputView: React.FC<{
   const [selectedIdx, setSelectedIdx] = useState(() =>
     firstRender(renders.map((m) => String(m.component_type))),
   );
-  // The render last opened in each kind, so going back to a kind reopens it.
-  const [lastPick, setLastPick] = useState<Record<string, number>>({});
-  useEffect(() => {
-    const g = groupRenders(renders.map((m) => String(m.component_type))).find((x) =>
-      x.indices.includes(selectedIdx),
-    );
-    if (g) setLastPick((prev) => (prev[g.key] === selectedIdx ? prev : { ...prev, [g.key]: selectedIdx }));
-  }, [renders, selectedIdx]);
+  const switcherRenders = useMemo<SwitcherRender[]>(
+    () =>
+      renders.map((m) => {
+        const rec = m as Record<string, unknown>;
+        return {
+          type: String(m.component_type),
+          kind: (rec._variant as string) || metaFor(m.component_type).name,
+          title: typeof rec.title === 'string' ? rec.title : '',
+        };
+      }),
+    [renders],
+  );
   const [cardValues, setCardValues] = useState<Record<string, unknown>>({});
   const [cardSecondary, setCardSecondary] = useState<Record<string, Record<string, unknown>>>({});
   const marksOn = usePreviewMarks();
@@ -390,8 +395,6 @@ const OutputView: React.FC<{
   // "Pick from catalog" panel. The two surfaces render the SAME bundle (the
   // picker iframes this document with `#render_id=`), so showing every render
   // stacked here and one at a time there made one catalog look like two.
-  const groups = groupRenders(renders.map((m) => String(m.component_type)));
-  const activeGroup = groups.find((g) => g.indices.includes(selectedIdx)) ?? groups[0];
   const active = renders[selectedIdx] ?? renders[0];
   const activeHeight =
     ((active as Record<string, unknown> | undefined)?._preview_height as number) ||
@@ -578,91 +581,15 @@ const OutputView: React.FC<{
         </Group>
       </Group>
 
-      {/* Render switcher, two levels: the kinds (one light icon each), then the
-          chosen kind's renders, named by their title. */}
-      <Box
+      {/* Render switcher, two levels: the kinds, then the chosen kind's renders
+          (shared with the builder's "Pick from catalog" panel). */}
+      <RenderSwitcher
         px={pane ? 'md' : 'lg'}
-        className="cp-switch"
-        style={{ borderBottom: '1px solid var(--mantine-color-default-border)', flexShrink: 0 }}
-      >
-        <Tabs
-          value={activeGroup?.key ?? null}
-          onChange={(key) => {
-            const g = groups.find((x) => x.key === key);
-            if (g) setSelectedIdx(lastPick[g.key] ?? g.indices[0]);
-          }}
-          variant="default"
-          color={paper ? tone : CATALOG_ACCENT}
-          className="cp-kinds"
-        >
-          <Tabs.List style={{ flexWrap: 'nowrap', overflowX: 'auto' }}>
-            {groups.map((g) => (
-              <Tabs.Tab
-                key={g.key}
-                value={g.key}
-                // depictio's own visual for the type (icon and colour of the
-                // "new component" grid), once per kind rather than per render.
-                color={metaFor(g.type).color}
-                leftSection={
-                  <Icon icon={metaFor(g.type).icon} width={16} color={metaFor(g.type).color} />
-                }
-                // A kind with one render opens it directly: no second row to pick from.
-                data-render-index={g.indices.length === 1 ? g.indices[0] : undefined}
-                data-render-kind={
-                  g.indices.length === 1
-                    ? ((renders[g.indices[0]] as Record<string, unknown>)._variant as string) ||
-                      metaFor(renders[g.indices[0]].component_type).name
-                    : undefined
-                }
-                rightSection={
-                  <Text component="span" fz="xs" c="dimmed">
-                    {g.indices.length}
-                  </Text>
-                }
-              >
-                {g.label}
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-        </Tabs>
-        {activeGroup && activeGroup.indices.length > 1 ? (
-          <Group gap={6} wrap="wrap" py={8} className="cp-renders">
-            {activeGroup.indices.map((i) => {
-              const m = renders[i];
-              const rec = m as Record<string, unknown>;
-              const kind = (rec._variant as string) || metaFor(m.component_type).name;
-              const title = typeof rec.title === 'string' ? rec.title : '';
-              const label = renderButtonLabel(title, kind);
-              const isActive = i === selectedIdx;
-              return (
-                <Tooltip
-                  key={m.index}
-                  label={title ? `${title} (${kind})` : kind}
-                  openDelay={400}
-                  withArrow
-                >
-                  <Button
-                    size="xs"
-                    radius="xl"
-                    variant={isActive ? 'light' : 'subtle'}
-                    color={isActive ? metaFor(m.component_type).color : 'gray'}
-                    data-active={isActive || undefined}
-                    data-render-index={i}
-                    data-render-kind={kind}
-                    onClick={() => setSelectedIdx(i)}
-                    styles={{
-                      root: { fontWeight: isActive ? 600 : 450, flexShrink: 0 },
-                      label: { lineHeight: 1.5, overflow: 'visible' },
-                    }}
-                  >
-                    {label}
-                  </Button>
-                </Tooltip>
-              );
-            })}
-          </Group>
-        ) : null}
-      </Box>
+        renders={switcherRenders}
+        selectedIdx={selectedIdx}
+        onSelect={setSelectedIdx}
+        tabsColor={paper ? tone : CATALOG_ACCENT}
+      />
 
       {/* Preview */}
       <Box
