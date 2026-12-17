@@ -488,15 +488,30 @@ def _ranked_table(tile: Tile) -> Any:
     if static_figures():
         from ..typst import table as typst_table
 
-        flat: dict[str, list[str]] = {"#": [], str(labels.get(title_col) or title_col): []}
-        heads = [str(c.get("label") or labels.get(c["column"]) or c["column"]) for c in columns]
-        flat.update({h: [] for h in heads})
+        # Headers can repeat (a column listed again, one named like the title or "#"):
+        # each gets its own typst column, the repeat suffixed.
+        seen: set[str] = set()
+
+        def unique(label: str) -> str:
+            name, n = label, 1
+            while name in seen:
+                n += 1
+                name = f"{label} ({n})"
+            seen.add(name)
+            return name
+
+        rank_head = unique("#")
+        title_head = unique(str(labels.get(title_col) or title_col))
+        heads = [
+            unique(str(c.get("label") or labels.get(c["column"]) or c["column"])) for c in columns
+        ]
+        flat: dict[str, list[str]] = {rank_head: [], title_head: [], **{h: [] for h in heads}}
         for i, row in enumerate(df.iter_rows(named=True)):
-            flat["#"].append(fmt(row.get(rank_col)) if rank_col else str(i + 1))
+            flat[rank_head].append(fmt(row.get(rank_col)) if rank_col else str(i + 1))
             title = fmt(row.get(title_col))
             if subtitle_col and row.get(subtitle_col) not in (None, ""):
                 title = f"{title} ({fmt(row.get(subtitle_col))})"
-            flat[str(labels.get(title_col) or title_col)].append(title)
+            flat[title_head].append(title)
             for h, c in zip(heads, columns, strict=True):
                 flat[h].append(fmt(row.get(c["column"]), c.get("decimals")))
         result.bundle[MARKDOWN_MIME] = typst_table(

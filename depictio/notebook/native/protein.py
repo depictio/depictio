@@ -1177,6 +1177,27 @@ def residue_range(
     return {"entity": entity, "start": int(rng[0]), "end": int(rng[1])}
 
 
+def _picked_chain(
+    filters: list[dict[str, Any]], column: str, ca: list[dict[str, Any]]
+) -> str | None:
+    """The one chain a filter on ``column`` names, when the structure has it
+    (``residueEntityFromFilters`` + ``pickedChain``): the ring then stays on it."""
+    chain = None
+    for f in filters:
+        if _filter_column(f) != column:
+            continue
+        value = f.get("value")
+        if isinstance(value, list):
+            if not value:
+                continue
+            if len(value) != 1:
+                return None
+            chain = str(value[0])
+        elif isinstance(value, (str, int)) and not isinstance(value, bool):
+            chain = str(value)
+    return chain if chain and any(a["chain"] == chain for a in ca) else None
+
+
 def _molecule_3d(tile: Tile) -> Any:
     cfg = tile.config
     ent, pos = cfg.get("entity_col"), cfg.get("position_col")
@@ -1227,6 +1248,19 @@ def _molecule_3d(tile: Tile) -> Any:
         and span["end"] >= max(a["resi"] for a in ca)
     ):
         span = None
+    # The live tile draws its own pick always, another tile's only when it follows
+    # (`drawnSelection`), and keeps the ring on the chain a pick names (`pickedChain`).
+    follows = cfg.get("follow_selection") is not False
+    if span and not follows:
+        own_ids = {str(tile.component.index), f"{tile.component.index}::res"}
+        own = [
+            f
+            for f in tile.filters
+            if f.get("source") == "residue_selection" and f.get("index") in own_ids
+        ]
+        if residue_range(own, ent, pos) is None:
+            span = None
+    chain = _picked_chain(tile.filters, cfg.get("chain_col") or "chain", ca)
     if span:
         sub += (
             f", residues {span['start']}–{span['end']}"
@@ -1257,9 +1291,11 @@ def _molecule_3d(tile: Tile) -> Any:
         view.setBackgroundColor("white", 0)
         if span:
             sel = {"resi": f"{span['start']}-{span['end']}"}
+            if chain:
+                sel["chain"] = chain
             if ring:
                 view.addStyle(sel, {"stick": {"colorscheme": "redCarbon", "radius": 0.25}})
-            if cfg.get("follow_selection") is not False:
+            if follows:
                 view.zoomTo(sel)
             else:
                 view.zoomTo()
