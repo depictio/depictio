@@ -3921,12 +3921,14 @@ export async function renderMultiQC(
   /** Data time travel: `as_of_version` / `report_sets` / `definition_version`,
    *  from `dataVersionBody`. Empty for a live read. */
   dataVersions?: Record<string, unknown>,
+  /** Another dataset of the plot, picked by the reader; the stored one else. */
+  dataset?: string | null,
 ): Promise<MultiQCRenderResult> {
   const res = await authFetch(
     `${API_BASE}/dashboards/render_multiqc/${dashboardId}/${componentId}`,
     {
       method: 'POST',
-      body: JSON.stringify({ filters, theme, ...(dataVersions ?? {}) }),
+      body: JSON.stringify({ filters, theme, ...(dataVersions ?? {}), ...(dataset ? { dataset } : {}) }),
     },
   );
   if (res.status === 202) {
@@ -4590,6 +4592,19 @@ export interface MultiQCBuilderOptions {
   datasets: Record<string, string[]>;
   s3_locations: string[];
   general_stats?: Array<{ module: string; plot: string }>;
+}
+
+/** One builder-options request per collection for a page: every MultiQC tile
+ *  of a dashboard asks it for its plot's datasets. A failure is not kept. */
+const builderOptionsByDc = new Map<string, Promise<MultiQCBuilderOptions>>();
+export function fetchMultiQCBuilderOptionsShared(dcId: string): Promise<MultiQCBuilderOptions> {
+  let pending = builderOptionsByDc.get(dcId);
+  if (!pending) {
+    pending = fetchMultiQCBuilderOptions(dcId);
+    pending.catch(() => builderOptionsByDc.delete(dcId));
+    builderOptionsByDc.set(dcId, pending);
+  }
+  return pending;
 }
 
 export async function fetchMultiQCBuilderOptions(

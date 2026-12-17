@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Paper, Text, Stack, useMantineColorScheme } from '@mantine/core';
 import Plot from 'react-plotly.js';
 
-import { renderMultiQC, InteractiveFilter, StoredMetadata } from '../../api';
+import { fetchMultiQCBuilderOptionsShared, renderMultiQC, InteractiveFilter, StoredMetadata } from '../../api';
 import { useInView } from '../../hooks/useInView';
 import { useDataVersionRequest } from '../../dataVersions';
 import { useChangeMark, useNewsSplitGroups } from '../../changeMarks';
@@ -82,6 +82,8 @@ interface MultiQCFigureProps {
   /** Where a tile takes the plot view and sort menus: its action row. Without
    *  it (a highlight, an embed) they stay in the figure's header. */
   onTileActions?: (actions: React.ReactNode | null) => void;
+  /** The dataset a reader picked in the view menu; the stored one when unset. */
+  dataset?: string | null;
 }
 
 const NOOP = (): void => {};
@@ -120,8 +122,31 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   const [pickedView, setPickedView] = useState<MultiQCView | null>(null);
   const switchView = pickedView ?? (switches ? switchDefaults(switches) : null);
   const onTileActions = props.bare ? undefined : props.onTileActions;
+  // The plot's datasets (MultiQC's tabs): the one picked at creation is the
+  // default, a reader may show another. A view setting, never saved.
+  const selection = readMultiqcSelection(meta);
+  const [datasets, setDatasets] = useState<string[]>([]);
+  const [pickedDataset, setPickedDataset] = useState<string | null>(null);
+  const dcForOptions = String(meta.dc_id ?? meta.data_collection_id ?? '');
+  useEffect(() => {
+    if (props.bare || isGeneralStats || !dcForOptions || !selection.plot) return;
+    let cancelled = false;
+    fetchMultiQCBuilderOptionsShared(dcForOptions)
+      .then((opts) => {
+        if (!cancelled) setDatasets(opts.datasets?.[selection.plot as string] ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setDatasets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.bare, isGeneralStats, dcForOptions, selection.plot]);
+  const shownDataset = pickedDataset ?? selection.dataset ?? datasets[0] ?? null;
+  const datasetMenu = datasets.length > 1 ? { datasets, dataset: shownDataset, onDataset: setPickedDataset } : null;
   // On a tile, the menus go to its action row and the header draws neither.
   const switchProps = {
+    dataset: pickedDataset,
     switches,
     switchView,
     onSwitches: setSwitches,
@@ -151,12 +176,18 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
     ) : null;
   useEffect(() => {
     if (!onTileActions) return;
-    const view = switches && switchView;
+    const view = Boolean(switches && switchView) || datasetMenu !== null;
     onTileActions(
       view || sortable ? (
         <>
           {view && (
-            <MultiQCSwitchToggle switches={switches} view={switchView} onChange={setPickedView} tileAction />
+            <MultiQCSwitchToggle
+              switches={switches}
+              view={switchView}
+              onChange={setPickedView}
+              {...datasetMenu}
+              tileAction
+            />
           )}
           {sortable && (
             <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" tileAction />
@@ -164,7 +195,7 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
         </>
       ) : null,
     );
-  }, [onTileActions, switches, switchView, sortable, sort, sortInfo.groups]);
+  }, [onTileActions, switches, switchView, sortable, sort, sortInfo.groups, datasetMenu?.dataset, datasets]);
   useEffect(() => () => onTileActions?.(null), [onTileActions]);
   const { groupRender: linkedGroups } = useGroupsForDc(analysis, props.dashboardId, dcId || undefined);
   const plan = useMemo(
@@ -459,6 +490,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   switchView,
   onSwitches,
   onSwitchView,
+  dataset,
 }) => {
   const [figure, setFigure] = useState<
     { data?: unknown[]; layout?: Record<string, unknown> } | null
@@ -498,7 +530,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       // position = priority) instead of firing every MultiQC panel at once —
       // mirrors FigureRenderer. Each 202-poll retry re-enqueues.
       enqueueFetch(
-        () => renderMultiQC(dashboardId, metadata.index, filters, theme, versionBody),
+        () => renderMultiQC(dashboardId, metadata.index, filters, theme, versionBody, dataset),
         metadata.layout?.y ?? 0,
       )
         .then((res) => {
@@ -536,7 +568,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
       if (timeoutId !== null) clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardId, metadata.index, JSON.stringify(filters), theme, inView, refreshTick, versionKey]);
+  }, [dashboardId, metadata.index, JSON.stringify(filters), theme, inView, refreshTick, versionKey, dataset]);
 
   const titleText = bare ? '' : multiqcTitle(metadata);
 
@@ -581,7 +613,7 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
   // read off the plot rendered for that group alone (the render a Split panel
   // makes, so the two agree on every sample). Fetched once the plot is drawn,
   // when the report's figures are known to be built.
-  const overlayKey = overlay ? JSON.stringify([overlay.panels, filters, theme, versionKey]) : '';
+  const overlayKey = overlay ? JSON.stringify([overlay.panels, filters, theme, versionKey, dataset]) : '';
   const [overlayMembers, setOverlayMembers] = useState<{ key: string; members: Set<string>[] | null } | null>(
     null,
   );
@@ -592,7 +624,8 @@ const MultiQCFigureBody: React.FC<MultiQCFigureProps> = ({
     Promise.all(
       overlay.panels.map((panel) =>
         enqueueFetch(
-          () => renderMultiQC(dashboardId, metadata.index, panelFilters(filters, panel), theme, versionBody),
+          () =>
+            renderMultiQC(dashboardId, metadata.index, panelFilters(filters, panel), theme, versionBody, dataset),
           metadata.layout?.y ?? 0,
         ),
       ),
