@@ -89,7 +89,7 @@ def keyed_hash(value: str, length: int = 16) -> str:
 
 
 def client_ip(request: Request) -> str:
-    """Same rule as the auth rate limiter: nginx's ``X-Real-IP``, else the peer."""
+    """Same rule as the auth rate limiter: forwarded headers from a trusted proxy, else the peer."""
     from depictio.api.v1.endpoints.user_endpoints.rate_limit import _client_ip
 
     return _client_ip(request)

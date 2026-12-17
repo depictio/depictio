@@ -44,3 +44,14 @@ def test_other_api_routes_keep_the_server_wide_cap():
     text = TEMPLATE.read_text()
     assert re.search(r"^\s*client_max_body_size\s+200m\s*;", text, re.M)
     assert "client_max_body_size" not in _location_block(text, "location /depictio/api/ ")
+
+
+def test_viewer_leaves_the_client_address_to_the_api():
+    """nginx must not rewrite ``$remote_addr`` from X-Forwarded-For: believing a
+    private hop's header lets any internal client choose the address the API's
+    per-IP limits are keyed on. It forwards its peer; the API walks the chain
+    with its configured trusted proxies."""
+    text = TEMPLATE.read_text()
+    assert not re.search(r"^\s*(set_real_ip_from|real_ip_header|real_ip_recursive)\b", text, re.M)
+    assert "proxy_set_header X-Real-IP $remote_addr;" in text
+    assert "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;" in text

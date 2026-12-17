@@ -494,6 +494,13 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   rate limiter fails closed (503), per-account lockout (5 wrong in 15 min). The viewer's
   "Admin sign-in" link (no SSO) follows `DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN`, on by default;
   the flag hides the link only, never the door
+- **Client address for per-address limits** (login failures, access code, guest sessions, usage
+  stats): `rate_limit._client_ip` = `internal_access.resolve_client_ip`. Forwarded headers are
+  believed only from a peer in `DEPICTIO_AUTH_TRUSTED_PROXIES` (+ the read-only access's list),
+  walked from the right past trusted hops; no list = the peer. Never trust "private" as such (any
+  internal client can send `X-Forwarded-For`), and the viewer nginx does no `realip`. `/login`
+  takes its place in the failure budget (INCR) *before* the password check and gives it back on a
+  correct one (`reserve_failure_slot`), so concurrent guesses are bounded
 - **Internal read-only access** (#1526, off by default, `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*`): a
   token-less request from `ALLOWED_NETWORKS` (forwarded headers only from `TRUSTED_PROXIES`) becomes
   a non-stored reader (`internal_access.py`, id prefix `ffffff1526`) that reads only projects with

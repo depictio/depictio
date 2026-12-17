@@ -64,6 +64,8 @@ async def _login(*, public: bool, is_admin: bool, password: str, email="admin@la
     settings.auth.is_public_mode = public
     settings.auth.is_single_user_mode = False
     settings.auth.is_password_login_disabled = False
+    settings.auth.login_failures_per_ip_max = 10
+    settings.auth.login_window_s = 60
     user = SimpleNamespace(id="u1", email=email, is_admin=is_admin)
     token = SimpleNamespace(logged_in=False)
     with (

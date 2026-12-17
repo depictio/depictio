@@ -442,6 +442,16 @@ backend:
     # after 5 wrong passwords in 15 minutes.
     DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN: "true"
 
+    # Proxies whose X-Forwarded-For / X-Real-IP name the visitor, for every
+    # per-address limit (wrong passwords on /login, access code, guest
+    # sessions) and the usage statistics. List the ingress controller pods and
+    # the viewer's nginx (the pod network), NEVER the clients' own range (an
+    # internal 10.0.0.0/8 would let any internal client forge its address).
+    # Left empty, every visitor behind the ingress shares the ingress's
+    # address: one wrong-password budget for all. A comma-separated string or
+    # a YAML list of CIDRs. Also trusted: the read-only access list below.
+    # DEPICTIO_AUTH_TRUSTED_PROXIES: "10.244.0.0/16"
+
     # Internal read-only access (#1526): on an instance behind single sign-on,
     # visitors whose address is in ALLOWED_NETWORKS may read, without signing
     # in, the projects whose owners opened them to it (Permissions page). Off

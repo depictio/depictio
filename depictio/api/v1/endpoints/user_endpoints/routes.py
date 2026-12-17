@@ -66,6 +66,7 @@ from depictio.api.v1.endpoints.user_endpoints.rate_limit import (
     enforce_rate_limit,
     record_account_failure,
     record_failure,
+    reserve_failure_slot,
 )
 from depictio.api.v1.endpoints.user_endpoints.utils import (
     create_access_token,
@@ -268,6 +269,10 @@ async def get_user_or_anonymous(
     raise HTTPException(status_code=401, detail="Invalid token")
 
 
+#: Rate-limit bucket of wrong passwords on `/login`.
+_LOGIN_FAILURES = "login/failures"
+
+
 @auth_endpoint_router.post("/login", response_model=TokenBeanie)
 async def login(
     request: Request,
@@ -293,10 +298,6 @@ async def login(
     # only exists so its admins can get in (no registration, guests get
     # temporary accounts). Single-user mode has no password to guess.
     public_door = settings.auth.is_public_mode and not settings.auth.is_single_user_mode
-
-    # Redis-backed per-IP rate limit to slow credential-stuffing / brute force.
-    # Fail-open if Redis is down, except on a public instance (fail-closed).
-    enforce_rate_limit(request, "login", fail_closed=public_door)
 
     if settings.auth.is_single_user_mode:
         admin = await _default_admin()
@@ -325,11 +326,32 @@ async def login(
     if public_door:
         enforce_account_lockout(login_request.username, fail_closed=True)
 
-    password_valid = await _check_password(login_request.username, login_request.password)
+    # Redis-backed per-IP limit on WRONG passwords, to slow credential stuffing
+    # / brute force. The attempt takes its place before the (slow) password
+    # check, so concurrent guesses cannot all slip under the limit; a correct
+    # password gives it back (a room signing in at once must not lock itself
+    # out). No instance-wide cap (one visitor failing on purpose must not lock
+    # everybody out; the per-account lockout covers a guesser spread over many
+    # addresses). Fail-open if Redis is down, except on a public instance.
+    slot = reserve_failure_slot(
+        request,
+        _LOGIN_FAILURES,
+        max_per_ip=settings.auth.login_failures_per_ip_max,
+        window_s=settings.auth.login_window_s,
+        fail_closed=public_door,
+        log_as="Login limit reached",
+    )
+    try:
+        password_valid = await _check_password(login_request.username, login_request.password)
+    except BaseException:
+        slot.release()  # an error is not a wrong password
+        raise
     if not password_valid:
+        # the slot stays taken: it is this address's failure
         if public_door:
             record_account_failure(login_request.username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    slot.release()
 
     token_name = f"{login_request.username}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
     user = await _async_fetch_user_from_email(login_request.username)

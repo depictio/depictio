@@ -1077,8 +1077,8 @@ class TestExports:
         assert exports.calls == []
 
     def test_a_forged_x_real_ip_does_not_open_a_new_bucket(self, exports):
-        # rate_limit._client_ip trusts X-Real-IP from private peers; the reader
-        # is counted by the address it was admitted from instead (here the
+        # rate_limit._client_ip keys on X-Real-IP only from a trusted peer; the
+        # reader is counted by the address it was admitted from instead (here the
         # trusted proxy's X-Forwarded-For, which outranks X-Real-IP).
         url = f"{API}/serverless/export-static/{D_FLAG}"
         statuses = [

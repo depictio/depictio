@@ -821,7 +821,10 @@ class AuthConfig(BaseSettings):
         return v
 
     @field_validator(
-        "internal_anonymous_trusted_proxies", "internal_anonymous_allowed_networks", mode="after"
+        "trusted_proxies",
+        "internal_anonymous_trusted_proxies",
+        "internal_anonymous_allowed_networks",
+        mode="after",
     )
     @classmethod
     def _cidr_list(cls, v: list[str] | str) -> list[str]:
@@ -864,6 +867,31 @@ class AuthConfig(BaseSettings):
                 raise ValueError(f"Not a host name: {entry!r} (no scheme, path or wildcard)")
             cleaned.append(host)
         return cleaned
+
+    trusted_proxies: list[str] | str = Field(
+        default_factory=list,
+        description="CIDRs of the reverse proxies (ingress controllers, the viewer's nginx) "
+        "whose X-Forwarded-For / X-Real-IP header names the visitor, as a comma-separated list "
+        "in DEPICTIO_AUTH_TRUSTED_PROXIES. The per-address rate limits (login, access code, "
+        "registration) and the usage statistics key on that address. A request from any other "
+        "peer is keyed by its own TCP address and its forwarded headers are ignored; empty: "
+        "no forwarded header is trusted, so everything behind a proxy shares the proxy's "
+        "address. List the proxies only, never the clients' own range (an EMBL-wide 10.0.0.0/8 "
+        "would let any internal client forge its address). The internal read-only access "
+        "setting `internal_anonymous_trusted_proxies` is added to this list. A /0 range is refused.",
+    )
+    login_failures_per_ip_max: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Wrong passwords one address may submit to `/auth/login` per `login_window_s` "
+            "before further attempts are refused with a 429. Successful sign-ins are not "
+            "counted. The address is the visitor's, read from the proxy headers."
+        ),
+    )
+    login_window_s: int = Field(
+        default=60, ge=1, description="Window of the per-address login failure limit, in seconds."
+    )
 
     model_config = SettingsConfigDict(env_prefix="DEPICTIO_AUTH_", case_sensitive=False)
 
