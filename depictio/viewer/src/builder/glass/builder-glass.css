@@ -556,6 +556,12 @@
 :root[data-chrome='glass'] .bgl-shell .bgl-cat-tabs .mantine-Button-root {
   height: 30px;
 }
+/* The open render keeps its component type's colour, as in the catalog site
+   (catalog-paper.css): Paper's page rule paints every light button in the accent. */
+:root[data-chrome='glass'] .bgl-shell .bgl-cat-tabs .mantine-Button-root[data-variant='light'][data-active] {
+  background: var(--button-bg);
+  color: var(--button-color);
+}
 :root[data-chrome='glass'] .bgl-shell .bgl-cat-view {
   background: var(--gl-well) !important;
 }

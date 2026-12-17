@@ -576,6 +576,7 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
                 color={visual.color}
                 leftSection={<Icon icon={visual.icon} width={13} />}
                 data-testid="catalog-render-tab"
+                data-active={active || undefined}
                 data-render-index={i}
                 data-component={r.component}
                 onClick={() => setSelectedIdx(i)}
