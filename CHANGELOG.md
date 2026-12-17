@@ -3,6 +3,55 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.25.1
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.1</summary>
+
+### Changes 📜
+
+#### Bug Fixes 🐛
+
+* fix: accept DBRef group members; S3 pre-check tolerates denied ListBuckets ([#1596](https://github.com/depictio/depictio/pull/1596)) [bd6f9bbfa]
+
+#### Other Changes 📝
+
+* Bump version: 1.25.0 → 1.25.1 [962132266]
+* perf(viewer): faster tab switch and dashboard boot ([#1612](https://github.com/depictio/depictio/pull/1612)) [6ae97f22c]
+* fix(viewer): keep ?before_run across tabs and name the compare baseline ([#1593](https://github.com/depictio/depictio/pull/1593)) [0bfb539b5]
+* fix(viewer): read component type colours from the shared palette ([#1589](https://github.com/depictio/depictio/pull/1589)) [4bd88a39e]
+* fix(advanced-viz): serve only the lead entity of a large molecule_3d table ([#1594](https://github.com/depictio/depictio/pull/1594)) [d6aa9cbf9]
+* fix(report): record card, ranked table and 3D structure follow the exported state in the PDF ([#1610](https://github.com/depictio/depictio/pull/1610)) [a5234920a]
+* fix(ingest): drop files removed from a run; deadline for hung ingestion steps ([#1611](https://github.com/depictio/depictio/pull/1611)) [b2d3aaea5]
+* fix(code-mode): offline to_pandas without pyarrow, memory budget default from cgroup ([#1607](https://github.com/depictio/depictio/pull/1607)) [7f8b7bfc0]
+* fix(nf-core): do not report a release a person already reviewed ([#1602](https://github.com/depictio/depictio/pull/1602)) [6315d13d7]
+* fix(api): run index setup and migration recovery on every boot ([#1600](https://github.com/depictio/depictio/pull/1600)) [ab802ef6b]
+* Log ingestion progress at INFO in Celery workers; emit template/params notices once ([#1580](https://github.com/depictio/depictio/pull/1580)) [183f8d9bc]
+* Figure builder: name the bad size or column parameter instead of a generic error ([#1579](https://github.com/depictio/depictio/pull/1579)) [6985caa97]
+* render_figure: answer an unavailable Delta table with a 404 instead of a 500 ([#1578](https://github.com/depictio/depictio/pull/1578)) [b4018f263]
+* fix(screenshots): dual-theme screenshots failed with "datetime is not JSON serializable" after token rotation ([#1577](https://github.com/depictio/depictio/pull/1577)) [ba7a37860]
+* fix(cli): refresh drops the MultiQC reports of a removed run; lighter local viewer builds ([#1576](https://github.com/depictio/depictio/pull/1576)) [7069b3668]
+* Login rate limit: real client address, count wrong passwords only, configurable ([#1588](https://github.com/depictio/depictio/pull/1588)) [b06e6c0d3]
+* Figure code: only editors (or admins) can add new code when saving a dashboard ([#1586](https://github.com/depictio/depictio/pull/1586)) [c9fd3544d]
+* fix(viewer): Split/Overlay by a metadata column now reaches MultiQC tiles ([#1581](https://github.com/depictio/depictio/pull/1581)) [4513101d6]
+* fix(split): a group drawn on a leaf of the link graph splits its siblings ([#1585](https://github.com/depictio/depictio/pull/1585)) [51fadba57]
+* Update CHANGELOG.md for v1.25.0 [49d247c56]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.25.0
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable

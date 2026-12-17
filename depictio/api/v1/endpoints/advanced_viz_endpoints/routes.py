@@ -587,6 +587,38 @@ def _aggregate_frame(df, aggregate: Any):
     return df.group_by(group_by, maintain_order=True).agg(pl.col(sum_col).sum())
 
 
+# Kinds that draw one entity's residues as an ordered whole. Their renderer lists
+# the entities of the rows it is handed (a picker, the opening entity), so a table
+# that is small enough to ship is served whole. One no filter narrowed, a residue
+# table of thousands of entities, is not (#1491: 684 MB of JSON, past what a
+# browser can parse): past this many rows with several entities, only the lead
+# entity is served, which is what a filter naming one entity would have done.
+_ONE_ENTITY_KINDS = {"molecule_3d"}
+_ONE_ENTITY_MAX_ROWS = 100_000
+
+
+def _lead_entity(scan, entity_col: str):
+    """The entity to serve alone, or ``None`` when the scan may be served whole.
+
+    The lead is the entity with the most rows, ties broken by name, so the same
+    table always yields the same one whatever order Delta hands its rows back in
+    (the renderer opens on that same entity, ``entitiesByRowCount``). A null
+    entity is no entity: it is never the lead, and ``col == None`` would match
+    nothing.
+    """
+    import polars as pl
+
+    counts = (
+        scan.filter(pl.col(entity_col).is_not_null())
+        .group_by(entity_col)
+        .agg(pl.len().alias("_rows"))
+        .collect()
+    )
+    if counts.height < 2 or int(counts["_rows"].sum()) <= _ONE_ENTITY_MAX_ROWS:
+        return None
+    return counts.sort(["_rows", entity_col], descending=[True, False]).row(0)[0]
+
+
 def _load_reduced(
     wf_oid,
     dc_oid,
@@ -649,6 +681,12 @@ def _load_reduced(
         )
         if scan is None:
             return None, None, None
+
+        entity_col = (roles or {}).get("entity")
+        if viz_kind in _ONE_ENTITY_KINDS and entity_col and entity_col in projection:
+            lead = _lead_entity(scan, entity_col)
+            if lead is not None:
+                scan = scan.filter(pl.col(entity_col) == lead)
 
         total = int(scan.select(pl.len()).collect().item())
 
@@ -1979,25 +2017,16 @@ def _read_phylogeny_s3_location(url: str, project_id: ObjectId | None) -> str:
     return obj["Body"].read().decode("utf-8")
 
 
-def _phylogeny_s3_client():
-    """boto3 client for the backend's bucket, shared by both Newick reads below.
+def _phylogeny_storage():
+    """The instance bucket, shared by the GeoJSON and Newick reads below.
 
-    Every Newick request tries S3 first, so an unreachable endpoint must fail
-    fast and fall through to the stored paths instead of waiting on retries.
+    Every Newick request tries the bucket first, so an unreachable store must
+    fail fast and fall through to the stored paths instead of waiting on retries.
     """
-    import boto3
-    from botocore.config import Config
-
     from depictio.api.v1.configs.config import settings
+    from depictio.models.storage import instance_storage
 
-    return boto3.client(
-        "s3",
-        endpoint_url=settings.s3.endpoint_url,
-        aws_access_key_id=settings.s3.aws_access_key_id,
-        aws_secret_access_key=settings.s3.aws_secret_access_key,
-        verify=settings.s3.verify_tls,
-        config=Config(connect_timeout=3, retries={"total_max_attempts": 2}),
-    )
+    return instance_storage(settings, fail_fast=True)
 
 
 @advanced_viz_endpoint_router.get("/geojson/{data_collection_id}")
@@ -2010,7 +2039,6 @@ def get_geojson(
     Reads only the fixed key ingest writes in the instance bucket, never a
     stored location, so no project content can steer what is read.
     """
-    from depictio.api.v1.configs.config import settings
     from depictio.models.models.data_collections_types.geojson import geojson_s3_key
 
     try:
@@ -2021,11 +2049,11 @@ def get_geojson(
     _assert_dc_access(dc_oid, current_user)
 
     key = geojson_s3_key(str(dc_oid))
+    storage = _phylogeny_storage()
     try:
-        obj = _phylogeny_s3_client().get_object(Bucket=settings.s3.bucket, Key=key)
-        body = obj["Body"].read()
+        body = storage.read_bytes(key)
     except Exception as exc:
-        logger.warning("geojson not read from s3://%s/%s (%s)", settings.s3.bucket, key, exc)
+        logger.warning("geojson not read from %s (%s)", storage.url(key), exc)
         raise HTTPException(status_code=404, detail="GeoJSON file not found.") from exc
     return Response(content=body, media_type="application/geo+json")
 
@@ -2073,18 +2101,16 @@ def get_phylogeny_newick(
     _assert_dc_access(dc_oid, current_user)
 
     # Ingest-time copy (CLI `process_phylogeny_data_collection`); a miss falls through.
-    from depictio.api.v1.configs.config import settings
     from depictio.models.models.data_collections_types.phylogeny import phylogeny_s3_key
 
     s3_key = phylogeny_s3_key(str(dc_oid))
+    storage = _phylogeny_storage()
     try:
-        obj = _phylogeny_s3_client().get_object(Bucket=settings.s3.bucket, Key=s3_key)
-        return obj["Body"].read().decode("utf-8")
+        return storage.read_bytes(s3_key).decode("utf-8")
     except Exception as exc:
         logger.debug(
-            "phylogeny newick not read from s3://%s/%s (%s); trying stored paths",
-            settings.s3.bucket,
-            s3_key,
+            "phylogeny newick not read from %s (%s); trying stored paths",
+            storage.url(s3_key),
             exc,
         )
 

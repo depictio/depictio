@@ -70,7 +70,10 @@ data:
   # "Public" projects behind sign-in: anyone, without an account, reads the
   # projects whose owners chose the Public visibility. Off unless set.
   DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED: {{ .Values.backend.env.DEPICTIO_AUTH_ANONYMOUS_PUBLIC_PROJECTS_ENABLED | default "false" | quote }}
-  {{- range $name := list "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS" }}
+  # Proxies whose X-Forwarded-For names the visitor, for every per-address limit
+  # (login, access code, guest sessions) and the usage statistics: the ingress
+  # controller pods and the viewer's nginx, never the clients' own range.
+  {{- range $name := list "DEPICTIO_AUTH_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_NETWORKS" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_TRUSTED_PROXIES" "DEPICTIO_AUTH_INTERNAL_ANONYMOUS_ALLOWED_HOSTS" }}
   {{- with index $.Values.backend.env $name }}
   {{ $name }}: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}
   {{- end }}
@@ -252,6 +255,16 @@ data:
   {{- $s3Bucket := index $s3Env "DEPICTIO_S3_BUCKET" | default "depictio-bucket" }}
   {{- $s3PublicUrl := index $s3Env "DEPICTIO_S3_PUBLIC_URL" }}
   {{- $s3ServicePort := index $s3Env "DEPICTIO_S3_SERVICE_PORT" | default "9000" }}
+  # Instance storage backend (#1358): s3 (the s3: block) or gcs (the gcs: block).
+  {{- $storage := .Values.storage | default dict }}
+  DEPICTIO_STORAGE_BACKEND: {{ $storage.backend | default "s3" | quote }}
+  {{- if eq ($storage.backend | default "s3") "gcs" }}
+  {{- $gcs := .Values.gcs | default dict }}
+  DEPICTIO_GCS_BUCKET: {{ required "gcs.bucket is required when storage.backend is gcs" $gcs.bucket | quote }}
+  {{- with $gcs.serviceAccountPath }}
+  DEPICTIO_GCS_SERVICE_ACCOUNT_PATH: {{ . | quote }}
+  {{- end }}
+  {{- end }}
   DEPICTIO_S3_BUCKET: {{ $s3Bucket | quote }}
   {{- if not $s3.enabled }}
   # External S3 configuration (when the bundled store is disabled)
@@ -387,6 +400,16 @@ data:
   {{- $s3Bucket := index $s3Env "DEPICTIO_S3_BUCKET" | default "depictio-bucket" }}
   {{- $s3PublicUrl := index $s3Env "DEPICTIO_S3_PUBLIC_URL" }}
   {{- $s3ServicePort := index $s3Env "DEPICTIO_S3_SERVICE_PORT" | default "9000" }}
+  # Instance storage backend (#1358): s3 (the s3: block) or gcs (the gcs: block).
+  {{- $storage := .Values.storage | default dict }}
+  DEPICTIO_STORAGE_BACKEND: {{ $storage.backend | default "s3" | quote }}
+  {{- if eq ($storage.backend | default "s3") "gcs" }}
+  {{- $gcs := .Values.gcs | default dict }}
+  DEPICTIO_GCS_BUCKET: {{ required "gcs.bucket is required when storage.backend is gcs" $gcs.bucket | quote }}
+  {{- with $gcs.serviceAccountPath }}
+  DEPICTIO_GCS_SERVICE_ACCOUNT_PATH: {{ . | quote }}
+  {{- end }}
+  {{- end }}
   DEPICTIO_S3_BUCKET: {{ $s3Bucket | quote }}
   {{- if not $s3.enabled }}
   DEPICTIO_S3_PUBLIC_URL: {{ $s3PublicUrl | quote }}

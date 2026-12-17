@@ -55,6 +55,9 @@ export interface CommentsProviderProps {
   /** Restores a thread's view: replaces the dashboard filters. */
   onApplyViewState: (viewState: CommentViewState) => void;
   currentUser: CurrentUser | null;
+  /** The identity probe has not answered yet: `currentUser` is still null
+   *  whoever the reader is, so asking for access now would only be asked again. */
+  currentUserLoading?: boolean;
   children: React.ReactNode;
 }
 
@@ -83,6 +86,7 @@ const CommentsProvider: React.FC<CommentsProviderProps> = ({
   filters,
   onApplyViewState,
   currentUser,
+  currentUserLoading = false,
   children,
 }) => {
   const [access, setAccess] = useState<Access>('unknown');
@@ -125,7 +129,7 @@ const CommentsProvider: React.FC<CommentsProviderProps> = ({
     setPublished(NO_ITEMS);
     setStats(NO_STATS);
     resetComments();
-    if (!dashboardId) return;
+    if (!dashboardId || currentUserLoading) return;
     let cancelled = false;
     fetchCommentAccess(dashboardId)
       .then((r) => {
@@ -143,7 +147,7 @@ const CommentsProvider: React.FC<CommentsProviderProps> = ({
       cancelled = true;
     };
     // The user is part of the key: logging in or out changes what they may see.
-  }, [dashboardId, userId, resetComments]);
+  }, [dashboardId, userId, currentUserLoading, resetComments]);
 
   const refreshCounts = useCallback(async () => {
     if (!dashboardId) return;

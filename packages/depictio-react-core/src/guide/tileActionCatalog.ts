@@ -94,6 +94,7 @@ const MEANING: Record<TileActionStyleKey, string> = {
   catalog: 'The tools-catalog recipe the component came from.',
   description: "The author's note on what the component shows.",
   metadata: 'Where the data comes from: data collection, columns and settings.',
+  sort: 'Reorders the categories of a bar, box or heatmap for you only: by value, by name or by group.',
   fullscreen: 'Fills the screen with the tile; Esc or the same icon brings it back.',
   download: 'Saves the rows the table shows, filters applied, as a CSV file.',
   reset: 'Clears the selection made on the tile. Orange, and on screen, while it filters.',

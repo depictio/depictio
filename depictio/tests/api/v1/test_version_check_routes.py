@@ -82,6 +82,11 @@ class TestServerInfo:
         body = world.client_as().get("/utils/server-info").json()
         assert body["features"]["changes_since"] is enabled
 
+    def test_features_name_the_storage_backend_but_no_bucket(self, world):
+        body = world.client_as().get("/utils/server-info").json()
+        assert body["features"]["storage"] == {"backend": "s3", "scheme": "s3"}
+        assert settings.s3.bucket not in str(body)
+
     @pytest.mark.parametrize("enabled", [False, True])
     def test_features_report_the_export_switches(self, world, monkeypatch, enabled):
         monkeypatch.setattr(settings.static_export, "enabled", enabled)

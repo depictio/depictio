@@ -112,6 +112,7 @@ def _run_pipeline(
     all_succeed=False,
     process_raises=None,
     job_status=None,
+    process_hook=None,
 ):
     """Run the task with the CLI helpers and the job and run stores mocked.
 
@@ -172,6 +173,8 @@ def _run_pipeline(
             return {"covered_dcs": [], "complete": True}
         if process_raises is not None:
             raise process_raises
+        if process_hook is not None:
+            process_hook(kwargs["data_collection_tag"])
         failed = kwargs["data_collection_tag"] == "broken" and not all_succeed
         return {"total_failed": int(failed), "failed_tags": ["broken"] if failed else []}
 

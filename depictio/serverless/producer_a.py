@@ -4454,7 +4454,7 @@ def _freeze_image(
     into a ``blob:`` URL. Rows whose image did not fit are left out, and the
     tier detail says how many.
     """
-    from depictio.api.v1.s3 import s3_client
+    from depictio.api.v1.s3 import instance_backend
     from depictio.serverless.objects import image_s3_path, pack_object, thumbnail
 
     routes = _routes()
@@ -4468,18 +4468,17 @@ def _freeze_image(
     )
     image_column = payload.get("image_column") or comp.get("image_column")
     base = str(comp.get("s3_base_folder") or "")
-    from depictio.api.v1.configs.config import settings
 
     kept: list[dict[str, Any]] = []
     rows = [r for r in payload.get("rows") or [] if r.get(image_column)]
     for row in rows:
         rel = row.get(image_column)
         path = image_s3_path(base, str(rel))
-        bucket, _, key = path.removeprefix("s3://").partition("/")
-        if bucket != settings.s3.bucket or not key:
+        key = instance_backend.key_of(path)
+        if not key:
             continue
         try:
-            data = thumbnail(s3_client.get_object(Bucket=bucket, Key=key)["Body"].read())
+            data = thumbnail(instance_backend.read_bytes(key))
         except Exception as exc:
             logger.warning("producer A: gallery image %s unreadable: %s", path, exc)
             continue
@@ -4717,7 +4716,7 @@ def _indexed_file_sources(dc_id: str) -> tuple[str, list[Any]]:
     next to the store, and a presigned URL is signed for the browser's endpoint.
     """
     from depictio.api.v1.endpoints.files_endpoints import routes as files_routes
-    from depictio.api.v1.s3 import s3_client
+    from depictio.api.v1.s3 import instance_backend
     from depictio.serverless.objects import ObjectSource
 
     dc_oid = ObjectId(dc_id)
@@ -4728,11 +4727,10 @@ def _indexed_file_sources(dc_id: str) -> tuple[str, list[Any]]:
         {"data_collection_id": dc_oid, "s3_key": {"$ne": None}},
         {"sample": 1, "filename": 1, "filesize": 1, "s3_key": 1},
     )
-    bucket = files_routes.settings.minio.bucket
 
     def loader(key: str):
         def load() -> bytes:
-            return s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
+            return instance_backend.read_bytes(key)
 
         return load
 
@@ -4809,7 +4807,7 @@ def _resolve_structures_a(
             answer = sr.resolve_structure(payload, current_user=user)
             digest = sr._normalise(payload, cfg).cache_key()
             key, _ = sr._keys(cfg, digest)
-            data = sr._s3_client().get_object(Bucket=sr.settings.s3.bucket, Key=key)["Body"].read()
+            data = sr._storage().read_bytes(key)
         except Exception as exc:
             logger.warning("producer A: structure resolve failed for %s: %s", ask, exc)
             continue

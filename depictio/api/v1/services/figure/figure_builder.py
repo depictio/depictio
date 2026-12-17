@@ -1660,6 +1660,29 @@ def style_hierarchy_figure(
     return True
 
 
+def _check_columns_exist(plot_df: Any, kwargs: dict[str, Any]) -> None:
+    """Raise a ``ValueError`` naming the parameter and column px cannot find.
+
+    px would raise on the same input, but its message lists the columns of the
+    frame it was handed, which the loader has projected down to the referenced
+    columns: the list is no guide to what the data collection holds. Only bare
+    column names are checked (a list for ``y`` is checked per entry); anything
+    px reads differently, such as a dict or an array, is left to px.
+    """
+    present = set(plot_df.columns)
+    for param in sorted(_PX_COLUMN_PARAMS & kwargs.keys()):
+        value = kwargs[param]
+        names = [value] if isinstance(value, str) else value
+        if not isinstance(names, (list, tuple)):
+            continue
+        for name in names:
+            if isinstance(name, str) and name not in present:
+                raise ValueError(
+                    f"Column '{name}' (parameter '{param}') is not in the data collection: "
+                    f"pick another column or clear '{param}'."
+                )
+
+
 def create_figure_from_data(
     df: Any,
     visu_type: str,
@@ -1816,6 +1839,18 @@ def create_figure_from_data(
                     f"create_figure_from_data: dropped {dropped} row(s) with "
                     f"NaN in size column '{size_col}'"
                 )
+            if plot_df.height == 0:
+                # px sizes markers from ``size.max()``, which is None on an
+                # empty frame and fails with an opaque "NoneType / int".
+                if before:
+                    raise ValueError(
+                        f"Column '{size_col}' (parameter 'size') has no value in any row: "
+                        "pick another size column or clear 'size'."
+                    )
+                raise ValueError(
+                    f"No rows to plot with 'size' set to '{size_col}': "
+                    "the data is empty after filtering."
+                )
 
         plot_df = _prepare_trendline(plot_df, cleaned_kwargs)
         plot_df = _prepare_hierarchy(plot_df, cleaned_kwargs)
@@ -1890,6 +1925,8 @@ def create_figure_from_data(
                 f"create_figure_from_data: signature inspection failed for "
                 f"px.{visu_type}: {sig_err}"
             )
+
+        _check_columns_exist(plot_df, cleaned_kwargs)
 
         fig = plot_func(plot_df, **cleaned_kwargs)
         _value_axis_title_from_labels(fig, visu_type, cleaned_kwargs)

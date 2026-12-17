@@ -74,7 +74,7 @@ class _FakeToken:
         self.refresh_token = "refresh"
         self.user_id = "6a8c335fc04c657c3a615529"
 
-    def model_dump(self, exclude_none: bool = False) -> dict:
+    def model_dump(self, **_kwargs) -> dict:
         return {
             "id": self.id,
             "name": self.name,
@@ -154,3 +154,40 @@ async def test_raises_when_every_token_is_stale(monkeypatch, keypairs) -> None:
 )
 def test_auth_redirect_detection(url: str, expected: bool) -> None:
     assert screenshot_service._is_auth_redirect(url) is expected
+
+
+@pytest.mark.asyncio
+async def test_token_payload_is_json_serializable_after_refresh_rotation(
+    monkeypatch, keypairs
+) -> None:
+    """A rotated admin token carries `previous_refresh_rotated_at` (a datetime).
+
+    The payload is `json.dumps`-ed into the headless browser's localStorage;
+    a raw datetime made every dual-theme screenshot fail with "Object of type
+    datetime is not JSON serializable" once the admin token had been refreshed.
+    The rotation bookkeeping is server-side only and must not reach the browser.
+    """
+    import json
+
+    from depictio.models.models.users import TokenBase
+
+    current, _stale = keypairs
+    _use_current_key(monkeypatch, current)
+    now = datetime.now()
+    rotated = TokenBase(
+        user_id="6a8c335fc04c657c3a615529",
+        access_token=_sign(current),
+        refresh_token="refresh",
+        expire_datetime=now + timedelta(hours=1),
+        refresh_expire_datetime=now + timedelta(days=1),
+        previous_refresh_token_hash="deadbeef",
+        previous_refresh_rotated_at=now,
+    )
+    _stub_token_store(monkeypatch, [rotated])
+
+    token_data = await screenshot_service.get_admin_auth_token()
+
+    payload = json.loads(json.dumps(token_data))
+    assert payload["logged_in"] is True
+    assert "previous_refresh_rotated_at" not in payload
+    assert "previous_refresh_token_hash" not in payload

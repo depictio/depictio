@@ -584,3 +584,133 @@ def test_exclude_without_known_samples_is_ignored(patched_db):
     )
     filters = [_exclude(_filter("direct-sample", "sample_name", ["S1"]))]
     assert _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters) is None
+
+
+# ── A group drawn on a leaf of the link graph ─────────────────────────────────
+#
+# An analysis group is built on whichever collection the reader lassoed, often
+# a leaf (a PCoA) that the project links FROM the metadata table, not to the
+# MultiQC reports: metadata -> leaf, metadata -> MultiQC. A group of the metadata
+# table (a label) reaches the reports through its own link; a group of the leaf
+# has to be read back through the metadata table first. Dashboard filters keep
+# the declared direction.
+
+LEAF_DC = str(ObjectId())
+
+
+def _group(index: str, dc_id: str, column: str, value, *, exclude: bool = False) -> dict:
+    return {
+        "index": index,
+        "value": value,
+        "column_name": column,
+        "source": "group_filter",
+        "interactive_component_type": "MultiSelect",
+        "metadata": {
+            "dc_id": dc_id,
+            "column_name": column,
+            "interactive_component_type": "MultiSelect",
+            **({"exclude": True} if exclude else {}),
+        },
+    }
+
+
+@pytest.fixture
+def leaf_db(patched_db):
+    """The metadata table links to a leaf (direct) and to the reports."""
+    from depictio.api.v1 import db as api_db
+
+    api_db.projects_collection.update_one(
+        {"_id": PROJECT_ID},
+        {
+            "$push": {
+                "links": {
+                    "id": str(ObjectId()),
+                    "source_dc_id": META_DC_A,
+                    "source_column": "sample",
+                    "target_dc_id": LEAF_DC,
+                    "enabled": True,
+                    "link_config": {"resolver": "direct", "target_field": "sample_id"},
+                }
+            }
+        },
+    )
+    frames = {
+        META_DC_A: pl.DataFrame(
+            {"sample": ["S1", "S2", "S3"], "habitat": ["w", "w", "c"]},
+        ),
+        LEAF_DC: pl.DataFrame(
+            {"sample_id": ["S1", "S2", "S3"], "cluster": ["a", "a", "b"]},
+        ),
+    }
+
+    def fake_load(workflow_id, data_collection_id, metadata=None, init_data=None, **kwargs):
+        frame = frames[str(data_collection_id)]
+        for f in metadata or []:
+            column = f.get("column_name")
+            if column in frame.columns:
+                frame = frame.filter(pl.col(column).is_in([str(v) for v in f["value"]]))
+        return frame
+
+    import mongomock
+
+    # A filter the viewer sent carries no dc_config: the Delta location is looked
+    # up in the registry, here an empty one rather than a real MongoDB.
+    with (
+        patch("depictio.api.v1.db.deltatables_collection", mongomock.MongoClient().db.dt),
+        patch("depictio.api.v1.deltatables_utils.load_deltatable_lite", side_effect=fake_load),
+    ):
+        yield frames
+
+
+def test_a_group_of_the_metadata_table_narrows_the_reports(leaf_db):
+    """Control: the table the links start from always worked."""
+    filters = [_group("__depictio_group__:panel:G1", META_DC_A, "habitat", ["w"])]
+    result = _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters)
+    assert result is not None
+    assert set(result) == {"S1", "S1_R1", "S2", "S2_R1"}
+
+
+def test_a_group_drawn_on_a_leaf_narrows_the_reports(leaf_db):
+    filters = [_group("__depictio_group__:panel:G1", LEAF_DC, "cluster", ["a"])]
+    result = _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters)
+    assert result is not None
+    assert set(result) == {"S1", "S1_R1", "S2", "S2_R1"}
+
+
+def test_the_other_panel_of_a_leaf_group_is_its_complement(leaf_db):
+    filters = [_group("__depictio_group__:panel:Other", LEAF_DC, "cluster", ["a"], exclude=True)]
+    result = _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters)
+    assert result is not None
+    assert set(result) == {"S3", "S3_R1"}
+
+
+def test_a_dashboard_filter_on_a_leaf_still_keeps_the_declared_direction(leaf_db):
+    dashboard = _dashboard_data()
+    dashboard["stored_metadata"].append(
+        {
+            "index": "leaf-cluster",
+            "component_type": "interactive",
+            "dc_id": LEAF_DC,
+            "wf_id": WF_ID,
+            "column_name": "cluster",
+            "interactive_component_type": "MultiSelect",
+        }
+    )
+    assert (
+        _resolve_multiqc_sample_filter(
+            dashboard, _component(), [_filter("leaf-cluster", "cluster", ["a"])]
+        )
+        is None
+    )
+
+
+def test_a_group_of_a_collection_no_link_reaches_is_still_ignored(leaf_db):
+    filters = [_group("__depictio_group__:panel:G1", str(ObjectId()), "cluster", ["a"])]
+    assert _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters) is None
+
+
+def test_a_leaf_group_that_matches_nothing_leaves_no_sample(leaf_db):
+    """An empty answer is an answer: no sample, not an unfiltered report."""
+    filters = [_group("__depictio_group__:panel:G1", LEAF_DC, "cluster", ["nope"])]
+    result = _resolve_multiqc_sample_filter(_dashboard_data(), _component(), filters)
+    assert result == []

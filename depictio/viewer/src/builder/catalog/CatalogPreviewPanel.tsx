@@ -15,7 +15,7 @@
  * selections, and the single-render case is precisely the one where nothing else
  * on the band says what the offer will land on the dashboard as.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Anchor,
@@ -47,6 +47,9 @@ import {
 import PreviewLoading from '../shared/PreviewLoading';
 import DataPreviewTable from '../data/DataPreviewTable';
 import { useCatalogGlass } from './useCatalogGlass';
+import RenderSwitcher from '../../catalog-shared/RenderSwitcher';
+import type { SwitcherRender } from '../../catalog-shared/RenderSwitcher';
+import { firstRender } from '../../catalog-preview/renderGroups';
 
 export type VizKinds = Map<string, AdvancedVizKindDescriptor>;
 
@@ -220,7 +223,9 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   onDirectAdd,
 }) => {
   const { tone } = useCatalogGlass();
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState(() =>
+    firstRender(match.renders_as.map((r) => r.component)),
+  );
   const [copied, setCopied] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   // Each selection reloads the whole single-file preview bundle, which is not
@@ -236,11 +241,23 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
   // in-process draft context the builder's own preview uses.
   const [previewOverrides, setPreviewOverrides] = useState<Record<string, unknown> | null>(null);
   const renders = match.renders_as;
+  // Same switcher as the catalog site: kinds first, then the kind's renders.
+  const switcherRenders = useMemo<SwitcherRender[]>(
+    () =>
+      renders.map((r) => ({
+        type: r.component,
+        kind: renderVariant(r, vizKinds) || componentTypeVisual(r.component).label,
+        title: r.title,
+        hint: r.kind ? renderHint(r, vizKinds) : undefined,
+      })),
+    [renders, vizKinds],
+  );
 
   // A newly selected output may offer fewer renders than the previous one, and
   // its source data is a different collection.
   useEffect(() => {
-    setSelectedIdx(0);
+    // Opens on the first plot, whatever the authored order put first.
+    setSelectedIdx(firstRender(match.renders_as.map((r) => r.component)));
     setSourceOpen(false);
     setPreviewOverrides(null);
   }, [match.output_id, match.dc_id]);
@@ -552,48 +569,13 @@ const CatalogPreviewPanel: React.FC<CatalogPreviewPanelProps> = ({
       </Group>
 
       {/* Render switcher — see the file header for why it is unconditional. */}
-      <Group
-        px="lg"
-        py={6}
-        gap={4}
-        wrap="wrap"
+      <RenderSwitcher
         className="bgl-cat-tabs"
-        style={{
-          borderBottom: '1px solid var(--mantine-color-default-border)',
-          flexShrink: 0,
-        }}
-      >
-        {renders.map((r, i) => {
-          const visual = componentTypeVisual(r.component);
-          const variant = renderVariant(r, vizKinds);
-          const hint = renderHint(r, vizKinds);
-          const active = selectedIdx === i;
-          return (
-            <Tooltip key={i} label={hint} withArrow multiline maw={300} disabled={!hint}>
-              <Button
-                size="xs"
-                variant={active ? 'light' : 'subtle'}
-                color={visual.color}
-                leftSection={<Icon icon={visual.icon} width={13} />}
-                data-testid="catalog-render-tab"
-                data-render-index={i}
-                data-component={r.component}
-                onClick={() => setSelectedIdx(i)}
-                // Mantine's button label is `overflow: hidden` on a line box the
-                // same height as the font, so descenders (the g in "coverage",
-                // "average") are cut off. Giving the label real leading and
-                // letting it overflow removes the whole class of clipping.
-                styles={{
-                  root: { fontWeight: active ? 600 : 400, flexShrink: 0 },
-                  label: { lineHeight: 1.5, overflow: 'visible' },
-                }}
-              >
-                {variant || visual.label}
-              </Button>
-            </Tooltip>
-          );
-        })}
-      </Group>
+        renders={switcherRenders}
+        selectedIdx={selectedIdx}
+        onSelect={setSelectedIdx}
+        tabsColor={tone}
+      />
 
       {/* Preview framed at the box the component will actually get.
         *

@@ -55,6 +55,32 @@ persistence:
     size: 5Gi
     accessMode: ReadWriteMany
 
+# Instance storage (#1358). "s3": the bucket of the s3: block below (bundled
+# SeaweedFS or any S3 endpoint). "gcs": a Google Cloud Storage bucket, read and
+# written natively (gs:// locations) with no HMAC key: set gcs.bucket, turn
+# s3.enabled off, and give the pods a Google identity, on GKE through Workload
+# Identity (serviceAccount below), elsewhere through a mounted key file
+# (gcs.serviceAccountPath). The bucket must exist; Depictio does not create it.
+storage:
+  backend: s3
+
+gcs:
+  bucket: ""
+  # Key file mounted into the backend and Celery pods. Empty: Application
+  # Default Credentials (the GKE metadata server under Workload Identity).
+  serviceAccountPath: ""
+
+# Kubernetes service account of the backend and Celery worker pods. Empty and
+# not created: the namespace's default one. For GKE Workload Identity:
+#   serviceAccount:
+#     create: true
+#     annotations:
+#       iam.gke.io/gcp-service-account: depictio@<project>.iam.gserviceaccount.com
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+
 # MongoDB backups (Admin > Backups). Both halves are off by default: a
 # snapshot is the size of the whole database, so a deployment must size a
 # volume before the schedule starts filling it.
@@ -371,7 +397,7 @@ s3:
 backend:
   image:
     repository: ghcr.io/depictio/depictio-api # FastAPI backend image (post-Dash split)
-    tag: "1.25.0"
+    tag: "1.25.1"
     pullPolicy: Always
   replicas: 1 # Balanced for stability and performance
   # Extra labels on the backend pods (pod template only, never the selector).
@@ -441,6 +467,16 @@ backend:
     # admits admins only, fails closed without Redis, and locks an account
     # after 5 wrong passwords in 15 minutes.
     DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN: "true"
+
+    # Proxies whose X-Forwarded-For / X-Real-IP name the visitor, for every
+    # per-address limit (wrong passwords on /login, access code, guest
+    # sessions) and the usage statistics. List the ingress controller pods and
+    # the viewer's nginx (the pod network), NEVER the clients' own range (an
+    # internal 10.0.0.0/8 would let any internal client forge its address).
+    # Left empty, every visitor behind the ingress shares the ingress's
+    # address: one wrong-password budget for all. A comma-separated string or
+    # a YAML list of CIDRs. Also trusted: the read-only access list below.
+    # DEPICTIO_AUTH_TRUSTED_PROXIES: "10.244.0.0/16"
 
     # Internal read-only access (#1526): on an instance behind single sign-on,
     # visitors whose address is in ALLOWED_NETWORKS may read, without signing
@@ -673,7 +709,7 @@ celery:
   image:
     # Distinct worker image (Celery + Playwright/chromium for screenshots).
     repository: ghcr.io/depictio/depictio-worker
-    tag: "1.25.0"
+    tag: "1.25.1"
     pullPolicy: Always
   replicas: 1
   # Same as backend.podLabels: server-side ingestion can read remote data.
@@ -731,7 +767,7 @@ celery:
 viewer:
   image:
     repository: ghcr.io/depictio/depictio-viewer # nginx + built React SPA
-    tag: "1.25.0"
+    tag: "1.25.1"
     pullPolicy: Always
   replicas: 1 # Balanced for stability and performance
   # Deployment update strategy. Default "Recreate" matches the other

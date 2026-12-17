@@ -303,17 +303,23 @@ def test_closed_periods_are_archived_anonymously_and_outlive_raw_rows(db):
     assert report.archived_periods == 2
 
 
-def test_x_real_ip_is_only_trusted_from_a_proxy():
+def test_x_real_ip_is_only_trusted_from_a_proxy(monkeypatch):
+    from depictio.api.v1.configs.config import settings
     from depictio.api.v1.endpoints.user_endpoints.rate_limit import _client_ip
 
+    monkeypatch.setattr(settings.auth, "trusted_proxies", ["10.0.0.0/24"])
     spoof = SimpleNamespace(
         headers={"x-real-ip": "1.2.3.4"}, client=SimpleNamespace(host="8.8.8.8")
     )
     proxied = SimpleNamespace(
         headers={"x-real-ip": "1.2.3.4"}, client=SimpleNamespace(host="10.0.0.5")
     )
+    unlisted = SimpleNamespace(
+        headers={"x-real-ip": "1.2.3.4"}, client=SimpleNamespace(host="10.9.9.9")
+    )
     assert _client_ip(spoof) == "8.8.8.8"
     assert _client_ip(proxied) == "1.2.3.4"
+    assert _client_ip(unlisted) == "10.9.9.9"  # private, but nobody vouches for it
 
 
 def test_offset_timestamps_are_converted_not_dropped():

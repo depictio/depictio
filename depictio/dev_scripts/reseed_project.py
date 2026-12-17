@@ -65,6 +65,7 @@ from depictio.api.v1.db_init_reference_datasets import STATIC_IDS, ReferenceData
 from depictio.api.v1.endpoints.projects_endpoints.routes import _cascade_delete_project
 from depictio.models.models.base import PyObjectId
 from depictio.models.models.users import UserBeanie
+from depictio.models.storage import cli_storage_fields
 
 
 def _resolve_static_ids(dataset_name: str) -> dict:
@@ -237,6 +238,7 @@ async def _trigger_data_materialisation(dataset_names: Iterable[str]) -> None:
             },
             "api_base_url": settings.fastapi.url,
             "s3_storage": settings.s3.model_dump(),
+            **cli_storage_fields(settings, dump=True),
         }
     )
     processor = ReferenceDatasetProcessor(cli_config)

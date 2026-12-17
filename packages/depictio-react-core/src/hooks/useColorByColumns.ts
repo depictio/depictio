@@ -99,6 +99,8 @@ export function useCategoricalColumns(
 export interface ColorByColumnRender {
   columnName: string;
   colorMap?: Record<string, string>;
+  /** The collection the palette was read from (first one carrying the column). */
+  dcId?: string;
 }
 
 /**
@@ -129,7 +131,7 @@ export function useColorByColumnRender(
     }
     // Column selected but universe still unknown: color without a map rather
     // than blocking the recolor on the values request.
-    setRender({ columnName });
+    setRender({ columnName, ...(dcId ? { dcId } : {}) });
     if (!dcId) return;
     fetchUniqueValues(dcId, columnName)
       .then((values) => {
@@ -138,6 +140,7 @@ export function useColorByColumnRender(
         setRender({
           columnName,
           colorMap: Object.fromEntries(stable.universe.map((v) => [v, stable.get(v)])),
+          dcId,
         });
       })
       .catch(() => {

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from depictio.api.v1.configs.config import settings as real_settings
 from depictio.api.v1.endpoints.user_endpoints import rate_limit
 from depictio.api.v1.endpoints.user_endpoints import routes as user_routes
 
@@ -37,6 +38,8 @@ def _request(ip: str):
 
 @pytest.fixture
 def redis(monkeypatch):
+    # the bundled nginx (10.0.0.2) is the trusted proxy that names the visitor
+    monkeypatch.setattr(real_settings.auth, "trusted_proxies", ["10.0.0.0/30"])
     fake = FakeRedis()
     monkeypatch.setattr(rate_limit, "_get_redis_client", lambda: fake)
     return fake

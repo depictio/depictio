@@ -15,6 +15,7 @@
  */
 import React, { useMemo } from 'react';
 import { Button, Group, Select } from '@mantine/core';
+import { componentTypeVisual } from 'depictio-react-core';
 import { Icon } from '@iconify/react';
 import { ArrowRight, BarChart3, BookOpen, Search, SquarePen } from 'lucide-react';
 import LazyOutputView from './OutputView';
@@ -33,14 +34,6 @@ import catalogIcon from './logos/tools_catalog_icon.webp';
 /* "Depictio in numbers", as the docs landing draws it (depictio-docs
  * docs/index.md, .kpi-*): an accent-topped tile, the figure in its accent, an
  * example under it, a link at its foot. Colours are the docs' too. */
-const KPI_SEG: Record<string, string> = {
-  card: 'var(--cl-teal)',
-  advanced_viz: '#d6336c',
-  table: 'var(--cl-blue)',
-  figure: 'var(--cl-purple)',
-  interactive: 'var(--cl-green)',
-  multiqc: 'var(--cl-mqc-ink)',
-};
 /* A thumbnail per advanced visualization, from depictio-docs
  * (docs/images/guides/advanced-visualizations/thumbs), one per theme. */
 const VIZ_THUMBS = import.meta.glob('./logos/viz/*.webp', { eager: true, import: 'default' }) as Record<string, string>;
@@ -253,7 +246,7 @@ export default function Landing({
                       <span
                         key={type}
                         className="kpi-seg"
-                        style={{ width: `${(100 * n) / counts.renders}%`, background: KPI_SEG[type] ?? 'var(--gl-faint)' }}
+                        style={{ width: `${(100 * n) / counts.renders}%`, background: componentTypeVisual(type).color }}
                         title={`${metaFor(type).name}: ${n}`}
                       />
                     ))}
@@ -262,7 +255,7 @@ export default function Landing({
                     {counts.types.map(([type, n]) => (
                       <li key={type}>
                         <button type="button" onClick={() => onBrowseType(type)} title={`Browse the ${metaFor(type).name} renders`}>
-                          <span className="kpi-dot" style={{ background: KPI_SEG[type] ?? 'var(--gl-faint)' }} />
+                          <span className="kpi-dot" style={{ background: componentTypeVisual(type).color }} />
                           <span className="kpi-legend-name">{metaFor(type).name}</span>
                           <b>{n}</b>
                         </button>
@@ -275,7 +268,7 @@ export default function Landing({
                 </button>
               </article>
 
-              <article className="kpi-tile" style={{ ['--kpi-accent' as string]: '#d6336c' }}>
+              <article className="kpi-tile" style={{ ['--kpi-accent' as string]: componentTypeVisual('advanced_viz').color }}>
                 <p className="kpi-figure">
                   <span className="kpi-num">{counts.vizKinds.length}</span>
                 </p>

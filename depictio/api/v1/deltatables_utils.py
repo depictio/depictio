@@ -28,6 +28,7 @@ from depictio.models.components.predicates import (  # noqa: F401  (re-exported)
 from depictio.models.components.predicates import (
     parse_datetime_boundary as parse_iso_datetime,  # noqa: F401  (the notebook export's name)
 )
+from depictio.models.storage import is_object_url
 
 # FEATURE FLAGS
 ENABLE_CACHING = True  # Global toggle for caching system
@@ -59,8 +60,8 @@ def get_local_cache_path(s3_path: str) -> str:
         s3://depictio-bucket/646b0f3c1e4a2d7f8e5b8c9c
         → /app/cache/delta_cache/646b0f3c1e4a2d7f8e5b8c9c
     """
-    if s3_path.startswith("s3://"):
-        # Extract data collection ID from S3 path
+    if is_object_url(s3_path):
+        # Extract data collection ID from the stored location
         dc_id = s3_path.split("/")[-1]
         return os.path.join(DELTA_CACHE_DIR, dc_id)
     return s3_path
@@ -814,6 +815,36 @@ def _get_dc_type_from_db(data_collection_id: ObjectId) -> str | None:
         return None
 
 
+class DeltaTableUnavailable(Exception):
+    """The Delta location of a data collection could not be read.
+
+    Raised when the loader's own ``GET /deltatables/get/{dc}`` is refused (401,
+    403) or finds nothing (404): the collection exists but has no registered
+    Delta table for this reader, typically because an ingest is still running.
+    It is not a server fault, so the render routes answer it with a 4xx instead
+    of the 500 a bare ``Exception`` became. ``args`` carries every field so the
+    exception survives a Celery round trip.
+    """
+
+    def __init__(
+        self,
+        message: str = "Error loading deltatable",
+        upstream_status: int | None = None,
+        data_collection_id: str | None = None,
+    ):
+        super().__init__(message, upstream_status, data_collection_id)
+        self.message = message
+        self.upstream_status = upstream_status
+        self.data_collection_id = data_collection_id
+
+    def __str__(self) -> str:
+        return self.message
+
+
+#: Upstream answers meaning "no Delta table to read here", not "the API is broken".
+_DELTA_UNAVAILABLE_STATUSES = frozenset({401, 403, 404})
+
+
 def _get_delta_location(
     data_collection_id_str: str,
     workflow_id_str: str,
@@ -868,6 +899,11 @@ def _get_delta_location(
             f"HTTP error loading deltatable for workflow {workflow_id_str} "
             f"and data collection {data_collection_id_str}: {e}"
         )
+        status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+        if status in _DELTA_UNAVAILABLE_STATUSES:
+            raise DeltaTableUnavailable(
+                "Error loading deltatable", status, data_collection_id_str
+            ) from e
         raise Exception("Error loading deltatable") from e
 
     file_id = response.json().get("delta_table_location")
@@ -1724,17 +1760,16 @@ def load_geojson_from_s3(dc_id: str, TOKEN: str | None = None) -> dict | None:
 
         logger.info(f"Loading GeoJSON from S3: {s3_path}")
 
-        # Read the GeoJSON from S3. Not through s3fs: ``polars_s3_config`` holds
-        # polars/delta storage options, which s3fs does not take.
-        bucket, _, key = s3_path.removeprefix("s3://").partition("/")
-        if not s3_path.startswith("s3://") or not bucket or not key:
-            logger.error(f"GeoJSON location of DC {dc_id} is not an s3:// URI: {s3_path}")
-            return None
-
+        # Read the GeoJSON from the instance bucket. Not through s3fs:
+        # ``polars_s3_config`` holds polars/delta storage options, which s3fs does not take.
         from depictio.api.v1 import s3
 
-        obj = s3.s3_client.get_object(Bucket=bucket, Key=key)
-        geojson_data = json.loads(obj["Body"].read())
+        key = s3.instance_backend.key_of(s3_path)
+        if not key:
+            logger.error(f"GeoJSON location of DC {dc_id} is not in the instance bucket: {s3_path}")
+            return None
+
+        geojson_data = json.loads(s3.instance_backend.read_bytes(key))
 
         feature_count = len(geojson_data.get("features", []))
         logger.info(f"Loaded GeoJSON with {feature_count} features from {s3_path}")

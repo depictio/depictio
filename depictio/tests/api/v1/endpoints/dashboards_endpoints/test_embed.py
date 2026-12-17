@@ -497,3 +497,63 @@ def test_the_local_worker_consumes_the_export_queues():
     assert {"celery", settings.celery.export_queue, settings.celery.report_queue} <= set(
         LOCAL_WORKER_QUEUES
     )
+
+
+def _region_state(start: int, end: int) -> AnalysisState:
+    """A state with a genome region pair and a residue range, as the viewer emits them."""
+    return AnalysisState.model_validate(
+        {
+            "context": {"dashboard_id": DASHBOARD_ID},
+            "filters": [
+                {
+                    "index": "g1::region",
+                    "value": [start, end],
+                    "source": "genome_selection",
+                    "column_name": "pos",
+                    "interactive_component_type": "RangeSlider",
+                    "metadata": {"dc_id": "dc1", "column_name": "pos"},
+                },
+                {
+                    "index": "p1::res",
+                    "value": [40, 60],
+                    "source": "residue_selection",
+                    "column_name": "position",
+                    "interactive_component_type": "RangeSlider",
+                },
+            ],
+        }
+    )
+
+
+def test_a_snapshot_request_carries_the_region_and_residue_filters_to_the_page():
+    """The multi-view tiles (genome browser, structure) read their locus and
+    highlights from these filters on the embed page: none may be dropped."""
+    import base64
+
+    request = ComponentEmbedRequest(state=_region_state(100, 200))
+    state = request.state.model_dump(mode="json", exclude_none=True)  # type: ignore[union-attr]
+    url = embed_url("https://viewer.test", "d1", "c1", state, "light")
+    blob = url.split("#state=")[1].split("&")[0]
+    sent = json.loads(base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4)))
+    sources = {f["source"]: f for f in sent["filters"]}
+    assert sources["genome_selection"]["value"] == [100, 200]
+    assert sources["genome_selection"]["metadata"]["dc_id"] == "dc1"
+    assert sources["residue_selection"]["value"] == [40, 60]
+
+
+def test_two_regions_are_two_snapshots():
+    one = emb._cache_key(
+        "d",
+        "c",
+        _region_state(100, 200).model_dump(mode="json", exclude_none=True),
+        "light",
+        "image",
+    )
+    other = emb._cache_key(
+        "d",
+        "c",
+        _region_state(300, 400).model_dump(mode="json", exclude_none=True),
+        "light",
+        "image",
+    )
+    assert one != other

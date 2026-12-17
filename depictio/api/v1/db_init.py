@@ -1047,11 +1047,8 @@ async def initialize_db() -> UserBeanie | None:
 
     logger.info("Running initial database setup...")
 
-    # Indexes come after the (optional) wipe: dropping the database drops them.
-    from depictio.api.v1.db import ensure_migration_indexes, ensure_project_storage_indexes
-
-    ensure_project_storage_indexes()
-    ensure_migration_indexes()
+    # Indexes are not created here: lifespan.start_core_indexes does it on every
+    # boot (#1482), after the optional wipe.
 
     # ── Groups (idempotent; non-credential bootstrap) ────────────────────────
     for group_config in (

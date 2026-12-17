@@ -474,6 +474,23 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   `POST /export-static` has its own per-user limit and a queue cap (owner jobs + public rebuilds)
 - Design: `docs/design/rfc-serverless-deployment.md` §14, `rfc-notebook-export.md` §3.9
 
+### Startup (`services/lifespan.py`)
+- Seeding (users, groups, example projects) is first boot only (`should_initialize`). Indexes, storage
+  setup and migration recovery run on **every** boot of every worker (#1482), or a release's new indexes
+  never reach an upgraded instance. A new `ensure_*` index function goes in one of those steps, and
+  creates through `db.safe_create_index` (an index with other options is logged and skipped, never a crash).
+  Recovery needs no lock: it only touches records older than `migration.interrupted_after_minutes`
+
+The instance's own bucket is a `StorageBackend` (`depictio/models/storage/`, #1358): get it with
+`instance_storage(settings | CLI_config)` and build locations with `backend.url(key)`, never an
+`f"s3://{bucket}/…"`. Backends register by name and scheme; code outside that package never names a
+backend class (guard test in `tests/unit/test_storage_backend.py`). Backends: `s3` (boto3,
+`DEPICTIO_S3_*`) and `gcs` (`obstore`, `gs://`, ADC / Workload Identity, `DEPICTIO_GCS_*`), picked
+by `DEPICTIO_STORAGE_BACKEND`. A server-built `CLIConfig` takes `**cli_storage_fields(settings)`; CLI
+Delta options come from `instance_polars_options(CLI_config)`. Migration bundles and S3-to-S3
+backups stay S3-only (`require_s3_instance`). Real-store suites: `depictio/tests/storage`
+(emulator `tustvold/fake-gcs-server`, CI job `storage-gcs`). **Detail**: `docs/google-cloud-storage.md`
+
 ### Auth & Storage
 - JWT tokens, role-based access (users, groups, projects); single-user mode via
   `DEPICTIO_AUTH_SINGLE_USER_MODE`
@@ -494,6 +511,13 @@ Six types (`table`, `jbrowse2`, `multiqc`, `image`, `geojson`, `phylogeny`) with
   rate limiter fails closed (503), per-account lockout (5 wrong in 15 min). The viewer's
   "Admin sign-in" link (no SSO) follows `DEPICTIO_AUTH_PUBLIC_ADMIN_SIGN_IN`, on by default;
   the flag hides the link only, never the door
+- **Client address for per-address limits** (login failures, access code, guest sessions, usage
+  stats): `rate_limit._client_ip` = `internal_access.resolve_client_ip`. Forwarded headers are
+  believed only from a peer in `DEPICTIO_AUTH_TRUSTED_PROXIES` (+ the read-only access's list),
+  walked from the right past trusted hops; no list = the peer. Never trust "private" as such (any
+  internal client can send `X-Forwarded-For`), and the viewer nginx does no `realip`. `/login`
+  takes its place in the failure budget (INCR) *before* the password check and gives it back on a
+  correct one (`reserve_failure_slot`), so concurrent guesses are bounded
 - **Internal read-only access** (#1526, off by default, `DEPICTIO_AUTH_INTERNAL_ANONYMOUS_*`): a
   token-less request from `ALLOWED_NETWORKS` (forwarded headers only from `TRUSTED_PROXIES`) becomes
   a non-stored reader (`internal_access.py`, id prefix `ffffff1526`) that reads only projects with

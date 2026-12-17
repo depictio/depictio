@@ -60,13 +60,14 @@ def _as_float(value: Any) -> float | None:
     return result if math.isfinite(result) else None
 
 
-@register("embedding", columns=_columns)
+@register("embedding", columns=_columns, category_colors=True)
 def build(
     *,
     rows: dict[str, list[Any]],
     config: dict[str, Any],
     controls: dict[str, Any],
     theme: str,
+    category_colors: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     dim1_key = config.get("dim_1_col") or "dim_1"
     dim2_key = config.get("dim_2_col") or "dim_2"
@@ -101,7 +102,18 @@ def build(
 
     if is_categorical and color_values:
         categories = sorted({str(v) for v in color_values})
-        colors = stable_color_map(color_values, None, config.get("category_palette"), mode=theme)
+        # The dashboard's pins for the column, the tile's own palette over them
+        # value by value (``columnCategoryColors``), never the ``"*"`` auto marker.
+        layer = (category_colors or {}).get(color_col) if color_col else None
+        pinned = {
+            str(v): c
+            for v, c in (layer if isinstance(layer, dict) else {}).items()
+            if v != "*" and isinstance(c, str) and c
+        }
+        own = config.get("category_palette")
+        colors = stable_color_map(
+            color_values, None, {**pinned, **(own if isinstance(own, dict) else {})}, mode=theme
+        )
         for category in categories:
             indices = [i for i, v in enumerate(color_values) if str(v) == category]
             data.append(

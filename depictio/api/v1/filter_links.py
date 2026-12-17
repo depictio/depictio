@@ -39,6 +39,11 @@ LINK_RESOLUTION_TIMEOUT_S = 30.0
 # deepest real topology we ship.
 MAX_LINK_HOPS = 3
 
+# The ``source`` of a filter that is a saved analysis group (or one panel of a
+# split): the projection ``selectionGroups.ts`` builds, whose `GROUP_FILTER_SOURCE`
+# is the same string.
+GROUP_FILTER_SOURCE = "group_filter"
+
 
 class LinkResolutionError(RuntimeError):
     """A link could not be resolved — as opposed to resolving to nothing.
@@ -827,72 +832,97 @@ def extend_filters_via_links(
             continue
 
         paths = _link_paths(project_links, origin_dc, target_dc_id)
-        if not paths:
+        # A saved group (a split's panel, its "Other") is the filter form of a
+        # selection group, and a selection group may walk a ``direct`` link
+        # backwards (see ``_link_paths``): drawn on one leaf of a star-shaped
+        # project it must still narrow the leaf's siblings, as its colouring
+        # does. Only when no declared route exists, and then one route only,
+        # exactly as ``resolve_values_via_links`` answers for a group.
+        group_paths: list[list[dict]] = []
+        if not paths and any(f.get("source") == GROUP_FILTER_SOURCE for f in active_source_filters):
+            group_paths = _link_paths(project_links, origin_dc, target_dc_id, allow_reverse=True)
+        if not paths and not group_paths:
             continue
 
         logger.info(
             f"[{component_type}] {origin_dc[:8]} -> {target_dc_id[:8]}: "
-            f"{len(paths)} link path(s), depths {sorted({len(p) for p in paths})}"
+            f"{len(paths or group_paths)} link path(s), depths "
+            f"{sorted({len(p) for p in paths or group_paths})}"
         )
+
+        def _resolve_over(path: list[dict], source_filter: dict) -> tuple[bool, dict | None]:
+            """``(usable, filter)``: whether the route answered, and what it adds."""
+            filter_value = source_filter.get("value", [])
+            if not filter_value:
+                return False, None
+            filter_values = filter_value if isinstance(filter_value, list) else [filter_value]
+            origin_column = source_filter.get("metadata", {}).get("column_name", "")
+            text_match = _text_match_spec(source_filter)
+            if text_match is None and _is_text_filter(source_filter):
+                # An unusable pattern filters nothing on its own collection, so it
+                # must not narrow this one (resolved as a value set it would
+                # match no id at all and empty the target).
+                return False, None
+
+            target_column, resolved_values = _walk_link_path(
+                path=path,
+                project_id=project_id,
+                origin_column=origin_column,
+                origin_values=filter_values,
+                access_token=access_token,
+                component_type=component_type,
+                range_filter=_is_range_filter(source_filter),
+                text_match=text_match,
+            )
+            if not target_column:
+                return False, None  # unusable chain — not a result, so claim nothing
+
+            # One synthetic filter per (path, source filter). The path id
+            # keeps two routes to the same target from colliding on index.
+            path_id = "_".join(str(link.get("id", "?")) for link in path)
+            # A split's "Other" panel ("in none of these") resolves its values
+            # like any set, then excludes them on the target. Excluding
+            # nothing keeps every row, so a link that matched nothing adds
+            # no filter at all rather than LINK_NO_MATCH.
+            excludes = bool((source_filter.get("metadata") or {}).get("exclude"))
+            if excludes and not resolved_values:
+                return True, None
+            logger.debug(
+                f"[{component_type}] Link chain resolved over {len(path)} hop(s): "
+                f"{len(filter_values)} values -> {len(resolved_values)} on "
+                f"column '{target_column}'"
+            )
+            return True, {
+                "index": f"link_{path_id}",
+                # Empty means "matched nothing", which must survive as a
+                # filter. Tagging it keeps it from being read downstream
+                # as an unset filter and rendering every row.
+                "value": resolved_values,
+                "metadata": {
+                    "dc_id": target_dc_id,
+                    "column_name": target_column,
+                    "interactive_component_type": (
+                        "MultiSelect" if resolved_values else LINK_NO_MATCH
+                    ),
+                    **({"exclude": True} if excludes else {}),
+                },
+            }
 
         for path in paths:
             for source_filter in active_source_filters:
-                filter_value = source_filter.get("value", [])
-                if not filter_value:
-                    continue
-                filter_values = filter_value if isinstance(filter_value, list) else [filter_value]
-                origin_column = source_filter.get("metadata", {}).get("column_name", "")
-                text_match = _text_match_spec(source_filter)
-                if text_match is None and _is_text_filter(source_filter):
-                    # An unusable pattern filters nothing on its own collection, so it
-                    # must not narrow this one (resolved as a value set it would
-                    # match no id at all and empty the target).
-                    continue
+                _, resolved_filter = _resolve_over(path, source_filter)
+                if resolved_filter is not None:
+                    link_filters.append(resolved_filter)
 
-                target_column, resolved_values = _walk_link_path(
-                    path=path,
-                    project_id=project_id,
-                    origin_column=origin_column,
-                    origin_values=filter_values,
-                    access_token=access_token,
-                    component_type=component_type,
-                    range_filter=_is_range_filter(source_filter),
-                    text_match=text_match,
-                )
-                if not target_column:
-                    continue  # unusable chain — not a result, so claim nothing
-
-                # One synthetic filter per (path, source filter). The path id
-                # keeps two routes to the same target from colliding on index.
-                path_id = "_".join(str(link.get("id", "?")) for link in path)
-                # A split's "Other" panel ("in none of these") resolves its values
-                # like any set, then excludes them on the target. Excluding
-                # nothing keeps every row, so a link that matched nothing adds
-                # no filter at all rather than LINK_NO_MATCH.
-                excludes = bool((source_filter.get("metadata") or {}).get("exclude"))
-                if excludes and not resolved_values:
+        if group_paths:
+            for source_filter in active_source_filters:
+                if source_filter.get("source") != GROUP_FILTER_SOURCE:
                     continue
-                link_filters.append(
-                    {
-                        "index": f"link_{path_id}",
-                        # Empty means "matched nothing", which must survive as a
-                        # filter. Tagging it keeps it from being read downstream
-                        # as an unset filter and rendering every row.
-                        "value": resolved_values,
-                        "metadata": {
-                            "dc_id": target_dc_id,
-                            "column_name": target_column,
-                            "interactive_component_type": (
-                                "MultiSelect" if resolved_values else LINK_NO_MATCH
-                            ),
-                            **({"exclude": True} if excludes else {}),
-                        },
-                    }
-                )
-                logger.debug(
-                    f"[{component_type}] Link chain resolved over {len(path)} hop(s): "
-                    f"{len(filter_values)} values -> {len(resolved_values)} on "
-                    f"column '{target_column}'"
-                )
+                for path in group_paths:
+                    usable, resolved_filter = _resolve_over(path, source_filter)
+                    if resolved_filter is not None:
+                        link_filters.append(resolved_filter)
+                    if usable:
+                        break
 
     return link_filters

@@ -7,19 +7,31 @@ import type { DashboardListEntry } from 'depictio-react-core';
 
 export type DashboardMode = 'view' | 'edit';
 
+/** The read-only compare view a link keeps (`?since=` / `?before_run=`). */
+export interface CarriedReadOnly {
+  since: string | null;
+  beforeRun: string | null;
+}
+
 export function dashboardHref(
   dashboardId: string,
   mode: DashboardMode = 'view',
   versionId?: string | null,
+  readOnly?: CarriedReadOnly | null,
 ): string {
   const base =
     mode === 'edit' ? `/dashboard-edit/${dashboardId}` : `/dashboard/${dashboardId}`;
-  // A version snapshot is family-scoped, so the same id is valid on every
-  // sibling tab. Tab switching is a full page navigation, so without carrying
-  // the param the preview would silently drop back to live data on the first
-  // tab click.
-  if (!versionId || mode === 'edit') return base;
-  return `${base}?version=${encodeURIComponent(versionId)}`;
+  // Tab switching is a full page navigation, so a param the view is read
+  // from has to be carried or the first tab click drops back to the live
+  // dashboard. A version snapshot is family-scoped: the same id is valid on
+  // every sibling tab. `?since=` / `?before_run=` (the compare view, #1432)
+  // are family-scoped too. Neither means anything in the editor.
+  if (mode === 'edit') return base;
+  const params: string[] = [];
+  if (versionId) params.push(`version=${encodeURIComponent(versionId)}`);
+  if (readOnly?.beforeRun) params.push(`before_run=${encodeURIComponent(readOnly.beforeRun)}`);
+  else if (readOnly?.since) params.push(`since=${encodeURIComponent(readOnly.since)}`);
+  return params.length ? `${base}?${params.join('&')}` : base;
 }
 
 export function dashboardHrefFor(d: DashboardListEntry, mode: DashboardMode = 'view'): string {

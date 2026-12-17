@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +55,21 @@ OPTIONAL_SOURCE_MISSING_REASON = "optional source file not found"
 
 # A template version directory: purely numeric dotted segments (e.g. "2.16.0").
 _VERSION_DIR_RE = re.compile(r"^\d+(\.\d+)*$")
+
+# Resolution notices already given in this process, by key. A backend or worker
+# resolves templates once per data collection of a project, so the same notice
+# came back 20+ times for one ingestion.
+_LOGGED_ONCE: set[tuple] = set()
+
+
+def _log_once(level: int, key: tuple, message: str) -> None:
+    """Log ``message`` at ``level`` the first time ``key`` is seen in this process;
+    later calls log it at DEBUG."""
+    if key in _LOGGED_ONCE:
+        logger.debug(message)
+        return
+    _LOGGED_ONCE.add(key)
+    logger.log(level, message)
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -372,10 +388,14 @@ def select_template_for_run(info: Any) -> str | None:
         chosen = ordered[-1]
         run_version = run_version or "unknown"
 
-    logger.warning(
+    # A warning: the chosen version may not describe this run's outputs, and the
+    # user can pin the template they want. Once per pipeline, run version and pick.
+    _log_once(
+        logging.WARNING,
+        ("template-fallback", info.pipeline_name, run_version, chosen),
         f"No bundled template for {info.pipeline_name} {run_version}; "
         f"falling back to the closest shipped version {chosen} "
-        f"(available: {', '.join(ordered)})"
+        f"(available: {', '.join(ordered)})",
     )
     return f"{info.pipeline_name}/{chosen}"
 
@@ -1349,11 +1369,16 @@ def _read_run_params(root: DataRoot | str, *, full_dump_only: bool = False) -> d
         for run in sorted({m.split("/", 1)[0] for m in root.glob("*/pipeline_info/*.json")}):
             candidates = _params_newest_first(root, f"{run}/pipeline_info")
             if candidates:
-                logger.warning(
+                # Info: aggregating run folders under one DATA_ROOT is the normal
+                # sequencing-runs layout and nothing needs doing unless it mixes
+                # platforms. Once per root and run folder.
+                _log_once(
+                    logging.INFO,
+                    ("params-in-run-subdir", str(getattr(root, "location", root)), run),
                     f"params.json not found at DATA_ROOT; using a run subdir's params "
                     f"({run}) for route flags. If this DATA_ROOT "
                     f"mixes platforms (e.g. nanopore + illumina runs), pass the route flag "
-                    f"explicitly via --var."
+                    f"explicitly via --var.",
                 )
                 break
     # full_dump_only, for from_params rules: only the dump nf-core writes

@@ -328,7 +328,7 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
       columns: fetchCols,
       filters: filtersForFetch,
       vizKind: 'molecule_3d',
-      roles: { position: positionCol },
+      roles: entityCol ? { position: positionCol, entity: entityCol } : { position: positionCol },
     })
       .then((res) => {
         if (!cancelled) setFrame(res.rows);
@@ -350,6 +350,7 @@ const Molecule3DRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
     JSON.stringify(fetchCols),
     JSON.stringify(filtersForFetch),
     positionCol,
+    entityCol,
     refreshTick,
   ]);
 

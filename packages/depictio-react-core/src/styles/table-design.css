@@ -1,0 +1,178 @@
+/**
+ * Shared look of the dashboard's AG Grid tables (table tile, "underlying data"
+ * grids). View-only: it restyles the Alpine themes through their own variables,
+ * with Mantine tokens only, so light and dark follow the colour scheme.
+ *
+ * Opt in with the `depictio-grid` class on the element that carries the
+ * `ag-theme-alpine[-dark]` class. Numbers right-align through
+ * `ag-right-aligned-cell`, which only the numeric columns carry.
+ */
+
+:root:root .depictio-grid.ag-theme-alpine,
+:root:root .depictio-grid.ag-theme-alpine-dark {
+  --ag-background-color: transparent;
+  --ag-foreground-color: var(--mantine-color-text);
+  --ag-border-color: var(--mantine-color-default-border);
+  --ag-secondary-border-color: transparent;
+  --ag-row-border-color: transparent;
+  /* Brand hooks. Each defaults to a tint of the theme's own colours (the
+     primary colour follows the instance branding), so a brand theme gets a
+     matching table for free; set any of them on a parent to override:
+       --depictio-table-header-bg, --depictio-table-stripe,
+       --depictio-table-hover, --depictio-table-selected,
+       --depictio-table-accent */
+  --depictio-table-accent-resolved: var(
+    --depictio-table-accent,
+    var(--mantine-primary-color-filled)
+  );
+  --ag-header-background-color: var(
+    --depictio-table-header-bg,
+    color-mix(in srgb, var(--mantine-color-text) 4%, var(--mantine-color-body))
+  );
+  --ag-header-foreground-color: var(--mantine-color-text);
+  /* Stripes stay neutral: a tint of the brand colour read as a highlight. */
+  --ag-odd-row-background-color: var(
+    --depictio-table-stripe,
+    color-mix(in srgb, var(--mantine-color-text) 5%, transparent)
+  );
+  --ag-row-hover-color: var(
+    --depictio-table-hover,
+    color-mix(in srgb, var(--depictio-table-accent-resolved) 8%, transparent)
+  );
+  --ag-selected-row-background-color: var(
+    --depictio-table-selected,
+    color-mix(in srgb, var(--depictio-table-accent-resolved) 16%, transparent)
+  );
+  --ag-range-selection-border-color: var(--depictio-table-accent-resolved);
+  --ag-cell-horizontal-padding: 12px;
+  --ag-input-focus-border-color: var(--depictio-table-accent-resolved);
+
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+}
+
+/* The grid's own outer frame: one hairline, rounded like the tile around it. */
+:root:root .depictio-grid .ag-root-wrapper {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  background: transparent;
+}
+
+/* Header: emphasised, with a subtle rule under it. */
+:root:root .depictio-grid .ag-header {
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  box-shadow: 0 1px 0 0 color-mix(in srgb, var(--mantine-color-text) 4%, transparent);
+}
+
+:root:root .depictio-grid .ag-header-cell,
+:root:root .depictio-grid .ag-header-group-cell {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+:root:root .depictio-grid .ag-header-cell-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sort and filter indicators: quiet until used, in the accent colour once on. */
+:root:root .depictio-grid .ag-header-icon,
+:root:root .depictio-grid .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-menu-button {
+  color: color-mix(in srgb, var(--mantine-color-text) 45%, transparent);
+}
+
+:root:root .depictio-grid .ag-header-cell-sorted-asc .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-desc .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-asc .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-sorted-desc .ag-sort-indicator-icon,
+:root:root .depictio-grid .ag-header-cell-filtered .ag-header-icon,
+:root:root .depictio-grid .ag-header-cell-filtered .ag-header-cell-menu-button {
+  color: var(--depictio-table-accent-resolved);
+}
+
+:root:root .depictio-grid .ag-header-cell-sorted-asc,
+:root:root .depictio-grid .ag-header-cell-sorted-desc {
+  box-shadow: inset 0 -2px 0 0 var(--depictio-table-accent-resolved);
+}
+
+:root:root .depictio-grid .ag-header-cell:hover {
+  background: color-mix(in srgb, var(--mantine-color-text) 4%, var(--ag-header-background-color));
+}
+
+/* Rows: banded, with a hover tint and a clear selected state. */
+:root:root .depictio-grid .ag-row {
+  border-bottom: 0;
+  transition: background-color 80ms ease-out;
+}
+
+:root:root .depictio-grid .ag-row-hover:not(.ag-row-selected) {
+  background-color: var(--ag-row-hover-color);
+}
+
+/* With a pinned column the selected row is two elements (pinned + scrolling);
+   only the pinned one carries the accent bar, or a second bar shows at the seam. */
+:root:root .depictio-grid:has(.ag-pinned-left-cols-container .ag-row) .ag-center-cols-container .ag-row.ag-row-selected {
+  box-shadow: none;
+}
+
+:root:root .depictio-grid .ag-row.ag-row-selected {
+  background-color: var(--ag-selected-row-background-color);
+  box-shadow: inset 3px 0 0 0 var(--depictio-table-accent-resolved);
+}
+
+/* Cells: one padding, text left, numbers right in tabular figures. */
+:root:root .depictio-grid .ag-cell {
+  display: flex;
+  align-items: center;
+  line-height: 1.3;
+}
+
+:root:root .depictio-grid .ag-cell.ag-right-aligned-cell {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Pagination footer follows the header's tone. */
+:root:root .depictio-grid .ag-paging-panel {
+  border-top: 1px solid var(--mantine-color-default-border);
+  color: var(--mantine-color-dimmed);
+  background: color-mix(in srgb, var(--mantine-color-text) 2%, transparent);
+}
+
+/* Empty state ("No Rows To Show") reads as a hint, not an error. */
+:root:root .depictio-grid .ag-overlay-no-rows-center {
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:root .depictio-grid .ag-row {
+    transition: none;
+  }
+}
+
+/* Focus. A click leaves a hairline; keyboard focus (:focus-visible) gets a
+   2px inset ring in the accent colour, which does not rely on colour alone
+   (it is a solid outline of the whole cell). */
+:root:root .depictio-grid .ag-cell-focus:not(.ag-cell-range-selected) {
+  border-color: color-mix(in srgb, var(--depictio-table-accent-resolved) 40%, transparent);
+  border-radius: var(--mantine-radius-xs);
+}
+
+:root:root .depictio-grid .ag-cell:focus-visible,
+:root:root .depictio-grid .ag-header-cell:focus-visible,
+:root:root .depictio-grid .ag-cell-focus:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: inset 0 0 0 2px var(--depictio-table-accent-resolved);
+  border-radius: var(--mantine-radius-xs);
+}
+
+/* A pinned first column casts a soft edge over the columns scrolling under it. */
+:root:root .depictio-grid .ag-pinned-left-header,
+:root:root .depictio-grid .ag-pinned-left-cols-container {
+  box-shadow: 6px 0 8px -6px color-mix(in srgb, var(--mantine-color-text) 22%, transparent);
+  z-index: 1;
+}

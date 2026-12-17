@@ -4211,8 +4211,7 @@ def static_export_key(dashboard_id: str, built_at: Any, job_id: str) -> str:
 
 
 def prune_static_exports(
-    client: Any,
-    bucket: str,
+    storage: Any,
     retention_days: int,
     now: Any = None,
 ) -> int:
@@ -4221,24 +4220,20 @@ def prune_static_exports(
     Run by every export before it builds, so the prefix stays bounded without a
     scheduler; the job documents expire on their own (the ``static_exports``
     TTL index, :func:`core_indexes.ensure_static_exports_ttl`). ``0`` keeps
-    everything. Returns how many objects were deleted.
+    everything. ``storage`` is the instance's ``StorageBackend``. Returns how
+    many objects were deleted.
     """
     from datetime import datetime, timedelta, timezone
 
     if retention_days <= 0:
         return 0
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=retention_days)
-    stale: list[dict[str, str]] = []
-    paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=bucket, Prefix=STATIC_EXPORT_PREFIX):
-        for obj in page.get("Contents") or []:
-            modified = obj.get("LastModified")
-            if modified is not None and modified < cutoff:
-                stale.append({"Key": obj["Key"]})
-    for start in range(0, len(stale), 1000):  # DeleteObjects takes 1000 keys
-        client.delete_objects(
-            Bucket=bucket, Delete={"Objects": stale[start : start + 1000], "Quiet": True}
-        )
+    stale = [
+        obj.key
+        for obj in storage.list_objects(STATIC_EXPORT_PREFIX)
+        if obj.last_modified is not None and obj.last_modified < cutoff
+    ]
+    storage.delete_keys(stale)
     return len(stale)
 
 
@@ -4282,7 +4277,7 @@ def export_static_bundle(payload: dict) -> dict:
 
     # Deferred: producer A pulls in polars / the endpoint bodies, and importing
     # it lazily keeps the module-attribute monkeypatch seam that tests use.
-    from depictio.api.v1.s3 import s3_client
+    from depictio.api.v1.s3 import instance_backend
     from depictio.serverless import producer_a
 
     dashboard_id = str(payload["dashboard_id"])
@@ -4293,7 +4288,7 @@ def export_static_bundle(payload: dict) -> dict:
     # Retention: the bundles past their age go before a new one is added.
     try:
         pruned = prune_static_exports(
-            s3_client, settings.s3.bucket, settings.performance.static_export_retention_days
+            instance_backend, settings.performance.static_export_retention_days
         )
         if pruned:
             logger.info("static export retention: pruned %d expired bundle(s)", pruned)
@@ -4322,12 +4317,7 @@ def export_static_bundle(payload: dict) -> dict:
         )
         html_bytes = out.read_bytes()
 
-    s3_client.put_object(
-        Bucket=settings.s3.bucket,
-        Key=key,
-        Body=html_bytes,
-        ContentType="text/html; charset=utf-8",
-    )
+    instance_backend.put_bytes(key, html_bytes, content_type="text/html; charset=utf-8")
     logger.info(
         "static export built: dashboard=%s tabs=%d components=%d key=%s bytes=%d (%.1fs)",
         dashboard_id,
@@ -4339,7 +4329,7 @@ def export_static_bundle(payload: dict) -> dict:
     )
     return {
         "s3_key": key,
-        "bucket": settings.s3.bucket,
+        "bucket": instance_backend.bucket,
         "size_bytes": len(html_bytes),
         "built_at": built_at.isoformat(),
         "tab_count": len(result.tabs),

@@ -149,3 +149,23 @@ def test_without_prune_a_gone_file_is_only_reported_missing(tmp_path):
 
     assert deleted.call_count == 0
     assert [str(i) for i in run.scan_results[-1].files_id["missing_files"]] == [str(gone["_id"])]
+
+
+def test_prune_missing_removes_the_last_file_of_a_collection_in_the_run(tmp_path):
+    """The run's only file of the collection is deleted: nothing matches, and the
+    record must still go (#1381). The delete used to sit behind "something matched"."""
+    dc = make_dc(pattern=r".*\.csv")
+    (tmp_path / "other.txt").write_text("x")
+    gone = {
+        "_id": PyObjectId(),
+        "file_location": str(tmp_path / "demographic_data.csv"),
+        "file_hash": "x",
+    }
+    existing = {gone["file_location"]: gone}
+
+    run, _pushed, deleted = _scan(tmp_path, dc, existing, sync_changed=True, prune_missing=True)
+
+    assert deleted.call_args.args[0] == [str(gone["_id"])]
+    scan = run.scan_results[-1]
+    assert [str(i) for i in scan.files_id["deleted_files"]] == [str(gone["_id"])]
+    assert scan.dc_stats["dc"]["vanished_files"] == 1

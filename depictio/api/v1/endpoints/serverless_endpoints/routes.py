@@ -43,7 +43,6 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import anyio.to_thread
-import boto3
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
@@ -56,7 +55,7 @@ from depictio.api.v1.db import static_exports_collection
 from depictio.api.v1.endpoints.user_endpoints.rate_limit import enforce_rate_limit
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.api.v1.permissions import INTERNAL_READ_FLAG, is_internal_reader
-from depictio.api.v1.s3 import s3_client
+from depictio.api.v1.s3 import instance_backend
 from depictio.models.models.analysis_state import ExportStaticRequest, NotebookExportRequest
 from depictio.serverless.preflight import rows_for_tab, tier_counts
 from depictio.serverless.producer_a import (
@@ -162,21 +161,10 @@ def _presigned_download_url(
     the artifact straight from object storage. ``filename`` makes the storage
     answer with an attachment of that name.
     """
-    endpoint = _external_s3_endpoint()
-    if not endpoint or not bucket or not key:
+    if not _external_s3_endpoint() or not key or bucket != instance_backend.bucket:
         return None
     try:
-        client = boto3.client(
-            "s3",
-            aws_access_key_id=settings.minio.aws_access_key_id,
-            aws_secret_access_key=settings.minio.aws_secret_access_key,
-            endpoint_url=endpoint,
-            verify=settings.minio.verify_tls,
-        )
-        params: dict[str, Any] = {"Bucket": bucket, "Key": key}
-        if filename:
-            params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
-        return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_in)
+        return instance_backend.presign_get(key, expires_in, filename=filename)
     except Exception as exc:
         logger.warning(f"Could not presign static export {bucket}/{key}: {exc}")
         return None
@@ -761,24 +749,20 @@ def download_export_static(
     if doc.get("status") != "done" or not result.get("s3_key"):
         raise HTTPException(status_code=409, detail="Export not ready")
 
-    bucket = result.get("bucket") or settings.minio.bucket
+    bucket = result.get("bucket") or instance_backend.bucket
     key = result["s3_key"]
     try:
-        response = s3_client.get_object(Bucket=bucket, Key=key)
+        chunks = instance_backend.iter_chunks(key, chunk_size=8192)
     except Exception as exc:
         logger.error(f"Static export artifact unreadable ({bucket}/{key}): {exc}")
         raise HTTPException(status_code=404, detail="Export artifact not found")
-
-    def iterfile():
-        for chunk in response["Body"].iter_chunks(chunk_size=8192):
-            yield chunk
 
     filename = (
         f"depictio-dashboard-{doc.get('dashboard_id')}-"
         f"{_compact_timestamp(result.get('built_at'))}.html"
     )
     return StreamingResponse(
-        iterfile(),
+        chunks,
         media_type="text/html",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

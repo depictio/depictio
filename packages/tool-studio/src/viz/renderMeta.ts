@@ -4,6 +4,7 @@
  * so tool-studio's visualization list looks like the depictio Catalog result
  * (same colors/icons, variant sublabel, and role→column "binds").
  */
+import { componentTypeVisual } from 'depictio-react-core/componentTypeMeta';
 import { FIGURE_COLUMN_KWARGS, type KindsMap, type RenderSpec } from '../types';
 
 export interface ComponentMeta {
@@ -12,17 +13,11 @@ export interface ComponentMeta {
   icon: string;
 }
 
-// Colors/icons copied verbatim from viewer/src/catalog-preview/shared.tsx:24-37.
-export const COMPONENT_META: Record<string, ComponentMeta> = {
-  figure: { name: 'Figure', color: '#9966cc', icon: 'mdi:graph-box' },
-  card: { name: 'Card', color: '#45b8ac', icon: 'formkit:number' },
-  interactive: { name: 'Interactive', color: '#8bc34a', icon: 'bx:slider-alt' },
-  table: { name: 'Table', color: '#6495ed', icon: 'octicon:table-24' },
-  advanced_viz: { name: 'Advanced viz', color: '#d6336c', icon: 'mdi:chart-scatter-plot-hexbin' },
-};
-
+/** Name, colour and icon of a component type, from depictio's one palette
+ *  (`componentTypeVisual`), so the list matches the type grid and the Catalog. */
 export function metaFor(type: string): ComponentMeta {
-  return COMPONENT_META[type] ?? { name: type, color: '#868e96', icon: 'mdi:shape-outline' };
+  const { label, color, icon } = componentTypeVisual(type);
+  return { name: label, color, icon };
 }
 
 /** The dimmed " · {variant}" sublabel shown next to the component name. */

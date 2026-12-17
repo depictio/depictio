@@ -26,6 +26,7 @@ from depictio.api.v1.db import (
     dashboards_collection,
     files_collection,
     runs_collection,
+    safe_create_index,
     static_exports_collection,
 )
 
@@ -39,18 +40,21 @@ def ensure_core_indexes() -> None:
         # Every file read is scoped to a data collection; the registration_time
         # component additionally serves "which files existed at or before T"
         # without a scan.
-        files_collection.create_index(
+        safe_create_index(
+            files_collection,
             [("data_collection_id", ASCENDING), ("registration_time", ASCENDING)],
             name="dc_registration_time",
         )
-        files_collection.create_index("file_location", name="file_location")
+        safe_create_index(files_collection, "file_location", name="file_location")
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"core_indexes: failed to ensure files indexes: {exc}")
 
     try:
-        runs_collection.create_index("run_tag", name="run_tag")
-        runs_collection.create_index(
-            [("workflow_id", ASCENDING), ("run_tag", ASCENDING)], name="workflow_run_tag"
+        safe_create_index(runs_collection, "run_tag", name="run_tag")
+        safe_create_index(
+            runs_collection,
+            [("workflow_id", ASCENDING), ("run_tag", ASCENDING)],
+            name="workflow_run_tag",
         )
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"core_indexes: failed to ensure runs indexes: {exc}")
@@ -58,10 +62,12 @@ def ensure_core_indexes() -> None:
     try:
         # Child-tab lookup: every family snapshot (`versioning.load_family_docs`)
         # runs one, i.e. once per dashboard save.
-        dashboards_collection.create_index("parent_dashboard_id", name="parent_dashboard_id")
-        dashboards_collection.create_index("dashboard_id", name="dashboard_id")
-        dashboards_collection.create_index(
-            [("project_id", ASCENDING), ("last_saved_ts", DESCENDING)], name="project_last_saved"
+        safe_create_index(dashboards_collection, "parent_dashboard_id", name="parent_dashboard_id")
+        safe_create_index(dashboards_collection, "dashboard_id", name="dashboard_id")
+        safe_create_index(
+            dashboards_collection,
+            [("project_id", ASCENDING), ("last_saved_ts", DESCENDING)],
+            name="project_last_saved",
         )
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"core_indexes: failed to ensure dashboards indexes: {exc}")

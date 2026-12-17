@@ -11,6 +11,7 @@ from depictio.api.v1.configs.logging_init import logger
 from depictio.cli.cli.utils.helpers import process_data_collection_helper
 from depictio.models.models.cli import CLIConfig, UserBaseCLIConfig
 from depictio.models.models.projects import ProjectResponse
+from depictio.models.storage import cli_storage_fields
 from depictio.models.utils import get_config
 
 
@@ -133,6 +134,7 @@ def sync_process_initial_data_collections() -> dict[str, Any]:
         ),
         api_base_url=settings.fastapi.url,
         s3_storage=settings.s3,
+        **cli_storage_fields(settings),
     )
 
     # SECURITY: never log the CLI config — it holds the admin access token.

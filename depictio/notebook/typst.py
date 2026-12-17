@@ -304,6 +304,25 @@ def bars(items: list[tuple[str, float, str]], color: str) -> str:
     return f"dpx-bars(({rows},), rgb({tstr(color)}))"
 
 
+def record_blocks(
+    heading: str, subtitle: str, blocks: list[tuple[str, list[tuple[str, str]]]]
+) -> str:
+    """One record as the card draws it: a heading, then a key/value table per block
+    (the PDF has no HTML, and ``html_text`` ran the whole card into one line)."""
+    parts = [
+        f'#align(left)[#text(size: 15pt, weight: "bold", fill: dpx-ink)[#{tstr(heading)}]'
+        f" \\ #text(size: 8pt, fill: dpx-muted)[#{tstr(subtitle)}]]"
+    ]
+    for name, pairs in blocks:
+        cells = ", ".join(f"{tstr(_breakable(k))}, {tstr(_breakable(v))}" for k, v in pairs)
+        parts.append(
+            f'#block(breakable: false, width: 100%)[#text(size: 8pt, weight: "bold", fill: dpx-muted)'
+            f"[#upper({tstr(name)})]\n#table(columns: (30%, 1fr), stroke: none, "
+            f"inset: (x: 4pt, y: 3pt), align: left, {cells})]"
+        )
+    return raw("\n".join(parts))
+
+
 def kpi(
     *,
     title: str,

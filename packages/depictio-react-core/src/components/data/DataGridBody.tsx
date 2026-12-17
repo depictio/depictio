@@ -22,6 +22,7 @@ import type {
 } from 'ag-grid-community';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
+import '../../styles/table-design.css';
 
 import { extractRowSelection } from '../../selection';
 import { useUiScale } from '../../uiScale';
@@ -460,7 +461,7 @@ const DataGridBody: React.FC<DataGridBodyProps> = ({
           popover shows ~2× more rows in the same space — the default
           42px row height was too sparse for a quick data peek. */}
       <div
-        className={isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}
+        className={`depictio-grid ${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}`}
         onMouseLeave={onHover ? () => onHover(null) : undefined}
         style={
           {
@@ -471,7 +472,7 @@ const DataGridBody: React.FC<DataGridBodyProps> = ({
             '--ag-font-size': `${Math.round(11 * uiScale)}px`,
             '--ag-row-height': `${Math.round(24 * uiScale)}px`,
             '--ag-header-height': `${Math.round(28 * uiScale)}px`,
-            '--ag-cell-horizontal-padding': '6px',
+            '--ag-cell-horizontal-padding': '8px',
             '--ag-grid-size': '4px',
             '--ag-list-item-height': `${Math.round(20 * uiScale)}px`,
           } as React.CSSProperties

@@ -311,3 +311,22 @@ def test_an_older_pnpm_without_corepack_says_which_version_is_needed(
     ):
         build_viewer(repo, tmp_path / "viewer-build.log")
     assert not pnpm.exists()
+
+
+def test_a_fast_build_is_opt_in_and_skips_minification(repo, pnpm, tmp_path, monkeypatch):
+    seen = tmp_path / "minify.txt"
+    script = tmp_path / "bin" / "pnpm"
+    script.write_text(
+        '#!/bin/sh\ncase "$1" in --version) echo 10.34.7; exit 0;; esac\n'
+        f'echo "[$VITE_NO_MINIFY]" >> "{seen}"\n'
+    )
+    script.chmod(0o755)
+
+    monkeypatch.delenv("DEPICTIO_VIEWER_FAST_BUILD", raising=False)
+    build_viewer(repo, tmp_path / "a.log")
+    assert seen.read_text().splitlines() == ["[]", "[]"]
+
+    seen.unlink()
+    monkeypatch.setenv("DEPICTIO_VIEWER_FAST_BUILD", "1")
+    build_viewer(repo, tmp_path / "b.log")
+    assert seen.read_text().splitlines() == ["[true]", "[true]"]

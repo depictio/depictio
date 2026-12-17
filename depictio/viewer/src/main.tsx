@@ -102,6 +102,7 @@ import {
   onParentColorScheme,
 } from './lib/embedColorScheme';
 import { useUiScalePref } from './hooks/useUiScalePref';
+import { primeAuthStatus } from './hooks/useCurrentUser';
 import { BrandingContext, getBranding, setBranding, subscribeBranding } from './branding';
 import { setFeedback } from './feedback';
 import { initGoogleAnalytics } from './googleAnalytics';
@@ -372,6 +373,7 @@ async function bootstrapSession(): Promise<void> {
 
   const localValid = await validateSession();
   let status;
+  const probeStartedAt = Date.now();
   try {
     status = await fetchAuthStatus();
   } catch (err) {
@@ -382,6 +384,7 @@ async function bootstrapSession(): Promise<void> {
 
   // Has a local token AND backend resolved a user → session is good.
   if (localValid && status.user) {
+    primeAuthStatus(status, probeStartedAt);
     redirectToPasswordChangeIfRequired(status.user);
     return;
   }

@@ -186,10 +186,12 @@ def _record_card(tile: Tile) -> Any:
     heading = heading if heading not in (None, "") else record.get(id_col)
     shown = 0
     blocks = []
+    pdf_blocks: list[tuple[str, list[tuple[str, str]]]] = []
     heading_cols = {id_col, title_col}
     available = [c for c in df.columns if c not in heading_cols or cfg.get("sections")]
     for name, cols in _record_sections(tile, available, descriptions):
         rows = []
+        pairs: list[tuple[str, str]] = []
         for col in cols:
             if col not in record or shown >= max_fields:
                 continue
@@ -201,6 +203,7 @@ def _record_card(tile: Tile) -> Any:
                 cell = f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(fmt(value))}</a>'
             else:
                 cell = esc(fmt(value))
+            pairs.append((str(label), fmt(value)))
             tip = descriptions.get(col)
             rows.append(
                 f'<div style="display:contents"><div title="{esc(tip)}" style="color:{FAINT};'
@@ -209,6 +212,7 @@ def _record_card(tile: Tile) -> Any:
                 f'font-variant-numeric:tabular-nums;word-break:break-word">{cell}</div></div>'
             )
         if rows:
+            pdf_blocks.append((str(name), pairs))
             blocks.append(
                 f'<div style="margin:0 0 12px"><div style="font-size:11px;font-weight:600;'
                 f"letter-spacing:.04em;text-transform:uppercase;color:{FAINT};margin:0 0 4px;"
@@ -228,7 +232,15 @@ def _record_card(tile: Tile) -> Any:
         f'<div style="font-size:12px;color:{FAINT};margin:0 0 12px">{echo}{more}</div>'
         + "".join(blocks)
     )
-    return html_result(tile, inner, sub="One record, as the card shows it")
+    result = html_result(tile, inner, sub="One record, as the card shows it")
+    from ..components import MARKDOWN_MIME, static_figures
+
+    if static_figures():
+        from ..typst import record_blocks
+
+        subtitle = f"{'the default record' if origin == 'default' else 'picked'}{more}"
+        result.bundle[MARKDOWN_MIME] = record_blocks(fmt(heading), subtitle, pdf_blocks)
+    return result
 
 
 #: Records a no-pick card lists, in the HTML report and the PDF alike.
@@ -470,7 +482,44 @@ def _ranked_table(tile: Tile) -> Any:
         f'padding:6px 10px;border-bottom:1px solid {HAIR}">{esc(labels.get(title_col) or title_col)}</th>'
         f"{head_cells}</tr></thead><tbody>{''.join(body)}</tbody></table>"
     )
-    return html_result(tile, inner, sub=note)
+    result = html_result(tile, inner, sub=note)
+    from ..components import MARKDOWN_MIME, page_orientation, static_figures
+
+    if static_figures():
+        from ..typst import table as typst_table
+
+        # Headers can repeat (a column listed again, one named like the title or "#"):
+        # each gets its own typst column, the repeat suffixed.
+        seen: set[str] = set()
+
+        def unique(label: str) -> str:
+            name, n = label, 1
+            while name in seen:
+                n += 1
+                name = f"{label} ({n})"
+            seen.add(name)
+            return name
+
+        rank_head = unique("#")
+        title_head = unique(str(labels.get(title_col) or title_col))
+        heads = [
+            unique(str(c.get("label") or labels.get(c["column"]) or c["column"])) for c in columns
+        ]
+        flat: dict[str, list[str]] = {rank_head: [], title_head: [], **{h: [] for h in heads}}
+        for i, row in enumerate(df.iter_rows(named=True)):
+            flat[rank_head].append(fmt(row.get(rank_col)) if rank_col else str(i + 1))
+            title = fmt(row.get(title_col))
+            if subtitle_col and row.get(subtitle_col) not in (None, ""):
+                title = f"{title} ({fmt(row.get(subtitle_col))})"
+            flat[title_head].append(title)
+            for h, c in zip(heads, columns, strict=True):
+                flat[h].append(fmt(row.get(c["column"]), c.get("decimals")))
+        result.bundle[MARKDOWN_MIME] = typst_table(
+            pl.DataFrame(flat, schema={k: pl.Utf8 for k in flat}),
+            rows=top,
+            orientation=page_orientation(),
+        )
+    return result
 
 
 register(

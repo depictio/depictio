@@ -28,7 +28,10 @@ from depictio.api.v1.endpoints.dashboards_endpoints import version_store, versio
 from depictio.api.v1.endpoints.dashboards_endpoints.annotation_cascade import (
     delete_annotations_for_dashboards,
 )
-from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import refuse_new_figure_code
+from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import (
+    refuse_figure_code_without_rights,
+    refuse_new_figure_code,
+)
 from depictio.api.v1.endpoints.dashboards_endpoints.core_functions import (
     effective_category_colors,
     family_brand_theme,
@@ -369,6 +372,30 @@ def _render_component(
         project_id=dashboard_data.get("project_id"),
         version_id=version_id,
         label=label,
+    )
+
+
+DELTA_TABLE_UNAVAILABLE_CODE = "delta_table_unavailable"
+DELTA_TABLE_UNAVAILABLE_MESSAGE = (
+    "The data for this component is not available yet. It may still be loading."
+)
+
+
+def _delta_table_unavailable(exc: Exception) -> HTTPException:
+    """404 for a collection whose Delta table the loader could not read.
+
+    The loader's self-call answers 401 (no bearer on the fallback), 403 or 404
+    when nothing is registered for the collection yet. Passing the 401 on would
+    make the browser renew a perfectly good session; a 500 would blame the
+    server. A 404 with a stable ``code`` says what is missing.
+    """
+    logger.warning(f"render: delta table unavailable ({exc.__class__.__name__}): {exc}")
+    return HTTPException(
+        status_code=404,
+        detail={
+            "code": DELTA_TABLE_UNAVAILABLE_CODE,
+            "message": DELTA_TABLE_UNAVAILABLE_MESSAGE,
+        },
     )
 
 
@@ -1015,6 +1042,7 @@ async def init_dashboard(
 @dashboards_endpoint_router.get("/list")
 async def list_dashboards(
     include_child_tabs: bool = False,
+    family_of: PyObjectId | None = None,
     current_user: User = Depends(get_user_or_anonymous),
 ):
     """
@@ -1023,12 +1051,16 @@ async def list_dashboards(
     Args:
         include_child_tabs: If True, includes child tabs in addition to main dashboards.
                            If False (default), returns only main dashboards.
+        family_of: Any tab id: only that tab's family (main tab + child tabs) is
+                   listed, under the same project access. Empty when the tab is
+                   unknown or out of reach.
     """
     result = load_dashboards_from_db(
         owner=current_user.id,
         admin_mode=False,
         user=current_user,
         include_child_tabs=include_child_tabs,
+        family_of=family_of,
     )
 
     if not result["success"]:
@@ -1233,6 +1265,12 @@ async def save_dashboard(
 
         assert_dashboard_unlocked(existing_dashboard)
 
+        # The dashboard's own owner may save it without being an editor of the
+        # project (a copy a viewer made), but not bring in code to run.
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
+
         # Visibility, permissions and project binding all have dedicated,
         # owner-gated paths (project visibility toggle, creation-time
         # stamping, no-move rule shared with /edit). The client round-trips
@@ -1268,6 +1306,9 @@ async def save_dashboard(
                 status_code=403,
                 detail="You don't have permission to create a dashboard in this project.",
             )
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"), current_user, project_id
+        )
         # In a published project only a visitor's own copy may be created.
         assert_dashboard_creation_allowed(
             project_id, current_user, save_payload.get("parent_dashboard_id")
@@ -4303,6 +4344,8 @@ async def render_figure_endpoint(
                 payload["group_overall"] = True
     import time as _time
 
+    from depictio.api.v1.deltatables_utils import DeltaTableUnavailable
+
     _t0 = _time.perf_counter()
     try:
         result = await offload_or_run(
@@ -4313,6 +4356,8 @@ async def render_figure_endpoint(
         )
     except HTTPException:
         raise
+    except DeltaTableUnavailable as e:
+        raise _delta_table_unavailable(e) from e
     except Exception as e:
         logger.error(f"render_figure: build failed for {component_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Figure render failed: {e}")
@@ -6520,6 +6565,49 @@ def _sent_filter_metadata(f: dict) -> dict:
     }
 
 
+def _unique_ids(frame: Any, columns: list[str]) -> list[str]:
+    """The distinct non-null values of ``columns`` in ``frame``, as strings, in order."""
+    return list(
+        dict.fromkeys(
+            str(v) for column in columns for v in frame[column].unique().to_list() if v is not None
+        )
+    )
+
+
+def _group_bridges(
+    project_links: list[dict], leaf_dc: str, links_by_source: dict[str, list[str]]
+) -> list[tuple[str, list[str], str]]:
+    """The tables a group drawn on ``leaf_dc`` can be read back through.
+
+    ``links_by_source`` holds the collections that link straight to the reports.
+    One of them that also links to ``leaf_dc`` by a ``direct`` link (equal ids on
+    both sides) is a bridge: ``(table, [its join column to the leaf], the leaf's
+    name for that join)``. The same rule as a group's colouring, which may walk
+    a ``direct`` link backwards (``filter_links._link_paths``); the other
+    resolvers rename or expand ids one way and have no inverse.
+    """
+    bridges: list[tuple[str, list[str], str]] = []
+    for lk in project_links:
+        hub = str(lk.get("source_dc_id"))
+        config = lk.get("link_config") or {}
+        if (
+            str(lk.get("target_dc_id")) != leaf_dc
+            or not lk.get("enabled", True)
+            or config.get("resolver", "direct") != "direct"
+            or hub not in links_by_source
+            or not lk.get("source_column")
+        ):
+            continue
+        bridges.append(
+            (
+                hub,
+                [str(lk["source_column"])],
+                str(config.get("target_field") or lk["source_column"]),
+            )
+        )
+    return bridges
+
+
 def _resolve_multiqc_sample_filter(
     dashboard_data: dict,
     component: dict,
@@ -6607,10 +6695,16 @@ def _resolve_multiqc_sample_filter(
                 {
                     "dc_id": comp_dc,
                     "exclude": exclude,
+                    "group": False,
                     "wf_id": comp_meta.get("wf_id") or comp_meta.get("workflow_id") or wf_id,
                     "comp_meta": comp_meta,
                     "filters": [],
                 },
+            )
+            # A saved analysis group (one panel of a split): it may be read back
+            # through a collection that links to both its own and the reports'.
+            entry["group"] = entry["group"] or (
+                (f.get("source") or (f.get("metadata") or {}).get("source")) == "group_filter"
             )
             entry["filters"].append(
                 {
@@ -6702,13 +6796,15 @@ def _resolve_multiqc_sample_filter(
         # same table joined on its library id and on its sample name): every
         # source_column counts, and the ids they yield are pooled.
         links_by_source: dict[str, list[str]] = {}
+        project_links: list[dict] = []
         try:
             project_id = dashboard_data.get("project_id")
             if project_id:
                 project_doc = projects_collection.find_one({"_id": ObjectId(str(project_id))})
                 if project_doc:
                     resolve_link_tag_refs(project_doc)
-                for lk in (project_doc or {}).get("links", []) or []:
+                project_links = list((project_doc or {}).get("links", []) or [])
+                for lk in project_links:
                     if (
                         str(lk.get("target_dc_id")) == multiqc_dc_id_str
                         and lk.get("enabled", True)
@@ -6720,10 +6816,36 @@ def _resolve_multiqc_sample_filter(
         except Exception as e:
             logger.debug(f"_resolve_multiqc_sample_filter: project link lookup failed: {e}")
 
+        def _delta_init_data(dc_id: str, dc_config: dict) -> dict[str, dict]:
+            """Where a collection's Delta table lives, so the loader reads it directly."""
+            delta_loc = dc_config.get("delta_location")
+            if not delta_loc:
+                from depictio.api.v1.db import deltatables_collection as _dt_coll
+
+                dt = _dt_coll.find_one({"data_collection_id": ObjectId(str(dc_id))})
+                if dt:
+                    delta_loc = dt.get("delta_table_location")
+            if not delta_loc:
+                return {}
+            return {
+                str(dc_id): {
+                    "delta_location": delta_loc,
+                    "dc_type": dc_config.get("type") or "table",
+                    "size_bytes": dc_config.get("size_bytes", 0),
+                }
+            }
+
         for entry in indirect_by_dc.values():
             metadata_dc_id = entry["dc_id"]
             link_source_columns = links_by_source.get(str(metadata_dc_id))
-            if not link_source_columns:
+            # A group drawn on a collection with no link of its own to the
+            # reports (a leaf the metadata table links to) is read back through
+            # that table: ``bridges`` is ``(table, its join column in the
+            # reports' ids, the leaf's name for the same join)``.
+            bridges: list[tuple[str, list[str], str]] = []
+            if not link_source_columns and entry["group"]:
+                bridges = _group_bridges(project_links, str(metadata_dc_id), links_by_source)
+            if not link_source_columns and not bridges:
                 logger.info(
                     f"_resolve_multiqc_sample_filter: no enabled DCLink from "
                     f"{metadata_dc_id} → {multiqc_dc_id_str}; cross-DC filter ignored. "
@@ -6736,21 +6858,9 @@ def _resolve_multiqc_sample_filter(
             # delta_location directly instead of falling back to an
             # unauthenticated internal API hop (which returns 404 on
             # non-public projects and silently drops the cross-DC filter).
-            init_data: dict[str, dict] = {}
-            dc_config = metadata_comp_meta.get("dc_config") or {}
-            delta_loc = dc_config.get("delta_location")
-            if not delta_loc:
-                from depictio.api.v1.db import deltatables_collection as _dt_coll
-
-                dt = _dt_coll.find_one({"data_collection_id": ObjectId(str(metadata_dc_id))})
-                if dt:
-                    delta_loc = dt.get("delta_table_location")
-            if delta_loc:
-                init_data[str(metadata_dc_id)] = {
-                    "delta_location": delta_loc,
-                    "dc_type": dc_config.get("type") or "table",
-                    "size_bytes": dc_config.get("size_bytes", 0),
-                }
+            init_data = _delta_init_data(
+                str(metadata_dc_id), metadata_comp_meta.get("dc_config") or {}
+            )
 
             try:
                 wfid = entry["wf_id"]
@@ -6762,23 +6872,53 @@ def _resolve_multiqc_sample_filter(
                 )
                 if meta_df is None:
                     continue
-                present = [c for c in link_source_columns if c in meta_df.columns]
-                for missing in (c for c in link_source_columns if c not in meta_df.columns):
-                    logger.warning(
-                        f"_resolve_multiqc_sample_filter: link.source_column "
-                        f"{missing!r} not in metadata DC {metadata_dc_id}; "
-                        f"available columns={meta_df.columns}"
-                    )
+                canonical: list[str] = []
+                if link_source_columns:
+                    present = [c for c in link_source_columns if c in meta_df.columns]
+                    for missing in (c for c in link_source_columns if c not in meta_df.columns):
+                        logger.warning(
+                            f"_resolve_multiqc_sample_filter: link.source_column "
+                            f"{missing!r} not in metadata DC {metadata_dc_id}; "
+                            f"available columns={meta_df.columns}"
+                        )
+                    canonical = _unique_ids(meta_df, present)
+                else:
+                    present = []
+                    # Leaf -> table: the table's rows that carry the leaf's ids,
+                    # then the table's own link to the reports as above.
+                    for hub_dc, hub_columns, leaf_column in bridges:
+                        if leaf_column not in meta_df.columns:
+                            continue
+                        leaf_ids = _unique_ids(meta_df, [leaf_column])
+                        if not leaf_ids:
+                            # The group matched no leaf row: an answer (no sample),
+                            # not a filter to drop, and an empty value list would
+                            # read as "no filter" on the table.
+                            present = links_by_source[hub_dc]
+                            continue
+                        hub_df = load_deltatable_lite(
+                            workflow_id=ObjectId(str(wfid))
+                            if not isinstance(wfid, ObjectId)
+                            else wfid,
+                            data_collection_id=hub_dc,
+                            metadata=[
+                                {
+                                    "interactive_component_type": "MultiSelect",
+                                    "column_name": hub_columns[0],
+                                    "value": leaf_ids,
+                                }
+                            ],
+                            init_data=_delta_init_data(hub_dc, {}) or None,
+                        )
+                        if hub_df is None:
+                            continue
+                        present = [c for c in links_by_source[hub_dc] if c in hub_df.columns]
+                        canonical.extend(_unique_ids(hub_df, present))
+                    canonical = list(dict.fromkeys(canonical))
+                    if not present:
+                        continue
                 if not present:
                     continue
-                canonical = list(
-                    dict.fromkeys(
-                        str(s)
-                        for column in present
-                        for s in meta_df[column].unique().to_list()
-                        if s is not None
-                    )
-                )
                 # Always run the canonical→variants expansion. When no
                 # mappings are available, this returns canonical unchanged.
                 expanded = expand_canonical_samples_to_variants(

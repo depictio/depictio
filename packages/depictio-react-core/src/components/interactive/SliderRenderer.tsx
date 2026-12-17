@@ -11,7 +11,8 @@ import {
   SLIDER_MARKS_CLASS,
   interactiveAccent,
 } from './frame';
-import { buildNumericScale, formatSliderValue, sliderBounds } from './numericScale';
+import BoundHoverEditor from './BoundHoverEditor';
+import { buildNumericScale, formatSliderValue, sliderBounds, typedToDomain } from './numericScale';
 import { useColumnRange } from './useInteractiveData';
 
 /**
@@ -142,6 +143,15 @@ const SliderRenderer: React.FC<{
   }
 
   const value = selectedValue != null ? selectedValue : bounds.min;
+  const typeValue = (typed: number | string) => {
+    const next = typedToDomain(typed, {
+      min: bounds.min,
+      max: bounds.max,
+      log: useLogScale,
+      integer: scale.step === 1 && Number.isInteger(bounds.min) && Number.isInteger(bounds.max),
+    });
+    if (next !== null && next !== value) handleChange(next);
+  };
   const readout = (v: number) => formatSliderValue(useLogScale ? 10 ** v : v);
   // Mantine takes a palette name on `color`; a raw hex has to be painted onto
   // the parts, which is also where the tick-label size is set.
@@ -150,15 +160,17 @@ const SliderRenderer: React.FC<{
 
   return (
     <InteractiveFrame compact={compact}>
-      <InteractiveTitle
-        metadata={metadata}
-        compact={compact}
-        right={
-          <Text size="xs" c="dimmed" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {readout(value)}
-          </Text>
-        }
-      />
+      <InteractiveTitle metadata={metadata} compact={compact} />
+      <BoundHoverEditor
+        format={formatSliderValue}
+        fields={[
+          {
+            label: `${metadata.column_name ?? 'Slider'} value`,
+            value: useLogScale ? 10 ** value : value,
+            onCommit: typeValue,
+          },
+        ]}
+      >
       <CompactControlSlot compact={compact}>
         <Slider
           className={SLIDER_MARKS_CLASS}
@@ -187,6 +199,7 @@ const SliderRenderer: React.FC<{
           mb={compact ? (labelsVisible ? 'sm' : 0) : 'xs'}
         />
       </CompactControlSlot>
+      </BoundHoverEditor>
     </InteractiveFrame>
   );
 };

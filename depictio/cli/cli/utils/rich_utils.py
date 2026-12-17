@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from collections import defaultdict
 from io import StringIO
@@ -55,6 +56,22 @@ def _encodable(text: str, encoding: str) -> bool:
     return True
 
 
+# Modes that report progress rather than a problem.
+_PROGRESS_MODES = frozenset({"success", "info", "loading"})
+
+
+def _redirected_logger(target: Console) -> logging.Logger | None:
+    """The logger a Celery worker has put behind stdout, else None.
+
+    A worker replaces ``sys.stdout`` with a ``LoggingProxy`` that logs every write
+    at WARNING (``worker_redirect_stdouts_level``), so a progress line printed
+    there lands in the worker's log as a warning. Duck-typed on the proxy's
+    ``logger`` attribute: this module does not import celery.
+    """
+    candidate = getattr(target.file, "logger", None)
+    return candidate if isinstance(candidate, logging.Logger) else None
+
+
 def _print_status(statement: str, mode: str, target: Optional[Console] = None) -> None:
     # Looked up at each call, as tests swap the module's console for their own.
     target = target or console
@@ -70,6 +87,12 @@ def _print_status(statement: str, mode: str, target: Optional[Console] = None) -
     # Never wrapped here, so a path or a command in the message copies and greps
     # intact, as in _print_rows: the terminal wraps a long line. A line the message
     # breaks itself continues under its text rather than under the symbol.
+    if mode in _PROGRESS_MODES and (redirected := _redirected_logger(target)) is not None:
+        # In a worker: the same line, logged at INFO instead of WARNING. Terminal
+        # output of the CLI is not affected (stdout is not a LoggingProxy there).
+        for line in text.split("\n", allow_blank=True):
+            redirected.info(f"{symbol} {line.plain}".rstrip())
+        return
     for i, line in enumerate(text.split("\n", allow_blank=True)):
         prefix = Text(symbol, style=symbol_style) if i == 0 else Text(" " * len(symbol))
         row = Text.assemble(prefix, " ", line)

@@ -91,6 +91,27 @@ public_bundles_collection = db[settings.mongodb.collections.public_bundles_colle
 test_collection = db[settings.mongodb.collections.test_collection]
 
 
+def safe_create_index(collection, keys, **kwargs) -> None:
+    """``create_index`` that survives an index already declared differently.
+
+    Startup now runs the ``ensure_*`` functions on every boot (#1482), so an
+    instance can hold an index of the same name or key with other options
+    (``IndexOptionsConflict``, ``IndexKeySpecsConflict``) or a unique index that
+    existing duplicates refuse to build. That is logged and skipped, so the
+    remaining indexes are still created and boot goes on. Clean-up of the
+    existing index is the operator's call: drop or recreate it by hand.
+    """
+    try:
+        collection.create_index(keys, **kwargs)
+    except pymongo.errors.OperationFailure as exc:
+        logger.warning(
+            f"Could not create index {kwargs.get('name', keys)!r} on "
+            f"{getattr(collection, 'name', collection)}: {exc}. "
+            "An index with other options (or duplicate keys for a unique one) already "
+            "exists; drop it to let the declared one be created."
+        )
+
+
 def ensure_project_storage_indexes(collection=None) -> None:
     """Unique index on ``project_id`` for per-project storage configs. Idempotent.
 
@@ -105,7 +126,7 @@ def ensure_project_storage_indexes(collection=None) -> None:
     """
     target = project_storage_collection if collection is None else collection
     try:
-        target.create_index("project_id", unique=True, name="project_id_unique")
+        safe_create_index(target, "project_id", unique=True, name="project_id_unique")
     except Exception as exc:
         logger.warning(f"Could not ensure unique project_id index on project storage: {exc}")
 
@@ -116,17 +137,18 @@ def ensure_migration_indexes(requests=None, pushes=None, invites=None) -> None:
     push = migration_pushes_collection if pushes is None else pushes
     inv = migration_invites_collection if invites is None else invites
     try:
-        req.create_index([("status", 1), ("created_at", -1)], name="status_created")
-        req.create_index([("source_name", 1), ("project_id", 1)], name="source_project")
-        push.create_index([("project_id", 1), ("created_at", -1)], name="project_created")
+        safe_create_index(req, [("status", 1), ("created_at", -1)], name="status_created")
+        safe_create_index(req, [("source_name", 1), ("project_id", 1)], name="source_project")
+        safe_create_index(push, [("project_id", 1), ("created_at", -1)], name="project_created")
         # One push in flight per project: the flag is set while building/uploading.
-        push.create_index(
+        safe_create_index(
+            push,
             [("project_id", 1)],
             name="one_in_flight_per_project",
             unique=True,
             partialFilterExpression={"in_flight": True},
         )
-        inv.create_index([("code_sha256", 1)], name="code_sha256_unique", unique=True)
-        inv.create_index([("created_at", -1)], name="created")
+        safe_create_index(inv, [("code_sha256", 1)], name="code_sha256_unique", unique=True)
+        safe_create_index(inv, [("created_at", -1)], name="created")
     except Exception as exc:
         logger.warning(f"Could not ensure migration indexes: {exc}")

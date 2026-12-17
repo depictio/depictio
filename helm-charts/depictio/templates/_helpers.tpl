@@ -368,3 +368,18 @@ neither is known: Redis then runs uncapped, as before.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Service account of the backend and the Celery worker: the one this chart
+creates (serviceAccount.create), a named existing one, or none (the
+namespace's default). GKE Workload Identity binds it to a Google service
+account through serviceAccount.annotations (#1358).
+*/}}
+{{- define "depictio.serviceAccountName" -}}
+{{- $sa := .Values.serviceAccount | default dict -}}
+{{- if $sa.create -}}
+{{- default (printf "%s-depictio" .Release.Name) $sa.name -}}
+{{- else if $sa.name -}}
+{{- $sa.name -}}
+{{- end -}}
+{{- end -}}

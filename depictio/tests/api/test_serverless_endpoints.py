@@ -34,6 +34,7 @@ from depictio.serverless.producer_a import (
     ProducerAError,
 )
 from depictio.tests.api.test_serverless_export import DC_OID  # noqa: F401 (test data)
+from depictio.tests.storage_fakes import s3_backend_on
 
 DASHBOARD_OID = ObjectId("6824cb3b89d2b72169309737")
 PROJECT_OID = ObjectId("646b0f3c1e4a2d7f8e5b8c9d")
@@ -135,6 +136,9 @@ class _FakeBody:
     def iter_chunks(self, chunk_size: int = 8192):
         for i in range(0, len(self.payload), chunk_size):
             yield self.payload[i : i + chunk_size]
+
+    def close(self):
+        pass
 
 
 class _FakeS3:
@@ -1221,7 +1225,7 @@ def test_download_not_ready_is_409(client, owner, jobs, monkeypatch: pytest.Monk
 def test_download_streams_artifact(client, owner, jobs, monkeypatch: pytest.MonkeyPatch):
     jobs.insert_one({**_pending_job(), "status": "done", "result": dict(_RESULT)})
     fake_s3 = _FakeS3(b"<html>bundle</html>")
-    monkeypatch.setattr(routes_mod, "s3_client", fake_s3)
+    monkeypatch.setattr(routes_mod, "instance_backend", s3_backend_on(fake_s3, "depictio-bucket"))
     _as_user(client, owner)
 
     resp = client.get("/serverless/export-static/download/job-1")
@@ -1253,23 +1257,56 @@ def test_presign_returns_url_when_public_url_set(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(settings.minio, "public_url", "https://s3.example.com")
 
-    class _FakeBoto:
+    seen: dict[str, Any] = {}
+
+    class _Presigner:
         @staticmethod
-        def client(*args, **kwargs):
-            assert kwargs["endpoint_url"] == "https://s3.example.com"
+        def generate_presigned_url(op, Params, ExpiresIn):
+            assert op == "get_object"
+            seen.update(Params=Params, ExpiresIn=ExpiresIn)
+            return f"https://s3.example.com/{Params['Bucket']}/{Params['Key']}?sig=x"
 
-            class _C:
-                @staticmethod
-                def generate_presigned_url(op, Params, ExpiresIn):
-                    assert op == "get_object"
-                    assert ExpiresIn == 86400
-                    return f"https://s3.example.com/{Params['Bucket']}/{Params['Key']}?sig=x"
+    backend = s3_backend_on(_FakeS3(), "depictio-bucket")
+    backend._presign_client = _Presigner()
+    monkeypatch.setattr(routes_mod, "instance_backend", backend)
 
-            return _C()
-
-    monkeypatch.setattr(routes_mod, "boto3", _FakeBoto)
     url = routes_mod._presigned_download_url("depictio-bucket", "serverless-exports/a.html")
     assert url == "https://s3.example.com/depictio-bucket/serverless-exports/a.html?sig=x"
+    assert seen["ExpiresIn"] == 86400
+    assert "ResponseContentDisposition" not in seen["Params"]
+
+    routes_mod._presigned_download_url("depictio-bucket", "a.html", filename="x.html")
+    assert seen["Params"]["ResponseContentDisposition"] == 'attachment; filename="x.html"'
+
+
+def test_presign_refuses_another_bucket(monkeypatch: pytest.MonkeyPatch):
+    from depictio.api.v1.configs.config import settings
+
+    monkeypatch.setattr(settings.minio, "public_url", "https://s3.example.com")
+    monkeypatch.setattr(routes_mod, "instance_backend", s3_backend_on(_FakeS3(), "depictio-bucket"))
+
+    assert routes_mod._presigned_download_url("another-bucket", "a.html") is None
+
+
+def test_presign_falls_back_to_the_proxy_when_the_backend_cannot_sign_a_name(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from depictio.api.v1.configs.config import settings
+    from depictio.models.storage import StorageError
+
+    monkeypatch.setattr(settings.minio, "public_url", "https://s3.example.com")
+
+    class _Backend:
+        bucket = "depictio-bucket"
+
+        @staticmethod
+        def presign_get(key, expires_in, *, filename=None):
+            raise StorageError("cannot name a download")
+
+    monkeypatch.setattr(routes_mod, "instance_backend", _Backend())
+    assert (
+        routes_mod._presigned_download_url("depictio-bucket", "a.html", filename="a.html") is None
+    )
 
 
 def test_presign_returns_none_for_internal_only_minio(monkeypatch: pytest.MonkeyPatch):
@@ -1316,7 +1353,7 @@ def test_export_task_uploads_bundle(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(producer_a_mod, "export_static", fake_export_static)
     fake_s3 = _FakeS3()
-    monkeypatch.setattr(s3_mod, "s3_client", fake_s3)
+    monkeypatch.setattr(s3_mod, "instance_backend", s3_backend_on(fake_s3))
 
     result = export_static_bundle(
         {
@@ -1364,7 +1401,7 @@ def test_export_task_rebuilds_the_analysis_state(monkeypatch: pytest.MonkeyPatch
         return _fake_export_result()
 
     monkeypatch.setattr(producer_a_mod, "export_static", fake_export_static)
-    monkeypatch.setattr(s3_mod, "s3_client", _FakeS3())
+    monkeypatch.setattr(s3_mod, "instance_backend", s3_backend_on(_FakeS3()))
 
     export_static_bundle(
         {
@@ -1421,7 +1458,7 @@ def test_export_task_prunes_expired_bundles_first(monkeypatch: pytest.MonkeyPatc
         {"Key": "notebook_reports/x.html", "LastModified": now - timedelta(days=80)},
     ]
     monkeypatch.setattr(producer_a_mod, "export_static", fake_export_static)
-    monkeypatch.setattr(s3_mod, "s3_client", fake_s3)
+    monkeypatch.setattr(s3_mod, "instance_backend", s3_backend_on(fake_s3))
     monkeypatch.setattr(settings.performance, "static_export_retention_days", 7)
 
     export_static_bundle(
@@ -1469,7 +1506,7 @@ def test_export_task_propagates_missing_template(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(producer_a_mod, "export_static", boom)
     fake_s3 = _FakeS3()
-    monkeypatch.setattr(s3_mod, "s3_client", fake_s3)
+    monkeypatch.setattr(s3_mod, "instance_backend", s3_backend_on(fake_s3))
 
     with pytest.raises(ProducerBError, match="not built"):
         export_static_bundle(
