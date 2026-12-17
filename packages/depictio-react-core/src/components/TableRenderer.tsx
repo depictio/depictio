@@ -1146,6 +1146,20 @@ const TableRenderer: React.FC<TableRendererProps> = ({
     if (viewport > 0 && used < viewport) api.sizeColumnsToFit();
   };
 
+  // New column definitions (a refetch, a filter, a column toggled) come with
+  // their minimum width and no "first data rendered" event to size them again:
+  // the pinned ID column stayed at 96 px and cut every sample name. Refit once
+  // the cells they describe have painted.
+  useEffect(() => {
+    const api = gridApiRef.current;
+    if (!api || api.isDestroyed() || colDefs.length === 0) return;
+    const t = window.setTimeout(() => {
+      if (!api.isDestroyed()) fitColumns(api);
+    }, 150);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colDefs]);
+
   // Page-size options for the pagination footer — always include the
   // configured page size so AG Grid doesn't warn about a missing selector value.
   const pageSizeSelector = useMemo(

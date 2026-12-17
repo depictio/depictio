@@ -30,9 +30,10 @@
     color-mix(in srgb, var(--mantine-color-text) 4%, var(--mantine-color-body))
   );
   --ag-header-foreground-color: var(--mantine-color-text);
+  /* Stripes stay neutral: a tint of the brand colour read as a highlight. */
   --ag-odd-row-background-color: var(
     --depictio-table-stripe,
-    color-mix(in srgb, var(--depictio-table-accent-resolved) 4%, transparent)
+    color-mix(in srgb, var(--mantine-color-text) 2.5%, transparent)
   );
   --ag-row-hover-color: var(
     --depictio-table-hover,
