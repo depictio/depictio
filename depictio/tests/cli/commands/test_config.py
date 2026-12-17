@@ -215,7 +215,7 @@ class TestConfigCommands:
                     return_value={"success": True, "email": "a@b.co"},
                 ),
                 patch("depictio.cli.cli.commands.config.load_depictio_config"),
-                patch("depictio.cli.cli.commands.config.S3_storage_checks"),
+                patch("depictio.cli.cli.commands.config.check_instance_storage"),
                 patch(
                     "depictio.cli.cli.utils.config_compat.cli_version",
                     return_value="1.21.0",
@@ -279,7 +279,7 @@ class TestConfigCommands:
                     return_value={"success": True, "email": "a@b.co"},
                 ),
                 patch("depictio.cli.cli.commands.config.load_depictio_config"),
-                patch("depictio.cli.cli.commands.config.S3_storage_checks"),
+                patch("depictio.cli.cli.commands.config.check_instance_storage"),
                 patch("depictio.cli.cli.utils.config_compat.cli_version", return_value="dev"),
                 patch(
                     "depictio.cli.cli.utils.config_compat.fetch_server_version",
