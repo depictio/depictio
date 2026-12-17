@@ -906,6 +906,14 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
       autosize: true,
     };
 
+    // A lasso or click selection is dimmed by Plotly itself, to 0.2 of the
+    // marker opacity unless the trace says otherwise: the points left out stay
+    // at the same level as those a pick leaves out.
+    for (const trace of data) {
+      if (String(trace.mode ?? '').includes('markers')) {
+        trace.unselected = { marker: { opacity: opacity * UNPICKED_OPACITY } };
+      }
+    }
     return { data, layout, highlightedCount };
   }, [
     points,
@@ -1205,9 +1213,15 @@ const ScatterXyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, on
   const highlightedData = useMemo(
     () =>
       highlightColumn && plotData
-        ? (applyHighlight(plotData, pickedKeys, { slot: 0, ringColor, hoverKey: tableHover }) as unknown[])
+        ? (applyHighlight(plotData, pickedKeys, {
+            slot: 0,
+            ringColor,
+            hoverKey: tableHover,
+            // The family list a reader picks the next one from: keep it legible.
+            dimOpacity: opacity * UNPICKED_OPACITY,
+          }) as unknown[])
         : plotData,
-    [plotData, highlightColumn, pickedKeys, ringColor, tableHover],
+    [plotData, highlightColumn, pickedKeys, ringColor, tableHover, opacity],
   );
   const { hoverKey } = highlight;
   const handleHover = useCallback(
