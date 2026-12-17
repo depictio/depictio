@@ -891,6 +891,9 @@ export type CategoryColors = Record<string, Record<string, string>>;
 export interface DashboardData {
   /** Set while the owning project is published read-only (no edits allowed). */
   published_lock?: { locked_at: string; reason: string | null; source: 'migration' | 'admin' } | null;
+  /** The server lets the caller run figure code on this dashboard's project (an
+   *  editor, or the owner where the instance allows it). Read-time only. */
+  can_run_code?: boolean;
   _id?: string;
   dashboard_id?: string;
   title?: string;

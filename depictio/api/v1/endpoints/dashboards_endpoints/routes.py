@@ -29,6 +29,7 @@ from depictio.api.v1.endpoints.dashboards_endpoints.annotation_cascade import (
     delete_annotations_for_dashboards,
 )
 from depictio.api.v1.endpoints.dashboards_endpoints.code_figures import (
+    can_run_figure_code,
     refuse_figure_code_without_rights,
     refuse_new_figure_code,
 )
@@ -933,6 +934,8 @@ async def get_dashboard(
             logger.warning(f"get_dashboard: prewarm dispatch failed for {dashboard_id}: {e}")
 
     dashboard_dict["published_lock"] = _public_lock(dashboard_data)
+    # Told to the client so Code Mode is offered to exactly those the server lets in.
+    dashboard_dict["can_run_code"] = can_run_figure_code(current_user, project_id, dashboard_data)
 
     return convert_objectid_to_str(dashboard_dict)
 
@@ -953,7 +956,7 @@ async def init_dashboard(
             {
                 "dashboard": DashboardData (layout, metadata, notes, title),
                 "project_id": str,
-                "user_permissions": {level, can_edit, can_delete}
+                "user_permissions": {level, can_edit, can_delete, can_run_code}
             }
     """
     dashboard_data = dashboards_collection.find_one({"dashboard_id": dashboard_id})
@@ -1033,6 +1036,7 @@ async def init_dashboard(
             "level": user_permission_level,
             "can_edit": user_permission_level in ["owner", "editor"] and not is_frozen,
             "can_delete": user_permission_level == "owner" and not is_frozen,
+            "can_run_code": can_run_figure_code(current_user, project_id, dashboard_data),
         },
     }
 
@@ -1238,6 +1242,8 @@ async def save_dashboard(
     # Read-time only too: the lock lives on the project, and a save must never
     # write one (or clear one) onto the dashboard.
     save_payload.pop("published_lock", None)
+    # Read-time only too: whether the caller may run figure code here.
+    save_payload.pop("can_run_code", None)
     # Written only by the shared-labels route: the editor round-trips the
     # whole document, so saving it here would undo labels shared since the
     # editor loaded the dashboard.
@@ -1295,7 +1301,7 @@ async def save_dashboard(
         # The dashboard's own owner may save it without being an editor of the
         # project (a copy a viewer made), but not bring in code to run.
         refuse_figure_code_without_rights(
-            save_payload.get("stored_metadata"), current_user, project_id
+            save_payload.get("stored_metadata"), current_user, project_id, existing_dashboard
         )
 
         # Visibility, permissions and project binding all have dedicated,
@@ -1333,9 +1339,6 @@ async def save_dashboard(
                 status_code=403,
                 detail="You don't have permission to create a dashboard in this project.",
             )
-        refuse_figure_code_without_rights(
-            save_payload.get("stored_metadata"), current_user, project_id
-        )
         # In a published project only a visitor's own copy may be created.
         assert_dashboard_creation_allowed(
             project_id, current_user, save_payload.get("parent_dashboard_id")
@@ -1351,6 +1354,13 @@ async def save_dashboard(
         # who may change it.
         save_payload["permissions"] = _creation_permissions(
             current_user, save_payload.get("parent_dashboard_id"), project_id
+        )
+        # The creator owns the new dashboard (see `_creation_permissions`).
+        refuse_figure_code_without_rights(
+            save_payload.get("stored_metadata"),
+            current_user,
+            project_id,
+            {"project_id": project_id, "permissions": save_payload["permissions"]},
         )
 
         result = dashboards_collection.find_one_and_update(

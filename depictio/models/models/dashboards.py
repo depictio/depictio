@@ -2684,6 +2684,9 @@ class DashboardData(MongoModel):
     published_lock: Optional[dict] = (
         None  # Populated at runtime from the project's published lock; never stored
     )
+    can_run_code: Optional[bool] = (
+        None  # Populated at runtime: whether the caller may run figure code here; never stored
+    )
     # Stable origin of an imported dashboard (e.g. "nf-core/rnaseq:dashboards/base.yaml"),
     # set by the YAML import so a refresh finds the dashboard it made even after a
     # rename. Server-owned: DashboardDataLite does not have it, so YAML files and

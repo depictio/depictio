@@ -6,6 +6,7 @@ import type {
   DashboardPermissionsUser,
 } from 'depictio-react-core';
 import { useCurrentUser } from './useCurrentUser';
+import { resolveCodeAccess } from './codeAccess';
 
 export interface UseDashboardAccessResult {
   isOwner: boolean;
@@ -13,9 +14,13 @@ export interface UseDashboardAccessResult {
   isDemoMode: boolean;
   /** Toggle into figure Code Mode is allowed (false in public/demo). */
   canUseCodeMode: boolean;
-  /** Editing the Code Mode editor + executing code is allowed
-   *  (false in public/demo OR when the current user is not an owner). */
+  /** Editing the Code Mode editor + executing code is allowed: false in
+   *  public/demo, under the instance lock, and when the server says the user
+   *  may not run code here (`can_run_code`: an editor of the project, or the
+   *  dashboard's owner where the instance allows it). */
   canEditCode: boolean;
+  /** The server lets this user run figure code on this dashboard's project. */
+  canRunCode: boolean;
   /** New figure code is refused for this user: Code Mode cannot be entered, and
    *  a figure already in code mode is shown read-only. */
   codeWriteLocked: boolean;
@@ -40,11 +45,13 @@ export function useDashboardAccess(
     loading: userLoading,
   } = useCurrentUser();
   const [isOwner, setIsOwner] = useState<boolean>(false);
+  const [canRunCode, setCanRunCode] = useState<boolean>(false);
   const [dashLoading, setDashLoading] = useState<boolean>(Boolean(dashboardId));
 
   useEffect(() => {
     if (!dashboardId) {
       setIsOwner(false);
+      setCanRunCode(false);
       setDashLoading(false);
       return;
     }
@@ -63,9 +70,12 @@ export function useDashboardAccess(
           return false;
         });
         setIsOwner(owned);
+        setCanRunCode(Boolean(dash.can_run_code));
       })
       .catch(() => {
-        if (!cancelled) setIsOwner(false);
+        if (cancelled) return;
+        setIsOwner(false);
+        setCanRunCode(false);
       })
       .finally(() => {
         if (!cancelled) setDashLoading(false);
@@ -75,9 +85,13 @@ export function useDashboardAccess(
     };
   }, [dashboardId, user?.id, user?.email]);
 
-  const canUseCodeMode = !isPublicMode && !isDemoMode;
-  const codeWriteLocked = codeFiguresLocked && !user?.is_admin;
-  const canEditCode = canUseCodeMode && isOwner && !codeWriteLocked;
+  const { canUseCodeMode, codeWriteLocked, canEditCode } = resolveCodeAccess({
+    canRunCode,
+    isPublicMode,
+    isDemoMode,
+    codeFiguresLocked,
+    isAdmin: Boolean(user?.is_admin),
+  });
 
   return {
     isOwner,
@@ -85,6 +99,7 @@ export function useDashboardAccess(
     isDemoMode,
     canUseCodeMode,
     canEditCode,
+    canRunCode,
     codeWriteLocked,
     loading: userLoading || dashLoading,
   };

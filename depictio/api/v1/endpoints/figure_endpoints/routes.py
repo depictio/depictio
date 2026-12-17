@@ -15,6 +15,7 @@ having to persist metadata first.
 
 import logging
 
+from bson import ObjectId
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 
 from depictio.api.v1.celery_dispatch import offload_or_run
@@ -207,7 +208,21 @@ async def preview_figure(
         and isinstance(metadata.get("code_content"), str)
         and bool(metadata.get("code_content").strip())
     )
-    is_editor = can_run_figure_code(current_user, project_id)
+    # The owner of the dashboard the preview is for may be let in too, when the
+    # instance allows it; the dashboard is only read for that.
+    owned_dashboard = None
+    if (
+        has_code
+        and preview_dashboard_id
+        and settings.viewer.code_figures_for_dashboard_owners
+        and ObjectId.is_valid(str(preview_dashboard_id))
+    ):
+        from depictio.api.v1.db import dashboards_collection
+
+        owned_dashboard = dashboards_collection.find_one(
+            {"dashboard_id": ObjectId(str(preview_dashboard_id))}
+        )
+    is_editor = can_run_figure_code(current_user, project_id, owned_dashboard)
     if has_code and not is_editor:
         raise HTTPException(status_code=403, detail=NO_FIGURE_CODE_RIGHTS)
     # Editors keep code failure detail; viewers and anonymous visitors get a
@@ -226,8 +241,6 @@ async def preview_figure(
     dashboard_doc = None
     category_colors = None
     if preview_dashboard_id:
-        from bson import ObjectId
-
         from depictio.api.v1.db import dashboards_collection
         from depictio.api.v1.endpoints.dashboards_endpoints.core_functions import (
             effective_category_colors,

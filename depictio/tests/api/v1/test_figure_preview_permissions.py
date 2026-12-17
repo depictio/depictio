@@ -26,6 +26,7 @@ from fastapi import HTTPException, Response
 
 from depictio.api.v1 import db as api_db
 from depictio.api.v1.configs.config import settings
+from depictio.api.v1.endpoints.dashboards_endpoints import code_figures
 from depictio.api.v1.endpoints.dashboards_endpoints import routes as dash_routes
 from depictio.api.v1.endpoints.figure_endpoints import routes as fig_routes
 
@@ -325,3 +326,71 @@ def test_oversized_code_is_refused(world):
     with pytest.raises(HTTPException) as exc:
         _analyze(world.viewer, code="x = 1\n" * 40_000)
     assert exc.value.status_code == 413
+
+
+# --- code mode: the owner of the dashboard, when the instance allows it -----
+
+
+def _owned_dashboard(world, owner):
+    dash_id = ObjectId()
+    world.db["dashboards"].insert_one(
+        {
+            "dashboard_id": dash_id,
+            "project_id": world.private_id,
+            "permissions": {"owners": [{"_id": owner.id}]},
+        }
+    )
+    return dash_id
+
+
+def _owner_preview(world, user, dash_id, *, flag, locked=False):
+    with (
+        patch.object(dash_routes, "dashboards_collection", world.db["dashboards"]),
+        patch.object(api_db, "dashboards_collection", world.db["dashboards"]),
+        patch.object(code_figures, "dashboards_collection", world.db["dashboards"]),
+        patch.object(settings.viewer, "code_figures_for_dashboard_owners", flag),
+        patch.object(settings.viewer, "code_figures_locked", locked),
+    ):
+        return _preview(user, metadata=_code_metadata(), dashboard_id=str(dash_id))
+
+
+def test_a_viewer_owning_the_dashboard_cannot_run_code_by_default(world):
+    dash_id = _owned_dashboard(world, world.viewer)
+    with pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=False)
+    assert exc.value.status_code == 403
+
+
+def test_a_viewer_owning_the_dashboard_can_run_code_when_the_flag_is_on(world):
+    dash_id = _owned_dashboard(world, world.viewer)
+    assert "figure" in _owner_preview(world, world.viewer, dash_id, flag=True)
+
+
+def test_the_flag_needs_the_dashboard_to_belong_to_the_caller(world):
+    dash_id = _owned_dashboard(world, world.editor)
+    with pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True)
+    assert exc.value.status_code == 403
+
+
+def test_the_lock_wins_over_the_flag(world):
+    dash_id = _owned_dashboard(world, world.viewer)
+    with pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True, locked=True)
+    assert exc.value.status_code == 403
+
+
+def test_a_temporary_user_owning_the_dashboard_cannot_run_code_with_the_flag(world):
+    dash_id = _owned_dashboard(world, world.viewer)
+    world.viewer.is_temporary = True
+    with pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("mode", ["public_mode", "demo_mode"])
+def test_public_and_demo_mode_close_the_owner_path_even_with_the_flag(world, mode):
+    dash_id = _owned_dashboard(world, world.viewer)
+    with patch.object(settings.auth, mode, True), pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True)
+    assert exc.value.status_code == 403

@@ -284,6 +284,19 @@ class ViewerConfig(ServiceConfig):
         "For a deployment open to people it does not know.",
     )
 
+    code_figures_for_dashboard_owners: bool = Field(
+        default=False,
+        description="Let the owner of a dashboard run figure code in it even without "
+        "editor rights on its project (the owner of a copy of a dashboard, for "
+        "instance). Off by default: figure code runs Python on the server's shared "
+        "workers, so with this on any registered user who owns a dashboard copy can "
+        "do so. Meant for supervised workshops. Never applies in public or demo mode "
+        "(visitors there are temporary users who own the copies they make), nor to "
+        "temporary users or anonymous / internal readers: those need editor rights on "
+        "the project. Code_figures_locked wins over it: with the lock on, only an "
+        "administrator writes new figure code.",
+    )
+
     dashboards_default_view: Literal["thumbnails", "table"] = Field(
         default="table",
         description="Which view /dashboards opens in for someone who has never "
