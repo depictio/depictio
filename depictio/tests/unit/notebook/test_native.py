@@ -246,6 +246,212 @@ def test_a_record_card_follows_the_pick_in_the_state(client):
     assert "GENE072" in default and "the default record" in default
 
 
+def test_a_record_card_with_a_pick_prints_a_typst_table_per_block_in_the_pdf(client, monkeypatch):
+    """A picked (or default) record is markdown in the PDF, not HTML flattened to one line."""
+    from depictio.notebook import components
+
+    monkeypatch.setenv(components.STATIC_FIGURES_ENV, "1")
+    meta = next(m for _, m in SEED_TILES if m["config"].get("default_record") == "GENE072")
+    bundle = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()
+    md = bundle[components.MARKDOWN_MIME]
+    assert "```{=typst}" in md and "#table(" in md
+    assert "GENE072" in md and "the default record" in md
+    monkeypatch.delenv(components.STATIC_FIGURES_ENV)
+    plain = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()
+    assert components.MARKDOWN_MIME not in plain and "GENE072" in plain["text/html"]
+
+
+def test_a_ranked_table_prints_a_typst_table_in_the_pdf(client, monkeypatch):
+    """Not the tile's HTML flattened to one line of text."""
+    from depictio.notebook import components
+
+    metas = [m for _, m in SEED_TILES if m["viz_kind"] == "ranked_table"]
+    if not metas:
+        pytest.skip("no ranked_table in the seed dashboards")
+    monkeypatch.setenv(components.STATIC_FIGURES_ENV, "1")
+    bundle = component_for(client, "dash", metas[0], {"filters": []})._repr_mimebundle_()
+    md = bundle[components.MARKDOWN_MIME]
+    assert "```{=typst}" in md and "#dpx-table(" in md
+    monkeypatch.delenv(components.STATIC_FIGURES_ENV)
+    plain = component_for(client, "dash", metas[0], {"filters": []})._repr_mimebundle_()
+    assert components.MARKDOWN_MIME not in plain
+
+
+def test_a_ranked_table_whose_headers_repeat_still_prints_in_the_pdf(client, monkeypatch):
+    """A column listed again, or named like the title or "#", is its own typst column."""
+    from depictio.notebook import components
+    from depictio.notebook.native import Tile
+
+    rows = pl.DataFrame(
+        {"gene": ["A", "B", "C"], "score": [3.0, 2.0, 1.0], "note": ["x", "y", "z"]}
+    )
+    monkeypatch.setattr(Tile, "rows", lambda self, columns, **kw: rows)
+    meta = {
+        "index": "rank-direct",
+        "component_type": "advanced_viz",
+        "viz_kind": "ranked_table",
+        "title": "Ranked",
+        "dc_id": "646b0f3c1e4a2d7f8e5b8f71",
+        "wf_id": "646b0f3c1e4a2d7f8e5b8d01",
+        "config": {
+            "viz_kind": "ranked_table",
+            "title_col": "gene",
+            "score_col": "score",
+            "labels": {"gene": "Gene"},
+            "columns": [
+                {"column": "gene", "label": "Gene"},  # the title column again
+                {"column": "score", "label": "Gene"},  # same label, other column
+                {"column": "note", "label": "#"},  # named like the rank column
+                {"column": "note", "label": "#"},
+            ],
+            "top_n": 10,
+        },
+    }
+    monkeypatch.setenv(components.STATIC_FIGURES_ENV, "1")
+    comp = component_for(client, "dash", meta, {"filters": []})
+    bundle = comp._repr_mimebundle_()
+    assert comp.native_error is None, comp.native_error
+    md = bundle[components.MARKDOWN_MIME]
+    assert "#dpx-table(" in md
+    for head in ("Gene (2)", "Gene (3)", "# (2)", "# (3)"):
+        assert head in md, head
+
+
+def _residue_halves(entity=None, lo=40, hi=60):
+    """The pair a protein tile emits (``residueRangeFilters``), as the state holds it."""
+    out = []
+    if entity is not None:
+        out.append(
+            {
+                "index": "t1",
+                "value": [entity],
+                "source": "residue_selection",
+                "column_name": "gene",
+                "interactive_component_type": "MultiSelect",
+            }
+        )
+    out.append(
+        {
+            "index": "t1::res",
+            "value": [lo, hi],
+            "source": "residue_selection",
+            "column_name": "position",
+            "interactive_component_type": "RangeSlider",
+        }
+    )
+    return out
+
+
+def test_the_residue_range_is_read_from_the_filters_by_column_name():
+    rng = protein.residue_range(_residue_halves("TP53"), "gene", "position")
+    assert rng == {"entity": "TP53", "start": 40, "end": 60}
+    # a range from any source (a sidebar slider) counts; the narrowest wins
+    slider = {"index": "s", "value": [50, 80], "column_name": "position"}
+    assert protein.residue_range([*_residue_halves(), slider], None, "position") == {
+        "entity": None,
+        "start": 50,
+        "end": 60,
+    }
+    # nothing set, an empty intersection, several entities: nowhere to look
+    assert protein.residue_range([], "gene", "position") is None
+    assert protein.residue_range([*_residue_halves(lo=1, hi=5), slider], None, "position") is None
+    several = {"index": "g", "value": ["A", "B"], "column_name": "gene"}
+    assert protein.residue_range([several, *_residue_halves()], "gene", "position") is None
+
+
+def test_the_structure_rings_and_frames_the_residues_the_state_selects(client):
+    pytest.importorskip("py3Dmol")
+    meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
+    cfg = meta["config"]
+    pos = cfg["position_col"]
+    halves = _residue_halves()
+    halves[-1]["column_name"] = pos
+    comp = component_for(client, "dash", meta, {"filters": halves})
+    html = comp._repr_mimebundle_()["text/html"]
+    assert "residues 40–60" in html
+    # ringed (red sticks) and framed on the range, not on the whole model
+    assert html.count("40-60") >= 2
+    plain = component_for(client, "dash", meta, {"filters": []})._repr_mimebundle_()["text/html"]
+    assert "residues 40–60" not in plain
+
+
+def _structure(meta, cfg_update=None):
+    """A copy of the seeded 3D tile, its config overridden."""
+    import copy
+
+    out = copy.deepcopy(meta)
+    out["config"].update(cfg_update or {})
+    return out
+
+
+def _structure_html(client, meta, filters):
+    return component_for(client, "dash", meta, {"filters": filters})._repr_mimebundle_()[
+        "text/html"
+    ]
+
+
+def _range_state(meta, index=None):
+    halves = _residue_halves(lo=40, hi=60)
+    halves[-1]["column_name"] = meta["config"]["position_col"]
+    if index is not None:
+        halves[-1]["index"] = f"{index}::res"
+    return halves
+
+
+def test_a_structure_that_does_not_follow_ignores_the_pick_of_another_tile(client):
+    pytest.importorskip("py3Dmol")
+    base = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
+    meta = _structure(base, {"follow_selection": False})
+    html = _structure_html(client, meta, _range_state(meta, "another-tile"))
+    assert "40-60" not in html and "residues 40–60" not in html
+    # its own pick is always drawn (ringed), but the camera stays on the whole model
+    own = _structure_html(client, meta, _range_state(meta, meta["index"]))
+    assert "residues 40–60" in own and own.count("40-60") == 1
+    # following, another tile's pick is ringed and framed
+    follows = _structure(base, {"follow_selection": True})
+    assert (
+        _structure_html(client, follows, _range_state(follows, "another-tile")).count("40-60") >= 2
+    )
+
+
+def test_a_structure_without_highlight_site_frames_the_range_but_draws_no_ring(client):
+    pytest.importorskip("py3Dmol")
+    base = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
+    meta = _structure(base, {"highlight_site": False, "follow_selection": True})
+    html = _structure_html(client, meta, _range_state(meta, "another-tile"))
+    assert html.count("40-60") == 1  # the zoom only, no red sticks on it
+
+
+def test_the_ring_stays_on_the_chain_a_pick_names(client):
+    pytest.importorskip("py3Dmol")
+    base = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")
+    meta = _structure(base, {"chain_col": "chain"})
+    state = _range_state(meta, "another-tile")
+    plain = _structure_html(client, meta, state)
+    assert '{"resi": "40-60"}' in plain
+    chain = {
+        "index": "c",
+        "value": ["A"],
+        "source": "residue_selection",
+        "column_name": "chain",
+        "metadata": {"dc_id": meta["dc_id"]},
+    }
+    named = _structure_html(client, meta, [*state, chain])
+    # chain A exists in the seeded structure; a chain it does not hold is ignored
+    ghost = _structure_html(client, meta, [*state, {**chain, "value": ["Z"]}])
+    assert '{"resi": "40-60", "chain": "A"}' in named
+    assert '{"resi": "40-60"}' in ghost and '"chain": "Z"' not in ghost
+
+
+def test_the_chain_of_a_pick_is_read_only_when_the_structure_has_it():
+    ca = [{"chain": "A"}, {"chain": "B"}]
+    flt = {"column_name": "chain", "value": ["B"]}
+    assert protein._picked_chain([flt], "chain", ca) == "B"
+    assert protein._picked_chain([{**flt, "value": ["Z"]}], "chain", ca) is None
+    assert protein._picked_chain([{**flt, "value": ["A", "B"]}], "chain", ca) is None
+    assert protein._picked_chain([{**flt, "column_name": "gene"}], "chain", ca) is None
+
+
 def test_a_structure_without_py3dmol_is_its_backbone_in_plotly(client, monkeypatch):
     monkeypatch.setattr(protein, "_has_py3dmol", lambda: False)
     meta = next(m for _, m in SEED_TILES if m["viz_kind"] == "molecule_3d")

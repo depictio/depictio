@@ -652,6 +652,26 @@ def test_embedding_colours_categories_off_the_universe() -> None:
     assert colors["treat"] == CATEGORICAL[1]
 
 
+def test_embedding_wears_the_dashboards_pinned_category_colours() -> None:
+    """A category the dashboard pins keeps that colour here (``usePinnedCategoryColors``);
+    the tile's own ``category_palette`` is laid over it value by value."""
+    pins = {"cluster": {"ctrl": "#112233", "treat": "#445566", "*": "auto"}}
+    spec = build(
+        "embedding",
+        config=EMBEDDING_CONFIG,
+        rows=EMBEDDING_ROWS,
+        theme="light",
+        category_colors=pins,
+    )
+    assert {t["name"]: t["marker"]["color"] for t in spec["data"]} == {
+        "ctrl": "#112233",
+        "treat": "#445566",
+    }
+    own = {**EMBEDDING_CONFIG, "category_palette": {"treat": "#abcdef"}}
+    spec = build("embedding", config=own, rows=EMBEDDING_ROWS, theme="light", category_colors=pins)
+    assert {t["name"]: t["marker"]["color"] for t in spec["data"]}["treat"] == "#abcdef"
+
+
 def test_embedding_uses_a_colorbar_for_numeric_bindings() -> None:
     config = {k: v for k, v in EMBEDDING_CONFIG.items() if k != "cluster_col"}
     spec = build("embedding", config=config, rows=EMBEDDING_ROWS, theme="light")
