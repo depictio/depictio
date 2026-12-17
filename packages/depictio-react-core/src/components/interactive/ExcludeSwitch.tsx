@@ -3,8 +3,6 @@ import { ActionIcon, Tooltip } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
 import type { InteractiveFilter, StoredMetadata } from '../../api';
-import { INTERACTIVE_FRAME } from './frame';
-import './excludeSwitch.css';
 
 /**
  * Include / Exclude mode of a categorical filter (#1396).
@@ -42,45 +40,35 @@ export function excludeFlag(exclude: boolean): { exclude?: true } {
   return exclude ? { exclude: true } : {};
 }
 
-// Icon-only: the control row of a 280px panel has room for a select and a
-// ~60px switch, not for two words. The tile's hover toolbar covers the title
-// row's right edge, which is why the switch is not placed there.
-/**
- * One small toggle beside the control, in the control's own colour. Include is
- * the default and needs no chrome, so in Include mode the button only shows
- * while the control is hovered or focused (the parent carries
- * `EXCLUDE_HOST_CLASS`); in Exclude mode it stays visible and filled, so a
- * reader always sees that the selection is removed rather than kept.
- */
-export const EXCLUDE_HOST_CLASS = 'depictio-exclude-host';
+const tip = (exclude: boolean) =>
+  exclude
+    ? 'Rows with the selected values are removed. Click to keep only them instead'
+    : 'Only rows with the selected values are kept. Click to remove them instead';
 
-const ExcludeSwitch: React.FC<{
+interface ToggleProps {
   exclude: boolean;
   onChange: (exclude: boolean) => void;
-  /** The control's accent colour; the theme's primary colour when unset. */
+  /** The control's accent colour, used while excluding. */
   color?: string;
-}> = ({ exclude, onChange, color }) => (
-  <Tooltip
-    label={
-      exclude
-        ? 'Excluding the selected values. Click to keep them instead'
-        : 'Keeping the selected values. Click to exclude them instead'
-    }
-    withinPortal
-  >
+}
+
+/**
+ * The field's own filter icon, on its left, is the switch: grey in Include
+ * mode (the default, which needs no chrome), tinted with the control's colour
+ * in Exclude mode, where the selected values are also struck through.
+ */
+const ExcludeSwitch: React.FC<ToggleProps> = ({ exclude, onChange, color }) => (
+  <Tooltip label={tip(exclude)} withinPortal openDelay={300}>
     <ActionIcon
-      className="depictio-exclude-toggle"
-      data-active={exclude}
       variant={exclude ? 'light' : 'subtle'}
-      color={color}
-      size={`input-${INTERACTIVE_FRAME.controlSize}`}
+      color={exclude ? color : 'gray'}
+      size="sm"
       onClick={() => onChange(!exclude)}
       aria-pressed={exclude}
       aria-label={exclude ? 'Exclude the selected values' : 'Include the selected values'}
-      style={{ flexShrink: 0 }}
       data-testid="exclude-switch"
     >
-      <Icon icon={exclude ? 'mdi:filter-remove-outline' : 'mdi:filter-outline'} width={16} height={16} />
+      <Icon icon={exclude ? 'mdi:filter-remove-outline' : 'mdi:filter-outline'} width={15} height={15} />
     </ActionIcon>
   </Tooltip>
 );
