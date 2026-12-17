@@ -2004,6 +2004,8 @@ VIEWER_SOURCES: dict[str, frozenset[str] | None] = {
 # table harness builds), src/generated, which the build writes, and Python caches.
 _NOT_VIEWER_SOURCES = {"node_modules", "dist", "generated", "__pycache__"}
 VIEWER_BUILD_TIMEOUT = 20 * 60
+#: Set to 1 to build the viewer without minification (a local `up` only; releases keep it).
+VIEWER_FAST_BUILD_ENV = "DEPICTIO_VIEWER_FAST_BUILD"
 
 
 def viewer_workspace(code: Path | None = None) -> Path | None:
@@ -2169,6 +2171,9 @@ def build_viewer(workspace: Path, log_path: Path) -> None:
             filter(None, (os.environ.get("NODE_OPTIONS"), "--max-old-space-size=4096"))
         ),
     }
+    if os.environ.get(VIEWER_FAST_BUILD_ENV, "").lower() in ("1", "true", "yes"):
+        # Opt-in, for a bundle only this machine serves: no minification.
+        env["VITE_NO_MINIFY"] = "true"
     steps = [
         (["install", "--frozen-lockfile"], workspace),
         (["run", "build"], workspace / "depictio" / "viewer"),

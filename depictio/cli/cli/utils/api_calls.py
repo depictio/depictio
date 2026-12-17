@@ -1288,6 +1288,42 @@ def api_check_duplicate_multiqc_report(
         return None
 
 
+def api_list_multiqc_reports(data_collection_id: str, CLI_config: "CLIConfig") -> list[dict] | None:
+    """Return every stored MultiQC report of a data collection (all pages).
+
+    ``None`` on any error, so a caller that deletes by what it finds here never
+    acts on a partial listing.
+    """
+    url = (
+        f"{CLI_config.api_base_url}/depictio/api/v1/multiqc/reports/"
+        f"data-collection/{data_collection_id}"
+    )
+    headers = generate_api_headers(CLI_config)
+    page_size = 100
+    reports: list[dict] = []
+    try:
+        while True:
+            response = get_http_client().get(
+                url,
+                params={"limit": page_size, "offset": len(reports)},
+                headers=headers,
+                timeout=30.0,
+            )
+            if response.status_code != 200:
+                logger.warning(
+                    f"Failed to list MultiQC reports: HTTP {response.status_code} - {response.text}"
+                )
+                return None
+            body = response.json()
+            page = [entry["report"] for entry in body.get("reports", [])]
+            reports.extend(page)
+            if not page or len(reports) >= int(body.get("total_count", 0)):
+                return reports
+    except Exception as e:
+        logger.warning(f"Error listing MultiQC reports: {e}")
+        return None
+
+
 def api_get_multiqc_s3_locations(data_collection_id: str, CLI_config: "CLIConfig") -> list[str]:
     """Return every MultiQC report's S3 parquet location for a data collection.
 
