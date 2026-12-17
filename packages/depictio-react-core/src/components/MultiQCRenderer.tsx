@@ -13,6 +13,8 @@ interface MultiQCRendererProps {
   /** Analysis mode's groups: a plot or General Stats is split per group,
    *  and General Stats rows are banded by group in the Overlay. */
   groupRender?: GroupRenderState;
+  /** The tile's action row: the plot view and sort menus go there. */
+  onTileActions?: (actions: React.ReactNode | null) => void;
 }
 
 /**
@@ -29,6 +31,7 @@ const MultiQCRenderer: React.FC<MultiQCRendererProps> = ({
   filters,
   refreshTick,
   groupRender,
+  onTileActions,
 }) => (
   // MultiQCFigure routes General Stats itself, and owns the "what's new"
   // split, so both kinds go through it.
@@ -38,6 +41,7 @@ const MultiQCRenderer: React.FC<MultiQCRendererProps> = ({
     filters={filters}
     refreshTick={refreshTick}
     groupRender={groupRender}
+    onTileActions={onTileActions}
   />
 );
 

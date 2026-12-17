@@ -433,25 +433,16 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
   }
 
   if (metadata.component_type === 'multiqc' && dashboardId) {
-    // LazyMount (viewport gate + Suspense boundary) so far-below-the-fold MultiQC
-    // panels defer their chunk load + mount until nearly visible — matching
-    // advanced_viz/jbrowse. The renderer also gates its own fetch via useInView,
-    // but LazyMount additionally spares the eager react-plotly chunk mount on a
-    // dense (e.g. 42-panel) dashboard.
-    return wrapWithChrome(
-      'multiqc',
-      metadata,
-      undefined,
-      <LazyMount>
-        <MultiQCRenderer
-          dashboardId={dashboardId}
-          metadata={metadata}
-          filters={filters}
-          refreshTick={refreshTick}
-          groupRender={groupRender}
-        />
-      </LazyMount>,
-      { extraActions, showDragHandle },
+    return (
+      <MultiQCBlock
+        dashboardId={dashboardId}
+        metadata={metadata}
+        filters={filters}
+        refreshTick={refreshTick}
+        groupRender={groupRender}
+        extraActions={extraActions}
+        showDragHandle={showDragHandle}
+      />
     );
   }
 
@@ -731,6 +722,47 @@ const JBrowseBlock: React.FC<{
       showDragHandle,
       sourceFilterActive,
     },
+  );
+};
+
+/** A MultiQC tile: its plot view and sort menus join the tile's action row. */
+const MultiQCBlock: React.FC<{
+  dashboardId: string;
+  metadata: StoredMetadata;
+  filters: InteractiveFilter[];
+  refreshTick?: number;
+  groupRender?: GroupRenderState;
+  extraActions?: React.ReactNode;
+  showDragHandle?: boolean;
+}> = ({ dashboardId, metadata, filters, refreshTick, groupRender, extraActions, showDragHandle }) => {
+  const [tileActions, setTileActions] = React.useState<React.ReactNode | null>(null);
+  const combinedExtras =
+    tileActions || extraActions ? (
+      <>
+        {tileActions}
+        {extraActions}
+      </>
+    ) : undefined;
+  // LazyMount (viewport gate + Suspense boundary) so far-below-the-fold MultiQC
+  // panels defer their chunk load + mount until nearly visible — matching
+  // advanced_viz/jbrowse. The renderer also gates its own fetch via useInView,
+  // but LazyMount additionally spares the eager react-plotly chunk mount on a
+  // dense (e.g. 42-panel) dashboard.
+  return wrapWithChrome(
+    'multiqc',
+    metadata,
+    undefined,
+    <LazyMount>
+      <MultiQCRenderer
+        dashboardId={dashboardId}
+        metadata={metadata}
+        filters={filters}
+        refreshTick={refreshTick}
+        groupRender={groupRender}
+        onTileActions={setTileActions}
+      />
+    </LazyMount>,
+    { extraActions: combinedExtras, showDragHandle },
   );
 };
 

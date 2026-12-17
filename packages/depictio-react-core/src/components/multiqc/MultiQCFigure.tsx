@@ -79,6 +79,9 @@ interface MultiQCFigureProps {
   switchView?: MultiQCView | null;
   onSwitches?: (switches: MultiQCSwitches | null) => void;
   onSwitchView?: (view: MultiQCView) => void;
+  /** Where a tile takes the plot view and sort menus: its action row. Without
+   *  it (a highlight, an embed) they stay in the figure's header. */
+  onTileActions?: (actions: React.ReactNode | null) => void;
 }
 
 const NOOP = (): void => {};
@@ -116,7 +119,14 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   const [switches, setSwitches] = useState<MultiQCSwitches | null>(null);
   const [pickedView, setPickedView] = useState<MultiQCView | null>(null);
   const switchView = pickedView ?? (switches ? switchDefaults(switches) : null);
-  const switchProps = { switches, switchView, onSwitches: setSwitches, onSwitchView: setPickedView };
+  const onTileActions = props.bare ? undefined : props.onTileActions;
+  // On a tile, the menus go to its action row and the header draws neither.
+  const switchProps = {
+    switches,
+    switchView,
+    onSwitches: setSwitches,
+    onSwitchView: onTileActions ? undefined : setPickedView,
+  };
   const dcId = String(meta.dc_id ?? meta.data_collection_id ?? '');
   const splitGroups = useNewsSplitGroups(props.bare ? null : dcId);
   // Two sides mean the Split: the whole report first, as for the runs.
@@ -134,10 +144,28 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
       setSortInfo((prev) => (prev.sortable === info.sortable && prev.groups === info.groups ? prev : info)),
     [],
   );
+  const sortable = !props.bare && !isGeneralStats && sortInfo.sortable;
   const sortMenu =
-    !props.bare && !isGeneralStats && sortInfo.sortable ? (
+    sortable && !onTileActions ? (
       <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" />
     ) : null;
+  useEffect(() => {
+    if (!onTileActions) return;
+    const view = switches && switchView;
+    onTileActions(
+      view || sortable ? (
+        <>
+          {view && (
+            <MultiQCSwitchToggle switches={switches} view={switchView} onChange={setPickedView} tileAction />
+          )}
+          {sortable && (
+            <PlotSortMenu sort={sort} onChange={setSort} groupsKnown={sortInfo.groups} kind="multiqc" tileAction />
+          )}
+        </>
+      ) : null,
+    );
+  }, [onTileActions, switches, switchView, sortable, sort, sortInfo.groups]);
+  useEffect(() => () => onTileActions?.(null), [onTileActions]);
   const { groupRender: linkedGroups } = useGroupsForDc(analysis, props.dashboardId, dcId || undefined);
   const plan = useMemo(
     () => planMultiQCGroups(analysis ? linkedGroups : undefined, props.filters, isGeneralStats),
