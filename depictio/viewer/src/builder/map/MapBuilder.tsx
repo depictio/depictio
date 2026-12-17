@@ -27,6 +27,7 @@ import ColumnSelect, { NUMERIC_TYPES } from '../shared/ColumnSelect';
 import CrossFilterSection from '../shared/CrossFilterSection';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections, Field } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import MapPreview from './MapPreview';
 
@@ -518,6 +519,7 @@ const MapBuilder: React.FC = () => {
         />
       )}
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

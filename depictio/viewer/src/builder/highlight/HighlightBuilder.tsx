@@ -26,6 +26,7 @@ import { buildMetadata } from '../buildMetadata';
 import { useBuilderPreviewFilters } from '../useBuilderPreviewFilters';
 import DesignShell from '../shared/DesignShell';
 import { BuilderSection, BuilderSections } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import PreviewPanel from '../shared/PreviewPanel';
 import PreviewTabLinks from '../shared/PreviewTabLinks';
@@ -161,6 +162,7 @@ const HighlightBuilder: React.FC = () => {
         }}
       />
 
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

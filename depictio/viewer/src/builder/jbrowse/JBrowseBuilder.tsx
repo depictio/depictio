@@ -33,7 +33,9 @@ import {
 } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
 import CrossFilterSection from '../shared/CrossFilterSection';
+import DescriptionSection from '../shared/DescriptionSection';
 import DesignShell from '../shared/DesignShell';
+import PlacementSection from '../shared/PlacementSection';
 import JBrowsePreview from './JBrowsePreview';
 import UcscTrackPicker from './UcscTrackPicker';
 import {
@@ -655,6 +657,9 @@ const JBrowseBuilder: React.FC = () => {
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>
+
+        <DescriptionSection />
+        <PlacementSection />
       </Accordion>
     </Stack>
   );

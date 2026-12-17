@@ -34,6 +34,7 @@ import {
 } from './visuTypes';
 import ParameterField from './ParameterField';
 import CrossFilterSection from '../shared/CrossFilterSection';
+import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import { BuilderSection, BuilderSections } from '../shared/BuilderSections';
 import FigureStyleSection from './FigureStyleSection';
@@ -369,6 +370,7 @@ const FigureUIMode: React.FC<FigureUIModeProps> = ({ hideCrossFilter = false }) 
       {/* Placement lives in the control column with everything
           else, not full-width beneath the preview. Self-hiding when the
           dashboard declares no sections. */}
+      <DescriptionSection />
       <PlacementSection />
     </BuilderSections>
   );

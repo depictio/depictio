@@ -51,6 +51,8 @@ import DesignShell from '../shared/DesignShell';
 import PreviewPanel from '../shared/PreviewPanel';
 import AdvancedVizPreview from './AdvancedVizPreview';
 import { BuilderSection, BuilderSections } from '../shared/BuilderSections';
+import DescriptionSection from '../shared/DescriptionSection';
+import PlacementSection from '../shared/PlacementSection';
 import {
   bindingSchemaDcId,
   buildAdvancedVizConfigBlob,
@@ -1683,6 +1685,9 @@ const AdvancedVizBuilder: React.FC = () => {
               </Table.Tbody>
             </Table>
           </BuilderSection>
+
+          <DescriptionSection />
+          <PlacementSection />
         </BuilderSections>
       ) : null}
 
