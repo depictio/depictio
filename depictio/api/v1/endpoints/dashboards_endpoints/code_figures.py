@@ -15,7 +15,9 @@ Whatever the lock says, figure code runs on a server worker only for the people
 who may edit the project (and administrators): ``can_run_figure_code``. Saving a
 dashboard is not enough, because a viewer of a project can own a copy of one of
 its dashboards and save it. An instance may extend that to the owner of the
-dashboard (``DEPICTIO_VIEWER_CODE_FIGURES_FOR_DASHBOARD_OWNERS``), unless it is locked.
+dashboard (``DEPICTIO_VIEWER_CODE_FIGURES_FOR_DASHBOARD_OWNERS``), unless it is locked,
+and only for a real account: never in public / demo mode, where visitors are
+temporary users who own their copies, nor for a temporary or anonymous reader.
 """
 
 from collections.abc import Iterator
@@ -77,13 +79,30 @@ def refuse_new_figure_code(document: Any, current_user: Any) -> None:
         raise HTTPException(status_code=403, detail=CODE_FIGURES_LOCKED)
 
 
+def _may_own_code_rights(user: Any) -> bool:
+    """Whether ``user`` is an account the owner exception may apply to.
+
+    Not a temporary (guest) user, not an anonymous or internal reader (#1526),
+    and not on an instance in public / demo mode: there anyone can become a
+    dashboard owner by duplicating one, so owning proves nothing.
+    """
+    from depictio.api.v1.permissions import is_internal_reader
+
+    if settings.auth.is_public_mode or settings.auth.is_demo_mode:
+        return False
+    if getattr(user, "is_temporary", False) or getattr(user, "is_anonymous", False):
+        return False
+    return not is_internal_reader(user)
+
+
 def can_run_figure_code(user: Any, project_id: Any, dashboard: dict | None = None) -> bool:
     """Whether ``user`` may write figure code that runs on this project's data.
 
     The one rule behind the preview, the save and the viewer's Code Mode toggle:
-    an administrator, an editor of the project, or, when the instance allows it,
-    the owner of ``dashboard`` (a document of this project). The lock is separate
-    (``refuse_new_figure_code``), but it wins over the owner exception.
+    an administrator, an editor of the project, or the owner of ``dashboard`` (a
+    document of this project) when the instance allows it and the owner is a
+    registered account on a non-public instance (``_may_own_code_rights``). The
+    lock is separate (``refuse_new_figure_code``), but it wins over the exception.
     """
     if getattr(user, "is_admin", False):
         return True
@@ -101,6 +120,7 @@ def can_run_figure_code(user: Any, project_id: Any, dashboard: dict | None = Non
         and not settings.viewer.code_figures_locked
         and project_id
         and str(dashboard.get("project_id")) == str(project_id)
+        and _may_own_code_rights(user)
         and is_dashboard_owner(dashboard, user)
     )
 

@@ -378,3 +378,19 @@ def test_the_lock_wins_over_the_flag(world):
     with pytest.raises(HTTPException) as exc:
         _owner_preview(world, world.viewer, dash_id, flag=True, locked=True)
     assert exc.value.status_code == 403
+
+
+def test_a_temporary_user_owning_the_dashboard_cannot_run_code_with_the_flag(world):
+    dash_id = _owned_dashboard(world, world.viewer)
+    world.viewer.is_temporary = True
+    with pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("mode", ["public_mode", "demo_mode"])
+def test_public_and_demo_mode_close_the_owner_path_even_with_the_flag(world, mode):
+    dash_id = _owned_dashboard(world, world.viewer)
+    with patch.object(settings.auth, mode, True), pytest.raises(HTTPException) as exc:
+        _owner_preview(world, world.viewer, dash_id, flag=True)
+    assert exc.value.status_code == 403
