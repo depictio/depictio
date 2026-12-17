@@ -466,6 +466,9 @@ describe('rows', () => {
 describe('summary', () => {
   it('words the counts', () => {
     expect(diffSummaryText(pointsDiff())).toBe('Compared with your last visit: +1 · −1 · 1 moved');
+    expect(diffSummaryText(pointsDiff(), 'just before this ingestion')).toBe(
+      'Compared with just before this ingestion: +1 · −1 · 1 moved',
+    );
     expect(diffSummaryText(groupsDiff())).toContain('1 changed');
     expect(diffSummaryText({ supported: false, reason: 'x' })).toBeNull();
   });
