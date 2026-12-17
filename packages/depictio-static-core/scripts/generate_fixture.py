@@ -59,6 +59,23 @@ FILTER_EXPRS = [
 #: (filterBinding.bindFilters) + mask kernel must reproduce. Expected rows are
 #: what the SERVER keeps: clean_filter_payload → process_metadata_and_filter.
 BINDING_CASES: dict[str, list[dict]] = {
+    # Exclude mode (#1396): the named values are removed, every other row stays.
+    "exclude_multiselect": [
+        {
+            "value": ["alpha", "beta"],
+            "column_name": "category_str",
+            "interactive_component_type": "MultiSelect",
+            "exclude": True,
+        }
+    ],
+    "exclude_in_metadata": [
+        {
+            "value": ["alpha"],
+            "column_name": "category_str",
+            "interactive_component_type": "MultiSelect",
+            "metadata": {"exclude": True},
+        }
+    ],
     # TextInput: case-insensitive regex by default (text_filter_pattern).
     "text_ci_default": [
         {"value": "ALP", "column_name": "category_str", "interactive_component_type": "TextInput"}

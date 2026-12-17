@@ -21,6 +21,10 @@ export interface MultiSelectOption {
 }
 
 export interface DepictioMultiSelectProps {
+  /** Drawn inside the field, on its left. */
+  leftSection?: React.ReactNode;
+  /** The selected values are excluded: their pills are struck through. */
+  struck?: boolean;
   id?: string | Record<string, string>;
   /** Heading shown above the select. */
   title?: string;
@@ -104,6 +108,8 @@ const DepictioMultiSelect: React.FC<DepictioMultiSelectProps> = ({
   searchable = true,
   limit = 100,
   bare = false,
+  leftSection,
+  struck = false,
   size = 'sm',
   setProps,
   onChange,
@@ -163,15 +169,18 @@ const DepictioMultiSelect: React.FC<DepictioMultiSelectProps> = ({
       maxDropdownHeight={220}
       comboboxProps={{ withinPortal: true }}
       renderOption={renderOption}
-      styles={
-        accentVars
+      leftSection={leftSection}
+      leftSectionPointerEvents={leftSection ? 'all' : undefined}
+      styles={{
+        ...(accentVars
           ? {
               root: accentVars,
               dropdown: accentVars,
               input: { '--input-bd-focus': accent } as React.CSSProperties,
             }
-          : undefined
-      }
+          : {}),
+        ...(struck ? { pill: { textDecoration: 'line-through', opacity: 0.8 } } : {}),
+      }}
     />
   );
 

@@ -121,6 +121,8 @@ export interface SyntheticLinkFilter {
     dc_id: string;
     column_name: string;
     interactive_component_type: string;
+    /** "In none of these": the values resolve through the link, then are excluded. */
+    exclude?: boolean;
   };
 }
 
@@ -415,7 +417,14 @@ export interface LinkSourceFilter {
   source?: unknown;
   column_name?: string;
   interactive_component_type?: string;
-  metadata?: { column_name?: string; interactive_component_type?: string; dc_id?: string };
+  /** Categorical: keep the rows the values do NOT name (also in `metadata`). */
+  exclude?: boolean | null;
+  metadata?: {
+    column_name?: string;
+    interactive_component_type?: string;
+    dc_id?: string;
+    exclude?: boolean | null;
+  };
 }
 
 /** True for a link that renames a genomic region rather than resolving values. */
@@ -704,6 +713,10 @@ export async function extendFiltersViaLinks(
         const pathId = path
           .map((link) => (link.id === undefined || link.id === null ? '?' : String(link.id)))
           .join('_');
+        // Excluding nothing keeps every row: a link that matched nothing adds no
+        // filter at all rather than LINK_NO_MATCH (server: `filter_links`).
+        const excludes = Boolean(sourceFilter.metadata?.exclude ?? sourceFilter.exclude);
+        if (excludes && resolvedValues.length === 0) continue;
         const componentType = resolvedValues.length > 0 ? 'MultiSelect' : LINK_NO_MATCH;
         linkFilters.push({
           index: `link_${pathId}`,
@@ -716,6 +729,7 @@ export async function extendFiltersViaLinks(
             dc_id: targetDcId,
             column_name: targetColumn,
             interactive_component_type: componentType,
+            ...(excludes ? { exclude: true } : {}),
           },
         });
       }

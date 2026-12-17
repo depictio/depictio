@@ -202,6 +202,23 @@ describe('extendFiltersViaLinks', () => {
     expect(out[0].metadata.column_name).toBe('sample_id');
   });
 
+  it('an exclusion is resolved like any set, then excluded on the target (#1396)', async () => {
+    const resolveHop: ResolveHop = async () => ({ resolved_values: ['S1', 'S2'] });
+    const source = { ...habitatFilter, exclude: true };
+    const out = await extendFiltersViaLinks('B', { A: [source] }, [link('l1', 'A', 'B')], resolveHop);
+    expect(out).toHaveLength(1);
+    expect(out[0].metadata.exclude).toBe(true);
+    expect(out[0].interactive_component_type).toBe('MultiSelect');
+  });
+
+  it('an exclusion that resolved to nothing adds no filter: nothing is excluded (#1396)', async () => {
+    const resolveHop: ResolveHop = async () => ({ resolved_values: [] });
+    const source = { ...habitatFilter, metadata: { column_name: 'habitat', exclude: true } };
+    expect(
+      await extendFiltersViaLinks('B', { A: [source] }, [link('l1', 'A', 'B')], resolveHop),
+    ).toEqual([]);
+  });
+
   it('three filtered sources all reach one target without index collisions', async () => {
     const resolveHop: ResolveHop = async (l) => ({
       resolved_values: [`from_${String(l.source_dc_id)}`],

@@ -48,6 +48,8 @@ export interface FilterLike {
   case_sensitive?: unknown;
   match_mode?: unknown;
   paired_with?: string | null;
+  /** Categorical: keep the rows the values do NOT name (also in `metadata`). */
+  exclude?: boolean | null;
   metadata?: {
     column_name?: string | null;
     interactive_component_type?: string | null;
@@ -57,6 +59,7 @@ export interface FilterLike {
     case_sensitive?: unknown;
     match_mode?: unknown;
     paired_with?: string | null;
+    exclude?: boolean | null;
     dc_id?: string | null;
   } | null;
 }
@@ -165,6 +168,11 @@ function pick<K extends keyof NonNullable<FilterLike['metadata']>>(
   return f.metadata?.[key];
 }
 
+/** `filter_excludes`: the flag on the filter itself or in its metadata. */
+export function filterExcludes(f: FilterLike): boolean {
+  return Boolean(f.metadata?.exclude ?? f.exclude);
+}
+
 /** Entries `clean_filter_payload` keeps: a column and a non-empty value. */
 export function isActiveFilter(f: FilterLike): boolean {
   const column = f.column_name || f.metadata?.column_name;
@@ -199,6 +207,11 @@ export function bindFilters(filters: readonly FilterLike[], opts: BindOptions = 
           v = chromNameVariants(v);
         }
         const values = Array.isArray(v) ? v : [v];
+        // "In none of these" (`filter_excludes`): the negated value test.
+        if (filterExcludes(f)) {
+          out.push({ kind: 'in', column, values, exclude: true });
+          break;
+        }
         // A row with no run aggregates several runs' samples (a recipe
         // recomputed over every run): the server keeps it under any run.
         if (column === RUN_ID_COLUMN) out.push({ kind: 'in', column, values, keepNull: true });

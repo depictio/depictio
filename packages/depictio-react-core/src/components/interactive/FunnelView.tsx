@@ -60,7 +60,7 @@ import {
   InteractiveFilter,
 } from '../../api';
 import { applyLayoutTheme, plotlyThemeColors } from '../advanced_viz/plotlyTheme';
-import { isFilterActive } from '../../activeFilters';
+import { isExcludeFilter, isFilterActive } from '../../activeFilters';
 import { resolveCategoricalPalette, TAB10_PALETTE } from '../../colors';
 import { useGroupingColor, type SelectionGroup } from '../../selectionGroups';
 import {
@@ -236,7 +236,7 @@ const FunnelView: React.FC<FunnelViewProps> = ({
   }, [stageDc, columnName, activeFilters, columns]);
 
   const requestKey = useMemo(
-    () => JSON.stringify([orderedFilters.map((f) => [f.index, f.value]), stageColumn]),
+    () => JSON.stringify([orderedFilters.map((f) => [f.index, f.value, isExcludeFilter(f)]), stageColumn]),
     [orderedFilters, stageColumn],
   );
 

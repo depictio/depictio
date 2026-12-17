@@ -195,7 +195,7 @@ import ChangeMarksProvider from './changes/ChangeMarksProvider';
 import ChangesHeaderButton from './changes/ChangesHeaderButton';
 import type { NewsSplit } from './changes/newsSplit';
 import type { BulkComputeOptions } from 'depictio-react-core';
-import { ChromeButton, panelsFromGroups } from 'depictio-react-core';
+import { ChromeButton, isExcludeFilter, panelsFromGroups } from 'depictio-react-core';
 import { useFocusFromUrl } from './lib/focusComponent';
 
 /**
@@ -2723,5 +2723,5 @@ function stableFilterKey(filters: InteractiveFilter[]): string {
     if (a.index !== b.index) return a.index.localeCompare(b.index);
     return (a.source ?? '').localeCompare(b.source ?? '');
   });
-  return JSON.stringify(sorted.map((f) => [f.index, f.source ?? null, f.value]));
+  return JSON.stringify(sorted.map((f) => [f.index, f.source ?? null, f.value, isExcludeFilter(f)]));
 }

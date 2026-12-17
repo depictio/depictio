@@ -267,6 +267,7 @@ def emit_predicate(
     case_sensitive: object = None,
     match_mode: object = None,
     source: object = None,
+    exclude: bool = False,
 ) -> PredicateSource | None:
     """Source for what ``add_filter`` would append, or ``None`` when it appends nothing.
 
@@ -280,6 +281,9 @@ def emit_predicate(
     own options, read off the same filter entry, and resolved by the same
     helpers: a Slider is a ``>=`` threshold unless its mode says otherwise, a
     TextInput a case-insensitive regex unless its options say otherwise.
+
+    ``exclude`` is a categorical filter's Exclude mode: the rows its values do NOT
+    name are kept.
 
     ``None`` is also what a ``Switch`` gets: the server has no branch for it,
     so a Switch never narrows rows, and the notebook must not pretend it does.
@@ -299,6 +303,10 @@ def emit_predicate(
             src = PredicateSource(
                 expr=f"({src.expr}) | {_column(column)}.is_null()", prelude=src.prelude
             )
+        if exclude:
+            # "In none of these" (``process_metadata_and_filter``): a row with no
+            # value is in none of them either, so it stays.
+            src = PredicateSource(expr=f"(~({src.expr})).fill_null(True)", prelude=src.prelude)
         return src
     if itype == "TextInput":
         compiled = text_filter_pattern(value, case_sensitive, match_mode)

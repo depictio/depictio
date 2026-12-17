@@ -79,6 +79,31 @@ describe('TextInput share links', () => {
   });
 });
 
+describe('Exclude mode share links (#1396)', () => {
+  const excluded = (value: string[]): InteractiveFilter => ({
+    ...panel('c1', value),
+    exclude: true,
+  });
+
+  it('carries the exclusion through the link and reopens it excluded', () => {
+    const filters = [excluded(['S1', 'S2'])];
+    const reopened = roundTrip(filters);
+    expect(reopened).toEqual(filters);
+    expect(reopened?.[0].exclude).toBe(true);
+  });
+
+  it('keeps an include link in the readable compact form', () => {
+    expect(encodeFiltersForHash([panel('c1', ['S1'])])).toMatch(/^2;/);
+  });
+
+  it('survives the full URL a recipient opens', () => {
+    const url = buildFilterShareUrl([excluded(['S1'])]);
+    expect(url).toContain('#filters=');
+    const hash = url!.slice(url!.indexOf('#'));
+    expect(decodeFiltersFromHash(hash)?.[0].exclude).toBe(true);
+  });
+});
+
 describe('filter share encoding', () => {
   it('writes panel controls as one readable line each', () => {
     const hash = encodeFiltersForHash([panel('c1', ['Adelie', 'Gentoo']), panel('c2', [3, 7.5], 'RangeSlider')]);

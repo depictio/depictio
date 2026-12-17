@@ -142,6 +142,7 @@ import {
   dataVersionBody,
   dataPinBody,
   fetchDashboardVersion,
+  isExcludeFilter,
   fetchDashboardChanges,
   panelsFromGroups,
   panelsForGrouping,
@@ -3800,7 +3801,7 @@ function stableFilterKey(filters: InteractiveFilter[]): string {
     if (a.index !== b.index) return a.index.localeCompare(b.index);
     return (a.source ?? '').localeCompare(b.source ?? '');
   });
-  return JSON.stringify(sorted.map((f) => [f.index, f.source ?? null, f.value]));
+  return JSON.stringify(sorted.map((f) => [f.index, f.source ?? null, f.value, isExcludeFilter(f)]));
 }
 
 /** Strip a single component id from a layout array (or breakpoint dict). */

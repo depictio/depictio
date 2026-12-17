@@ -51,6 +51,7 @@ import {
 import type { UniqueValuePage } from './api';
 import { dataPinBody, isDataVersionActive, useDataVersions } from './dataVersions';
 import { fetchSpecsCached, multiqcDcIds, specsHaveColumn } from './dcSpecs';
+import { isExcludeFilter } from './activeFilters';
 import { filtersInScope, type FilterScopes } from './filterScope';
 
 /** Funnel result for one interactive component (issue #939). */
@@ -214,7 +215,7 @@ export interface AvailableFilterValuesProviderProps {
 function funnelFilterKey(filters: InteractiveFilter[]): string {
   return JSON.stringify(
     filters
-      .map((f) => [f.index, f.source ?? null, f.value] as const)
+      .map((f) => [f.index, f.source ?? null, f.value, isExcludeFilter(f)] as const)
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   );
 }

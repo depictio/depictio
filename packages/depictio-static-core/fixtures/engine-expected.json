@@ -659,6 +659,37 @@
     }
   },
   "binding": {
+    "exclude_multiselect": {
+      "matched": 946,
+      "value_f64_sum": -71.20498500000002,
+      "filters": [
+        {
+          "value": [
+            "alpha",
+            "beta"
+          ],
+          "column_name": "category_str",
+          "interactive_component_type": "MultiSelect",
+          "exclude": true
+        }
+      ]
+    },
+    "exclude_in_metadata": {
+      "matched": 1366,
+      "value_f64_sum": -54.828568999999995,
+      "filters": [
+        {
+          "value": [
+            "alpha"
+          ],
+          "column_name": "category_str",
+          "interactive_component_type": "MultiSelect",
+          "metadata": {
+            "exclude": true
+          }
+        }
+      ]
+    },
     "text_ci_default": {
       "matched": 634,
       "value_f64_sum": 73.925341,

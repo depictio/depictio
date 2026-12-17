@@ -2239,6 +2239,7 @@ def card_row(cards):
             case_sensitive=entry.get("case_sensitive"),
             match_mode=entry.get("match_mode"),
             source=entry.get("source") or (entry.get("metadata") or {}).get("source"),
+            exclude=bool((entry.get("metadata") or {}).get("exclude", entry.get("exclude"))),
         )
 
     def _region_stages(self) -> set[str]:

@@ -105,6 +105,7 @@ def _apply_entry(frame: pl.DataFrame, entry: dict[str, Any]) -> pl.DataFrame:
         case_sensitive=_field(entry, "case_sensitive"),
         match_mode=_field(entry, "match_mode"),
         source=_field(entry, "source"),
+        exclude=bool(_field(entry, "exclude")),
     )
     if src is not None:
         scope = dict(_NAMESPACE)

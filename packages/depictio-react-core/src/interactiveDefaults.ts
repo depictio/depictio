@@ -15,6 +15,7 @@ import { normalizeTextFilterValue, regexError, textFilterOptions } from './compo
 
 const RANGE_TYPES = new Set(['RangeSlider', 'DateRangePicker', 'DatePicker']);
 const LIST_TYPES = new Set(['Select', 'MultiSelect']);
+const CATEGORICAL = new Set(['Select', 'MultiSelect', 'SegmentedControl']);
 
 /** The filter value a renderer would emit for this component's declared
  *  default, or `undefined` when it declares none (or one that cannot apply). */
@@ -76,6 +77,7 @@ export function withInteractiveDefaults(
       column_name: m.column_name,
       interactive_component_type: m.interactive_component_type,
       ...(m.filter_expr ? { filter_expr: m.filter_expr } : {}),
+      ...(m.exclude && CATEGORICAL.has(m.interactive_component_type ?? '') ? { exclude: true } : {}),
       metadata: {
         dc_id: m.dc_id,
         column_name: m.column_name,

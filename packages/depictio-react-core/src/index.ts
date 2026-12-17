@@ -362,7 +362,7 @@ export {
   useCategoryPalette,
 } from './hooks/useCategoryColors';
 export { extractLayoutItems, stripBoxPrefix } from './utils/leftPanelLayout';
-export { activeFiltersFor, countActiveFilters } from './activeFilters';
+export { activeFiltersFor, countActiveFilters, isExcludeFilter } from './activeFilters';
 export {
   PANEL_TOGGLE_EVENTS,
   SIDEBAR_TOGGLE_EVENT,

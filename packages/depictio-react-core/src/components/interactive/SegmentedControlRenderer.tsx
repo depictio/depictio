@@ -1,11 +1,12 @@
 import React, { useCallback, useMemo } from 'react';
-import { Text, SegmentedControl } from '@mantine/core';
+import { Group, Text, SegmentedControl } from '@mantine/core';
 import { CompactControlSlot } from 'depictio-components';
 
 import { InteractiveFilter, StoredMetadata } from '../../api';
 import { useAvailableSet, useFunnelState } from '../../availableValues';
 import ComponentSkeleton from '../ComponentSkeleton';
 import { optionOrderOf, orderCategoricalOptions } from './categoricalOptions';
+import ExcludeSwitch, { excludeFlag, useExcludeMode } from './ExcludeSwitch';
 import { FunnelAvailabilityBadge, FunnelOptionMarker } from './funnelDecorations';
 import { InteractiveFrame, InteractiveTitle, interactiveAccent, interactiveAccentRaw } from './frame';
 import SwitchCards from './SwitchCards';
@@ -47,6 +48,7 @@ const SegmentedControlRenderer: React.FC<{
   } = useUniqueValues(metadata.dc_id, metadata.column_name, metadata.filter_expr, metadata.order_by);
 
   const filterEntry = filters.find((f) => f.index === metadata.index);
+  const [exclude, setExclude] = useExcludeMode(metadata, filterEntry);
   const selectedValue =
     typeof filterEntry?.value === 'string' ? (filterEntry!.value as string) : null;
 
@@ -90,18 +92,42 @@ const SegmentedControlRenderer: React.FC<{
         column_name: metadata.column_name,
         interactive_component_type: 'SegmentedControl',
         filter_expr: metadata.filter_expr,
+        ...excludeFlag(exclude),
       });
     },
-    [onChange, metadata.index, metadata.column_name, metadata.filter_expr],
+    [onChange, metadata.index, metadata.column_name, metadata.filter_expr, exclude],
   );
 
   // Plain function rather than an inline component: declaring a component
   // inside the render body gives it a new identity every render, so React
   // unmounts and remounts the whole subtree on each state change.
-  const frame = (children: React.ReactNode) => (
+  const toggleExclude = (next: boolean) => {
+    setExclude(next);
+    const value = selectedValue ?? data[0]?.value;
+    if (value === undefined) return;
+    onChange?.({
+      index: metadata.index,
+      value,
+      column_name: metadata.column_name,
+      interactive_component_type: 'SegmentedControl',
+      filter_expr: metadata.filter_expr,
+      ...excludeFlag(next),
+    });
+  };
+  const frame = (children: React.ReactNode, withSwitch = false) => (
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
-      <CompactControlSlot compact={compact}>{children}</CompactControlSlot>
+      <CompactControlSlot compact={compact}>
+        {withSwitch && !cards ? (
+          // No field to hold the icon: it leads the row, as it leads a select.
+          <Group gap={6} wrap="nowrap" align="center">
+            <ExcludeSwitch exclude={exclude} onChange={toggleExclude} color={interactiveAccentRaw(metadata)} />
+            <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+          </Group>
+        ) : (
+          children
+        )}
+      </CompactControlSlot>
     </InteractiveFrame>
   );
 
@@ -199,7 +225,8 @@ const SegmentedControlRenderer: React.FC<{
           truncated={funnel.state?.truncated}
         />
       )}
-      </>
+      </>,
+      true,
     );
 };
 

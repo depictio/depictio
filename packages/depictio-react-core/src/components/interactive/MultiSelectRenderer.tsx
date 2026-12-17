@@ -11,12 +11,14 @@ import {
   singlePick,
 } from './alwaysSelected';
 import { optionOrderOf, orderCategoricalOptions } from './categoricalOptions';
+import ExcludeSwitch, { excludeFlag, useExcludeMode } from './ExcludeSwitch';
 import { FunnelAvailabilityBadge, FunnelOptionMarker } from './funnelDecorations';
 import {
   INTERACTIVE_FRAME,
   InteractiveFrame,
   InteractiveTitle,
   interactiveAccent,
+  interactiveAccentRaw,
 } from './frame';
 import { optionLabel } from './scope';
 import { useRankedValues, useSearchedValues, useUniqueValues } from './useInteractiveData';
@@ -37,8 +39,9 @@ const MultiSelectRenderer: React.FC<{
     metadata.order_by,
   );
 
-  const selected =
-    (filters.find((f) => f.index === metadata.index)?.value as string[]) || [];
+  const entry = filters.find((f) => f.index === metadata.index);
+  const selected = (entry?.value as string[]) || [];
+  const [exclude, setExclude] = useExcludeMode(metadata, entry);
   // Past the server's limit the typed text is searched on the server, and the
   // selection stays listed (a pill needs its option) (#1418).
   const { values: options, onSearchChange } = useSearchedValues(
@@ -102,6 +105,20 @@ const MultiSelectRenderer: React.FC<{
     ? options.filter((v) => availableSet!.has(v)).length
     : null;
 
+  const toggleExclude = (next: boolean) => {
+    setExclude(next);
+    // Same values, other mode: switching keeps the selection.
+    onChange?.({
+      index: metadata.index,
+      value: selected,
+      column_name: metadata.column_name,
+      interactive_component_type: metadata.interactive_component_type,
+      filter_expr: metadata.filter_expr,
+      ...excludeFlag(next),
+    });
+  };
+  const accentRaw = interactiveAccentRaw(metadata);
+
   return (
     <InteractiveFrame compact={compact}>
       <InteractiveTitle metadata={metadata} compact={compact} />
@@ -115,6 +132,12 @@ const MultiSelectRenderer: React.FC<{
           onSearchChange={onSearchChange}
           value={selected}
           placeholder={`Select ${metadata.column_name || 'values'}…`}
+          leftSection={
+            alwaysSelected ? undefined : (
+              <ExcludeSwitch exclude={exclude} onChange={toggleExclude} color={accentRaw} />
+            )
+          }
+          struck={exclude && !alwaysSelected}
           renderOption={
             funnelHighlight
               ? ({ option }) => (
@@ -133,6 +156,7 @@ const MultiSelectRenderer: React.FC<{
               column_name: metadata.column_name,
               interactive_component_type: metadata.interactive_component_type,
               filter_expr: metadata.filter_expr,
+              ...excludeFlag(exclude && !alwaysSelected),
             })
           }
         />

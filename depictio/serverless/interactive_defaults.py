@@ -129,6 +129,8 @@ def default_filters(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         if comp.get("filter_expr"):
             entry["filter_expr"] = comp["filter_expr"]
+        if comp.get("exclude") and kind in _LIST_TYPES | {"SegmentedControl"}:
+            entry["exclude"] = True
         entry["metadata"] = metadata
         out.append(entry)
     return out

@@ -157,6 +157,59 @@ export class HyparquetEngine implements QueryEngine {
    * mirroring the server's per-filter skip (apply_runtime_filters:1986-2010).
    * Nulls (null/undefined entries) never match any predicate.
    */
+  /** The `in` predicate itself; `resolveFilter` negates it for an exclusion. */
+  private resolveIn(
+    t: HyTable,
+    filter: Extract<BoundFilter, { kind: 'in' }>,
+  ): { values: ColumnValues; predicate: (v: unknown) => boolean } | 'skip' {
+    const keepNull = filter.keepNull === true;
+    const codebook = t.ref.codebooks[filter.column];
+    if (codebook !== undefined) {
+      // Codebook path: translate option values -> Int32 codes via the
+      // shared serializeOption convention; a value absent from the
+      // codebook matches NOTHING (manifest.ts DataRef.codebooks).
+      const companion = `__code__${filter.column}`;
+      if (!t.columnNames.includes(companion)) return 'skip';
+      const codes = new Set<number>();
+      for (const v of filter.values) {
+        const code = codebook[serializeOption(v)];
+        if (code !== undefined) codes.add(code);
+      }
+      return {
+        values: this.cachedColumn(t, companion),
+        predicate: (v) => (v == null ? keepNull : typeof v === 'number' && codes.has(v)),
+      };
+    }
+    if (!t.columnNames.includes(filter.column)) return 'skip';
+    const values = this.cachedColumn(t, filter.column);
+    const dtype = t.ref.columns.find((c) => c.name === filter.column)?.dtype;
+    if (dtype === 'String' || dtype === 'Utf8' || dtype === undefined) {
+      // String column: bare string set-membership over stringified values
+      // (server: is_in(str_values), _categorical_predicate:184,193).
+      const set = new Set(filter.values.map((v) => String(v)));
+      return {
+        values,
+        predicate: (v) => (v == null ? keepNull : typeof v === 'string' && set.has(v)),
+      };
+    }
+    // Typed column without codebook: cast the *values* to the column's
+    // domain; an unconvertible value is dropped and matches nothing
+    // (_categorical_predicate:199,215).
+    const set = new Set<string>();
+    for (const v of filter.values) {
+      const key = numericKey(v);
+      if (key !== null) set.add(key);
+    }
+    return {
+      values,
+      predicate: (v) => {
+        if (v == null) return keepNull;
+        const key = numericKey(v);
+        return key !== null && set.has(key);
+      },
+    };
+  }
+
   private resolveFilter(
     t: HyTable,
     filter: BoundFilter,
@@ -167,52 +220,12 @@ export class HyparquetEngine implements QueryEngine {
         return { values: [], predicate: () => false };
 
       case 'in': {
-        const keepNull = filter.keepNull === true;
-        const codebook = t.ref.codebooks[filter.column];
-        if (codebook !== undefined) {
-          // Codebook path: translate option values -> Int32 codes via the
-          // shared serializeOption convention; a value absent from the
-          // codebook matches NOTHING (manifest.ts DataRef.codebooks).
-          const companion = `__code__${filter.column}`;
-          if (!t.columnNames.includes(companion)) return 'skip';
-          const codes = new Set<number>();
-          for (const v of filter.values) {
-            const code = codebook[serializeOption(v)];
-            if (code !== undefined) codes.add(code);
-          }
-          return {
-            values: this.cachedColumn(t, companion),
-            predicate: (v) => (v == null ? keepNull : typeof v === 'number' && codes.has(v)),
-          };
-        }
-        if (!t.columnNames.includes(filter.column)) return 'skip';
-        const values = this.cachedColumn(t, filter.column);
-        const dtype = t.ref.columns.find((c) => c.name === filter.column)?.dtype;
-        if (dtype === 'String' || dtype === 'Utf8' || dtype === undefined) {
-          // String column: bare string set-membership over stringified values
-          // (server: is_in(str_values), _categorical_predicate:184,193).
-          const set = new Set(filter.values.map((v) => String(v)));
-          return {
-            values,
-            predicate: (v) => (v == null ? keepNull : typeof v === 'string' && set.has(v)),
-          };
-        }
-        // Typed column without codebook: cast the *values* to the column's
-        // domain; an unconvertible value is dropped and matches nothing
-        // (_categorical_predicate:199,215).
-        const set = new Set<string>();
-        for (const v of filter.values) {
-          const key = numericKey(v);
-          if (key !== null) set.add(key);
-        }
-        return {
-          values,
-          predicate: (v) => {
-            if (v == null) return keepNull;
-            const key = numericKey(v);
-            return key !== null && set.has(key);
-          },
-        };
+        const inner = this.resolveIn(t, filter);
+        if (inner === 'skip' || filter.exclude !== true) return inner;
+        // "In none of these" (`deltatables_utils`: `(~predicate).fill_null(True)`):
+        // a row with no value is in none of them either, so it stays.
+        const keeps = inner.predicate;
+        return { values: inner.values, predicate: (v) => (v == null ? true : !keeps(v)) };
       }
 
       case 'eq': {
