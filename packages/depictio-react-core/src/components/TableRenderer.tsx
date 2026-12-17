@@ -5,8 +5,12 @@ import {
   Stack,
   Badge,
   Group,
+  ActionIcon,
+  Menu,
+  Tooltip,
   useMantineColorScheme,
 } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import { AgGridReact } from 'ag-grid-react';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
@@ -73,6 +77,17 @@ import type { RenderableAnnotation } from '../annotations/types';
 import AnnotateToolbar from './annotations/AnnotateToolbar';
 import InlineAnnotationEditor from './annotations/InlineAnnotationEditor';
 import '../styles/table-annotations.css';
+import '../styles/table-design.css';
+import {
+  TABLE_DENSITIES,
+  defaultDensity,
+  densityDemandPx,
+  densityHeaderHeight,
+  densityRowHeight,
+  readStoredDensity,
+  storeDensity,
+} from './tableDensity';
+import type { TableDensity } from './tableDensity';
 
 const NO_ANNOTATIONS: RenderableAnnotation[] = [];
 /** Pinned-left column carrying the ①② badges of annotated rows. Hidden while
@@ -225,6 +240,9 @@ const clampPageSize = (v: unknown): number =>
  * Filter changes purge the infinite cache so the grid re-fetches from row 0
  * with the new filter state.
  */
+/** A table with at least this many visible columns keeps its first one pinned. */
+const PIN_FIRST_COLUMN_FROM = 6;
+
 const TableRenderer: React.FC<TableRendererProps> = ({
   dashboardId,
   metadata,
@@ -250,6 +268,18 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   const [allRows, setAllRows] = useState<Record<string, unknown>[] | null>(null);
   const [allLoading, setAllLoading] = useState(false);
   const [allTruncated, setAllTruncated] = useState(false);
+
+  // Row density: a reader's own choice, kept in this browser only. Starts from
+  // what the tile always drew (compact when its author set `compact`).
+  const [density, setDensityState] = useState<TableDensity>(
+    () =>
+      readStoredDensity(String(dashboardId), String(metadata.index)) ??
+      defaultDensity(metadata.compact),
+  );
+  const setDensity = (d: TableDensity) => {
+    setDensityState(d);
+    storeDensity(String(dashboardId), String(metadata.index), d);
+  };
 
   const pageSize = clampPageSize(metadata.page_size);
   const { colorScheme } = useMantineColorScheme();
@@ -502,6 +532,9 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               // Surface the selection checkbox in the first column so users
               // see immediately the table is multi-selectable. ``headerCheckboxSelection``
               // gives a header-level select-all toggle.
+              // Past a handful of columns the first one is the row's name: it
+              // stays in view while the others scroll under it.
+              pinned: visibleColumns.length >= PIN_FIRST_COLUMN_FROM && i === 0 ? ('left' as const) : undefined,
               checkboxSelection: selectionOn && i === 0 ? true : undefined,
               headerCheckboxSelection: selectionOn && i === 0 ? true : undefined,
             };
@@ -1113,6 +1146,38 @@ const TableRenderer: React.FC<TableRendererProps> = ({
     if (viewport > 0 && used < viewport) api.sizeColumnsToFit();
   };
 
+  // Fit now, then again once the React cells have painted: a pass that runs
+  // before them measures empty cells (a collapsed section opening, a coloured
+  // value before its chip, rows that arrive after their columns) and leaves the
+  // pinned ID column at its minimum, cutting every sample name.
+  const fitSoon = (api: GridApi) => {
+    fitColumns(api);
+    requestAnimationFrame(() => {
+      if (!api.isDestroyed()) fitColumns(api);
+    });
+    window.setTimeout(() => {
+      if (!api.isDestroyed()) fitColumns(api);
+    }, 250);
+  };
+
+  // New column definitions (a refetch, a filter, a column toggled) come with
+  // their minimum width, and the rows they size to arrive later (the infinite
+  // model fetches its first block after the definitions): the pinned ID column
+  // stayed at its minimum and cut every sample name. Refit at the first model
+  // update whose rows hold data.
+  const fitPendingRef = useRef(true);
+  useEffect(() => {
+    fitPendingRef.current = true;
+  }, [colDefs]);
+  const onModelUpdated = useCallback((e: { api: GridApi }) => {
+    // The infinite model shows placeholder rows before its first block lands:
+    // wait for a row that carries data, or there is nothing to measure.
+    if (!fitPendingRef.current || !e.api.getDisplayedRowAtIndex(0)?.data) return;
+    fitPendingRef.current = false;
+    fitSoon(e.api);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Page-size options for the pagination footer — always include the
   // configured page size so AG Grid doesn't warn about a missing selector value.
   const pageSizeSelector = useMemo(
@@ -1136,18 +1201,19 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   const visibleRows = showAll
     ? Math.min(allRows?.length ?? 0, pageSize)
     : Math.min(total, pageSize);
+  const demand = densityDemandPx(density, uiScale);
   const contentDemand = useMemo(
     () =>
       ready && visibleRows > 0
         ? {
             rows: rowsForHeight(
               TABLE_CHROME_PX +
-                Math.round((metadata.compact ? 32 : 48) * uiScale) +
-                visibleRows * Math.round((metadata.compact ? 28 : 42) * uiScale),
+                demand.header +
+                visibleRows * demand.row,
             ),
           }
         : null,
-    [ready, visibleRows, metadata.compact, uiScale],
+    [ready, visibleRows, demand.header, demand.row],
   );
   useContentDemand(metadata.index, contentDemand);
 
@@ -1191,6 +1257,44 @@ const TableRenderer: React.FC<TableRendererProps> = ({
         : `${total.toLocaleString()} rows`}
     </Badge>
   ) : null;
+  const densityMenu = ready ? (
+    <Menu shadow="md" position="bottom-start" withinPortal>
+      <Menu.Target>
+        <Tooltip label="Row density" withinPortal>
+          <ActionIcon
+            size="xs"
+            variant="subtle"
+            color="gray"
+            aria-label="Row density"
+            data-testid="table-density"
+          >
+            <Icon icon="tabler:layout-list" width={14} height={14} />
+          </ActionIcon>
+        </Tooltip>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>Row density</Menu.Label>
+        {TABLE_DENSITIES.map((d) => (
+          <Menu.Item
+            key={d}
+            onClick={() => setDensity(d)}
+            leftSection={
+              d === density ? <Icon icon="tabler:check" width={14} height={14} /> : <span style={{ width: 14 }} />
+            }
+          >
+            {d === 'compact' ? 'Compact' : d === 'cozy' ? 'Cozy' : 'Comfortable'}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  ) : null;
+  const headBadges =
+    rowBadge || densityMenu ? (
+      <>
+        {rowBadge}
+        {densityMenu}
+      </>
+    ) : null;
   // The description rides the title row (the chrome leaves its toolbar icon out
   // then, see `titleCarriesDescription`).
   const infoDescription = titleCarriesDescription('table', metadata)
@@ -1219,12 +1323,12 @@ const TableRenderer: React.FC<TableRendererProps> = ({
           <TileTitleRow
             title={metadata.title as string}
             description={infoDescription}
-            badges={rowBadge}
+            badges={headBadges}
           />
           <TileSubtitle description={infoDescription} />
         </Stack>
       ) : (
-        (metadata.title || rowBadge) && (
+        (metadata.title || headBadges) && (
         // `dc-tile-head`: the title leads the row (a chrome style reads the
         // class instead of looking into the row with `:has()`).
         <Group gap="xs" mb="xs" wrap="nowrap" className={metadata.title ? 'dc-tile-head' : undefined}>
@@ -1233,7 +1337,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               {metadata.title}
             </Text>
           )}
-          {rowBadge}
+          {headBadges}
         </Group>
         )
       )}
@@ -1253,7 +1357,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
           )}
           <div
             onMouseLeave={clearHover}
-            className={`${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}${
+            className={`depictio-grid ${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}${
               badgesClickable ? ' depictio-annot-badges-clickable' : ''
             }`}
             style={
@@ -1282,7 +1386,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               // key too: rowHeight/headerHeight are initial-only grid options,
               // so a font-size change needs a fresh grid to take effect. So is
               // the data version + definition: see `tableVersionFollow.ts`.
-              key={tableGridKey(showAll, uiScale, gridIdentity)}
+              key={tableGridKey(showAll, uiScale, `${gridIdentity}-${density}`)}
               columnDefs={colDefs}
               defaultColDef={defaultColDef}
               defaultCsvExportParams={csvExportParams}
@@ -1299,19 +1403,12 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               // so a size selector (which changes page size) can't be offered
               // there — only in client-side "Show all" mode.
               paginationPageSizeSelector={showAll ? pageSizeSelector : false}
-              rowHeight={metadata.compact ? Math.round(28 * uiScale) : undefined}
-              headerHeight={metadata.compact ? Math.round(32 * uiScale) : undefined}
+              rowHeight={densityRowHeight(density, uiScale)}
+              headerHeight={densityHeaderHeight(density, uiScale)}
               onGridReady={onGridReady}
-              onFirstDataRendered={(e) => {
-                fitColumns(e.api);
-                // Again once the React cells have painted: the first pass
-                // measures a coloured value before its dot or chip is drawn,
-                // and cut it ("Riverwater...").
-                requestAnimationFrame(() => {
-                  if (!e.api.isDestroyed()) fitColumns(e.api);
-                });
-              }}
-              onGridSizeChanged={(e) => fitColumns(e.api)}
+              onFirstDataRendered={(e) => fitSoon(e.api)}
+              onGridSizeChanged={(e) => fitSoon(e.api)}
+              onModelUpdated={onModelUpdated}
               getRowClass={getRowClass}
               getRowStyle={getRowStyle}
               getRowId={
