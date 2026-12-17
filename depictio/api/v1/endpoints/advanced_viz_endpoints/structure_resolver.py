@@ -376,6 +376,14 @@ def _from_esmfold(
         content=sequence.encode(),
         headers={"Content-Type": "text/plain"},
     )
+    if status == 410:
+        # The public api.esmatlas.com endpoint was retired for ESMFold2 on
+        # biohub.ai (API key, JSON), which this resolver does not speak yet.
+        raise _UpstreamError(
+            "ESMFold",
+            "the public service is no longer available (HTTP 410), so a sequence "
+            "without a UniProt accession cannot be folded",
+        )
     if status != 200:
         raise _UpstreamError("ESMFold", f"answered HTTP {status}")
     text = _pdb_text(body, "ESMFold")
