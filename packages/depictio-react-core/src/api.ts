@@ -1135,18 +1135,48 @@ export interface DashboardSummary {
   guide_intro?: string;
 }
 
-export async function fetchAllDashboards(): Promise<DashboardSummary[]> {
-  const res = await authFetch(`${API_BASE}/dashboards/list?include_child_tabs=true`);
+/**
+ * Dashboards (and child tabs) the caller can open. `familyOf` (any tab id)
+ * narrows the answer to that tab's family, which is all a tab list needs: the
+ * full listing grows with the instance. The offline shims ignore it; they only
+ * ever hold one family.
+ */
+export async function fetchAllDashboards(
+  options: { familyOf?: string } = {},
+): Promise<DashboardSummary[]> {
+  const family = options.familyOf ? `&family_of=${encodeURIComponent(options.familyOf)}` : '';
+  const res = await authFetch(`${API_BASE}/dashboards/list?include_child_tabs=true${family}`);
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data) ? data : data.dashboards || [];
 }
 
-/** Fetch precomputed column specs for a data collection (includes aggregations). */
+const SPECS_SHARE_MS = 30_000;
+const specsRequests = new Map<string, { startedAt: number; body: Promise<Record<string, unknown>> }>();
+
+/** Fetch precomputed column specs for a data collection (includes aggregations).
+ *
+ *  Every slider, date picker and filter of a tab asked for the same collection's
+ *  specs on mount, five requests for one answer on a small dashboard. Calls
+ *  within `SPECS_SHARE_MS` share one request; each caller gets its own copy, so
+ *  none can change what another reads. A failure is not shared with later calls,
+ *  and a page left open past the window asks again (specs change on ingestion). */
 export async function fetchSpecs(dcId: string): Promise<Record<string, unknown>> {
-  const res = await authFetch(`${API_BASE}/deltatables/specs/${dcId}`);
-  if (!res.ok) throw new Error(`Failed to fetch specs: ${res.status}`);
-  return res.json();
+  const now = Date.now();
+  let entry = specsRequests.get(dcId);
+  if (!entry || now - entry.startedAt >= SPECS_SHARE_MS) {
+    const body = authFetch(`${API_BASE}/deltatables/specs/${dcId}`).then((res) => {
+      if (!res.ok) throw new Error(`Failed to fetch specs: ${res.status}`);
+      return res.json() as Promise<Record<string, unknown>>;
+    });
+    const created = { startedAt: now, body };
+    body.catch(() => {
+      if (specsRequests.get(dcId) === created) specsRequests.delete(dcId);
+    });
+    specsRequests.set(dcId, created);
+    entry = created;
+  }
+  return structuredClone(await entry.body);
 }
 
 /** Fetch unique values for a column (backing MultiSelect options).

@@ -1042,6 +1042,7 @@ async def init_dashboard(
 @dashboards_endpoint_router.get("/list")
 async def list_dashboards(
     include_child_tabs: bool = False,
+    family_of: PyObjectId | None = None,
     current_user: User = Depends(get_user_or_anonymous),
 ):
     """
@@ -1050,12 +1051,16 @@ async def list_dashboards(
     Args:
         include_child_tabs: If True, includes child tabs in addition to main dashboards.
                            If False (default), returns only main dashboards.
+        family_of: Any tab id: only that tab's family (main tab + child tabs) is
+                   listed, under the same project access. Empty when the tab is
+                   unknown or out of reach.
     """
     result = load_dashboards_from_db(
         owner=current_user.id,
         admin_mode=False,
         user=current_user,
         include_child_tabs=include_child_tabs,
+        family_of=family_of,
     )
 
     if not result["success"]:

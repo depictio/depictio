@@ -2,7 +2,7 @@
  * EditorApp — React SPA root for the editor experience.
  *
  * Data flow:
- *   1. Mount → fetchDashboard(id) + fetchAllDashboards() in parallel.
+ *   1. Mount → fetchDashboard(id) + fetchAllDashboards({ familyOf: id }) in parallel.
  *   2. Filter state changes → debounced bulkComputeCards (same as App.tsx).
  *   3. Layout drag (left or right panel) → debounced 500ms POST to
  *      /depictio/api/v1/dashboards/save/{id} with the FULL DashboardData,
@@ -47,6 +47,7 @@ import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { Icon } from '@iconify/react';
 import { useSidebarOpen } from './hooks/useSidebarOpen';
+import { readCachedTabFamily, writeCachedTabFamily } from './hooks/tabFamilyCache';
 import { useContentScaleStyle } from './hooks/useUiScalePref';
 import TabLinkProvider from './chrome/TabLinkProvider';
 import GenomeBrowserTargetProvider from './chrome/GenomeBrowserTargetProvider';
@@ -313,7 +314,11 @@ const SectionActionButton: React.FC<{
 
 const EditorApp: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>([]);
+  // Seeded like the viewer's (see `tabFamilyCache`), so the tab rail is drawn
+  // before the dashboard lands. Every tab write refetches it from the server.
+  const [allDashboards, setAllDashboards] = useState<DashboardSummary[]>(() =>
+    readCachedTabFamily(extractDashboardId()),
+  );
   const [error, setError] = useState<string | null>(null);
   // What the dashboard fetch threw, kept as thrown so the error page can tell a
   // missing dashboard from a refused one from a server that is down.
@@ -739,10 +744,11 @@ const EditorApp: React.FC = () => {
       setLoading(false);
       return;
     }
-    Promise.all([fetchDashboard(dashboardId), fetchAllDashboards()])
+    Promise.all([fetchDashboard(dashboardId), fetchAllDashboards({ familyOf: dashboardId })])
       .then(([dash, all]) => {
         applyServerDashboard(dash);
         setAllDashboards(all);
+        writeCachedTabFamily(all);
         // Drop seeded filters whose emitting component no longer exists (it
         // was deleted while the user was in the builder) — a ghost filter
         // would keep narrowing the grid with nothing on screen to release it.
@@ -1871,9 +1877,10 @@ const EditorApp: React.FC = () => {
 
   // Tab family: parent dashboard + its child tabs (mirrors App.tsx).
   const tabSiblings = useMemo(() => {
-    if (!dashboard || !allDashboards.length) return [] as DashboardSummary[];
+    // Not gated on `dashboard`: the seeded family draws the rail before it lands.
+    if (!allDashboards.length) return [] as DashboardSummary[];
     const dashId = String(
-      dashboard.dashboard_id || dashboard._id || dashboardId || '',
+      dashboard?.dashboard_id || dashboard?._id || dashboardId || '',
     );
     const current = allDashboards.find((d) => d.dashboard_id === dashId);
     const parentId = current?.parent_dashboard_id || dashId;
@@ -2279,19 +2286,21 @@ const EditorApp: React.FC = () => {
     );
   }, [dashboardId]);
 
-  /** Refetch the global dashboard list so tab edits show up in the sidebar
+  /** Refetch the family's tab list so tab edits show up in the sidebar
    *  without a full page reload. Called after every tab write (edit, delete,
    *  reorder, regroup), each of which also records a version of the family on
    *  the server, so the version list follows along. */
   const refreshTabList = useCallback(async () => {
     void reloadVersions();
     try {
-      const all = await fetchAllDashboards();
+      const all = dashboardId ? await fetchAllDashboards({ familyOf: dashboardId }) : [];
       setAllDashboards(all);
+      // A renamed, added or removed tab is what the viewer should seed next.
+      writeCachedTabFamily(all);
     } catch (err) {
       console.warn('[EditorApp] refresh tab list failed:', err);
     }
-  }, [reloadVersions]);
+  }, [reloadVersions, dashboardId]);
 
   const openCreateTabModal = useCallback((group?: string | null) => {
     setTabModalState({
