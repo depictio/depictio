@@ -26,6 +26,32 @@ import polars as pl
 _TABLES: dict[str, pl.DataFrame] = {}
 
 
+def _to_pandas_without_pyarrow(self: pl.DataFrame, *args: Any, **kwargs: Any) -> Any:
+    """``DataFrame.to_pandas`` through NumPy, for a runtime with no pyarrow (#1552).
+
+    Pyodide ships no pyarrow, so Polars' own conversion would import it, which
+    the code-figure audit hook (shipped unmodified, like the server's) refuses.
+    The hook stays as is: the figure's code never imports anything itself.
+    """
+    import pandas as pd
+
+    return pd.DataFrame({name: self[name].to_numpy() for name in self.columns})
+
+
+def _install_pandas_bridge() -> None:
+    import importlib.util
+
+    try:
+        missing = importlib.util.find_spec("pyarrow") is None
+    except (ImportError, ValueError):
+        missing = True
+    if missing:
+        pl.DataFrame.to_pandas = _to_pandas_without_pyarrow  # type: ignore[method-assign]
+
+
+_install_pandas_bridge()
+
+
 def _bytes(value: Any) -> bytes:
     """A JS Uint8Array (JsProxy) or Python buffer, as bytes."""
     if hasattr(value, "to_py"):

@@ -200,3 +200,29 @@ def test_an_io_error_leaves_the_runtime_unavailable_not_the_export_failed(monkey
 
     monkeypatch.setattr(assets, "load_assets", _denied)
     assert "Permission denied" in (plan.unavailable_reason({"code_figure"}) or "")
+
+
+def test_to_pandas_works_without_pyarrow_and_the_author_import_stays_refused(tree: Path) -> None:
+    """Pyodide ships no pyarrow: ``df.to_pandas()`` in a figure must not reach for it (#1552)."""
+    df = pl.DataFrame({"species": ["a", "b", "a"], "v": [1.0, None, 3.0], "n": [1, 2, 3]})
+    body = f"""
+import sys, json
+class _NoArrow:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] == "pyarrow":
+            raise ModuleNotFoundError(name)
+sys.meta_path.insert(0, _NoArrow())
+import depictio_bundle as b
+b.load_table("dc", {_ipc_literal(df)})
+code = "p = df.to_pandas()\\nfig = px.bar(p, x='species', y='n')"
+ok = json.loads(b.code_figure(json.dumps({{"code": code}}), "dc"))
+try:
+    b.code_figure(json.dumps({{"code": "import pyarrow\\nfig = px.bar(df, x='species', y='n')"}}), "dc")
+    refused = False
+except b.BundleJobError:
+    refused = True
+print(json.dumps({{"x": list(ok["figure"]["data"][0]["x"]), "refused": refused}}))
+"""
+    out = _run(tree, body)
+    assert out["x"] == ["a", "b", "a"]
+    assert out["refused"] is True

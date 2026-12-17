@@ -539,22 +539,59 @@ _install_audit_hook_once()
 # keeps its own allocations afterwards.
 # ---------------------------------------------------------------------------
 
-_DEFAULT_MAX_MEMORY_MB = 1024
+#: Used when the process has no cgroup memory limit to size the budget from.
+_DEFAULT_MAX_MEMORY_MB = 8192
+#: A cgroup limit smaller than this is not used as a budget: RLIMIT_AS counts
+#: reserved address space (Polars/Arrow thread stacks, allocator arenas), which
+#: a figure needs well beyond what it touches (#1483).
+_MIN_MAX_MEMORY_MB = 1024
+#: cgroup v2, then v1. A value of "max" or one above ``_CGROUP_UNLIMITED`` means none.
+_CGROUP_MEMORY_FILES = (
+    "/sys/fs/cgroup/memory.max",
+    "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+)
+_CGROUP_UNLIMITED = 1 << 60
+
+
+def _cgroup_memory_limit_mb() -> int | None:
+    """The container's memory limit in MB, or None when there is none to read."""
+    for path in _CGROUP_MEMORY_FILES:
+        try:
+            with open(path) as fh:
+                raw = fh.read().strip()
+            value = int(raw)
+        except (OSError, ValueError):
+            continue
+        if 0 < value < _CGROUP_UNLIMITED:
+            return value // (1024 * 1024)
+    return None
+
+
+def _default_max_memory_mb() -> int:
+    """The cgroup memory limit (floored) when there is one, else a fixed default."""
+    limit = _cgroup_memory_limit_mb()
+    if limit is None:
+        return _DEFAULT_MAX_MEMORY_MB
+    return max(limit, _MIN_MAX_MEMORY_MB)
 
 
 def _code_mode_max_memory_mb() -> int:
-    """Budget for user-code allocations, from ``DEPICTIO_CODE_MODE_MAX_MEMORY_MB``."""
+    """Budget for user-code allocations.
+
+    ``DEPICTIO_CODE_MODE_MAX_MEMORY_MB`` wins; without it, the cgroup memory
+    limit, else 8192.
+    """
     raw = os.environ.get("DEPICTIO_CODE_MODE_MAX_MEMORY_MB", "").strip()
     if not raw:
-        return _DEFAULT_MAX_MEMORY_MB
+        return _default_max_memory_mb()
     try:
         mb = int(raw)
     except ValueError:
         logger.warning(
             f"code_executor: invalid DEPICTIO_CODE_MODE_MAX_MEMORY_MB {raw!r}, using default"
         )
-        return _DEFAULT_MAX_MEMORY_MB
-    return mb if mb > 0 else _DEFAULT_MAX_MEMORY_MB
+        return _default_max_memory_mb()
+    return mb if mb > 0 else _default_max_memory_mb()
 
 
 def _current_address_space_bytes() -> int | None:
