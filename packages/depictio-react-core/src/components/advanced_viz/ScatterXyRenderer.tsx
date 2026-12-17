@@ -164,8 +164,8 @@ const DEFAULT_DENSITY_BINS = 60;
 const DIMMED_OPACITY = 0.2;
 // Opacity kept by the points a pick leaves out. Higher than the guide's: a
 // selector scatter is used to pick the next point, so the others must stay
-// readable (at 0.2 of an already light marker they all but vanished).
-const UNPICKED_OPACITY = 0.45;
+// readable: they keep most of their colour, and the picked ones grow.
+const UNPICKED_OPACITY = 0.75;
 // How much bigger a point named by a filter on the selection column is drawn:
 // a diameter factor for fixed-size markers, an area factor when a size column
 // drives them (Plotly scales area there).
