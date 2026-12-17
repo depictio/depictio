@@ -81,7 +81,7 @@ describe('applySwitches', () => {
     };
     const out = applySwitches(line, { pct: true, log: true });
     expect(out.data[0].y).toEqual([1, 10]);
-    expect((out.layout.yaxis as Record<string, unknown>).type).toBe('log');
+    expect(((out.layout as Record<string, unknown>).yaxis as Record<string, unknown>).type).toBe('log');
   });
 
   it('never mutates its input', () => {

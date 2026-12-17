@@ -88,6 +88,11 @@ def _patch_colorscale_alpha():
 # Where a figure says which view switches its plot config declares (#1501).
 SWITCHES_META_KEY = "depictio_switches"
 
+# Bumped when a stored figure lacks something the viewer now reads from it
+# (2: the view switches stamp). Part of the cache key, so figures rendered or
+# prerendered before are not served again: they are drawn anew, once.
+FIGURE_RENDER_VERSION = "2"
+
 
 def _switches_stamp(plot_obj: object) -> Optional[dict]:
     """The view switches a MultiQC plot declares, or ``None`` when it has none.
@@ -134,6 +139,7 @@ def multiqc_figure_cache_key(
     """
     sorted_locations = sorted(s3_locations)
     key_parts = [
+        FIGURE_RENDER_VERSION,
         "|".join(sorted_locations),
         module,
         plot,
