@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import CopyOf from './CopyOf';
 import {
   ActionIcon,
   AspectRatio,
@@ -371,6 +372,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
               {subtitle}
             </Text>
           )}
+          <CopyOf dashboard={dashboard} />
         </Stack>
         <DashboardActionsMenu
           dashboard={dashboard}

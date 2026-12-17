@@ -1171,6 +1171,30 @@ async def edit_dashboard(
         raise HTTPException(status_code=500, detail="Failed to update dashboard.")
 
 
+def _resolve_copy_source(
+    claimed: Any, project_id: Any, save_payload: dict[str, Any]
+) -> dict[str, str] | None:
+    """The `copied_from` a new dashboard may carry (#1584), or None.
+
+    Only a main tab records a source, the source must be a main tab of the same
+    project, and its title is read here, never taken from the client. A source
+    that does not check out is dropped silently: a duplicate still saves.
+    """
+    if not isinstance(claimed, dict) or save_payload.get("parent_dashboard_id"):
+        return None
+    try:
+        source_id = ObjectId(str(claimed.get("dashboard_id")))
+    except Exception:
+        return None
+    source = dashboards_collection.find_one(
+        {"dashboard_id": source_id, "project_id": ObjectId(str(project_id))},
+        {"title": 1, "is_main_tab": 1},
+    )
+    if not source or source.get("is_main_tab") is False:
+        return None
+    return {"dashboard_id": str(source_id), "title": str(source.get("title") or "")}
+
+
 @dashboards_endpoint_router.post("/save/{dashboard_id}")
 async def save_dashboard(
     dashboard_id: PyObjectId,
@@ -1246,6 +1270,9 @@ async def save_dashboard(
     # `template_origin` is provenance the template import writes; a client that
     # never loaded it would blank it, and one that did could forge it.
     save_payload.pop("template_origin", None)
+    # `copied_from` is provenance too (#1584): only a creation may name its
+    # source, and the server checks it. A later save never changes it.
+    claimed_source = save_payload.pop("copied_from", None)
     # Logo URLs round-trip signed (GET answers carry exp/sig for the <img>
     # tags); stored, the signature would expire. Keep the stable unsigned URL.
     if save_payload.get("brand_theme"):
@@ -1316,6 +1343,9 @@ async def save_dashboard(
         # Visibility is project-driven: dashboards are born with their
         # project's flag, whatever the client sent.
         save_payload["is_public"] = get_project_visibility(project_id)
+        copied_from = _resolve_copy_source(claimed_source, project_id, save_payload)
+        if copied_from:
+            save_payload["copied_from"] = copied_from
         # Ownership is the server's too: a client could otherwise create a
         # dashboard owned by anyone it names (or by nobody), and owners are
         # who may change it.

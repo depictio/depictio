@@ -102,9 +102,10 @@ SNAPSHOT_DERIVED_FIELDS: frozenset[str] = frozenset(
 
 #: Where a dashboard came from, not what it shows. The template import stamps
 #: ``template_origin`` (template id, revision, date) on every import, so hashing it
-#: would turn a re-import of unchanged content into a fake version. Restore and
-#: preview leave it live.
-SNAPSHOT_PROVENANCE_FIELDS: frozenset[str] = frozenset({"template_origin"})
+#: would turn a re-import of unchanged content into a fake version. ``copied_from``
+#: (the source of a duplicate) is the same kind of fact. Restore and preview leave
+#: both live.
+SNAPSHOT_PROVENANCE_FIELDS: frozenset[str] = frozenset({"template_origin", "copied_from"})
 
 #: ``MongoModel`` bookkeeping every model inherits (``id`` is ``_id``). No
 #: dashboard route writes the other three.

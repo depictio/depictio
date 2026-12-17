@@ -2521,6 +2521,15 @@ class DashboardDataLite(BaseModel):
         return full_dict
 
 
+class DashboardCopyOrigin(BaseModel):
+    """The dashboard a duplicate was made from (#1584)."""
+
+    dashboard_id: str
+    # Resolved by the server from the source when the copy is created; whatever
+    # the client sends here is replaced.
+    title: str = ""
+
+
 class DashboardData(MongoModel):
     """Full dashboard model with MongoDB and auth fields.
 
@@ -2688,6 +2697,12 @@ class DashboardData(MongoModel):
     # re-import that only moves it records no version. None for dashboards built
     # in the viewer, imported from a plain file, or imported before it existed.
     template_origin: Optional[DashboardTemplateOrigin] = None
+    # The dashboard this one was duplicated from (#1584): lists mark a copy as
+    # "Copy of <title>" and can hide other users' copies. Server-owned: a client
+    # names the source on creation only, the server checks it (same project) and
+    # writes the title itself, and no later save can change it. Provenance rather
+    # than content (SNAPSHOT_PROVENANCE_FIELDS). None for anything not duplicated.
+    copied_from: Optional[DashboardCopyOrigin] = None
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True,

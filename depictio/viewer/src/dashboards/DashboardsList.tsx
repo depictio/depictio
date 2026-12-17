@@ -20,6 +20,14 @@ import { useListingAccents } from '../lib/useListingAccents';
 import { useGlassPages } from '../chrome/variants/glass/pages';
 
 import DashboardsToolbar from './DashboardsToolbar';
+import CopyScopeControl from './CopyScopeControl';
+import {
+  curatorsByProject,
+  isOthersCopy,
+  readCopyScope,
+  writeCopyScope,
+} from './lib/copies';
+import type { CopyScope } from './lib/copies';
 import SharedViewBanner from '../components/listing/SharedViewBanner';
 import type { SharedViewScope } from '../components/listing/SharedViewBanner';
 import { listingUrl } from '../lib/listingUrl';
@@ -197,12 +205,44 @@ const DashboardsList: React.FC<DashboardsListProps> = ({
     [projectNames, projectTemplates, currentUserEmail],
   );
 
+  // Others' copies (#1584): by default my dashboards and the project's
+  // originals; the choice is kept for the session.
+  const [copyScope, setCopyScopeState] = useState<CopyScope>(readCopyScope);
+  const setCopyScope = useCallback((scope: CopyScope) => {
+    writeCopyScope(scope);
+    setCopyScopeState(scope);
+  }, []);
+  const copyCtx = useMemo(
+    () => ({ currentUserEmail, curators: curatorsByProject(projects) }),
+    [currentUserEmail, projects],
+  );
+  const othersCopyIds = useMemo(
+    () =>
+      new Set(
+        dashboards
+          .filter((d) => d.is_main_tab !== false && isOthersCopy(d, copyCtx))
+          .map((d) => String(d.dashboard_id)),
+      ),
+    [dashboards, copyCtx],
+  );
+  const listed = useMemo(
+    () =>
+      copyScope === 'all' || othersCopyIds.size === 0
+        ? dashboards
+        : dashboards.filter(
+            (d) =>
+              !othersCopyIds.has(String(d.dashboard_id)) &&
+              !othersCopyIds.has(String(d.parent_dashboard_id ?? '')),
+          ),
+    [dashboards, copyScope, othersCopyIds],
+  );
+
   const {
     sections: rawSections,
     totalAfterSearch,
     totalMatching,
     totalDashboards,
-  } = useDashboardFilters(dashboards, prefs, filterCtx);
+  } = useDashboardFilters(listed, prefs, filterCtx);
   const sections = useMemo(
     () =>
       glass
@@ -613,6 +653,12 @@ const DashboardsList: React.FC<DashboardsListProps> = ({
             columns={tableColumns}
           />
         }
+      />
+
+      <CopyScopeControl
+        scope={copyScope}
+        othersCount={othersCopyIds.size}
+        onChange={setCopyScope}
       />
 
       {showBanner && (
