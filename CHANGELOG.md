@@ -3,6 +3,44 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.25.2
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.2</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.25.1 → 1.25.2 [259798bfb]
+* feat(multiqc): Counts/Percentages and Log10 view switches on MultiQC plots ([#1599](https://github.com/depictio/depictio/pull/1599)) [214ed4fc8]
+* fix(advanced-viz): 3D structure picker lists every family past the lead-entity cap; picked-out scatter points stay readable ([#1617](https://github.com/depictio/depictio/pull/1617)) [2a731b824]
+* Optional instance setting: dashboard owners may run figure code (workshops) ([#1587](https://github.com/depictio/depictio/pull/1587)) [2bd3569d4]
+* feat(dashboards): hide others' copies by default and mark copies with their source ([#1608](https://github.com/depictio/depictio/pull/1608)) [255ea937b]
+* feat(filters): Include / Exclude mode for categorical filters ([#1598](https://github.com/depictio/depictio/pull/1598)) [f2b66871d]
+* feat(viewer): text builder shows computed values, temporary comparison figure by label ([#1603](https://github.com/depictio/depictio/pull/1603)) [7be9f298c]
+* feat(builder): About-this-component field for every type; section picker for advanced viz and JBrowse ([#1592](https://github.com/depictio/depictio/pull/1592)) [4a97fce1e]
+* feat(viewer): polish dashboard table styling ([#1601](https://github.com/depictio/depictio/pull/1601)) [44261316a]
+* feat(viewer): type exact values into the range and single sliders ([#1590](https://github.com/depictio/depictio/pull/1590)) [634dce1fb]
+* feat(viewer): sort plot categories by name, value or group ([#1595](https://github.com/depictio/depictio/pull/1595)) [598d595aa]
+* feat(storage): StorageBackend interface and native gs:// storage ([#1358](https://github.com/depictio/depictio/pull/1358)) ([#1429](https://github.com/depictio/depictio/pull/1429)) [5f6d29dad]
+* Update CHANGELOG.md for v1.25.1 [7e6b97043]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.25.1
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable
