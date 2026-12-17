@@ -1146,19 +1146,37 @@ const TableRenderer: React.FC<TableRendererProps> = ({
     if (viewport > 0 && used < viewport) api.sizeColumnsToFit();
   };
 
-  // New column definitions (a refetch, a filter, a column toggled) come with
-  // their minimum width and no "first data rendered" event to size them again:
-  // the pinned ID column stayed at 96 px and cut every sample name. Refit once
-  // the cells they describe have painted.
-  useEffect(() => {
-    const api = gridApiRef.current;
-    if (!api || api.isDestroyed() || colDefs.length === 0) return;
-    const t = window.setTimeout(() => {
+  // Fit now, then again once the React cells have painted: a pass that runs
+  // before them measures empty cells (a collapsed section opening, a coloured
+  // value before its chip, rows that arrive after their columns) and leaves the
+  // pinned ID column at its minimum, cutting every sample name.
+  const fitSoon = (api: GridApi) => {
+    fitColumns(api);
+    requestAnimationFrame(() => {
       if (!api.isDestroyed()) fitColumns(api);
-    }, 150);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    });
+    window.setTimeout(() => {
+      if (!api.isDestroyed()) fitColumns(api);
+    }, 250);
+  };
+
+  // New column definitions (a refetch, a filter, a column toggled) come with
+  // their minimum width, and the rows they size to arrive later (the infinite
+  // model fetches its first block after the definitions): the pinned ID column
+  // stayed at its minimum and cut every sample name. Refit at the first model
+  // update whose rows hold data.
+  const fitPendingRef = useRef(true);
+  useEffect(() => {
+    fitPendingRef.current = true;
   }, [colDefs]);
+  const onModelUpdated = useCallback((e: { api: GridApi }) => {
+    // The infinite model shows placeholder rows before its first block lands:
+    // wait for a row that carries data, or there is nothing to measure.
+    if (!fitPendingRef.current || !e.api.getDisplayedRowAtIndex(0)?.data) return;
+    fitPendingRef.current = false;
+    fitSoon(e.api);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Page-size options for the pagination footer — always include the
   // configured page size so AG Grid doesn't warn about a missing selector value.
@@ -1388,16 +1406,9 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               rowHeight={densityRowHeight(density, uiScale)}
               headerHeight={densityHeaderHeight(density, uiScale)}
               onGridReady={onGridReady}
-              onFirstDataRendered={(e) => {
-                fitColumns(e.api);
-                // Again once the React cells have painted: the first pass
-                // measures a coloured value before its dot or chip is drawn,
-                // and cut it ("Riverwater...").
-                requestAnimationFrame(() => {
-                  if (!e.api.isDestroyed()) fitColumns(e.api);
-                });
-              }}
-              onGridSizeChanged={(e) => fitColumns(e.api)}
+              onFirstDataRendered={(e) => fitSoon(e.api)}
+              onGridSizeChanged={(e) => fitSoon(e.api)}
+              onModelUpdated={onModelUpdated}
               getRowClass={getRowClass}
               getRowStyle={getRowStyle}
               getRowId={
