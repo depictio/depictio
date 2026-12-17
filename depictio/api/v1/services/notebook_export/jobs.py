@@ -186,7 +186,7 @@ def prune_reports() -> int:
     A bucket lifecycle rule on ``render_prefix`` does the same job, at the
     storage's own pace.
     """
-    from depictio.api.v1.s3 import s3_client
+    from depictio.api.v1.s3 import instance_backend
 
     now = utc_now_naive()
     mark = slots_collection.find_one_and_update(
@@ -200,18 +200,14 @@ def prune_reports() -> int:
             return 0
     cutoff = now - _retention()
     prefix = settings.notebook_export.render_prefix.strip("/") + "/"
-    removed = 0
-    paginator = s3_client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=settings.s3.bucket, Prefix=prefix):
-        stale = [
-            {"Key": obj["Key"]}
-            for obj in page.get("Contents") or []
-            if obj["LastModified"].replace(tzinfo=None) < cutoff
-        ]
-        for start in range(0, len(stale), 1000):
-            batch = stale[start : start + 1000]
-            s3_client.delete_objects(Bucket=settings.s3.bucket, Delete={"Objects": batch})
-            removed += len(batch)
+    stale = [
+        obj.key
+        for obj in instance_backend.list_objects(prefix)
+        if obj.last_modified is not None and obj.last_modified.replace(tzinfo=None) < cutoff
+    ]
+    for start in range(0, len(stale), 1000):
+        instance_backend.delete_keys(stale[start : start + 1000])
+    removed = len(stale)
     if removed:
         logger.info(f"📄 Pruned {removed} rendered report object(s) older than {cutoff:%Y-%m-%d}")
     return removed

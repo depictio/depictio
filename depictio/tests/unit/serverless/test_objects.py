@@ -256,6 +256,7 @@ def test_image_snapshot_ships_thumbnails_under_the_budget(monkeypatch: pytest.Mo
     from depictio.api.v1.configs.config import settings
     from depictio.serverless import producer_a
     from depictio.serverless.objects import image_s3_path
+    from depictio.tests.storage_fakes import s3_backend_on
 
     big = _io.BytesIO()
     noise = np.random.default_rng(0).integers(0, 255, (900, 1200, 3), dtype=np.uint8)
@@ -280,7 +281,7 @@ def test_image_snapshot_ships_thumbnails_under_the_budget(monkeypatch: pytest.Mo
             ]
             return {"rows": rows, "image_column": "img", "paths": [r["img"] for r in rows]}
 
-    monkeypatch.setattr(s3_mod, "s3_client", FakeS3())
+    monkeypatch.setattr(s3_mod, "instance_backend", s3_backend_on(FakeS3()))
     monkeypatch.setattr(producer_a, "_routes", lambda: FakeRoutes)
     comp = {
         "component_type": "image",
