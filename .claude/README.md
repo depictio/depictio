@@ -29,6 +29,7 @@ cd /path/to/depictio && claude
 │   ├── post-file-change.sh    # Runs after Write/Edit
 │   ├── pre-bash-check.sh      # Validates bash commands
 │   └── on-stop-summary.sh     # Session end summary
+├── skills/autopilot/     # /autopilot - orchestrator: triage, issues, PR reviews (docs/autopilot.md)
 ├── commands/             # Custom skills (slash commands)
 │   ├── quality.md        # /quality - Code quality checks
 │   ├── test.md           # /test - Run tests
@@ -38,7 +39,6 @@ cd /path/to/depictio && claude
 │   ├── logs.md           # /logs - View service logs
 │   ├── review.md         # /review - Code review helper
 │   ├── db.md             # /db - Database operations
-│   ├── autopilot.md      # /autopilot - Solve one `autopilot`-labelled issue end to end
 │   └── arch.md           # /arch - Architecture explorer
 ├── workflows/            # Development workflow guides
 │   ├── new-feature.md    # Feature implementation workflow
