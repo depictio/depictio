@@ -441,6 +441,12 @@ class TestUpstreamFailures:
         err = _status(sequence="MKW")
         assert err.status_code == 502 and "no ATOM records" in err.detail
 
+    def test_retired_esmfold_says_so(self, cfg, bucket, upstreams):
+        # api.esmatlas.com answers 410 since ESMFold moved to biohub.ai (#1618).
+        upstreams.on("POST", cfg.esmfold_url, httpx.Response(410, json={"error": "replaced"}))
+        err = _status(sequence="MKW")
+        assert err.status_code == 502 and "no longer available" in err.detail
+
 
 class TestBadRequests:
     def test_non_standard_letters(self, cfg, bucket, upstreams):
