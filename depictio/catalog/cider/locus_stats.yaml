@@ -4,8 +4,9 @@ mode: cider
 description: >-
   CIDER's locus summary, one row per sample and IG or TCR locus: the reads
   mapped to it, the reads used to build sequences, and the sequences found and
-  passing. The TR loci are T cells and the IG loci B cells, so the reads
-  summed by cell type measure T-cell and B-cell infiltration.
+  passing. CIDER reports TRA and TRD as one combined locus (TRA/TRD). The TR loci
+  are T cells and the IG loci B cells; in DNA the reads include the germline copies
+  every cell carries, so they are not an infiltration measure on their own.
 find:
   path_glob: "**/*.cider.locus_stats.tsv"
 recipe: cider/locus_stats.py
@@ -26,9 +27,10 @@ renders_as:
       them into T-cell (TR loci) and B-cell (IG loci) reads. It answers how much
       immune receptor signal the sample holds.
 
-      How to read: more reads mean more T or B cells in the sample, read against the
-      sequencing depth. Compare the samples of one cohort and one sequence type,
-      since a DNA and an RNA sample count reads differently.
+      How to read: in RNA, more reads mean more T or B cell transcripts, read against
+      the sequencing depth. In DNA the reads mostly come from the germline copies of
+      the loci that every cell carries, so a DNA count is a baseline, not an
+      infiltration measure. Compare the samples of one cohort and one sequence type.
 
       Note: CIDER publishes no infiltration score and no cut-off, so these are raw read counts.
 
@@ -46,7 +48,7 @@ renders_as:
       Each bar is the reads mapped to one IG or TCR locus, coloured by the cell type
       the locus belongs to. It answers which receptor chains carry the immune signal.
 
-      How to read: T-cell tumors lean on TRA and TRB, and B-cell and plasma-cell
+      How to read: T-cell tumors lean on TRA/TRD and TRB, and B-cell and plasma-cell
       infiltrates on IGH, IGK and IGL. A locus with no reads has no sequences to call.
 
       Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md

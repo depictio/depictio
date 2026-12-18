@@ -18,9 +18,9 @@ version: 1
 # Routes: CUPPA, SIGS, CHORD, LILAC, CIDER, TEAL, Neo and QSEE can be excluded with
 # --processes_exclude, and a targeted (panel) run skips several of them. Their
 # collections are optional, so a run without them drops the tiles that bind
-# them: the Findings row, the Pipeline step and the Immune context tab when
-# LILAC, Neo, TEAL and CIDER are all missing, and the tissue of origin and signature
-# tiles of the Tumor profile tab.
+# them: the Findings row, the Pipeline step, the Immune context tab when
+# LILAC, Neo and TEAL are all missing, the Immune repertoire tab without CIDER,
+# and the tissue of origin and signature tiles of the Tumor profile tab.
 main_dashboard:
   title: nf-core/oncoanalyser
   subtitle: Tumor genomes, from the reads to purity, copy number, drivers, variants and immune context
@@ -2917,10 +2917,6 @@ tabs:
     icon: mdi:chart-bar
     color: pink
     description: Tumor copy number per HLA allele and telomere length per sample
-  - name: Immune repertoire
-    icon: mdi:dna
-    color: pink
-    description: T-cell and B-cell reads, unique CDR3 sequences and clonal expansion (CIDER)
   - name: Neoepitopes
     icon: mdi:chart-scatter-plot
     color: pink
@@ -2934,7 +2930,7 @@ tabs:
     icon: mdi:table
     color: gray
     collapsed: true
-    description: LILAC's alleles, TEAL's telomere lengths and CIDER's loci and CDR3 sequences behind the tiles
+    description: LILAC's alleles and TEAL's telomere lengths behind the tiles
   components:
   - component_type: interactive
     workflow_tag: oncoanalyser
@@ -2975,11 +2971,10 @@ tabs:
       alleles and their copy number in the tumor,
       [Neo](https://github.com/hartwigmedical/hmftools/tree/master/neo) scores the neoepitopes
       those alleles could present, and
-      [CIDER](https://github.com/hartwigmedical/hmftools/tree/master/cider) reads the T-cell and
-      B-cell receptor sequences (CDR3) that show the immune infiltrate.
       [TEAL](https://github.com/hartwigmedical/hmftools/tree/master/teal) measures telomere
       length in the tumor and its normal. An allele with a tumor copy number near zero is lost,
-      and its neoepitopes are hidden from T cells.
+      and its neoepitopes are hidden from T cells. The T cells and B cells in the sample are on
+      [Immune repertoire](tab:Immune repertoire).
     tag: oa-im-intro
     index: im-intro
     layout: {x: 0, y: 0, w: 8, h: 2}
@@ -3123,113 +3118,6 @@ tabs:
       Note: TEAL assumes the non-tumor cells of the tumor sample have the telomere length of the reference
       sample.
     layout: {x: 4, y: 0, w: 4, h: 5}
-  - component_type: card
-    workflow_tag: oncoanalyser
-    data_collection_tag: cider_locus_stats
-    use: cider/locus_stats
-    aggregation: sum
-    column_name: reads_total
-    column_type: int64
-    secondary_layout: composition
-    breakdown_col: cell_type
-    display:
-      icon_name: mdi:virus-outline
-      icon_color: pink.4
-      caption: IG and TCR reads, by cell type
-    section: Immune repertoire
-    tag: oa-im-card-cider-reads
-    index: im-card-cider-reads
-    title: T-cell and B-cell reads
-    description: Reads CIDER finds mapped to the T-cell receptor (TR) and immunoglobulin (IG) loci, summed over the samples in view. The bar splits them by cell type.
-    layout: {x: 0, y: 0, w: 3, h: 2}
-  - component_type: card
-    workflow_tag: oncoanalyser
-    data_collection_tag: cider_cdr3
-    use: cider/cdr3_sequences
-    aggregation: count
-    column_name: clone_id
-    column_type: object
-    secondary_layout: composition
-    breakdown_col: cell_type
-    display:
-      icon_name: mdi:format-list-numbered
-      icon_color: pink.6
-      caption: sequences, by cell type
-    section: Immune repertoire
-    tag: oa-im-card-cdr3
-    index: im-card-cdr3
-    title: Unique CDR3 sequences
-    description: CDR3 sequences that pass CIDER's filters, over the samples in view. The bar splits them by cell type.
-    layout: {x: 3, y: 0, w: 3, h: 2}
-  - component_type: card
-    workflow_tag: oncoanalyser
-    data_collection_tag: cider_cdr3
-    use: cider/cdr3_sequences
-    aggregation: max
-    column_name: clone_share
-    column_type: float64
-    display:
-      icon_name: mdi:chart-pie
-      icon_color: pink.8
-      caption: largest share of one clone
-      decimals: 2
-    section: Immune repertoire
-    tag: oa-im-card-top-clone
-    index: im-card-top-clone
-    title: Top clonotype share
-    description: The largest share of a sample's reads, for one cell type, that CIDER assigns to a single CDR3 sequence, over the samples in view. Near 1 is a clonal expansion.
-    layout: {x: 6, y: 0, w: 2, h: 2}
-  - component_type: figure
-    workflow_tag: oncoanalyser
-    data_collection_tag: cider_locus_stats
-    use: cider/locus_stats
-    visu_type: bar
-    dict_kwargs: {x: sample, y: reads_total, color: locus, labels: '{"sample": "Sample", "reads_total": "Reads mapped to the locus", "locus": "IG or TCR locus"}'}
-    section: Immune repertoire
-    tag: oa-im-fig-cider-loci
-    index: im-cider-locus-bar
-    title: IG and TCR reads per sample
-    description: >-
-      How much T-cell and B-cell signal does each sample hold? One bar per sample, split by IG or TCR locus
-      (TRA, TRB, TRD and TRG are T cells, IGH, IGK and IGL B cells), its height the reads CIDER finds mapped to
-      the locus.
-
-      How to read: a taller bar is more immune receptor reads, read against the sequencing depth. A DNA and an
-      RNA sample of one tumor are separate bars, and RNA reads are not comparable with DNA reads.
-
-      Lines and annotations: none, CIDER publishes no infiltration score or cut-off.
-
-      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
-    layout: {x: 0, y: 2, w: 4, h: 5}
-  - component_type: figure
-    workflow_tag: oncoanalyser
-    data_collection_tag: cider_cdr3
-    use: cider/cdr3_sequences
-    visu_type: bar
-    mode: code
-    code_content: |-
-      # Share of the reads of one cell type held by its largest CDR3 clone, per sample.
-      d = df.group_by(['sample', 'cell_type']).agg(pl.col('clone_share').max().alias('top_share'), pl.len().alias('sequences')).sort('sample')
-      fig = px.bar(d.to_pandas(), x='sample', y='top_share', color='cell_type', barmode='group', hover_data=['sequences'], labels={'sample': 'Sample', 'top_share': 'Top clonotype share', 'cell_type': 'Cell type', 'sequences': 'Unique CDR3 sequences'})
-      fig.update_yaxes(range=[0, 1])
-    section: Immune repertoire
-    tag: oa-im-fig-clonal
-    index: im-clonal-expansion
-    title: Clonal expansion per sample
-    description: >-
-      Is one clone taking over the repertoire? One bar per sample and cell type, its height the share of that
-      cell type's reads that CIDER assigns to its largest CDR3 sequence.
-
-      How to read: a bar near 1 is a repertoire dominated by one clone, the sign of a clonal expansion. A low
-      bar over many unique sequences, which the hover shows, is a diverse repertoire. A cell type with few
-      sequences swings with a single clone, so read the hover count first.
-
-      Lines and annotations: none, CIDER sets no cut-off for an expansion.
-
-      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
-
-      Note: the reads assigned to a sequence are CIDER's abundance estimate, not a count of cells.
-    layout: {x: 4, y: 2, w: 4, h: 5}
   - component_type: advanced_viz
     workflow_tag: oncoanalyser
     data_collection_tag: neo_neoepitopes
@@ -3366,42 +3254,440 @@ tabs:
 
       Source: TEAL documentation, https://github.com/hartwigmedical/hmftools/tree/master/teal
     layout: {x: 0, y: 6, w: 8, h: 6}
+- title: Immune repertoire
+  subtitle: Are T cells and B cells in the tumor, and is one clone taking over?
+  tab_group: Variants
+  tab_order: 9
+  tab_icon: mdi:dna
+  tab_icon_color: pink
+  icon: /assets/images/workflows/nf-core.png
+  icon_color: green
+  workflow_system: nf-core
+  filter_sections:
+  - name: Repertoire scope
+    icon: mdi:tune
+    color: pink
+    description: Narrow to DNA or RNA, to T cells or B cells, or to one locus
+  grid_sections:
+  - name: Repertoire at a glance
+    icon: mdi:counter
+    color: pink
+    description: Rearranged reads, clonotypes, clonality and hypermutation, the median sample
+  - name: Infiltration and clonality
+    icon: mdi:chart-scatter-plot
+    color: pink
+    description: How many receptor reads each sample holds, and how unevenly they are spread
+  - name: Clonal structure
+    icon: mdi:chart-bar
+    color: pink
+    description: The largest clones per sample, their rank abundance and the CDR3 lengths
+  - name: V gene usage
+    icon: mdi:chart-box-outline
+    color: pink
+    description: Which V gene families the rearranged reads use
+  - name: Repertoire reference tables
+    icon: mdi:table
+    color: gray
+    collapsed: true
+    description: The per-sample summary, CIDER's CDR3 sequences and its locus counts
+  components:
+  - component_type: interactive
+    workflow_tag: oncoanalyser
+    data_collection_tag: samples
+    interactive_component_type: MultiSelect
+    column_name: sequence_type
+    column_type: object
+    display:
+      icon_name: mdi:dna
+      custom_color: pink
+    placement: left
+    section: Repertoire scope
+    group: Repertoire
+    tag: oa-ir-filter-seqtype
+    index: ir-seqtype-filter
+    title: DNA or RNA
+    layout: {x: 0, y: 0, w: 1, h: 3}
+  - component_type: interactive
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    interactive_component_type: MultiSelect
+    column_name: cell_type
+    column_type: object
+    display:
+      icon_name: mdi:account-group-outline
+      custom_color: grape
+    placement: left
+    section: Repertoire scope
+    group: Repertoire
+    tag: oa-ir-filter-celltype
+    index: ir-celltype-filter
+    title: Cell type
+    layout: {x: 0, y: 3, w: 1, h: 3}
+  - component_type: interactive
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    interactive_component_type: MultiSelect
+    column_name: locus
+    column_type: object
+    display:
+      icon_name: mdi:format-list-bulleted-type
+      custom_color: violet
+    placement: left
+    section: Repertoire scope
+    group: Repertoire
+    tag: oa-ir-filter-locus
+    index: ir-locus-filter
+    title: Locus
+    layout: {x: 0, y: 6, w: 1, h: 3}
+  - component_type: text
+    order: 1
+    body: >
+      [CIDER](https://github.com/hartwigmedical/hmftools/tree/master/cider) finds the T-cell
+      receptor (TR) and immunoglobulin (IG) sequences in the tumor reads. Only a lymphocyte
+      rearranges these loci, so the reads on a rearranged CDR3 measure the T and B cells in the
+      sample, and their spread over the sequences says whether one clone has expanded. In DNA
+      most reads on the loci are germline and measure depth, so compare DNA with DNA and RNA
+      with RNA, which counts expression as well as cells.
+    tag: oa-ir-intro
+    index: ir-intro
+    layout: {x: 0, y: 0, w: 8, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    use: cider/repertoire
+    aggregation: median
+    column_name: rearranged_reads
+    column_type: int64
+    filter_expr: col('cell_type') == 'T cell'
+    aggregations: [box_plot_stats]
+    secondary_layout: box_plot
+    display:
+      icon_name: mdi:account-group-outline
+      icon_color: pink.6
+      caption: reads on rearranged TCR sequences, the median sample
+      format: si
+    section: Repertoire at a glance
+    tag: oa-ir-card-t-reads
+    index: ir-card-t-reads
+    title: T-cell receptor reads
+    description: The reads CIDER assigns to T-cell receptor CDR3 sequences that pass its filters, per sample, with the spread over the samples in view. Germline reads on the loci do not count.
+    layout: {x: 0, y: 0, w: 2, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    aggregation: count
+    column_name: clone_id
+    column_type: object
+    secondary_layout: composition
+    breakdown_col: cell_type
+    display:
+      icon_name: mdi:format-list-numbered
+      icon_color: pink.6
+      caption: CDR3 sequences that pass, by cell type
+    section: Repertoire at a glance
+    tag: oa-ir-card-clonotypes
+    index: ir-card-clonotypes
+    title: Clonotypes
+    description: CDR3 sequences that pass CIDER's filters over the samples in view, split into T-cell and B-cell sequences.
+    layout: {x: 2, y: 0, w: 2, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    use: cider/repertoire
+    aggregation: median
+    column_name: clonality
+    column_type: float64
+    filter_expr: col('cell_type') == 'T cell'
+    aggregations: [box_plot_stats]
+    secondary_layout: box_plot
+    display:
+      icon_name: mdi:chart-bell-curve
+      icon_color: pink.6
+      caption: T-cell clonality, the median sample
+      decimals: 2
+    section: Repertoire at a glance
+    tag: oa-ir-card-clonality
+    index: ir-card-clonality
+    title: T-cell clonality
+    description: One minus the normalised Shannon entropy of a sample's T-cell sequences, from 0 (every sequence holds the same reads) to 1 (one clone holds them all). A sample with fewer than two sequences has none.
+    layout: {x: 4, y: 0, w: 2, h: 2}
+  - component_type: card
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    use: cider/repertoire
+    aggregation: median
+    column_name: hypermutated_share
+    column_type: float64
+    filter_expr: col('cell_type') == 'B cell'
+    aggregations: [box_plot_stats]
+    secondary_layout: box_plot
+    display:
+      icon_name: mdi:dna
+      icon_color: pink.6
+      caption: IGH sequences CIDER calls hypermutated, the median sample
+      format: percent
+    section: Repertoire at a glance
+    tag: oa-ir-card-shm
+    index: ir-card-shm
+    title: Hypermutated B cells
+    description: The share of a sample's IGH sequences whose V gene CIDER calls somatically hypermutated, the mark of B cells that went through a germinal centre.
+    layout: {x: 6, y: 0, w: 2, h: 2}
+  - component_type: advanced_viz
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    use: cider/repertoire
+    viz_kind: scatter_xy
+    config:
+      viz_kind: scatter_xy
+      x_col: rearranged_reads
+      y_col: clonality
+      size_col: clonotypes
+      color_col: cell_type
+      label_col: sample
+      log_x: true
+      x_title: Reads on rearranged sequences (log)
+      y_title: Clonality
+      reference_line: horizontal
+      reference_stat: median
+      reference_label: median clonality of the samples in view
+      top_n_labels: 8
+      label_order_col: rearranged_reads
+      legend_pos: bottom
+      selection_enabled: true
+      selection_column: sample
+    section: Infiltration and clonality
+    tag: oa-ir-av-infiltration
+    index: ir-infiltration-scatter
+    title: Infiltration against clonality
+    description: >-
+      Which samples hold many receptor reads, and are they spread over many clones? One point per
+      sample and cell type, its x the reads on rearranged CDR3 sequences, its y the clonality, its size
+      the number of sequences.
+
+      How to read: right is a stronger infiltrate. Above the line, the reads go to fewer clones than in
+      the median sample, which is what an expanded, tumor-reactive clone looks like; below, the
+      repertoire is diverse. A point on the left rests on few reads, so its clonality swings with one
+      sequence.
+
+      Lines and annotations: the horizontal line is the median clonality of the samples in view, a
+      reference from the data and not a cut-off from CIDER or a paper. The largest samples are named.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 0, w: 5, h: 6}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: bar
+    mode: code
+    code_content: |-
+      # Reads on rearranged sequences per sample, one segment per locus, the total at the end of each bar.
+      d = df.group_by(['sample', 'locus']).agg(pl.col('assigned_reads').sum().alias('reads'), pl.len().alias('sequences')).sort(['sample', 'locus'])
+      tot = d.group_by('sample').agg(pl.col('reads').sum().alias('total')).sort('total')
+      order = tot['sample'].to_list()
+      loci = ['TRB', 'TRA/TRD', 'TRG', 'IGH', 'IGK', 'IGL']
+      colors = dict(zip(loci, px.colors.qualitative.Safe))
+      fig = px.bar(d.to_pandas(), y='sample', x='reads', color='locus', orientation='h', hover_data=['sequences'], category_orders={'sample': order[::-1], 'locus': loci}, color_discrete_map=colors, labels={'sample': '', 'reads': 'Reads on rearranged sequences', 'locus': 'Locus', 'sequences': 'Sequences'})
+      for s, t in zip(tot['sample'].to_list(), tot['total'].to_list()):
+          fig.add_annotation(x=t, y=s, text=f'{t:,}', showarrow=False, xanchor='left', xshift=4, font=dict(size=11))
+      fig.update_layout(margin=dict(t=10, r=40), legend=dict(orientation='h', y=-0.18, title_text=''))
+    section: Infiltration and clonality
+    tag: oa-ir-fig-locus-reads
+    index: ir-locus-reads
+    title: Rearranged reads per sample, by locus
+    description: >-
+      Which receptor chains carry the infiltrate? One bar per sample, split by locus, its length the reads on CDR3 sequences that pass CIDER's filters.
+
+      How to read: TRB, TRA/TRD and TRG segments are T cells, IGH, IGK and IGL B cells. A bar made mostly of IG segments is a B-cell-rich infiltrate, often plasma cells in RNA, where each cell carries many immunoglobulin transcripts.
+
+      Lines and annotations: the number at the end of each bar is the sample's total. CIDER sets no level of infiltration.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 5, y: 0, w: 3, h: 6}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: bar
+    mode: code
+    code_content: |-
+      # Clonal space: each repertoire's reads in clone-size bands; the largest clone's CDR3 and share written next to the bar.
+      d = df.with_columns((pl.col('sample') + ' · ' + pl.col('cell_type')).alias('repertoire'), pl.col('assigned_reads').rank('ordinal', descending=True).over(['sample', 'cell_type']).alias('rank'))
+      bands = ['Largest clone', 'Clones 2 to 5', 'Clones 6 to 20', 'All others']
+      d = d.with_columns(pl.when(pl.col('rank') == 1).then(pl.lit(bands[0])).when(pl.col('rank') <= 5).then(pl.lit(bands[1])).when(pl.col('rank') <= 20).then(pl.lit(bands[2])).otherwise(pl.lit(bands[3])).alias('band'))
+      g = d.group_by(['repertoire', 'band']).agg(pl.col('assigned_reads').sum().alias('reads'), pl.len().alias('sequences'))
+      g = g.with_columns((pl.col('reads') / pl.col('reads').sum().over('repertoire')).alias('share'))
+      top = d.filter(pl.col('rank') == 1).select(['repertoire', 'cdr3_aa']).join(g.filter(pl.col('band') == bands[0]).select(['repertoire', 'share']), on='repertoire').sort('share')
+      order = top['repertoire'].to_list()[::-1]
+      ramp = px.colors.sequential.RdPu
+      fig = px.bar(g.to_pandas(), y='repertoire', x='share', color='band', orientation='h', hover_data=['reads', 'sequences'], category_orders={'band': bands, 'repertoire': order}, color_discrete_map=dict(zip(bands, [ramp[8], ramp[6], ramp[4], ramp[1]])), labels={'repertoire': '', 'share': "Share of the repertoire's reads", 'band': '', 'reads': 'Reads', 'sequences': 'Sequences'})
+      for r, aa, s in zip(top['repertoire'].to_list(), top['cdr3_aa'].to_list(), top['share'].to_list()):
+          fig.add_annotation(x=1, y=r, text=f'{s:.0%}  {aa}', showarrow=False, xanchor='left', xshift=6, font=dict(size=10))
+      fig.update_xaxes(tickformat='.0%', range=[0, 1])
+      fig.update_layout(margin=dict(t=10, r=260), legend=dict(orientation='h', y=-0.15))
+    section: Clonal structure
+    tag: oa-ir-fig-clonal-space
+    index: ir-top-clones
+    title: Clonal space per repertoire
+    description: >-
+      Is one clone taking over a repertoire? One bar per sample and cell type, its reads split into the largest clone, clones 2 to 5, clones 6 to 20 and all the others.
+
+      How to read: a long dark segment is an expanded clone, the mark of a tumor-reactive or a malignant population. A bar made mostly of the light bands is a diverse, polyclonal repertoire. A bar with few sequences fills fast, so read it with the clonotype count.
+
+      Lines and annotations: the largest clone's share and its CDR3 amino acids are written after each bar; a CDR3 written for two samples is the same sequence, which can be a shared (public) clone. The bands are rank cut-offs for display, not thresholds from CIDER.
+
+      Note: the reads assigned to a sequence are CIDER's abundance estimate, not a count of cells.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 0, w: 8, h: 6}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: line
+    mode: code
+    code_content: |-
+      # Rank abundance: each repertoire's sequences from the largest down, coloured by cell type; the three most dominant clones are named.
+      d = df.with_columns((pl.col('sample') + ' · ' + pl.col('cell_type')).alias('repertoire'), pl.col('assigned_reads').rank('ordinal', descending=True).over(['sample', 'cell_type']).alias('rank')).sort(['repertoire', 'rank'])
+      colors = {'T cell': px.colors.qualitative.Safe[0], 'B cell': px.colors.qualitative.Safe[1]}
+      fig = px.line(d.to_pandas(), x='rank', y='clone_share', color='cell_type', line_group='repertoire', hover_name='repertoire', markers=True, log_x=True, log_y=True, category_orders={'cell_type': ['T cell', 'B cell']}, color_discrete_map=colors, hover_data=['cdr3_aa', 'assigned_reads'], labels={'rank': 'Clone rank within the repertoire', 'clone_share': "Share of the repertoire's reads", 'cell_type': 'Cell type', 'cdr3_aa': 'CDR3', 'assigned_reads': 'Reads'})
+      fig.update_traces(opacity=0.75)
+      for row in d.filter(pl.col('rank') == 1).sort('clone_share', descending=True).head(3).iter_rows(named=True):
+          fig.add_annotation(x=0, y=np.log10(row['clone_share']), text=f"{row['repertoire']}: {row['clone_share']:.0%}", showarrow=True, arrowhead=2, ax=70, ay=-14, font=dict(size=10), xanchor='left')
+      fig.update_yaxes(tickvals=[0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1], tickformat='.1~%')
+      fig.update_layout(margin=dict(t=10), legend=dict(font=dict(size=10)))
+    section: Clonal structure
+    tag: oa-ir-fig-rank-abundance
+    index: ir-rank-abundance
+    title: Rank abundance
+    description: >-
+      How steeply does each repertoire fall off from its largest clone? One line per sample and cell type, coloured by cell type, from the largest sequence (rank 1) down, both axes on a log scale; hover a line for its sample.
+
+      How to read: a line that starts high and drops fast is a repertoire dominated by a few clones. A flat line that runs far to the right is a diverse one. A short line rests on few sequences.
+
+      Lines and annotations: the three repertoires with the largest top clone are named with its share.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 6, w: 4, h: 6}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: histogram
+    mode: code
+    code_content: |-
+      # CDR3 length distribution per cell type, with each cell type's median length.
+      d = df.filter(pl.col('cdr3_length').is_not_null())
+      colors = {'T cell': px.colors.qualitative.Safe[0], 'B cell': px.colors.qualitative.Safe[1]}
+      fig = px.histogram(d.to_pandas(), x='cdr3_length', color='cell_type', barmode='group', histnorm='percent', category_orders={'cell_type': ['T cell', 'B cell']}, color_discrete_map=colors, labels={'cdr3_length': 'CDR3 length (amino acids)', 'cell_type': 'Cell type'})
+      for i, (ct, m) in enumerate(d.group_by('cell_type').agg(pl.col('cdr3_length').median().alias('m')).sort('cell_type', descending=True).iter_rows()):
+          fig.add_vline(x=m, line_dash='dash', line_color=colors.get(ct), annotation_text=f'{ct} median {m:g} aa', annotation_position='top right' if i == 0 else 'top left', annotation_font_size=10)
+      fig.update_xaxes(dtick=1)
+      fig.update_layout(margin=dict(t=30), yaxis_title='Share of sequences (%)', bargap=0.1, legend=dict(orientation='h', y=-0.2))
+    section: Clonal structure
+    tag: oa-ir-fig-cdr3-length
+    index: ir-spectratype
+    title: CDR3 length distribution
+    description: >-
+      Are the CDR3 lengths spread like a polyclonal repertoire? The share of sequences at each CDR3 length, T cells and B cells side by side, over the samples in view.
+
+      How to read: a polyclonal repertoire draws a smooth bell; heavy-chain (IGH) CDR3s run longer and wider than TRB ones. A single bar standing far above its neighbours is an expanded clone or a family of related ones. Pick one sample in the filters to read its own profile.
+
+      Lines and annotations: the dashed lines are the median length of each cell type in view, a reference from the data.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 4, y: 6, w: 4, h: 6}
+  - component_type: figure
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_cdr3
+    use: cider/cdr3_sequences
+    visu_type: bar
+    mode: code
+    code_content: |-
+      # V gene families per repertoire: the three families with the most reads in each cell type, the rest grouped; a family that holds 20% or more is named on its segment.
+      d = df.filter(pl.col('v_family').is_not_null()).with_columns((pl.col('sample') + ' · ' + pl.col('cell_type')).alias('repertoire'))
+      keep = d.group_by(['cell_type', 'v_family']).agg(pl.col('assigned_reads').sum().alias('r')).sort('r', descending=True).group_by('cell_type', maintain_order=True).head(3).sort('r', descending=True)['v_family'].to_list()
+      d = d.with_columns(pl.when(pl.col('v_family').is_in(keep)).then(pl.col('v_family')).otherwise(pl.lit('Other families')).alias('family'))
+      g = d.group_by(['repertoire', 'family']).agg(pl.col('assigned_reads').sum().alias('reads'))
+      g = g.with_columns((pl.col('reads') / pl.col('reads').sum().over('repertoire')).alias('share')).with_columns(pl.when(pl.col('share') >= 0.2).then(pl.col('family')).otherwise(pl.lit('')).alias('label')).sort('repertoire')
+      colors = dict(zip(keep, px.colors.qualitative.Set2 + px.colors.qualitative.Pastel1))
+      colors['Other families'] = px.colors.qualitative.Pastel2[7]
+      fig = px.bar(g.to_pandas(), y='repertoire', x='share', color='family', orientation='h', text='label', hover_data=['reads'], category_orders={'family': keep + ['Other families']}, color_discrete_map=colors, labels={'repertoire': '', 'share': "Share of the repertoire's reads", 'family': 'V family', 'reads': 'Reads'})
+      fig.update_traces(textposition='inside', insidetextanchor='middle', textfont_size=10)
+      fig.update_xaxes(tickformat='.0%')
+      fig.update_layout(margin=dict(t=10), uniformtext=dict(minsize=8, mode='hide'))
+    section: V gene usage
+    tag: oa-ir-fig-vfamily
+    index: ir-v-family
+    title: V gene families per repertoire
+    description: >-
+      Which V gene families do the rearranged reads use? One bar per sample and cell type, each segment a V gene family, its length the share of the repertoire's reads; the three families with the most reads in each cell type have their own colour, the rest is grouped.
+
+      How to read: a polyclonal repertoire spreads over many families. One family far above the others in one repertoire, and not in the rest, usually is a single expanded clone, which the clonal space above confirms.
+
+      Lines and annotations: a family that holds 20% or more of a repertoire is named on its segment.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 0, w: 8, h: 6}
+  - component_type: table
+    workflow_tag: oncoanalyser
+    data_collection_tag: cider_repertoire
+    use: cider/repertoire
+    row_selection_enabled: true
+    row_selection_column: repertoire_id
+    columns: [sample, cell_type, rearranged_reads, clonotypes, productive_clonotypes, top_clone_share, shannon, clonality, median_cdr3_length, hypermutated_share, locus_reads]
+    section: Repertoire reference tables
+    tag: oa-ir-table-repertoire
+    index: ir-table-repertoire
+    title: Repertoire per sample
+    description: >-
+      What does each sample's repertoire add up to? One row per sample and cell type: the reads on
+      rearranged sequences, the sequences and the productive ones, the largest clone's share, Shannon
+      entropy, clonality, the median CDR3 length, the hypermutated IGH share and the reads on the loci.
+
+      How to read: the locus reads include germline reads in DNA, so read the infiltrate from the
+      rearranged reads.
+
+      Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
+    layout: {x: 0, y: 0, w: 8, h: 6}
   - component_type: table
     workflow_tag: oncoanalyser
     data_collection_tag: cider_cdr3
     use: cider/cdr3_sequences
     row_selection_enabled: true
     row_selection_column: clone_id
-    columns: [sample, locus, cell_type, cdr3_aa, assigned_reads, clone_share, productive, v_gene, j_gene]
-    section: Immune reference tables
-    tag: oa-im-table-cdr3
-    index: im-table-cdr3
+    columns: [sample, locus, cell_type, cdr3_aa, cdr3_length, assigned_reads, clone_share, productive, v_gene, d_gene, j_gene, shm_status]
+    section: Repertoire reference tables
+    tag: oa-ir-table-cdr3
+    index: ir-table-cdr3
     title: CDR3 sequences
     description: >-
-      Which CDR3 sequences did CIDER find? One row per sample and sequence that passes CIDER's filters: its
-      locus, the reads assigned to it, its share of the cell type's reads, whether it is productive and its V
-      and J genes.
+      Which CDR3 sequences did CIDER find? One row per sample and sequence that passes CIDER's filters:
+      its locus, length, the reads assigned to it, its share of the cell type's reads, whether it is
+      productive, its V, D and J genes and, for IGH, its hypermutation status.
 
-      How to read: sort on the share to see the top clonotype. A sequence with a stop codon or out of frame is
-      not productive and cannot encode a receptor.
+      How to read: sort on the share to see the top clonotype. A sequence with a stop codon or out of
+      frame is not productive and cannot encode a receptor.
 
       Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
-    layout: {x: 0, y: 12, w: 8, h: 6}
+    layout: {x: 0, y: 6, w: 8, h: 6}
   - component_type: table
     workflow_tag: oncoanalyser
     data_collection_tag: cider_locus_stats
     use: cider/locus_stats
     columns: [sample, locus, cell_type, reads_total, reads_used, down_sampled, sequences, pass_sequences]
-    section: Immune reference tables
-    tag: oa-im-table-cider-loci
-    index: im-table-cider-loci
+    section: Repertoire reference tables
+    tag: oa-ir-table-loci
+    index: ir-table-loci
     title: IG and TCR loci
     description: >-
-      How many reads and sequences does each locus hold? One row per sample and IG or TCR locus: the reads
-      mapped to it, the reads used to build sequences, the sequences found and the ones that pass.
+      How many reads and sequences does each locus hold? One row per sample and locus (CIDER counts TRA
+      and TRD together): the reads mapped to it, the reads used to build sequences, the sequences found
+      and the ones that pass.
 
-      How to read: the reads used are fewer than the reads mapped after quality filtering and downsampling, and
-      a downsampled locus is biased against the other loci.
+      How to read: in DNA most mapped reads are germline, present in every cell, so a large count is
+      depth and not infiltration. A downsampled locus is biased against the others.
 
       Source: CIDER documentation, https://github.com/hartwigmedical/hmftools/tree/master/cider
-    layout: {x: 0, y: 18, w: 8, h: 6}
+    layout: {x: 0, y: 12, w: 8, h: 6}

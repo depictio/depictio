@@ -7,8 +7,8 @@
       "content_hash": "369ff13f44f44a779cb07e3f46149b97861d9b659b4b1aebde3af1d40c51695c"
     },
     "init/catalog_conformance": {
-      "version": "3.1.1",
-      "content_hash": "595d94875a407467400ce3c88cafaf3bc2ae6e53608c5be7214ef800ec70f38e",
+      "version": "3.2.0",
+      "content_hash": "fb29f2067b94cc6aeaee01ef8975bafa81fc5ba67d08629ec2df847902783e88",
       "catalog": {
         "adapterremoval": "1.1.0",
         "agat": "1.1.1",
@@ -500,7 +500,7 @@
     },
     "nf-core/oncoanalyser/3.0.0": {
       "version": "2.5.0",
-      "content_hash": "dc3cfdd2fd5361b7826eb07a0dec5649412ba9de3d41de2aa72eef43f2da81b6",
+      "content_hash": "23f6a133c2f7cd131ecf00e6db83b9f7155f1af20863cd5857bd82278b3dcc01",
       "catalog": {
         "chord": "1.1.1",
         "cider": "1.0.0",

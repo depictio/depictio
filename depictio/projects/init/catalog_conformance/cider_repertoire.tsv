@@ -1,0 +1,17 @@
+repertoire_id	sample	cell_type	locus_reads	clonotypes	productive_clonotypes	rearranged_reads	top_clone_share	shannon	clonality	median_cdr3_length	hypermutated_share
+PT1.tumor_dna|B cell	PT1.tumor_dna	B cell	18540	2	1	6	0.6666666666666666	0.6365141682948128	0.08170416594551055	15.0	0.0
+PT1.tumor_dna|T cell	PT1.tumor_dna	T cell	23053	12	11	140	0.4	1.7972995352481567	0.27671345907441103	12.5	
+PT1.tumor_rna|B cell	PT1.tumor_rna	B cell	234	3	3	45	0.5111111111111111	1.0236462717837331	0.06823700923212939	11.0	0.5
+PT1.tumor_rna|T cell	PT1.tumor_rna	T cell	1357	12	12	1000	0.4	1.7945707146432501	0.27781161727087256	14.5	
+PT2.tumor_dna|B cell	PT2.tumor_dna	B cell	18121	0	0	0					
+PT2.tumor_dna|T cell	PT2.tumor_dna	T cell	23039	15	15	150	0.12	2.6485248316241177	0.02198089586886709	14.0	
+PT2.tumor_rna|B cell	PT2.tumor_rna	B cell	263	6	6	60	0.35	1.5216913692335459	0.15072787649944042	21.5	0.4
+PT2.tumor_rna|T cell	PT2.tumor_rna	T cell	1252	45	42	900	0.06888888888888889	3.6962691168000683	0.02900004223303554	13.0	
+PT3.tumor_dna|B cell	PT3.tumor_dna	B cell	19635	0	0	0					
+PT3.tumor_dna|T cell	PT3.tumor_dna	T cell	23528	0	0	0					
+PT3.tumor_rna|B cell	PT3.tumor_rna	B cell	237	0	0	0					
+PT3.tumor_rna|T cell	PT3.tumor_rna	T cell	507	0	0	0					
+PT4.tumor_dna|B cell	PT4.tumor_dna	B cell	19255	12	10	220	0.2818181818181818	2.0779704908718153	0.16376315744130787	15.5	0.7777777777777778
+PT4.tumor_dna|T cell	PT4.tumor_dna	T cell	22923	1	1	12	1.0	0.0		14.0	
+PT4.tumor_rna|B cell	PT4.tumor_rna	B cell	1947	28	27	1400	0.2935714285714286	2.6536668185910255	0.20363026624332292	12.0	0.7142857142857143
+PT4.tumor_rna|T cell	PT4.tumor_rna	T cell	491	8	8	120	0.2833333333333333	1.838385249298653	0.1159235725311375	12.5	

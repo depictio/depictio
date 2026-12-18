@@ -1,0 +1,142 @@
+id: cider_repertoire
+name: Immune repertoire
+mode: cider
+description: >-
+  CIDER's immune repertoire per sample and cell type (T cell, B cell): the reads
+  mapped to the loci, the PASS sequences and the reads they hold (the infiltration
+  signal), the share of the top clone, the clonality, the median CDR3 length and,
+  for B cells, the share of hypermutated IGH sequences. A sample without a PASS
+  sequence still has its rows, with zero clonotypes.
+find:
+  path_glob: "**/*.cider.vdj.tsv.gz"
+recipe: cider/repertoire.py
+fixture: repertoire.tsv
+renders_as:
+  - id: rearranged_reads_card
+    component: card
+    column: rearranged_reads
+    aggregation: sum
+    aggregations: [average, max]
+    secondary_layout: composition
+    breakdown_col: cell_type
+    headline: true
+    title: Reads in rearranged receptors
+    caption: reads, by cell type
+    description: >-
+      The hero number is the reads CIDER assigns to PASS sequences, the ones that hold a
+      rearranged receptor, and the bar splits them into T-cell and B-cell reads. It
+      answers how much immune cell signal the sample holds.
+
+      How to read: compare samples of one cohort and one sequence type, read against the
+      sequencing depth. Unlike the reads mapped to a locus, these are not germline copies
+      and do not count the DNA every cell carries.
+
+      Note: CIDER publishes no infiltration score and no cut-off.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: clonotypes_card
+    component: card
+    column: clonotypes
+    aggregation: sum
+    aggregations: [average, max]
+    secondary_layout: composition
+    breakdown_col: cell_type
+    title: Clonotypes
+    caption: PASS sequences, by cell type
+    description: >-
+      The PASS sequences found, split into T-cell and B-cell ones. It answers how many
+      distinct receptors CIDER could build.
+
+      How to read: more sequences mean a broader repertoire, and a sample with none has
+      no receptor signal CIDER could resolve.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: rearranged_reads_bar
+    component: figure
+    visu_type: bar
+    dict_kwargs:
+      x: sample
+      y: rearranged_reads
+      color: cell_type
+      barmode: group
+      labels: {sample: Sample, rearranged_reads: Reads in PASS sequences, cell_type: Cell type}
+    title: Rearranged reads per sample
+    description: >-
+      Each bar is the reads assigned to PASS sequences in one sample, per cell type. It
+      answers which samples hold the most T-cell or B-cell receptor signal.
+
+      How to read: a tall bar is a sample with more infiltrating immune cells, or a deeper
+      sequencing run. Compare DNA with DNA and RNA with RNA.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: clonality_scatter
+    component: advanced_viz
+    kind: scatter_xy
+    roles: {x: rearranged_reads, y: clonality, label: sample, color: cell_type}
+    config:
+      log_x: true
+      x_title: Reads on rearranged sequences (log)
+      y_title: Clonality
+      top_n_labels: 8
+    title: Clonality against signal
+    description: >-
+      Each point is a sample and cell type, with the reads in its PASS sequences across and
+      its clonality up. It answers whether a strong signal comes from one expanded clone
+      or from a broad repertoire.
+
+      How to read: clonality is one minus Pielou's evenness of the clone read shares, 0
+      when every clone is the same size and 1 when one clone holds everything. It is empty
+      below two clonotypes. A point high and to the right is a large, expanded T or B cell
+      response.
+
+      Note: reads are CIDER's abundance estimate, not cell counts.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: top_clone_share_bar
+    component: figure
+    visu_type: bar
+    dict_kwargs:
+      x: sample
+      y: top_clone_share
+      color: cell_type
+      barmode: group
+      labels: {sample: Sample, top_clone_share: Share held by the top clone, cell_type: Cell type}
+    title: Top clone share
+    description: >-
+      Each bar is the share of a sample's PASS reads held by its largest sequence. It
+      answers whether one clone dominates the repertoire.
+
+      How to read: a share near 1 is one clone with few others, and a small share is a
+      diverse repertoire. With few sequences the share is high by construction, so read it
+      next to the clonotype count.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: hypermutated_share_bar
+    component: figure
+    visu_type: bar
+    dict_kwargs:
+      x: sample
+      y: hypermutated_share
+      labels: {sample: Sample, hypermutated_share: Share of hypermutated IGH sequences}
+    title: Hypermutated B-cell sequences
+    description: >-
+      Each bar is the share of a sample's IGH PASS sequences that CIDER calls MUTATED, a V
+      gene identity below 97%. It answers whether the B cells went through the germinal
+      centre, which is where somatic hypermutation happens.
+
+      How to read: a high share points to antigen-experienced B cells. T-cell rows have no
+      value and are left out.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
+  - id: repertoire_table
+    component: table
+    title: Repertoire summary
+    description: >-
+      Each row is a sample and cell type with its reads, PASS sequences, top clone share,
+      clonality, median CDR3 length and hypermutated share. It answers how each repertoire
+      compares at a glance.
+
+      How to read: empty clonality means fewer than two PASS sequences, and an empty
+      hypermutated share means a T-cell row.
+
+      Source: https://raw.githubusercontent.com/hartwigmedical/hmftools/master/cider/README.md
