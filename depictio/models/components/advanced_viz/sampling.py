@@ -124,6 +124,9 @@ KIND_SAMPLING_POLICY: dict[AdvancedVizKind, SamplingPolicy] = {
     # recipe (``max_bins`` guards the request), never by a uniform sample
     # that would leave holes in the profile.
     "cnv_profile": "none",
+    # Bins are the content: a hole in a lane reads as a deletion. The tile
+    # draws at most `max_cells` lanes, and the table is bins x cells.
+    "strandseq": "none",
     # Links are few (fusions, SVs); ``max_links`` guards the request.
     "genome_chord": "none",
     # A karyotype's marks are each a feature the reader may be looking for (one

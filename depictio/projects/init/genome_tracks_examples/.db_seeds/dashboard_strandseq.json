@@ -24,13 +24,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-12T00:00:00.000000",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Cells",
       "order": 3,
       "alignment": "left",
       "vertical_alignment": "center",
       "body": "384 single cells from four HGSVC samples. Lasso cells in the scatter, pick rows in the cell table or choose an SV class in the left panel: the genome browser opens the SV calls of those cells. Click an SV call in the browser to filter the whole dashboard on its cell; click a row of the SV call table to jump to that call.\n",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/genome_tracks_demo"
     },
     {
@@ -76,6 +79,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:counter",
       "icon_color": "teal",
       "title_font_size": "xl",
@@ -125,6 +129,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:check-decagram",
       "icon_color": "green",
       "title_font_size": "xl",
@@ -174,6 +179,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:dna",
       "icon_color": "grape",
       "title_font_size": "xl",
@@ -223,10 +229,66 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-bar",
       "icon_color": "blue",
       "title_font_size": "xl",
       "value_font_size": "xl",
+      "wf_tag": "python/genome_tracks_demo"
+    },
+    {
+      "index": "sseq-strand",
+      "component_type": "advanced_viz",
+      "title": "Strand-seq cells",
+      "workflow_tag": "python/genome_tracks_demo",
+      "data_collection_tag": "strandseq_bins",
+      "wf_id": {
+        "$oid": "946b0f3c1e4a2d7f8e5bca01"
+      },
+      "dc_id": {
+        "$oid": "946b0f3c1e4a2d7f8e5bca16"
+      },
+      "dc_config": {
+        "type": null,
+        "metatype": null,
+        "description": "Per-bin Watson/Crick read counts of 12 cells (1 Mb bins, chr1-22), with strand state and the SV call covering each bin. SIMULATED from the cells' real SV calls and read depth (scripts/generate_strandseq_bins.py), standing in for MosaiCatcher's counts tables",
+        "data_collection_tag": "strandseq_bins",
+        "dc_specific_properties": null,
+        "_id": {
+          "$oid": "946b0f3c1e4a2d7f8e5bca16"
+        }
+      },
+      "cols_json": {},
+      "parent_index": null,
+      "last_updated": "2026-05-12T00:00:00.000000",
+      "description": "Per-bin Watson (above) and Crick (below) reads of each picked cell, its strand state (WW / WC / CC) and the SV call under it. Pick cells in the header or the cell table, drag to select a region, click a lane to filter the dashboard to its cell.",
+      "title_size": "sm",
+      "title_align": "left",
+      "section": "Cell profiles",
+      "viz_kind": "strandseq",
+      "config": {
+        "controls_placement": "header",
+        "viz_kind": "strandseq",
+        "cell_col": "cell",
+        "chr_col": "chrom",
+        "start_col": "start",
+        "end_col": "end",
+        "watson_col": "watson",
+        "crick_col": "crick",
+        "state_col": "state",
+        "sv_col": "sv_call",
+        "sv_color_col": "sv_color",
+        "selection_enabled": true,
+        "selection_column": "cell",
+        "max_cells": 6,
+        "initial_cells": null,
+        "lane_height": 80,
+        "y_scale": "shared",
+        "state_threshold": 0.85,
+        "region_filter_enabled": true,
+        "follow_region_filter": false,
+        "default_region": null
+      },
       "wf_tag": "python/genome_tracks_demo"
     },
     {
@@ -321,11 +383,30 @@
         "start_column": "start",
         "end_column": "end",
         "padding": 1000000,
-        "max_rows": 3
+        "max_rows": 3,
+        "sort_by": "llr_to_ref",
+        "descending": true,
+        "span_top": null,
+        "max_span": 1000000,
+        "label_column": "call_id",
+        "locate_column": null,
+        "frame_gene": false,
+        "rank_track": null,
+        "rank_color_by": null,
+        "mate": null,
+        "name": null,
+        "color": null,
+        "workflow_tag": null,
+        "sample_column": null,
+        "run_column": null,
+        "columns": null,
+        "search_columns": null
       },
+      "show_density": null,
       "track_mode": "filtered",
       "max_tracks": 24,
       "initial_tracks": 10,
+      "initial_categories": [],
       "default_tracks": [],
       "show_annotation": false,
       "ucsc_tracks": [
@@ -338,10 +419,119 @@
       "show_header": true,
       "show_overview": false,
       "track_labels": "offset",
+      "display": {
+        "center_line": false,
+        "feature_mode": "compact"
+      },
+      "variant_color_by": null,
+      "variant_label_by": null,
+      "color_by": null,
+      "color_scale": null,
+      "show_junctions": false,
+      "read_pairs_display": "pileup",
+      "call_stepper": true,
+      "follow_window": true,
+      "auto_height": false,
+      "views": [],
+      "circular_categories": [
+        "sv"
+      ],
       "force_load": false,
       "fetch_size_limit_mb": null,
       "preset": null,
       "config_overrides": {},
+      "wf_tag": "python/genome_tracks_demo"
+    },
+    {
+      "index": "sseq-browser-floating",
+      "component_type": "jbrowse",
+      "title": "SV calls per cell",
+      "workflow_tag": "python/genome_tracks_demo",
+      "data_collection_tag": "sv_tracks",
+      "wf_id": {
+        "$oid": "946b0f3c1e4a2d7f8e5bca01"
+      },
+      "dc_id": {
+        "$oid": "946b0f3c1e4a2d7f8e5bca12"
+      },
+      "dc_config": {
+        "type": null,
+        "metatype": null,
+        "description": "Genome tracks: one bgzipped BED of SV calls per selected cell, coloured by call class",
+        "data_collection_tag": "sv_tracks",
+        "dc_specific_properties": null,
+        "_id": {
+          "$oid": "946b0f3c1e4a2d7f8e5bca12"
+        }
+      },
+      "cols_json": {},
+      "parent_index": null,
+      "last_updated": "2026-05-12T00:00:00.000000",
+      "description": "The SV calls of the cells in view, kept on screen across the tabs",
+      "title_size": "sm",
+      "title_align": "left",
+      "section": null,
+      "assembly": null,
+      "location": null,
+      "locus_from": {
+        "data_collection_tag": "sv_calls",
+        "chrom_column": "chrom",
+        "start_column": "start",
+        "end_column": "end",
+        "padding": 1000000,
+        "max_rows": 3,
+        "sort_by": "llr_to_ref",
+        "descending": true,
+        "span_top": null,
+        "max_span": 1000000,
+        "label_column": "call_id",
+        "locate_column": null,
+        "frame_gene": false,
+        "rank_track": null,
+        "rank_color_by": null,
+        "mate": null,
+        "name": null,
+        "color": null,
+        "workflow_tag": null,
+        "sample_column": null,
+        "run_column": null,
+        "columns": null,
+        "search_columns": null
+      },
+      "show_density": null,
+      "track_mode": "filtered",
+      "max_tracks": 6,
+      "initial_tracks": 3,
+      "initial_categories": [],
+      "default_tracks": [],
+      "show_annotation": false,
+      "ucsc_tracks": [],
+      "selection_enabled": true,
+      "selection_column": "cell",
+      "selection_mode": "feature_click",
+      "show_header": true,
+      "show_overview": false,
+      "track_labels": "offset",
+      "display": null,
+      "variant_color_by": null,
+      "variant_label_by": null,
+      "color_by": null,
+      "color_scale": null,
+      "show_junctions": false,
+      "read_pairs_display": "pileup",
+      "call_stepper": true,
+      "follow_window": true,
+      "auto_height": false,
+      "views": [],
+      "circular_categories": [
+        "sv"
+      ],
+      "force_load": false,
+      "fetch_size_limit_mb": null,
+      "preset": null,
+      "config_overrides": {},
+      "placement": "floating",
+      "floating_initial_state": "compact",
       "wf_tag": "python/genome_tracks_demo"
     },
     {
@@ -380,6 +570,7 @@
       "compact": false,
       "row_selection_enabled": true,
       "row_selection_column": "cell",
+      "row_selection_mode": "multiple",
       "wf_tag": "python/genome_tracks_demo"
     },
     {
@@ -418,6 +609,7 @@
       "compact": false,
       "row_selection_enabled": true,
       "row_selection_column": "call_id",
+      "row_selection_mode": "multiple",
       "wf_tag": "python/genome_tracks_demo"
     },
     {
@@ -458,6 +650,9 @@
       "group": null,
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "icon_name": "mdi:account-multiple",
       "wf_tag": "python/genome_tracks_demo"
     },
@@ -499,6 +694,9 @@
       "group": null,
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "icon_name": "mdi:check-decagram",
       "wf_tag": "python/genome_tracks_demo"
     },
@@ -540,6 +738,9 @@
       "group": null,
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "icon_name": "mdi:dna",
       "wf_tag": "python/genome_tracks_demo"
     }
@@ -621,6 +822,21 @@
       "w": 2,
       "h": 2,
       "static": true
+    },
+    {
+      "i": "box-sseq-strand",
+      "x": 0,
+      "y": 0,
+      "w": 8,
+      "h": 17,
+      "static": false,
+      "resizeHandles": [
+        "se",
+        "s",
+        "e",
+        "sw",
+        "w"
+      ]
     },
     {
       "i": "box-sseq-scatter",
@@ -729,6 +945,7 @@
   "main_tab_name": "Strand-seq",
   "tab_icon": "mdi:dna",
   "tab_icon_color": "teal",
+  "tab_group": null,
   "parent_dashboard_title": null,
   "filter_sections": [
     {
@@ -738,7 +955,14 @@
       "description": "Which single cells to look at",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "SV calls",
@@ -747,7 +971,14 @@
       "description": "Show the cells carrying a class of structural variant",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
   "grid_sections": [
@@ -758,7 +989,30 @@
       "description": "Cell quality: ASHLEYS keeps the good Strand-seq libraries for SV calling",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
+    },
+    {
+      "name": "Cell profiles",
+      "icon": "mdi:dna",
+      "color": "orange",
+      "description": "Watson above, Crick below: strand states and SV calls of the picked cells",
+      "collapsed": false,
+      "persistent": false,
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Genome browser",
@@ -767,7 +1021,14 @@
       "description": "Pick cells on the left, see their SV calls on the right (8p23.1 inversion)",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Tables",
@@ -776,9 +1037,25 @@
       "description": "Pick a cell or an SV call to open it in the browser",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
   "funnel_filtering": true,
-  "brand_theme": null
+  "brand_theme": null,
+  "category_colors": null,
+  "filter_panel_default": "open",
+  "content_width_default": "full",
+  "show_tab_header": true,
+  "open_with_defaults": false,
+  "show_guide": true,
+  "guide_intro": "",
+  "advanced_viz_controls": "popover",
+  "autofit": true
 }

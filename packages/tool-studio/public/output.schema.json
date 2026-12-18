@@ -326,6 +326,7 @@
                 "group_compare",
                 "transcript_structure",
                 "cnv_profile",
+                "strandseq",
                 "genome_chord",
                 "record_card",
                 "parallel_coordinates",

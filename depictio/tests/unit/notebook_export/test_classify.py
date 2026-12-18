@@ -45,6 +45,7 @@ def test_every_advanced_viz_kind_has_an_explicit_rendering_verdict():
 # so a table edit that flips one is a visible, reviewed change.
 NOT_PLOTLY = {
     "genome_view",
+    "strandseq",
     "genome_chord",
     "ideogram",
     "record_card",
@@ -65,6 +66,7 @@ NOT_PLOTLY = {
 # or static markup (HTML, SVG).
 NATIVE_OUTPUT = {
     "genome_view": "interactive",
+    "strandseq": "interactive",
     "genome_chord": "interactive",
     "ideogram": "interactive",
     "record_card": "static",

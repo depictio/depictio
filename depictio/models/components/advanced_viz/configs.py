@@ -3629,6 +3629,161 @@ class GenomeChordConfig(_BaseVizConfig):
     )
 
 
+class StrandseqConfig(_BaseVizConfig):
+    """Strand-seq cells on a genome axis (GenomeSpy): Watson above, Crick below.
+
+    One lane per picked cell on a shared chromosome-aware axis. Each lane draws
+    the cell's binned read counts mirrored around a baseline (Watson reads up,
+    Crick reads down), under it a strand-state ribbon (WW / WC / CC) and, when
+    the table carries them, a lane of structural-variant calls coloured by
+    class. Rows are bins: ``cell``, ``chr``, ``start``, ``end``, ``watson``,
+    ``crick``, plus the optional ``state`` / ``sv`` / ``sv_color`` annotations
+    of the MosaiCatcher outputs (see ``docs/design/strandseq-visualisation.md``).
+
+    Without ``state_col`` the ribbon is derived from the counts (the strand
+    carrying at least ``state_threshold`` of a bin's reads gives WW or CC, the
+    rest WC). A tile binds one data collection, so the SV lane reads the
+    per-bin annotation columns, not a second table; the per-cell SV BED tracks
+    of a ``jbrowse`` tile stay the locus-level view of the same calls.
+    """
+
+    viz_kind: Literal["strandseq"] = "strandseq"
+
+    cell_col: str = Field(default="cell", description="Column with the single-cell library id")
+    chr_col: str = Field(default="chrom", description="Column with the chromosome / contig name")
+    start_col: str = Field(default="start", description="Column with the bin start (0-based, bp)")
+    end_col: str = Field(default="end", description="Column with the bin end (bp)")
+    watson_col: str = Field(
+        default="watson", description="Column with the Watson (minus-strand) read count per bin"
+    )
+    crick_col: str = Field(
+        default="crick", description="Column with the Crick (plus-strand) read count per bin"
+    )
+    state_col: str | None = Field(
+        default=None,
+        description=(
+            "Optional column with the strand state of the bin (WW, WC or CC). "
+            "Derived from the counts when unbound."
+        ),
+    )
+    sv_col: str | None = Field(
+        default=None,
+        description=(
+            "Optional column with the SV call covering the bin (e.g. inv_h1, "
+            "del_hom); empty when none. Adds the SV lane under each cell."
+        ),
+    )
+    sv_color_col: str | None = Field(
+        default=None,
+        description=(
+            "Optional column with the colour of the SV call (a CSS colour, "
+            "MosaiCatcher's own). Without it the classes wear the categorical palette."
+        ),
+    )
+    selection_enabled: bool = Field(
+        default=False,
+        description=(
+            "Let a click on a cell's lane emit a dashboard filter on that cell, "
+            "which a cells table or a genome browser of the dashboard follows."
+        ),
+    )
+    selection_column: str | None = Field(
+        default=None,
+        description="Column the click filters on (default: the cell column)",
+    )
+
+    max_cells: int = Field(
+        default=8,
+        ge=1,
+        le=24,
+        description=(
+            "Lanes drawn at once. Capped at 24: every lane lives in one GenomeSpy "
+            "embed (one WebGL context) and a lane under ~40 px is unreadable."
+        ),
+    )
+    initial_cells: list[str] | None = Field(
+        default=None,
+        description="Cells shown when the tile opens, in this order. Default: the first ``max_cells``.",
+    )
+    lane_height: int = Field(
+        default=96, ge=48, le=240, description="Height of one cell's counts lane, in px"
+    )
+    y_scale: Literal["shared", "per_cell"] = Field(
+        default="shared",
+        description=(
+            "``shared`` puts every lane on the highest count of the picked cells "
+            "(comparable depth); ``per_cell`` fits each lane to its own counts."
+        ),
+    )
+    state_threshold: float = Field(
+        default=0.85,
+        gt=0.5,
+        le=1.0,
+        description=(
+            "Derived strand state: a bin is WW (or CC) when that strand carries at "
+            "least this fraction of its reads, else WC."
+        ),
+    )
+    region_filter_enabled: bool = Field(
+        default=True,
+        description="Let a brush on the genome axis filter the dashboard to the region",
+    )
+    follow_region_filter: bool = Field(
+        default=False, description="Zoom to an incoming region filter instead of the whole genome"
+    )
+    default_region: str | None = Field(
+        default=None,
+        description="Locus the tile opens on (``chr8:6,000,000-14,000,000``); default: whole genome",
+    )
+
+    @model_validator(mode="after")
+    def _check_roles(self) -> "StrandseqConfig":
+        bound = {
+            "cell_col": self.cell_col,
+            "chr_col": self.chr_col,
+            "start_col": self.start_col,
+            "end_col": self.end_col,
+            "watson_col": self.watson_col,
+            "crick_col": self.crick_col,
+            "state_col": self.state_col,
+            "sv_col": self.sv_col,
+            "sv_color_col": self.sv_color_col,
+        }
+        seen: dict[str, str] = {}
+        for field, col in bound.items():
+            if not col:
+                continue
+            if col in seen:
+                raise ValueError(
+                    f"{field} and {seen[col]} both bind column {col!r}: each role needs "
+                    "its own column (Watson and Crick counts are two columns)"
+                )
+            seen[col] = field
+        if self.sv_color_col and not self.sv_col:
+            raise ValueError("sv_color_col needs sv_col: the colour belongs to the SV call")
+        if self.initial_cells is not None:
+            if len(set(self.initial_cells)) != len(self.initial_cells):
+                raise ValueError("initial_cells lists a cell twice")
+            if len(self.initial_cells) > self.max_cells:
+                raise ValueError(
+                    f"initial_cells has {len(self.initial_cells)} cells, more than "
+                    f"max_cells={self.max_cells}"
+                )
+        return self
+
+    @field_validator("default_region")
+    @classmethod
+    def _check_default_region(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if not _is_locus_text(value):
+            raise ValueError(
+                f"default_region {value!r} is not a locus. Write it as "
+                "'chr8:6,000,000-14,000,000', 'chr8' or 'chr8:7000000'"
+            )
+        return value
+
+
 class IdeogramConfig(_BaseVizConfig):
     """A karyotype browser: one bar per chromosome, glyphs or density bins on each.
 
@@ -6275,6 +6430,7 @@ _VizConfigUnion = Annotated[
     | KneePlotConfig
     | DamageProfileConfig
     | GenomeViewConfig
+    | StrandseqConfig
     | GroupCompareConfig
     | TranscriptStructureConfig
     | CnvProfileConfig

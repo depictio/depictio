@@ -32,6 +32,10 @@ grid_sections:
     icon: 'mdi:counter'
     color: 'teal'
     description: 'Cell quality: ASHLEYS keeps the good Strand-seq libraries for SV calling'
+  - name: 'Cell profiles'
+    icon: 'mdi:dna'
+    color: 'orange'
+    description: 'Watson above, Crick below: strand states and SV calls of the picked cells'
   - name: 'Genome browser'
     icon: 'mdi:dna'
     color: 'grape'
@@ -105,6 +109,34 @@ components:
     title: 'Good reads per cell'
     display: { icon_name: 'mdi:chart-bar', icon_color: 'blue', title_font_size: xl, value_font_size: xl }
     layout: { x: 6, y: 2, w: 2, h: 2 }
+
+  - tag: sseq-strand
+    index: sseq-strand
+    component_type: advanced_viz
+    section: 'Cell profiles'
+    workflow_tag: python/genome_tracks_demo
+    data_collection_tag: strandseq_bins
+    viz_kind: strandseq
+    title: 'Strand-seq cells'
+    description: 'Per-bin Watson (above) and Crick (below) reads of each picked cell, its strand state (WW / WC / CC) and the SV call under it. Pick cells in the header or the cell table, drag to select a region, click a lane to filter the dashboard to its cell.'
+    config:
+      viz_kind: strandseq
+      controls_placement: header
+      cell_col: cell
+      chr_col: chrom
+      start_col: start
+      end_col: end
+      watson_col: watson
+      crick_col: crick
+      state_col: state
+      sv_col: sv_call
+      sv_color_col: sv_color
+      selection_enabled: true
+      selection_column: cell
+      max_cells: 6
+      lane_height: 80
+      y_scale: shared
+    layout: { x: 0, y: 0, w: 8, h: 17 }
 
   - tag: sseq-scatter
     index: sseq-scatter

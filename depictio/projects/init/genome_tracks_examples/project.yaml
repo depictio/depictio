@@ -139,6 +139,31 @@ workflows:
               n_sv_calls: "Calls in the file"
               sv_classes: "Call classes present"
 
+      - id: "946b0f3c1e4a2d7f8e5bca16"
+        data_collection_tag: "strandseq_bins"
+        description: "Per-bin Watson/Crick read counts of 12 cells (1 Mb bins, chr1-22), with strand state and the SV call covering each bin. SIMULATED from the cells' real SV calls and read depth (scripts/generate_strandseq_bins.py), standing in for MosaiCatcher's counts tables"
+        config:
+          type: "Table"
+          metatype: "Aggregate"
+          scan:
+            mode: "single"
+            scan_parameters:
+              filename: "/app/depictio/projects/init/genome_tracks_examples/data/strandseq/bins.tsv.gz"
+          dc_specific_properties:
+            format: "TSV"
+            polars_kwargs:
+              separator: "\t"
+            columns_description:
+              cell: "Single-cell library id"
+              chrom: "Chromosome"
+              start: "Bin start (0-based)"
+              end: "Bin end"
+              watson: "Watson (minus-strand) reads in the bin"
+              crick: "Crick (plus-strand) reads in the bin"
+              state: "Strand state of the bin: WW, WC or CC"
+              sv_call: "Best-supported SV call covering the bin (empty when none)"
+              sv_color: "MosaiCatcher colour of that call"
+
       - id: "946b0f3c1e4a2d7f8e5bca13"
         data_collection_tag: "samples"
         description: "One row per sample: mapping, coverage, variant counts and Pangolin lineage"
@@ -261,6 +286,22 @@ links:
       resolver: "direct"
       target_field: "cell"
     description: "Show the tracks of the cells a picked SV call was made in"
+  - source_dc_id: "946b0f3c1e4a2d7f8e5bca10"
+    source_column: "cell"
+    target_dc_id: "946b0f3c1e4a2d7f8e5bca16"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "cell"
+    description: "Show the Strand-seq lanes of the picked cells"
+  - source_dc_id: "946b0f3c1e4a2d7f8e5bca16"
+    source_column: "cell"
+    target_dc_id: "946b0f3c1e4a2d7f8e5bca10"
+    target_type: "table"
+    link_config:
+      resolver: "direct"
+      target_field: "cell"
+    description: "Pick the cell whose lane is clicked"
   # SARS-CoV-2: samples <-> tracks, variants -> tracks / samples.
   - source_dc_id: "946b0f3c1e4a2d7f8e5bca13"
     source_column: "sample"

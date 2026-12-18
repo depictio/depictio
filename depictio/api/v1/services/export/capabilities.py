@@ -88,6 +88,10 @@ HTML_UNAVAILABLE_KINDS: dict[str, str] = {
         "The genome view draws with GenomeSpy, which fetches its annotation tracks "
         "itself, so it cannot be taken offline. Open the dashboard instead."
     ),
+    "strandseq": (
+        "The Strand-seq view draws with GenomeSpy, which the offline page does not "
+        "carry. Open the dashboard instead."
+    ),
     "contact_map": (
         "A contact map computes each zoom window on the server as it is explored, so "
         "no offline page can stand for it. Open the dashboard instead."
@@ -181,6 +185,7 @@ AV_JSON_SOURCE: dict[str, AvJsonSource] = {
     "knee_plot": "client_only",
     "damage_profile": "client_only",
     "genome_view": "client_only",
+    "strandseq": "client_only",
     "group_compare": "client_only",
     "transcript_structure": "client_only",
     "cnv_profile": "client_only",
@@ -326,6 +331,13 @@ SERVERLESS_KINDS: dict[str, ServerlessCapability] = {
             "ranked_table",
         )
     },
+    # GenomeSpy lanes over bins x cells: the static runtime has no strand-seq
+    # mount yet (phase 2 in docs/design/strandseq-visualisation.md).
+    "strandseq": ServerlessCapability(
+        "omitted",
+        "data",
+        "the Strand-seq view has no offline runtime yet; open the dashboard to use it",
+    ),
     "coverage_track": ServerlessCapability("live", "compute_live"),
     **{
         kind: ServerlessCapability("frozen", "celery", _CELERY_REASON.format(kind=kind))

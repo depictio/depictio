@@ -418,6 +418,115 @@ register(
 
 
 # ---------------------------------------------------------------------------
+# strandseq (Watson above / Crick below, one lane per cell)
+# ---------------------------------------------------------------------------
+
+# Mantine orange.7 / teal.7: the Watson / Crick pair of the Strand-seq literature.
+STRAND_WATSON = "#e8590c"
+STRAND_CRICK = "#0ca678"
+STRAND_STATE_COLOURS = {"WW": STRAND_WATSON, "WC": "#adb5bd", "CC": STRAND_CRICK}
+
+
+def _strandseq(tile: Tile) -> Any:
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    cfg = tile.config
+    cell_c, chr_c = cfg.get("cell_col"), cfg.get("chr_col")
+    st_c, en_c = cfg.get("start_col"), cfg.get("end_col")
+    w_c, c_c = cfg.get("watson_col"), cfg.get("crick_col")
+    df = require(
+        tile.rows([cell_c, chr_c, st_c, en_c, w_c, c_c], full_load=True),
+        cell_c,
+        chr_c,
+        st_c,
+        w_c,
+        c_c,
+    )
+    cap = max(1, min(24, int(cfg.get("max_cells") or 8)))
+    initial = [c for c in (cfg.get("initial_cells") or []) if c]
+    present = list(dict.fromkeys(str(c) for c in df[cell_c].to_list() if c is not None))
+    cells = ([c for c in initial if c in present] or present)[:cap]
+    if not cells:
+        raise NothingToDraw("the table has no cells")
+    df = df.filter(pl.col(cell_c).cast(pl.Utf8).is_in(cells))
+    axis = GenomeAxis(chrom_sizes(df, chr_c, [st_c, en_c], None))
+    fig = make_subplots(
+        rows=len(cells),
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.02,
+        row_titles=None,
+        subplot_titles=None,
+    )
+    for r, cell in enumerate(cells, start=1):
+        part = df.filter(pl.col(cell_c).cast(pl.Utf8) == cell)
+        xs, ws, cs, widths = [], [], [], []
+        for chrom, a, b, w, c in zip(
+            part[chr_c].to_list(),
+            part[st_c].to_list(),
+            part[en_c].to_list() if en_c in part.columns else part[st_c].to_list(),
+            part[w_c].to_list(),
+            part[c_c].to_list(),
+            strict=False,
+        ):
+            x0, x1 = axis.x(chrom, a), axis.x(chrom, b)
+            if x0 is None or x1 is None or w is None or c is None:
+                continue
+            xs.append((x0 + x1) / 2)
+            widths.append(max(x1 - x0, 1.0))
+            ws.append(float(w))
+            cs.append(-float(c))
+        fig.add_trace(
+            go.Bar(
+                x=xs,
+                y=ws,
+                width=widths,
+                marker_color=STRAND_WATSON,
+                name="Watson",
+                legendgroup="w",
+                showlegend=r == 1,
+                marker_line_width=0,
+            ),
+            row=r,
+            col=1,
+        )
+        fig.add_trace(
+            go.Bar(
+                x=xs,
+                y=cs,
+                width=widths,
+                marker_color=STRAND_CRICK,
+                name="Crick",
+                legendgroup="c",
+                showlegend=r == 1,
+                marker_line_width=0,
+            ),
+            row=r,
+            col=1,
+        )
+        fig.update_yaxes(title_text=cell, title_font_size=9, row=r, col=1)
+    fig.update_layout(barmode="relative", bargap=0, height=max(260, 110 * len(cells) + 60))
+    axis.decorate(fig, rows=len(cells))
+    more = max(0, len(present) - len(cells))
+    sub = f"{len(cells)} cells, Watson above and Crick below the baseline"
+    if more:
+        sub += f"; {more} more cells in the live view"
+    sub += "; strand states and SV calls are drawn live"
+    return figure_result(tile, fig, sub=sub)
+
+
+register(
+    NativeRenderer(
+        kind="strandseq",
+        output="interactive",
+        how="a Plotly figure of the picked cells' mirrored Watson / Crick counts",
+        render=_strandseq,
+    )
+)
+
+
+# ---------------------------------------------------------------------------
 # cnv_profile (the GenomeSpy `locus` view)
 # ---------------------------------------------------------------------------
 
