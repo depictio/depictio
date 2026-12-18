@@ -1409,35 +1409,6 @@ const EditorApp: React.FC = () => {
   );
 
   /**
-   * Persist the dashboard-wide default placement of advanced-viz controls.
-   * Same save-now pattern as the funnel toggle; a tile that states its own
-   * `controls_placement` is unaffected, which is what makes this a default
-   * rather than an override.
-   */
-  const handleAdvancedVizControls = useCallback(
-    async (placement: ControlsPlacement) => {
-      if (!dashboardId) return;
-      const cur = dashboardRef.current;
-      if (!cur) return;
-      const next = { ...cur, advanced_viz_controls: placement };
-      if (saveTimer.current) {
-        clearTimeout(saveTimer.current);
-        saveTimer.current = null;
-      }
-      applyDashboard(next);
-      setSaveStatus('saving');
-      try {
-        await saveDashboard(dashboardId, next);
-        setSaveStatus('saved');
-      } catch (err) {
-        console.error('[EditorApp] controls placement save failed:', err);
-        setSaveStatus('error');
-      }
-    },
-    [dashboardId, applyDashboard],
-  );
-
-  /**
    * Persist the dashboard-wide autofit switch. Same save-now pattern: the
    * whole grid re-lays out on the answer, so it should not sit in a debounce
    * behind an unrelated layout nudge.
@@ -3288,7 +3259,6 @@ const EditorApp: React.FC = () => {
         onClose={closeSettings}
         dashboard={dashboard}
         onToggleFunnelFiltering={handleToggleFunnelFiltering}
-        onChangeAdvancedVizControls={handleAdvancedVizControls}
         onToggleAutofit={handleToggleAutofit}
         onChangeBrandTheme={handleBrandThemeChange}
         onUploadLogo={handleUploadLogo}

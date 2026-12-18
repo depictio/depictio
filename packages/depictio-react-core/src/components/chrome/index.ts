@@ -93,3 +93,4 @@ export function wrapWithChrome(
     },
   );
 }
+export { default as MoreActions } from './MoreActions';

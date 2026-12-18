@@ -40,6 +40,40 @@ import type { CommentsView } from '../../store/useUiStore';
 import type { CurrentUser } from '../../hooks/useCurrentUser';
 import { focusComponent } from '../../lib/focusComponent';
 import ThreadCard from './ThreadCard';
+import type { DashboardPermissions } from 'depictio-react-core';
+import { useNotesEditor } from '../notes/useNotesEditor';
+import NotesEditorSurface, { NotesSaveStatusIndicator } from '../notes/NotesEditorSurface';
+import '../notes/notesSurface.css';
+
+/** The dashboard's notes, as the first tab of the panel. */
+export interface DashboardNotesInput {
+  initialContent: string;
+  permissions?: DashboardPermissions;
+}
+
+const NotesTab: React.FC<{ dashboardId: string; notes: DashboardNotesInput }> = ({
+  dashboardId,
+  notes,
+}) => {
+  const { editor, canEdit, status, savedAt } = useNotesEditor(
+    dashboardId,
+    notes.initialContent,
+    notes.permissions,
+  );
+  return (
+    <Stack gap={6} style={{ flex: 1, minHeight: 0 }} data-testid="drawer-notes">
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="xs" c="dimmed">
+          Notes and documentation for the whole dashboard.
+        </Text>
+        <NotesSaveStatusIndicator status={status} savedAt={savedAt} canEdit={canEdit} />
+      </Group>
+      <Box style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <NotesEditorSurface editor={editor} canEdit={canEdit} />
+      </Box>
+    </Stack>
+  );
+};
 import { buildViewState, componentLabel, selectionHint } from './viewState';
 
 /** Matches the dashboard header, so the drawer docks below it. */
@@ -68,6 +102,8 @@ export interface CommentsDrawerProps {
   onCreated: (thread: CommentThread) => void;
   onChanged: (thread: CommentThread) => void;
   onDeleted: (threadId: string) => void;
+  /** The dashboard's notes: shown as the panel's first tab when given. */
+  notes?: DashboardNotesInput;
 }
 
 const STATUS_CHIPS: { value: StatusFilter; label: string; icon: string; color: string }[] = [
@@ -191,6 +227,7 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   onCreated,
   onChanged,
   onDeleted,
+  notes,
 }) => {
   const opened = useUiStore((s) => s.commentsOpen);
   const scope = useUiStore((s) => s.commentsScope);
@@ -200,7 +237,11 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   const setScope = useUiStore((s) => s.setCommentsScope);
   const openComments = useUiStore((s) => s.openComments);
   const setFocusedThread = useUiStore((s) => s.setFocusedThread);
-  const view = useUiStore((s) => s.commentsView);
+  const storedView = useUiStore((s) => s.commentsView);
+  // Without notes there is no Notes tab to show.
+  const view: CommentsView = storedView === 'notes' && !notes ? 'comments' : storedView;
+  const shownView = view;
+  const showNotes = view === 'notes';
   const setView = useUiStore((s) => s.setCommentsView);
   const editingAnnotationId = useUiStore((s) => s.editingAnnotationThreadId);
   const scrollRequest = useUiStore((s) => s.threadScrollRequest);
@@ -237,7 +278,7 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   // Figure annotations and plain comments are listed apart; the view counts
   // follow the scope and the status chips, like the list itself.
   const viewCounts = useMemo(() => {
-    const c: Record<CommentsView, number> = { comments: 0, annotations: 0 };
+    const c: Record<CommentsView, number> = { notes: 0, comments: 0, annotations: 0 };
     inScope.forEach((t) => {
       if ((statuses as string[]).includes(t.status)) c[t.annotation ? 'annotations' : 'comments'] += 1;
     });
@@ -488,7 +529,7 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       value={value}
       leftSection={<Icon icon={icon} width={16} />}
       rightSection={
-        <Badge size="sm" variant="light" circle color={view === value ? undefined : 'gray'}>
+        value === 'notes' ? null : <Badge size="sm" variant="light" circle color={view === value ? undefined : 'gray'}>
           {viewCounts[value]}
         </Badge>
       }
@@ -654,22 +695,30 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         <Group gap="xs">
           <Icon icon="mdi:comment-text-multiple-outline" width={20} height={20} />
           <Text fw={600} size="md">
-            Comments
+            {notes ? 'Notes & comments' : 'Comments'}
           </Text>
         </Group>
       }
       data-testid="comments-drawer"
     >
       <Stack gap="sm" style={{ flex: 1, minHeight: 0 }}>
-        {scopeLine}
+        {showNotes ? null : scopeLine}
 
-        <Tabs value={view} onChange={(v) => v && setView(v as CommentsView)}>
-          <Tabs.List grow aria-label="Show comments or figure annotations">
+        <Tabs
+          value={shownView}
+          onChange={(v) => v && setView(v as CommentsView)}
+          // Three tabs fit one line of the 420px panel.
+          styles={{ tab: { paddingInline: 8, fontSize: 'var(--mantine-font-size-sm)' } }}
+        >
+          <Tabs.List grow aria-label="Show notes, comments or figure annotations">
+            {notes ? tabLabel('notes', 'Notes', 'material-symbols:edit-note') : null}
             {tabLabel('comments', 'Comments', 'mdi:comment-text-outline')}
             {tabLabel('annotations', 'Annotations', 'mdi:draw')}
           </Tabs.List>
         </Tabs>
 
+        {showNotes && notes ? <NotesTab dashboardId={dashboardId} notes={notes} /> : null}
+        <Stack gap="sm" style={{ flex: 1, minHeight: 0, display: showNotes ? 'none' : 'flex' }}>
         {statusFilter}
 
         <ScrollArea
@@ -687,6 +736,7 @@ const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         >
           {footer}
         </Box>
+        </Stack>
       </Stack>
     </Drawer>
   );

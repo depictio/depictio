@@ -4,78 +4,17 @@ import {
   CONTROLS_PLACEMENTS,
   formatRegion,
   genomeRegionEcho,
-  inlineLayoutFor,
   isControlsPlacement,
-  nextPlacement,
-  resolveControlsPlacement,
   selectionEcho,
 } from './controlsPlacement';
 import type { InteractiveFilter } from '../../api';
 
-describe('resolveControlsPlacement', () => {
-  it('defaults to the popover, which is what every tile did before', () => {
-    expect(resolveControlsPlacement(undefined)).toBe('popover');
-    expect(resolveControlsPlacement({})).toBe('popover');
-  });
-
-  it('takes the dashboard default when the tile says nothing', () => {
-    expect(resolveControlsPlacement({}, 'header')).toBe('header');
-    expect(resolveControlsPlacement(undefined, 'rail')).toBe('rail');
-  });
-
-  it("lets the tile's own config win over the dashboard default", () => {
-    expect(resolveControlsPlacement({ controls_placement: 'rail' }, 'header')).toBe('rail');
-    expect(resolveControlsPlacement({ controls_placement: 'popover' }, 'rail')).toBe('popover');
-  });
-
-  it('ignores values that are not placements, on either level', () => {
-    expect(resolveControlsPlacement({ controls_placement: 'sidebar' }, 'header')).toBe('header');
-    expect(resolveControlsPlacement({}, 'sidebar')).toBe('popover');
-    expect(resolveControlsPlacement({ controls_placement: 3 })).toBe('popover');
-  });
-
+describe('isControlsPlacement', () => {
   it('recognises exactly the three placements', () => {
+    expect(CONTROLS_PLACEMENTS).toEqual(['popover', 'rail', 'header']);
     expect(CONTROLS_PLACEMENTS.every(isControlsPlacement)).toBe(true);
     expect(isControlsPlacement('drawer')).toBe(false);
     expect(isControlsPlacement(null)).toBe(false);
-  });
-});
-
-describe('nextPlacement', () => {
-  it('cycles popover -> rail -> header -> popover', () => {
-    expect(nextPlacement('popover')).toBe('rail');
-    expect(nextPlacement('rail')).toBe('header');
-    expect(nextPlacement('header')).toBe('popover');
-  });
-
-  it('pins to the vertical rail first', () => {
-    expect(CONTROLS_PLACEMENTS).toEqual(['popover', 'rail', 'header']);
-  });
-});
-
-describe('inlineLayoutFor', () => {
-  it('draws nothing inline on the popover placement', () => {
-    expect(inlineLayoutFor('popover', 900, true)).toBe('none');
-  });
-
-  it('draws nothing when the renderer published no controls', () => {
-    expect(inlineLayoutFor('header', 900, false)).toBe('none');
-    expect(inlineLayoutFor('rail', 900, false)).toBe('none');
-  });
-
-  it('puts the strip under the title at any width', () => {
-    expect(inlineLayoutFor('header', 200, true)).toBe('header');
-    expect(inlineLayoutFor('header', 1400, true)).toBe('header');
-  });
-
-  it('only puts the rail beside the plot on a wide enough tile', () => {
-    expect(inlineLayoutFor('rail', 479, true)).toBe('rail-below');
-    expect(inlineLayoutFor('rail', 480, true)).toBe('rail-side');
-    expect(inlineLayoutFor('rail', 1200, true)).toBe('rail-side');
-  });
-
-  it('starts the rail below the plot while the width is unmeasured', () => {
-    expect(inlineLayoutFor('rail', null, true)).toBe('rail-below');
   });
 });
 

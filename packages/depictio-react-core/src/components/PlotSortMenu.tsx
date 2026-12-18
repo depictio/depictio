@@ -115,4 +115,6 @@ const PlotSortMenu: React.FC<PlotSortMenuProps> = ({ tileAction = false, ...item
   );
 };
 
+// Stays in the tile's action row instead of the "More" list.
+Object.assign(PlotSortMenu, { tileSlot: 'view' });
 export default PlotSortMenu;

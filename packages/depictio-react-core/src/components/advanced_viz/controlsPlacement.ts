@@ -1,84 +1,26 @@
 import type { InteractiveFilter } from '../../api';
 
 /**
- * Where a framed advanced-viz renderer's controls are drawn, and the rules
- * that decide it.
+ * The tile-controls placement values the config and the dashboard setting
+ * still accept, and the strings a tile echoes under its title.
  *
- * Pure logic, kept out of `AdvancedVizInlineControls.tsx` for the same reason
- * as `kneeThinning` or `upsetHover`: the vitest suite runs in a node
- * environment with no DOM, so anything it covers must be importable without
- * React or Mantine.
+ * Pure logic, kept out of the React files for the same reason as
+ * `kneeThinning` or `upsetHover`: the vitest suite runs in a node environment
+ * with no DOM, so anything it covers must be importable without React or
+ * Mantine.
  *
- * `popover` is what every tile did before this existed: both tiers behind the
- * Settings ActionIcon in the chrome row. The two inline placements put the
- * controls next to what they drive. The choice itself is made in the header
- * of the controls block, wherever that block is drawn.
- *
- *  - `header`: the encoding tier (`primaryControls`) as a compact strip under
- *    the title; the cosmetic tier stays in the popover. A renderer with no
- *    encoding tier has its cosmetic controls promoted into the strip instead
- *    (see `frameTiers.ts`), so the pin always changes something visible.
- *  - `rail`: both tiers in a column beside the plot when the tile is wide
- *    enough for one, under the plot when it is not.
+ * The placement itself no longer changes anything: a tile's settings are
+ * always its chips and panel (`controls/VizChips.tsx`). The type and the
+ * validator stay because the dashboard settings drawer and the report editor
+ * still read and write the value.
  */
 export type ControlsPlacement = 'popover' | 'rail' | 'header';
 
-/**
- * The values the config accepts, in the order the placement picker lists them
- * and cycles through. `rail` comes right after `popover`: pinning a tile's
- * controls puts them in a vertical column first, where a list of labelled
- * rows reads best; the strip under the title is the third choice.
- */
+/** The values the config accepts. */
 export const CONTROLS_PLACEMENTS: readonly ControlsPlacement[] = ['popover', 'rail', 'header'];
 
 export function isControlsPlacement(value: unknown): value is ControlsPlacement {
   return typeof value === 'string' && (CONTROLS_PLACEMENTS as readonly string[]).includes(value);
-}
-
-/**
- * The placement a tile ends up with: its own config wins, the dashboard-level
- * default applies when the tile says nothing, and `popover` is the floor.
- */
-export function resolveControlsPlacement(
-  config: unknown,
-  dashboardDefault?: unknown,
-): ControlsPlacement {
-  const own = (config as Record<string, unknown> | undefined)?.controls_placement;
-  if (isControlsPlacement(own)) return own;
-  if (isControlsPlacement(dashboardDefault)) return dashboardDefault;
-  return 'popover';
-}
-
-/** The next placement in the cycle: popover, then rail, then header. */
-export function nextPlacement(current: ControlsPlacement): ControlsPlacement {
-  const i = CONTROLS_PLACEMENTS.indexOf(current);
-  return CONTROLS_PLACEMENTS[(i + 1) % CONTROLS_PLACEMENTS.length];
-}
-
-/** Width of the side rail, and the frame width below which it moves under the
- *  plot. ~480px is a 4-column tile on the standard 8-column grid: narrower
- *  than that, a 220px rail leaves the figure too little to be worth reading. */
-export const RAIL_WIDTH_PX = 220;
-export const RAIL_MIN_FRAME_WIDTH_PX = 480;
-
-export type InlineLayout = 'none' | 'header' | 'rail-side' | 'rail-below';
-
-/**
- * Which inline area the frame draws, from the placement and the measured frame
- * width. `null` width means "not measured yet": a rail starts below the plot
- * and moves beside it once the observer reports, which never hides controls.
- */
-export function inlineLayoutFor(
-  placement: ControlsPlacement,
-  frameWidth: number | null,
-  hasInlineControls: boolean,
-): InlineLayout {
-  if (!hasInlineControls) return 'none';
-  if (placement === 'header') return 'header';
-  if (placement === 'rail') {
-    return (frameWidth ?? 0) >= RAIL_MIN_FRAME_WIDTH_PX ? 'rail-side' : 'rail-below';
-  }
-  return 'none';
 }
 
 /** `55000000` -> `55,000,000`, and an open-ended contig as the bare chromosome. */

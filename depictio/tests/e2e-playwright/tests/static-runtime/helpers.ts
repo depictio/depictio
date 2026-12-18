@@ -10,7 +10,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 import { test } from "@playwright/test";
 
 const REPO_ROOT = resolve(__dirname, "../../../../..");
@@ -246,4 +246,30 @@ export function combinedUrl(
   defaultView: "report" | "dashboard" = "report",
 ): string {
   return runtimeReportUrl(initialFilters, defaultView);
+}
+
+/**
+ * Picks `value` in an advanced viz setting named `label`. The setting is a chip
+ * in the tile's "Plot settings" bar: a short list opens as a menu, a long one
+ * as a popover holding the real Select. A chip that did not fit the bar is in
+ * the "All settings" panel instead.
+ */
+export async function pickVizSetting(
+  page: Page,
+  tileLocator: Locator,
+  label: string,
+  value: string,
+): Promise<void> {
+  const chip = tileLocator.getByRole("button", { name: new RegExp(`^${label}: `) });
+  if (await chip.isVisible().catch(() => false)) await chip.click();
+  else await tileLocator.getByTestId("viz-settings-button").first().click();
+  const item = page.getByRole("menuitem", { name: value, exact: true });
+  const input = page.getByRole("textbox", { name: label });
+  await item.or(input).first().waitFor();
+  if (await item.isVisible()) {
+    await item.click();
+    return;
+  }
+  await input.click();
+  await page.getByRole("option", { name: value, exact: true }).click();
 }

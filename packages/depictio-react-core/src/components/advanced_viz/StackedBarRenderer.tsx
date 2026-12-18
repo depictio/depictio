@@ -1006,7 +1006,7 @@ const StackedBarRenderer: React.FC<Props> = ({
   // ComponentRenderer's setState ("Maximum update depth exceeded").
   // Encoding tier: rank, how many taxa survive the pooling, sample order (and
   // its grouping), and how the value axis reads (proportions, cropped). Most
-  // used first: a docked panel shows the first few (DockedControls). Change
+  // used first: the chip bar leads with them. Change
   // one of those and it is a different figure; the legend and the log scale
   // only change how it looks.
   // A tile stacking something other than taxa (CCS outcomes per library)
