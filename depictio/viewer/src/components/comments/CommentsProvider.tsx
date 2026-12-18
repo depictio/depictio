@@ -30,7 +30,8 @@ import type {
 
 import { useUiStore } from '../../store/useUiStore';
 import type { CurrentUser } from '../../hooks/useCurrentUser';
-import CommentsDrawer from './CommentsDrawer';
+import CommentsDrawer, { type DashboardNotesInput } from './CommentsDrawer';
+import NotesFooter from '../NotesFooter';
 import GuestSignInModal from './GuestSignInModal';
 import { buildViewState, componentLabel } from './viewState';
 
@@ -58,6 +59,9 @@ export interface CommentsProviderProps {
   /** The identity probe has not answered yet: `currentUser` is still null
    *  whoever the reader is, so asking for access now would only be asked again. */
   currentUserLoading?: boolean;
+  /** The dashboard's notes. Readers who can discuss find them in the panel;
+   *  the others keep the notes' own floating button. */
+  notes?: DashboardNotesInput;
   children: React.ReactNode;
 }
 
@@ -87,6 +91,7 @@ const CommentsProvider: React.FC<CommentsProviderProps> = ({
   onApplyViewState,
   currentUser,
   currentUserLoading = false,
+  notes,
   children,
 }) => {
   const [access, setAccess] = useState<Access>('unknown');
@@ -393,8 +398,16 @@ const CommentsProvider: React.FC<CommentsProviderProps> = ({
             onCreated={addThread}
             onChanged={replaceThread}
             onDeleted={removeThread}
+            notes={notes}
           />
         )}
+        {!canDiscuss && access !== 'unknown' && notes && dashboardId ? (
+          <NotesFooter
+            dashboardId={dashboardId}
+            initialContent={notes.initialContent}
+            permissions={notes.permissions}
+          />
+        ) : null}
       </AnnotationLayerProvider>
     </CommentsControlProvider>
   );

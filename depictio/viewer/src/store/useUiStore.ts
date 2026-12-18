@@ -15,7 +15,7 @@ export type InspectorTab = 'controls' | 'data' | 'info' | 'notes';
 /** What the comments drawer lists: one component's threads, or the whole tab. */
 export type CommentsScope = 'component' | 'tab';
 /** Which threads the comments drawer lists: plain comments, or figure annotations. */
-export type CommentsView = 'comments' | 'annotations';
+export type CommentsView = 'notes' | 'comments' | 'annotations';
 /** Drawing tool of the annotate mode (same union as react-core's `AnnotateTool`). */
 export type AnnotateTool = 'range' | 'line' | 'points' | 'note';
 

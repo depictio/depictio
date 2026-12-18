@@ -30,6 +30,7 @@ import { useGroupingColorVar } from '../../selectionGroups';
 import { actionsFor, type ChromeAction as TypeChromeAction } from './chromeActions';
 import { TILE_ACTION_STYLE } from './actionStyles';
 import ComponentInfo from './ComponentInfo';
+import MoreActions, { isViewAction } from './MoreActions';
 import { titleCarriesDescription } from './descriptionText';
 import './chrome.css';
 
@@ -369,7 +370,21 @@ const ComponentChrome: React.FC<ComponentChromeProps> = ({
     React.isValidElement(child) &&
     (child.type === SelectionHintAction || child.type === SaveGroupAction);
   const groupingActions = extraChildren.filter(isGroupingAction);
-  const otherActions = extraChildren.filter((c) => !isGroupingAction(c));
+  // The row keeps the view menu, open threads, an active annotate, reset and
+  // fullscreen; every other action goes into "More".
+  const otherActions = extraChildren.filter((c) => !isGroupingAction(c) && isViewAction(c));
+  const moreExtras = extraChildren.filter((c) => !isGroupingAction(c) && !isViewAction(c));
+  // An action that is on (threads to read, annotate mode) shows in the row;
+  // off, it waits in "More".
+  const ROW_KEEP: ChromeAction[] = ['fullscreen', 'reset'];
+  const inMore = (a: ChromeAction) =>
+    !ROW_KEEP.includes(a) &&
+    !(a === 'annotate' && annotateActive) &&
+    !(a === 'comments' && persistentComments);
+  const moreItems = [
+    ...moreExtras,
+    ...actions.filter(inMore).map((a) => renderAction(a)).filter(Boolean),
+  ];
 
   const wrapAction = (
     child: React.ReactNode,
@@ -441,7 +456,9 @@ const ComponentChrome: React.FC<ComponentChromeProps> = ({
           // visible (the analysis marker, the clear-selection action) carry
           // their own `light` tint, and a pinned backdrop framed the row's
           // empty slots around them.
-          (compact ? ' is-compact' : '')
+          (compact ? ' is-compact' : '') +
+          // One pill-shaped bar with a shadow.
+          (!compact ? ' is-round' : '')
         }
         wrap="nowrap"
         data-kb-focus={actionsKbFocus || undefined}
@@ -503,7 +520,8 @@ const ComponentChrome: React.FC<ComponentChromeProps> = ({
             </ActionIcon>
           </span>
         )}
-        {actions.map((a) => {
+        {otherActions.map((child, i) => wrapAction(child, `view-${i}`))}
+        {actions.filter((a) => !inMore(a)).map((a) => {
           // Render first and skip actions that produce nothing (e.g. `reset`
           // with no `onResetFilter`). Emitting an empty wrapper span would
           // leave a `gap`-sized hole in the row, so any following icon (the
@@ -538,7 +556,7 @@ const ComponentChrome: React.FC<ComponentChromeProps> = ({
          *  map / multiqc / advanced_viz). Wrapping all extras in a single
          *  span would force them to share one slot and break the vertical
          *  orientation. */}
-        {otherActions.map((child, i) => wrapAction(child, `extra-${i}`))}
+        {wrapAction(<MoreActions items={moreItems} />, 'more', '', 'more')}
         {!vertical && clearSlot}
       </Group>
       {/* Horizontal-orientation static-bundle badge — pinned to the empty

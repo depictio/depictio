@@ -27,7 +27,7 @@ const CommentsHeaderButton: React.FC = () => {
       role="secondary"
       collapse
       icon="comments"
-      label="Comments"
+      label="Notes &amp; comments"
       tooltip={tooltip}
       badge={open > 0 ? open : proposed}
       // The same key opens and closes the drawer, like the other docked panels.

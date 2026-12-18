@@ -42,7 +42,7 @@ export const TILE_ACTION_STYLE = {
   drag: { icon: 'mdi:dots-grid', color: 'gray', label: 'Drag to move' },
   loadAll: { icon: 'mdi:database-arrow-down', color: 'gray', label: 'Load all' },
   settings: { icon: 'tabler:adjustments-horizontal', color: 'teal', label: 'Viz settings' },
-  data: { icon: 'tabler:table', color: 'violet', label: 'Show data' },
+  data: { icon: 'tabler:table', color: 'gray', label: 'Show data' },
   /** Residue tiles and the 3D model: zoom and scroll with the other synced
    *  tiles (`highlight/zoomSync.ts`). Per tile, filled while it is in. */
   zoomSync: { icon: 'tabler:link', label: 'Sync zoom with other tiles' },

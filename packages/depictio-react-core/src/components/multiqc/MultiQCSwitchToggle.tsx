@@ -109,4 +109,6 @@ const MultiQCSwitchToggle: React.FC<{
   );
 };
 
+// Stays in the tile's action row instead of the "More" list.
+Object.assign(MultiQCSwitchToggle, { tileSlot: 'view' });
 export default MultiQCSwitchToggle;
