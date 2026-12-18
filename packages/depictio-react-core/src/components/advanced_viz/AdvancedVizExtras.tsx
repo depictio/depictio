@@ -18,10 +18,10 @@ import { VizControlsGrid } from './controls/VizControls';
 import type { OpenLocusReader } from '../jbrowse/locusForAction';
 
 /**
- * Bridges the per-renderer Settings + Show-data popovers into ComponentChrome's
- * `extraActions` slot — that way the ActionIcons sit in the same hover-revealed
- * row as metadata/fullscreen/download/reset and match their Mantine styling:
- * size=sm, and the cluster's subtle-at-rest / filled-when-engaged pair, so a
+ * Bridges the per-renderer chrome actions (plot-settings toggle, Show-data
+ * popover, zoom sync, Load-All) into ComponentChrome's `extraActions` slot,
+ * so the ActionIcons sit in the same hover-revealed row as metadata,
+ * fullscreen, download and reset and match their Mantine styling: size=sm, and the cluster's subtle-at-rest / filled-when-engaged pair, so a
  * popover that is open reads as open. Not floating in the panel header.
  *
  * Wiring:
@@ -30,12 +30,14 @@ import type { OpenLocusReader } from '../jbrowse/locusForAction';
  *  - AdvancedVizFrame, when given controls / dataRows, calls
  *    `publish(payload)` — the raw fields, not finished JSX, so the inspector
  *    can present the same content docked.
- *  - AdvancedVizDispatch builds the two Popovers from that payload and passes
- *    them to chrome's `extraActions` slot.
+ *  - AdvancedVizDispatch builds the chrome actions from that payload and
+ *    passes them to chrome's `extraActions` slot. The settings themselves are
+ *    drawn in the tile by AdvancedVizFrame (chips and panel).
  *
- * The popovers themselves use Mantine's Floating-UI-backed Popover which
- * portals the dropdown to document.body — so even when the chrome action
- * row fades out on mouseleave (the action row is opacity-gated), an OPEN
+ * The popovers (the map's and the genome browser's settings, the data
+ * popover) use Mantine's Floating-UI-backed Popover, which portals the
+ * dropdown to document.body, so even when the chrome action row fades out on
+ * mouseleave (the action row is opacity-gated), an OPEN
  * dropdown stays visible. Closing requires a click outside (closeOnClickOutside).
  */
 
@@ -48,14 +50,13 @@ import type { OpenLocusReader } from '../jbrowse/locusForAction';
  * re-present.
  */
 export interface AdvancedVizExtrasPayload {
-  /** Tier-2 settings JSX, rendered bare in a tab or inside the settings popover. */
+  /** Tier-2 settings JSX, rendered bare in a tab or inside the settings panel. */
   controls?: React.ReactNode;
   /**
    * The encoding tier (axes, colour-by, normalise, rank, run button), split
    * out from the cosmetic `controls` so a surface can present the two
-   * differently: the frame draws it inline under `controls_placement: header`,
-   * the inspector lists it first, and the popover keeps it above the cosmetic
-   * tier when nothing has been pinned out.
+   * differently: the inspector lists it first, and the settings panel keeps it
+   * above the cosmetic tier.
    */
   primaryControls?: React.ReactNode;
   data?: {
@@ -69,9 +70,6 @@ export interface AdvancedVizExtrasPayload {
   /** The renderer drew nothing: the filters leave it no data. A split hides
    *  such a panel (an empty "Other" says nothing) unless every panel is. */
   empty?: boolean;
-  /** The frame shows the controls docked beside or above the plot, so the
-   *  chrome row offers a toggle for them rather than a popover. */
-  docked?: boolean;
   /** The tile follows and leads zoom sync: the row offers its switch. */
   zoomSync?: boolean;
   /** Reduced-sampling state, when the renderer can expand to the full view.
@@ -111,12 +109,9 @@ export const AdvancedVizExtrasProvider: React.FC<ProviderProps> = ({ children, o
 
 interface SettingsPopoverProps {
   controls: React.ReactNode;
-  /** Drawn at the right of the header: the placement picker, so the
-   *  controls can be pinned into the tile from where they are read. */
-  headerAction?: React.ReactNode;
 }
 
-export const AdvancedVizSettingsPopover: React.FC<SettingsPopoverProps> = ({ controls, headerAction }) => {
+export const AdvancedVizSettingsPopover: React.FC<SettingsPopoverProps> = ({ controls }) => {
   // Tooltip wraps Popover.Target's child via a sibling span — putting Tooltip
   // *inside* Popover.Target wraps the ActionIcon, which breaks Mantine's
   // ref-forwarding and produces a multi-click open bug (the click-outside
@@ -176,7 +171,6 @@ export const AdvancedVizSettingsPopover: React.FC<SettingsPopoverProps> = ({ con
               Controls
             </Text>
             <Group gap={6} wrap="nowrap">
-              {headerAction}
               <ActionIcon
                 variant="subtle"
                 size="xs"
@@ -210,25 +204,8 @@ export const AdvancedVizSettingsPopover: React.FC<SettingsPopoverProps> = ({ con
   );
 };
 
-/** The settings icon of a tile whose controls are docked: folds the panel
- *  away and back, filled while it shows. */
-export const AdvancedVizDockToggle: React.FC<{ open: boolean; onToggle: () => void }> = ({
-  open,
-  onToggle,
-}) => (
-  <ActionIcon
-    variant={open ? 'filled' : 'subtle'}
-    color={TILE_ACTION_STYLE.settings.color}
-    size="sm"
-    aria-label={open ? 'Hide viz controls' : 'Show viz controls'}
-    aria-pressed={open}
-    title={open ? 'Hide viz controls' : 'Show viz controls'}
-    data-tile-action="settings"
-    onClick={onToggle}
-  >
-    <Icon icon={TILE_ACTION_STYLE.settings.icon} width={16} height={16} />
-  </ActionIcon>
-);
+// Stays in the compact action row (read by `chrome/MoreActions`).
+Object.assign(AdvancedVizSettingsPopover, { tileSlot: 'view' });
 
 /**
  * This tile's zoom sync switch, in its row (see highlight/zoomSync.ts): filled

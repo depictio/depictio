@@ -1,0 +1,262 @@
+/* One accent for every viz control: the teal the tile's "Viz settings"
+   action has always used (TILE_ACTION_STYLE.settings), not the theme primary. */
+:root {
+  --dpx-viz-light: var(--mantine-color-teal-light);
+  --dpx-viz-light-hover: var(--mantine-color-teal-light-hover);
+  --dpx-viz-light-color: var(--mantine-color-teal-light-color);
+  --dpx-viz-filled: var(--mantine-color-teal-filled);
+}
+.dpx-vizpanel, .dpx-vizrail, .dpx-chip-pop {
+  --switch-color: var(--dpx-viz-filled);
+  --checkbox-color: var(--dpx-viz-filled);
+  --slider-color: var(--dpx-viz-filled);
+  --radio-color: var(--dpx-viz-filled);
+}
+
+/* The bar is a line under the title, full width, no band: chips on the left,
+ * the panel trigger and hide on the right. */
+.dpx-chipbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+  min-width: 0;
+}
+.dpx-chipbar:not([data-mode='tiny']) {
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+[data-mantine-color-scheme='dark'] .dpx-chipbar:not([data-mode='tiny']) {
+  border-color: var(--mantine-color-dark-4);
+}
+.dpx-chipbar[data-mode='tiny'] { flex-wrap: nowrap; gap: 4px; margin-bottom: 4px; }
+.dpx-chipbar__summary {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--dpx-viz-light-color);
+  font-weight: 500;
+}
+.dpx-chipbar__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 4px;
+  margin-right: 1px;
+  border-right: 1px solid var(--mantine-color-default-border);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+}
+.dpx-chipbar .dpx-chip--more { margin-left: auto; }
+.dpx-chipbar__hide { flex-shrink: 0; }
+
+/* Chips read as fields that open a menu (border, chevron); toggles carry a
+ * small switch. */
+.dpx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--mantine-color-default-border);
+  color: var(--mantine-color-text);
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 100%;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.dpx-chip:hover { background: var(--mantine-color-gray-0); border-color: var(--mantine-color-gray-5); }
+.dpx-chip:focus-visible { outline: 2px solid var(--dpx-viz-filled); outline-offset: 1px; }
+.dpx-chip__label { color: var(--mantine-color-dimmed); }
+.dpx-chip__value { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.dpx-chip[data-modified] {
+  background: var(--dpx-viz-light);
+  border-color: var(--dpx-viz-light-hover);
+  color: var(--dpx-viz-light-color);
+}
+.dpx-chip[data-modified]:hover { background: var(--dpx-viz-light-hover); }
+.dpx-chip[data-modified] .dpx-chip__label { color: inherit; opacity: 0.8; }
+.dpx-chip__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -4px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.dpx-chip__x:hover { background: var(--dpx-viz-light-hover); }
+.dpx-chip__chevron { flex: none; opacity: 0.6; margin-right: -2px; transition: transform 120ms ease; }
+.dpx-chip[aria-expanded='true'] .dpx-chip__chevron { transform: rotate(180deg); }
+.dpx-chip__switch {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 11px;
+  border-radius: 6px;
+  background: var(--mantine-color-gray-4);
+  transition: background-color 120ms ease;
+}
+.dpx-chip__switch::after {
+  content: '';
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-white);
+  transition: transform 120ms ease;
+}
+.dpx-chip__switch[data-on] { background: var(--dpx-viz-filled); }
+.dpx-chip__switch[data-on]::after { transform: translateX(9px); }
+.dpx-chip--more {
+  background: transparent;
+  border-style: dashed;
+  color: var(--mantine-color-dimmed);
+}
+.dpx-chip--more:hover,
+.dpx-chip--more[aria-expanded='true'] {
+  background: var(--mantine-color-gray-0);
+  color: var(--mantine-color-text);
+}
+
+[data-mantine-color-scheme='dark'] .dpx-chip { background: var(--mantine-color-dark-7); border-color: var(--mantine-color-dark-4); }
+[data-mantine-color-scheme='dark'] .dpx-chip:hover { background: var(--mantine-color-dark-6); }
+[data-mantine-color-scheme='dark'] .dpx-chip[data-modified] { background: var(--dpx-viz-light); }
+[data-mantine-color-scheme='dark'] .dpx-chip__switch { background: var(--mantine-color-dark-4); }
+[data-mantine-color-scheme='dark'] .dpx-chip--more { background: transparent; }
+[data-mantine-color-scheme='dark'] .dpx-chip--more:hover,
+[data-mantine-color-scheme='dark'] .dpx-chip--more[aria-expanded='true'] { background: var(--mantine-color-dark-6); }
+
+.dpx-changed-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--dpx-viz-filled);
+  vertical-align: middle;
+}
+
+/* The panel: popover body, pinned dock and sheet share it. */
+.dpx-vizpanel { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.dpx-vizpanel__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  flex: none;
+}
+.dpx-vizpanel__head > * { white-space: nowrap; flex-shrink: 0; }
+.dpx-vizpanel__reset {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--dpx-viz-light-color);
+  font-weight: 500;
+}
+.dpx-vizpanel__reset:hover { text-decoration: underline; }
+.dpx-vizpanel__body { padding: 10px 12px 12px; }
+.dpx-vizpanel__body--scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.dpx-vizpanel .mantine-Divider-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* Pinned beside the plot (wide) or under it (medium): paper, one divider. */
+.dpx-vizdock {
+  background: var(--mantine-color-body);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dpx-vizdock[data-side='right'] {
+  flex: 0 0 290px;
+  border-left: 1px solid var(--mantine-color-default-border);
+  margin-left: 10px;
+}
+.dpx-vizdock[data-side='below'] {
+  flex: 0 0 auto;
+  max-height: 45%;
+  border-top: 1px solid var(--mantine-color-default-border);
+  margin-top: 8px;
+}
+.dpx-vizdock[data-side='below'] .dpx-vizpanel__body .dpx-viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  column-gap: 20px;
+  row-gap: var(--mantine-spacing-sm);
+}
+.dpx-vizdock .dpx-vizpanel__head { border-bottom: 0; padding-bottom: 2px; }
+
+/* Pinned beside the plot, the settings column owns the right edge: the tile's
+ * action column turns into a row along the title instead of floating over it. */
+.depictio-component-chrome:has(.dpx-vizdock[data-side='right'], .dpx-vizrail)
+  .depictio-component-actions.depictio-actions-vertical {
+  flex-direction: row;
+}
+
+/* Pinned and folded: a thin strip beside the plot, "Plot settings" written
+ * down it. The whole strip unfolds the column. */
+.dpx-vizrail {
+  flex: 0 0 24px;
+  margin-left: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-left: 1px solid var(--mantine-color-default-border);
+  color: var(--mantine-color-dimmed);
+  cursor: pointer;
+  transition: color 0.1s ease;
+}
+.dpx-vizrail:hover { color: var(--mantine-color-teal-7); }
+[data-mantine-color-scheme='dark'] .dpx-vizrail:hover { color: var(--mantine-color-teal-4); }
+.dpx-vizrail__label {
+  writing-mode: vertical-rl;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.dpx-vizrail__count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  background: var(--dpx-viz-light);
+  color: var(--dpx-viz-light-color);
+}
+
+/* Compact and tiny tiles: a sheet over the bottom of the tile. */
+.dpx-vizsheet {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  max-height: calc(100% - 52px);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: var(--mantine-shadow-md);
+}

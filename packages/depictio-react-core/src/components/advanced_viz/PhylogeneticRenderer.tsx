@@ -1501,8 +1501,8 @@ const PhyloTreeRenderer: React.FC<Props & { view: PhyloView }> = ({
 
   // Encoding tier: the view (full tree or summary), what the tip colour means,
   // the tip search, the tree layout and the ordering of the clades. Everything
-  // below decorates the same tree. Most used first: a docked panel shows the
-  // first few (DockedControls).
+  // below decorates the same tree. Most used first: the chip bar leads with
+  // them.
   const primaryControls = (
     <>
       <PhyloViewSwitch view={view} />

@@ -33,8 +33,6 @@ import {
   Z_LAYERS,
   type AnalysisState,
   type BrandTheme,
-  isControlsPlacement,
-  type ControlsPlacement,
   type DashboardData,
   type InteractiveFilter,
   type LogoMode,
@@ -300,15 +298,12 @@ const TabDefaultsBlock: React.FC<{
 
 /**
  * Dashboard-wide tile behaviour: whether tiles size themselves to their
- * content (`autofit`), and where advanced visualisations draw their controls
- * (`advanced_viz_controls`). Each control renders only when its callback is
- * given.
+ * content (`autofit`). The control renders only when its callback is given.
  */
 const TilesBlock: React.FC<{
   dashboard: DashboardData | null;
   onToggleAutofit?: (enabled: boolean) => void;
-  onChangeAdvancedVizControls?: (placement: ControlsPlacement) => void;
-}> = ({ dashboard, onToggleAutofit, onChangeAdvancedVizControls }) => (
+}> = ({ dashboard, onToggleAutofit }) => (
   <Stack gap="lg">
     {onToggleAutofit && (
       <SwitchField
@@ -318,28 +313,6 @@ const TilesBlock: React.FC<{
         onChange={onToggleAutofit}
         testId="autofit-section"
       />
-    )}
-    {onChangeAdvancedVizControls && (
-      <Field
-        label="Advanced viz controls"
-        description="Where every advanced visualisation draws its controls. A tile that carries its own placement keeps it."
-        testId="advanced-viz-controls-section"
-      >
-        <SegmentedControl
-          size="xs"
-          data={[
-            { value: 'popover', label: 'Popover' },
-            { value: 'header', label: 'Under title' },
-            { value: 'rail', label: 'Side rail' },
-          ]}
-          value={
-            isControlsPlacement(dashboard?.advanced_viz_controls)
-              ? dashboard.advanced_viz_controls
-              : 'popover'
-          }
-          onChange={(value) => isControlsPlacement(value) && onChangeAdvancedVizControls(value)}
-        />
-      </Field>
     )}
   </Stack>
 );
@@ -1182,9 +1155,6 @@ interface SettingsDrawerProps {
   /** Editor only: persists the dashboard's `funnel_filtering` field (issue
    *  #939) and shows the Filtering section. */
   onToggleFunnelFiltering?: (enabled: boolean) => void;
-  /** Editor-only: persists the dashboard's default placement for advanced-viz
-   *  controls. Omitted in the viewer, where the block is not rendered. */
-  onChangeAdvancedVizControls?: (placement: ControlsPlacement) => void;
   /** Editor-only: persists the dashboard's `autofit` field. Omitted in the
    *  viewer, where the block is not rendered. */
   onToggleAutofit?: (enabled: boolean) => void;
@@ -1280,7 +1250,6 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   layout = DEFAULT_LAYOUT,
   onChangeBrandTheme,
   onToggleFunnelFiltering,
-  onChangeAdvancedVizControls,
   onToggleAutofit,
   onUploadLogo,
   onChangeTabDefaults,
@@ -1322,7 +1291,6 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     onToggleFunnelFiltering ||
     onChangeTabDefaults ||
     onToggleAutofit ||
-    onChangeAdvancedVizControls ||
     historyPanel ||
     dataVersionPanel
       ? 'editor'
@@ -1377,17 +1345,16 @@ const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       body: <TabDefaultsBlock dashboard={dashboard} onChange={onChangeTabDefaults} />,
     });
   }
-  if (onToggleAutofit || onChangeAdvancedVizControls) {
+  if (onToggleAutofit) {
     sections.push({
       key: 'tiles',
       icon: 'mdi:view-dashboard-outline',
       title: 'Tiles',
-      subtitle: 'How tiles size themselves and place their controls, for everyone',
+      subtitle: 'How tiles size themselves, for everyone',
       body: (
         <TilesBlock
           dashboard={dashboard}
           onToggleAutofit={onToggleAutofit}
-          onChangeAdvancedVizControls={onChangeAdvancedVizControls}
         />
       ),
     });

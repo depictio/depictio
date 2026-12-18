@@ -379,7 +379,7 @@ const SunburstRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) =
       const visibleEnd = Math.min(ranks.length, startRankIdx + maxDepth);
       const colourOptions = ranks.filter((_, i) => i >= startRankIdx && i < visibleEnd);
       const maxDepthAllowed = Math.max(1, ranks.length - startRankIdx);
-      // Most used first: a docked panel shows the first few (DockedControls).
+      // Most used first: the chip bar leads with them.
       return (
       <VizControlGroup title="Hierarchy">
         <VizSelect

@@ -2,10 +2,8 @@ import React, { createContext, useContext } from 'react';
 import {
   Box,
   Divider,
-  Group,
   MultiSelect,
   NumberInput,
-  Paper,
   SegmentedControl,
   Select,
   Slider,
@@ -20,11 +18,19 @@ import {
   type SwitchProps,
 } from '@mantine/core';
 import { useFullscreenPortalTarget } from '../../chrome/useFullscreenPortalTarget';
-import { planGroup, rowControlWidth } from '../controlsDock';
+import { planGroup } from '../controlsDock';
+import {
+  ChangedDot,
+  ChoiceChip,
+  SwitchChip,
+  ValueChip,
+  useChipModified,
+} from './VizChips';
 
 /**
- * One layout for every advanced-viz control, wherever it is drawn: the strip
- * under the title, the side rail, the Settings popover and the inspector.
+ * One layout for every advanced-viz control, wherever it is drawn: the chips
+ * and settings panel of a tile, the settings popovers of the map and the
+ * genome browser, and the inspector.
  *
  * The rules, so a tile reads as one grid rather than a pile of widgets:
  *
@@ -36,8 +42,7 @@ import { planGroup, rowControlWidth } from '../controlsDock';
  *    label, the rest by a compact label to the left (`VizInlineField`), which
  *    is also the control's aria-label;
  *  - width belongs to the container, not the renderer, so the wrappers take
- *    no `w`: cells fill the grid column in the strip and the full width in a
- *    column.
+ *    no `w`: cells fill the full width of the column.
  *
  * Renderers hand the frame a *fragment* of these, never a pre-arranged Stack,
  * so the container decides the arrangement (`VizControlsGrid`).
@@ -64,25 +69,34 @@ export const VizControlCell: React.FC<{ children: React.ReactNode }> = ({ childr
 
 /**
  * Which container the controls are drawn in, published by `VizControlsGrid`.
- * The fields lay out the same way in the strip and the column, which is what
- * keeps the strip and the popover looking alike. `row` is the top dock's
- * single line, where every field turns compact: a short label beside a
- * narrower input, dropdowns included, and no group captions.
+ * `column` is one row per control (the settings panel, the popovers, the
+ * inspector); `chips` is the tile's chip bar, where every control becomes a
+ * chip that opens its own editor.
  */
-export type VizControlsLayout = 'strip' | 'column' | 'row';
+export type VizControlsLayout = 'column' | 'chips';
 
-const VizControlsLayoutContext = createContext<VizControlsLayout>('column');
+export const VizControlsLayoutContext = createContext<VizControlsLayout>('column');
+
+/** A label with the changed dot after it, when the setting differs. */
+function useMarkedLabel(label: React.ReactNode): React.ReactNode {
+  const modified = useChipModified(label);
+  if (!modified || label === undefined || label === null || label === '') return label;
+  return (
+    <>
+      {label}
+      <ChangedDot />
+    </>
+  );
+}
+
+/** Draws `children` as a column control (the inside of a chip's popover). */
+const AsColumn: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <VizControlsLayoutContext.Provider value="column">{children}</VizControlsLayoutContext.Provider>
+);
 
 export function useVizControlsLayout(): VizControlsLayout {
   return useContext(VizControlsLayoutContext);
 }
-
-/** Width of a dropdown on the top dock's line. */
-export const VIZ_ROW_DROPDOWN_PX = 120;
-/** Width of a multi-value dropdown on the top dock's line. */
-export const VIZ_ROW_MULTISELECT_PX = 160;
-/** Space between a label and its input on the top dock's line. */
-const ROW_LABEL_GAP = 6;
 
 /** Width of a compact inline control (number box, text or colour input). */
 export const VIZ_COMPACT_CONTROL_PX = 110;
@@ -103,59 +117,26 @@ export const VIZ_SLIDER_CONTROL_PX = 140;
 export const VizInlineField: React.FC<{
   label?: React.ReactNode;
   controlWidth?: number | 'auto' | 'fill';
-  /** The control's width on the top dock's line; derived from
-   *  `controlWidth` when not given (see `rowControlWidth`). */
-  rowWidth?: number | 'auto';
   children: React.ReactNode;
-}> = ({ label, controlWidth = VIZ_COMPACT_CONTROL_PX, rowWidth, children }) => {
+}> = ({ label, controlWidth = VIZ_COMPACT_CONTROL_PX, children }) => {
   const layout = useVizControlsLayout();
+  const marked = useMarkedLabel(label);
   const hasLabel = label !== undefined && label !== null && label !== '';
-  if (layout === 'row') {
-    // One line: a short dim label, never wrapped (its full text is the
-    // tooltip), right beside a narrower control.
-    const width = rowWidth ?? rowControlWidth(controlWidth);
+  if (layout === 'chips') {
     return (
-      <Box
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: ROW_LABEL_GAP,
-          minHeight: VIZ_CONTROL_HEIGHT,
-          minWidth: 0,
-        }}
-      >
-        {hasLabel ? (
-          <Text
-            size="xs"
-            c="dimmed"
-            fw={500}
-            truncate
-            title={typeof label === 'string' ? label : undefined}
-            style={{ flex: '0 1 auto', minWidth: 0, maxWidth: 140 }}
-          >
-            {label}
-          </Text>
-        ) : null}
-        <Box
-          style={{
-            flex: width === 'auto' ? '0 1 auto' : `0 0 ${width}px`,
-            width: width === 'auto' ? undefined : width,
-            minWidth: 0,
-          }}
-        >
-          {children}
-        </Box>
-      </Box>
+      <ValueChip label={label} raw={null} shown="Edit">
+        <AsColumn>{children}</AsColumn>
+      </ValueChip>
     );
   }
   return (
-    <StackedInlineField label={hasLabel ? label : null} controlWidth={controlWidth}>
+    <StackedInlineField label={hasLabel ? marked : null} controlWidth={controlWidth}>
       {children}
     </StackedInlineField>
   );
 };
 
-/** `VizInlineField` in the strip and the column. */
+/** `VizInlineField` in a column. */
 const StackedInlineField: React.FC<{
   label: React.ReactNode;
   controlWidth: number | 'auto' | 'fill';
@@ -227,11 +208,32 @@ const SWITCH_STYLES = {
   labelWrapper: { minWidth: 0 },
 } as const;
 
-export const VizSwitch: React.FC<VizSwitchProps> = (props) => (
-  <VizControlCell>
-    <Switch labelPosition="left" styles={SWITCH_STYLES} {...props} size="xs" />
-  </VizControlCell>
-);
+export const VizSwitch: React.FC<VizSwitchProps> = (props) => {
+  const layout = useVizControlsLayout();
+  const label = useMarkedLabel(props.label);
+  if (layout === 'chips') {
+    return (
+      <SwitchChip
+        label={props.label}
+        checked={props.checked}
+        onChange={props.onChange}
+        aria-label={props['aria-label']}
+      />
+    );
+  }
+  return (
+    <VizControlCell>
+      <Switch
+        labelPosition="left"
+        styles={SWITCH_STYLES}
+        {...props}
+        label={label}
+        aria-label={props['aria-label'] ?? ariaFrom(props.label)}
+        size="xs"
+      />
+    </VizControlCell>
+  );
+};
 
 export type VizNumberInputProps = Omit<NumberInputProps, 'size' | 'w'>;
 
@@ -240,11 +242,30 @@ export const VizNumberInput: React.FC<VizNumberInputProps> = ({
   label,
   'aria-label': ariaLabel,
   ...rest
-}) => (
-  <VizInlineField label={label}>
-    <NumberInput {...rest} size="xs" aria-label={ariaFrom(label, ariaLabel)} />
-  </VizInlineField>
-);
+}) => {
+  const layout = useVizControlsLayout();
+  if (layout === 'chips') {
+    const v = rest.value;
+    return (
+      <ValueChip
+        label={label}
+        aria-label={ariaLabel}
+        raw={v ?? null}
+        shown={v === undefined || v === '' ? '—' : String(v)}
+        resetTo={rest.onChange ? (init) => rest.onChange?.(init as number | string) : undefined}
+      >
+        <AsColumn>
+          <VizNumberInput label={label} aria-label={ariaLabel} {...rest} />
+        </AsColumn>
+      </ValueChip>
+    );
+  }
+  return (
+    <VizInlineField label={label}>
+      <NumberInput {...rest} size="xs" aria-label={ariaFrom(label, ariaLabel)} />
+    </VizInlineField>
+  );
+};
 
 export type VizSliderProps = Omit<SliderProps, 'size' | 'w' | 'label' | 'thumbLabel'> & {
   /** Inline label on the left (not Mantine's thumb label). */
@@ -262,7 +283,40 @@ export const VizSlider: React.FC<VizSliderProps> = ({
   thumbLabel,
   'aria-label': ariaLabel,
   ...rest
-}) => (
+}) => {
+  const layout = useVizControlsLayout();
+  if (layout === 'chips') {
+    const v = rest.value;
+    const shown =
+      typeof thumbLabel === 'function' && v !== undefined
+        ? thumbLabel(v)
+        : v !== undefined
+          ? Number.isInteger(v)
+            ? String(v)
+            : String(Math.round(v * 100) / 100)
+          : '—';
+    return (
+      <ValueChip
+        label={label}
+        aria-label={ariaLabel}
+        raw={v ?? null}
+        shown={typeof shown === 'string' || typeof shown === 'number' ? String(shown) : String(v)}
+        resetTo={
+          rest.onChange
+            ? (init) => {
+                rest.onChange?.(init as number);
+                rest.onChangeEnd?.(init as number);
+              }
+            : undefined
+        }
+      >
+        <AsColumn>
+          <VizSlider label={label} thumbLabel={thumbLabel} aria-label={ariaLabel} {...rest} />
+        </AsColumn>
+      </ValueChip>
+    );
+  }
+  return (
   <VizInlineField label={label} controlWidth={VIZ_SLIDER_CONTROL_PX}>
     <Slider
       {...rest}
@@ -272,7 +326,8 @@ export const VizSlider: React.FC<VizSliderProps> = ({
       thumbLabel={ariaFrom(label, ariaLabel)}
     />
   </VizInlineField>
-);
+  );
+};
 
 export type VizSegmentedProps = Omit<SegmentedControlProps, 'size' | 'w'> & {
   /** Inline label on the left; also the control's aria-label. */
@@ -302,7 +357,21 @@ export const VizSegmented: React.FC<VizSegmentedProps> = ({
   'aria-label': ariaLabel,
   fullWidth = true,
   ...rest
-}) => (
+}) => {
+  const layout = useVizControlsLayout();
+  if (layout === 'chips') {
+    return (
+      <ChoiceChip
+        label={label}
+        aria-label={ariaLabel}
+        value={rest.value}
+        data={rest.data}
+        onPick={rest.onChange ? (v) => rest.onChange?.(v) : undefined}
+        fallback={null}
+      />
+    );
+  }
+  return (
   <VizInlineField label={label} controlWidth={label ? 'auto' : 'fill'}>
     <SegmentedControl
       {...rest}
@@ -312,7 +381,8 @@ export const VizSegmented: React.FC<VizSegmentedProps> = ({
       styles={VIZ_SEGMENTED_STYLES}
     />
   </VizInlineField>
-);
+  );
+};
 
 export type VizSelectProps = Omit<SelectProps, 'size' | 'w'>;
 
@@ -323,35 +393,41 @@ export type VizSelectProps = Omit<SelectProps, 'size' | 'w'>;
  */
 const DROPDOWN_STYLES = { label: { marginBottom: 4 } } as const;
 
-/**
- * A Select: the one kind of control that keeps its title above the input,
- * except on the top dock's line, where the title moves beside it (and stays
- * the input's aria-label) so the line stays one line.
- */
+/** A Select: the one kind of control that keeps its title above the input. */
 export const VizSelect: React.FC<VizSelectProps> = ({ comboboxProps, ...rest }) => {
   // Portaled into the fullscreen element when there is one, or the options
   // would land on document.body and never paint over a fullscreen figure.
   const fsPortalTarget = useFullscreenPortalTarget();
   const layout = useVizControlsLayout();
+  const marked = useMarkedLabel(rest.label);
   const combobox = {
     withinPortal: true,
     ...comboboxProps,
     portalProps: { target: fsPortalTarget, ...comboboxProps?.portalProps },
   };
-  if (layout === 'row') {
-    const { label, description: _description, 'aria-label': ariaLabel, ...input } = rest;
+  if (layout === 'chips') {
     return (
-      <VizInlineField label={label} rowWidth={VIZ_ROW_DROPDOWN_PX}>
-        <Select
-          {...input}
-          size="xs"
-          aria-label={ariaFrom(label, ariaLabel)}
-          comboboxProps={{ width: 'max-content', position: 'bottom-start', ...combobox }}
-        />
-      </VizInlineField>
+      <ChoiceChip
+        label={rest.label}
+        aria-label={rest['aria-label']}
+        value={rest.value}
+        data={rest.data}
+        onPick={
+          rest.onChange
+            ? (v) => rest.onChange?.(v, { value: v, label: v } as never)
+            : undefined
+        }
+        fallback={
+          <AsColumn>
+            <VizSelect comboboxProps={comboboxProps} {...rest} />
+          </AsColumn>
+        }
+      />
     );
   }
-  return <Select styles={DROPDOWN_STYLES} {...rest} size="xs" comboboxProps={combobox} />;
+  return (
+    <Select styles={DROPDOWN_STYLES} {...rest} label={marked} size="xs" comboboxProps={combobox} />
+  );
 };
 
 export type VizMultiSelectProps = Omit<MultiSelectProps, 'size' | 'w'>;
@@ -362,40 +438,45 @@ export const VizMultiSelect: React.FC<VizMultiSelectProps> = ({ comboboxProps, .
   // would land on document.body and never paint over a fullscreen figure.
   const fsPortalTarget = useFullscreenPortalTarget();
   const layout = useVizControlsLayout();
+  const marked = useMarkedLabel(rest.label);
   const combobox = {
     withinPortal: true,
     ...comboboxProps,
     portalProps: { target: fsPortalTarget, ...comboboxProps?.portalProps },
   };
-  if (layout === 'row') {
-    const { label, description: _description, 'aria-label': ariaLabel, ...input } = rest;
+  if (layout === 'chips') {
+    const v = rest.value ?? [];
     return (
-      <VizInlineField label={label} rowWidth={VIZ_ROW_MULTISELECT_PX}>
-        <MultiSelect
-          {...input}
-          size="xs"
-          aria-label={ariaFrom(label, ariaLabel)}
-          comboboxProps={{ width: 'max-content', position: 'bottom-start', ...combobox }}
-        />
-      </VizInlineField>
+      <ValueChip
+        label={rest.label}
+        aria-label={rest['aria-label']}
+        raw={v}
+        shown={v.length === 0 ? 'None' : v.length <= 2 ? v.join(', ') : `${v.length} selected`}
+        resetTo={rest.onChange ? (init) => rest.onChange?.((init as string[]) ?? []) : undefined}
+      >
+        <AsColumn>
+          <VizMultiSelect comboboxProps={comboboxProps} {...rest} />
+        </AsColumn>
+      </ValueChip>
     );
   }
-  return <MultiSelect styles={DROPDOWN_STYLES} {...rest} size="xs" comboboxProps={combobox} />;
+  return (
+    <MultiSelect
+      styles={DROPDOWN_STYLES}
+      {...rest}
+      label={marked}
+      size="xs"
+      comboboxProps={combobox}
+    />
+  );
 };
 
 /** Space between two control rows: wider than a title-to-input gap. */
 const ROW_GAP = 'var(--mantine-spacing-sm)';
-/** Space between two strip cells, and between two strip groups. */
-const COLUMN_GAP = 'var(--mantine-spacing-md)';
-/** Widest a strip cell grows to, so one control never stretches a whole row. */
-const STRIP_MAX_CELL_PX = 320;
-/** Width of a dropdown in the strip. */
-const STRIP_DROPDOWN_PX = 200;
 
 /**
  * The renderer's controls as a flat list: fragments (and the conditional
- * nulls inside them) unwrapped, so the strip can size each control as its own
- * cell whatever nesting the renderer used.
+ * nulls inside them) unwrapped, whatever nesting the renderer used.
  */
 function flattenControls(children: React.ReactNode): React.ReactElement[] {
   const out: React.ReactElement[] = [];
@@ -411,163 +492,26 @@ function flattenControls(children: React.ReactNode): React.ReactElement[] {
 }
 
 /**
- * The strip: a wrapping row of cells bottom-aligned, so a titled dropdown's
- * input sits on the line of the inline controls next to it. Each control is a
- * cell of its own content width (dropdowns a fixed 200 px); a group is one
- * segment of the row (its caption over its own cells, captions aligned on top,
- * inputs on the bottom), and groups sit side by side while they fit; a narrow
- * tile wraps down to one control per line.
- */
-const StripFlow: React.FC<{
-  children: React.ReactNode;
-  testId?: string;
-  groupBody?: boolean;
-}> = ({ children, testId, groupBody }) => (
-  <Box
-    data-testid={testId}
-    data-viz-group-body={groupBody ? '' : undefined}
-    style={{
-      display: 'flex',
-      flexWrap: 'wrap',
-      alignItems: 'flex-end',
-      rowGap: ROW_GAP,
-      columnGap: COLUMN_GAP,
-      minWidth: 0,
-    }}
-  >
-    {flattenControls(children).map((child, i) => {
-      // Cells keep their content width, so a label stays next to its own
-      // control instead of drifting across a stretched cell. Dropdowns have no
-      // content width of their own and get a fixed one.
-      const style: React.CSSProperties =
-        child.type === VizControlGroup
-          ? { flex: '0 1 auto', alignSelf: 'stretch', minWidth: 0, maxWidth: '100%' }
-          : child.type === VizFullRow
-            ? { flex: '1 1 100%', minWidth: 0 }
-            : child.type === VizSelect || child.type === VizMultiSelect
-              ? // A width, not a flex-basis: the browser sizes a group from
-                // its cells' content widths, and a dropdown has none.
-                { flex: '0 1 auto', width: STRIP_DROPDOWN_PX, minWidth: 0 }
-              : { flex: '0 1 auto', minWidth: 0, maxWidth: STRIP_MAX_CELL_PX };
-      return (
-        <Box key={child.key ?? i} style={style}>
-          {child}
-        </Box>
-      );
-    })}
-  </Box>
-);
-
-/** Space between two controls on the top dock's line, px (`fitInline`'s gap). */
-export const VIZ_ROW_GAP_PX = 12;
-
-/**
- * The top dock's line: the controls side by side at their own compact widths,
- * vertically centred. It wraps only when the first control alone is wider
- * than the line; which controls are on it at all is the dock's pick
- * (`fitInline`). No cells: each control is a flex item itself, so the line
- * holds the same elements, in the same order, as the column the overflow
- * popover draws, and the dock can match the two up by position.
- */
-const RowFlow: React.FC<{
-  children: React.ReactNode;
-  testId?: string;
-  groupBody?: boolean;
-}> = ({ children, testId, groupBody }) => (
-  <Box
-    className="dpx-viz-row"
-    data-testid={testId}
-    data-viz-group-body={groupBody ? '' : undefined}
-    style={{
-      display: 'flex',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      columnGap: VIZ_ROW_GAP_PX,
-      rowGap: 4,
-      minWidth: 0,
-    }}
-  >
-    {children}
-  </Box>
-);
-
-/**
  * The container every surface lays controls out in.
  *
- * `strip` is the wrapping row drawn under a tile's title (`StripFlow`).
- * `column` is a stack for the rail, the popover and the inspector: one row
- * per control, rows spaced wider than a title is from its input.
- * `row` is the top dock's single line (`RowFlow`).
- *
- * `framed` draws the block as its own bordered, tinted panel with a small
- * caption, so inside a tile it never blends into the title, badges or
- * figure. Surfaces that are already a controls panel (the popover, the
- * inspector tab) leave it off. `headerAction` sits at the right of that
- * caption (the placement picker). `groupBody` marks the grid as the body of a
- * `VizControlGroup`, which is how the dock finds a group's controls.
+ * `column` is a stack for the settings panel, the popovers and the inspector:
+ * one row per control, rows spaced wider than a title is from its input.
+ * `chips` draws no container: each control turns itself into a chip.
  */
 export const VizControlsGrid: React.FC<{
   layout: VizControlsLayout;
-  framed?: boolean;
-  title?: string;
-  headerAction?: React.ReactNode;
-  groupBody?: boolean;
   children: React.ReactNode;
-  'data-testid'?: string;
-}> = ({
-  layout,
-  framed = false,
-  title = 'Controls',
-  headerAction,
-  groupBody,
-  children,
-  'data-testid': testId,
-}) => {
-  const innerTestId = framed ? undefined : testId;
-  const body = (
-    <VizControlsLayoutContext.Provider value={layout}>
-      {layout === 'strip' ? (
-        <StripFlow testId={innerTestId} groupBody={groupBody}>
-          {children}
-        </StripFlow>
-      ) : layout === 'row' ? (
-        <RowFlow testId={innerTestId} groupBody={groupBody}>
-          {children}
-        </RowFlow>
-      ) : (
-        <Stack
-          gap={ROW_GAP}
-          className="dpx-viz-grid"
-          data-testid={innerTestId}
-          data-viz-group-body={groupBody ? '' : undefined}
-        >
-          {children}
-        </Stack>
-      )}
-    </VizControlsLayoutContext.Provider>
-  );
-  if (!framed) return body;
-  return (
-    <Paper
-      withBorder
-      radius="sm"
-      p="xs"
-      bg="var(--mantine-color-default-hover)"
-      data-testid={testId}
-    >
-      <Stack gap={6}>
-        <Group justify="space-between" wrap="nowrap" gap="xs">
-          <Text size="xs" fw={600} c="dimmed">
-            {title}
-          </Text>
-          {headerAction}
-        </Group>
-        <Divider />
-        {body}
+}> = ({ layout, children }) => (
+  <VizControlsLayoutContext.Provider value={layout}>
+    {layout === 'chips' ? (
+      children
+    ) : (
+      <Stack gap={ROW_GAP} className="dpx-viz-grid">
+        {children}
       </Stack>
-    </Paper>
-  );
-};
+    )}
+  </VizControlsLayoutContext.Provider>
+);
 
 /** A control's own text label, or null (no label, or not plain text). */
 function textLabelOf(el: React.ReactElement): string | null {
@@ -589,15 +533,13 @@ const LABELLED_CONTROLS = new Set<unknown>([
 
 /**
  * A named group of related controls ("Labels", "Markers", "Colour"...): a
- * captioned divider over its own rows. In a column it spans the full width;
- * in the strip it is one segment of the row. Used where a renderer has more
- * than a handful of controls, so a reader can tell the groups apart.
+ * captioned divider over its own rows, spanning the full width of a column.
+ * Used where a renderer has more than a handful of controls, so a reader can
+ * tell the groups apart.
  *
- * On the top dock's line the group dissolves: its controls join the line
- * under their own labels, with no caption (see `planGroup`). Elsewhere a
- * caption that would only repeat the label of the group's one control is
- * dropped. `data-viz-group` / `data-viz-group-body` are how the dock finds a
- * group's controls, whichever way it is drawn.
+ * Among the chips the group dissolves: its controls become chips with no
+ * caption (see `planGroup`). In a column a caption that would only repeat the
+ * label of the group's one control is dropped.
  */
 export function VizControlGroup({
   title,
@@ -608,29 +550,21 @@ export function VizControlGroup({
 }): React.ReactElement {
   const layout = useVizControlsLayout();
   const items = flattenControls(children);
-  const plan = planGroup(title, items.map(textLabelOf), layout === 'row' ? 'row' : 'stack');
-  if (layout === 'row') {
+  const plan = planGroup(title, items.map(textLabelOf), layout === 'chips' ? 'row' : 'stack');
+  if (layout === 'chips') {
+    // A group of one control lends it the group's title.
     const only = items[0];
-    const adopted =
-      plan.adoptTitle && only && LABELLED_CONTROLS.has(only.type)
-        ? React.cloneElement(only as React.ReactElement<{ label?: React.ReactNode }>, {
-            label: title,
-          })
-        : null;
-    // `display: contents`: the group's controls are items of the line itself.
-    return (
-      <div data-viz-group="" role="group" aria-label={title} style={{ display: 'contents' }}>
-        <div data-viz-group-body="" style={{ display: 'contents' }}>
-          {adopted ?? children}
-        </div>
-      </div>
-    );
+    return plan.adoptTitle && only && LABELLED_CONTROLS.has(only.type)
+      ? React.cloneElement(only as React.ReactElement<{ label?: React.ReactNode }>, {
+          label: title,
+        })
+      : React.createElement(React.Fragment, null, children);
   }
   return (
-    <Box data-viz-group="" className="dpx-viz-group" style={{ gridColumn: '1 / -1', minWidth: 0, height: '100%' }}>
-      <Stack gap="xs" justify="space-between" h="100%" className="dpx-viz-group__stack">
+    <Box style={{ gridColumn: '1 / -1', minWidth: 0, height: '100%' }}>
+      <Stack gap="xs" justify="space-between" h="100%">
         {plan.caption != null ? <Divider label={plan.caption} labelPosition="left" /> : null}
-        <VizControlsGrid layout={layout} groupBody>
+        <VizControlsGrid layout={layout}>
           {children}
         </VizControlsGrid>
       </Stack>
