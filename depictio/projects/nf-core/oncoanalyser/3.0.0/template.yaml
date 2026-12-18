@@ -743,7 +743,7 @@ workflows:
             columns_description:
               "locus_id": "Sample and locus joined, the record key"
               "sample": "Tumor DNA or RNA sample id"
-              "locus": "IG or TCR locus (IGH, IGK, IGL, TRA, TRB, TRD, TRG)"
+              "locus": "IG or TCR locus (IGH, IGK, IGL, TRA/TRD as one locus, TRB, TRG)"
               "cell_type": "T cell for a TR locus, B cell for an IG locus"
               "reads_total": "Reads mapped to the locus"
               "reads_used": "Reads used to build the VDJ sequences, after quality filtering and downsampling"
@@ -769,11 +769,40 @@ workflows:
               "cell_type": "T cell for a TR locus, B cell for an IG locus"
               "cdr3_aa": "CDR3 amino acid sequence"
               "cdr3_seq": "CDR3 nucleotide sequence"
+              "cdr3_length": "Length of the CDR3 amino acid sequence, a stop codon counted as one residue"
               "assigned_reads": "Reads assigned to the sequence, CIDER's abundance estimate"
               "clone_share": "Share of the sample's PASS reads for the cell type, 0 to 1"
               "productive": "True for an in-frame CDR3 without a stop codon"
-              "v_gene": "V gene the sequence aligns to"
+              "v_gene": "V gene the sequence aligns to, with its allele"
+              "v_family": "V gene without allele and member suffix (TRBV6-5*01 is TRBV6)"
+              "d_gene": "D gene the sequence aligns to, empty when CIDER found none"
               "j_gene": "J gene the sequence aligns to"
+              "shm_status": "CIDER's somatic hypermutation call from the V gene identity: UNMUTATED (98% or more), MUTATED_BORDERLINE (97% or more), MUTATED (below 97%)"
+
+      - data_collection_tag: "cider_repertoire"
+        optional: true
+        description: "CIDER's immune repertoire summary, one row per sample and cell type (T cell, B cell)"
+        config:
+          type: "Table"
+          metatype: "Aggregate"
+          source: "transformed"
+          transform:
+            recipe: "cider/repertoire.py"
+          dc_specific_properties:
+            format: "TSV"
+            columns_description:
+              "repertoire_id": "Sample and cell type joined, the record key"
+              "sample": "Tumor DNA or RNA sample id"
+              "cell_type": "T cell (TR loci, TRA/TRD as one locus) or B cell (IG loci)"
+              "locus_reads": "Reads mapped to the cell type's loci. In DNA this includes the germline copies every cell carries, so it is not an infiltration measure on its own"
+              "clonotypes": "PASS sequences, 0 when the sample has none"
+              "productive_clonotypes": "PASS sequences that are in frame without a stop codon"
+              "rearranged_reads": "Reads assigned to the PASS sequences, the infiltration signal"
+              "top_clone_share": "Share of the rearranged reads held by the largest sequence, 0 to 1"
+              "shannon": "Shannon entropy (natural log) of the PASS read shares"
+              "clonality": "1 minus Shannon entropy over ln(clonotypes), 0 (even) to 1 (one clone), empty below two clonotypes"
+              "median_cdr3_length": "Median CDR3 amino acid length of the PASS sequences"
+              "hypermutated_share": "B cell only: share of IGH PASS sequences CIDER calls MUTATED (V gene identity below 97%)"
 
       # ----------------------------------------------------------------
       # Sequencing QC
@@ -1007,6 +1036,13 @@ links:
     target_type: "table"
     link_config: {resolver: "direct", target_field: "sample"}
     description: "Filter the CDR3 sequences by samplesheet samples"
+    enabled: true
+  - source_dc_tag: "samples"
+    source_column: "sample_id"
+    target_dc_tag: "cider_repertoire"
+    target_type: "table"
+    link_config: {resolver: "direct", target_field: "sample"}
+    description: "Filter the immune repertoire summary by samplesheet samples"
     enabled: true
   - source_dc_tag: "samples"
     source_column: "sample_id"

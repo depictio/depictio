@@ -9,7 +9,12 @@ filtered. Only the PASS rows are kept, since the others are not clonotypes.
 and cell type (TR loci are T cells, IG loci B cells), so the largest share in a
 sample is its top clonotype: near 1 for a clonally expanded repertoire, small for
 a diverse one. ``productive`` is an in-frame CDR3 without a stop codon, and is
-null when CIDER wrote neither column. The sample is the file name before
+null when CIDER wrote neither column. ``cdr3_length`` is the length of ``cdr3_aa`` (a
+stop codon counts as one residue), ``v_family`` the V gene without its allele and
+member suffix (``TRBV6-5*01`` is ``TRBV6``), ``d_gene`` the D gene when CIDER aligned
+one, and ``shm_status`` CIDER's somatic hypermutation call from the V gene identity
+(``UNMUTATED`` at 98% or more, ``MUTATED_BORDERLINE`` at 97% or more, else
+``MUTATED``). The sample is the file name before
 ``.cider.vdj.tsv.gz``: the tumor DNA id or the tumor RNA id.
 """
 
@@ -45,16 +50,22 @@ OUTPUT_SCHEMA: dict[str, type[pl.DataType]] = {
     "cell_type": pl.Utf8,
     "cdr3_aa": pl.Utf8,
     "cdr3_seq": pl.Utf8,
+    "cdr3_length": pl.Int64,
     "assigned_reads": pl.Int64,
     "clone_share": pl.Float64,
     "productive": pl.Boolean,
     "v_gene": pl.Utf8,
+    "v_family": pl.Utf8,
+    "d_gene": pl.Utf8,
     "j_gene": pl.Utf8,
+    "shm_status": pl.Utf8,
 }
 OPTIONAL_OUTPUT_SCHEMA: dict[str, type[pl.DataType]] = {}
 
 _SAMPLE_RE = r"([^/]+)\.cider\.vdj\.tsv\.gz$"
-_OPTIONAL = ("filter", "inFrame", "containsStop", "vGene", "jGene")
+_OPTIONAL = ("filter", "inFrame", "containsStop", "vGene", "dGene", "jGene", "SHMStatus")
+# TRBV6-5*01 -> TRBV6, IGLV5-52*01 -> IGLV5, TRAV14/DV4*01 -> TRAV14
+_V_FAMILY_RE = r"^([A-Za-z]+[0-9]+)"
 
 
 def cell_type(locus: pl.Expr) -> pl.Expr:
@@ -72,6 +83,11 @@ def _flag(col: str) -> pl.Expr:
     return pl.col(col).str.to_lowercase() == "true"
 
 
+def _or_null(col: str) -> pl.Expr:
+    """The column, with an empty string (a gene CIDER did not call) as null."""
+    return pl.when(pl.col(col) == "").then(None).otherwise(pl.col(col))
+
+
 def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
     df = sources["vdj"]
     if "Filter" in df.columns and "filter" not in df.columns:
@@ -87,10 +103,14 @@ def transform(sources: dict[str, pl.DataFrame]) -> pl.DataFrame:
         cell_type(pl.col("locus")).alias("cell_type"),
         pl.col("cdr3AA").alias("cdr3_aa"),
         pl.col("cdr3Seq").alias("cdr3_seq"),
+        pl.col("cdr3AA").str.len_chars().cast(pl.Int64).alias("cdr3_length"),
         pl.col("assignedReads").cast(pl.Int64, strict=False).alias("assigned_reads"),
         pl.when(has_frame).then(_flag("inFrame") & ~_flag("containsStop")).alias("productive"),
-        pl.when(pl.col("vGene") == "").then(None).otherwise(pl.col("vGene")).alias("v_gene"),
-        pl.when(pl.col("jGene") == "").then(None).otherwise(pl.col("jGene")).alias("j_gene"),
+        _or_null("vGene").alias("v_gene"),
+        _or_null("vGene").str.extract(_V_FAMILY_RE, 1).alias("v_family"),
+        _or_null("dGene").alias("d_gene"),
+        _or_null("jGene").alias("j_gene"),
+        _or_null("SHMStatus").alias("shm_status"),
         pl.col("_row"),
     )
     # Copies of one sequence (rare) are numbered, so the record key stays unique.

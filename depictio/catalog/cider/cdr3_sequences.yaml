@@ -5,7 +5,8 @@ description: >-
   CIDER's CDR3 sequences that pass its filters, one row per sample and sequence:
   the locus and the cell type, the amino acid and nucleotide sequence, the reads
   assigned to it, its share of the sample's reads for that cell type, whether it
-  is productive and its V and J genes.
+  is productive, its CDR3 length, its V (and V family), D and J genes and CIDER's
+  somatic hypermutation status.
 find:
   path_glob: "**/*.cider.vdj.tsv.gz"
 recipe: cider/cdr3_sequences.py

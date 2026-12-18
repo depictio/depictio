@@ -15,7 +15,7 @@
 template:
   template_id: init/catalog_conformance
   description: Every catalog output, staged from the catalog's own fixtures
-  version: 3.1.1
+  version: 3.2.0
   variables:
   - name: DATA_ROOT
     description: Project directory holding the recipe seeds and the run tree
@@ -1077,6 +1077,19 @@ workflows:
       source: transformed
       transform:
         recipe: cider/locus_stats.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: df9f57da953456fbef17394a
+    data_collection_tag: cider_repertoire
+    description: 'Immune repertoire: recipe output (cider/repertoire.py), seeded from the catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/repertoire.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:

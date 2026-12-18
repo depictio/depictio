@@ -1,8 +1,7 @@
 locus	readsUsed	readsTotal	downSampled	sequences	passSequences
-IGH	13	15	false	3	1
-IGK	8	9	false	3	1
-IGL	3	4	false	0	0
-TRA	27	30	false	3	1
-TRB	39	44	false	4	2
-TRD	0	1	false	0	0
-TRG	4	5	false	0	0
+IGH	4868	7052	false	1	0
+IGK	4411	6490	false	0	0
+IGL	4095	4579	false	0	0
+TRA/TRD	11509	12293	false	8	6
+TRB	8550	9342	false	12	9
+TRG	1238	1404	false	1	0

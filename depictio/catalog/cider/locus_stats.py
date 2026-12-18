@@ -1,11 +1,13 @@
 """CIDER's locus summary, one row per sample and IG or TCR locus.
 
-``<sample>.cider.locus_stats.tsv`` counts, per locus (IGH, IGK, IGL, TRA, TRB,
-TRD, TRG), the reads mapped to it (``readsTotal``), the reads used to build the
-VDJ sequences (``readsUsed``, fewer after quality filtering and downsampling),
-the sequences found and the ones that PASS. ``cell_type`` groups the loci by the
-cell they come from: the TR loci are T cells, the IG loci B cells, so a sum over
-it is the read-level measure of T-cell and B-cell infiltration.
+``<sample>.cider.locus_stats.tsv`` counts, per locus (IGH, IGK, IGL, TRB, TRG and
+``TRA/TRD``, which CIDER reports as one combined locus), the reads mapped to it
+(``readsTotal``), the reads used to build the VDJ sequences (``readsUsed``, fewer
+after quality filtering and downsampling), the sequences found and the ones that
+PASS. ``cell_type`` groups the loci by the cell they come from: the TR loci are T
+cells, the IG loci B cells. In DNA the reads mapped to a locus include the germline
+copies every cell carries, so their sum is not an infiltration measure on its own
+(``cider/repertoire.py`` counts the rearranged reads).
 The sample is the file name before ``.cider.locus_stats.tsv``: the tumor DNA id
 or the tumor RNA id.
 """

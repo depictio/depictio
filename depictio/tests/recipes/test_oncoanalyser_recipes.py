@@ -12,6 +12,7 @@ tab, LINX's clustered SVs and fusions, and the hmftools tables of the other tool
 from __future__ import annotations
 
 import gzip
+import math
 from pathlib import Path
 
 import polars as pl
@@ -744,13 +745,14 @@ def test_bamtools_fragment_length_is_a_share_of_the_pairs(tmp_path: Path) -> Non
 
 
 CIDER_VDJ_COLS = ["cdr3Seq", "cdr3AA", "locus", "filter", "assignedReads", "inFrame",
-                  "containsStop", "vGene", "jGene"]  # fmt: skip
+                  "containsStop", "vGene", "dGene", "jGene", "SHMStatus"]  # fmt: skip
 
 
 def test_cider_locus_stats_split_t_and_b_cell_loci(tmp_path: Path) -> None:
     cols = ["locus", "readsUsed", "readsTotal", "downSampled", "sequences", "passSequences"]
     rows = [
         ["TRB", 900, 1000, "false", 40, 12],
+        ["TRA/TRD", 500, 600, "false", 10, 4],
         ["IGH", 50, 60, "false", 6, 2],
         ["IGK", 0, 0, "false", 0, 0],
     ]
@@ -758,25 +760,28 @@ def test_cider_locus_stats_split_t_and_b_cell_loci(tmp_path: Path) -> None:
     out = execute_recipe("cider/locus_stats.py", tmp_path)
     assert out["sample"].unique().to_list() == [TUMOR]
     cell = dict(zip(out["locus"].to_list(), out["cell_type"].to_list(), strict=True))
-    assert cell == {"TRB": "T cell", "IGH": "B cell", "IGK": "B cell"}
-    assert out["locus_id"].n_unique() == 3
+    # CIDER reports TRA and TRD as one locus, which is a T-cell locus.
+    assert cell == {"TRB": "T cell", "TRA/TRD": "T cell", "IGH": "B cell", "IGK": "B cell"}
+    assert out["locus_id"].n_unique() == 4
     assert out.filter(pl.col("locus") == "TRB")["reads_total"].item() == 1000
     assert out["down_sampled"].dtype == pl.Boolean
 
 
 def test_cider_cdr3_keeps_pass_and_shares_reads_within_a_cell_type(tmp_path: Path) -> None:
     rows = [
-        ["TGTGCC", "CA", "TRB", "PASS", 30, "true", "false", "TRBV5-1", "TRBJ2-1"],
-        ["TGTGGG", "CG", "TRB", "PASS", 10, "true", "false", "TRBV6-1", "TRBJ1-1"],
-        ["TGTTAA", "C*", "TRA", "PASS", 10, "true", "true", "TRAV1", "TRAJ2"],
-        ["TGTAAA", "CK", "TRB", "NO_V_ANCHOR", 99, "false", "false", "", ""],
-        ["TGTCCC", "CP", "IGH", "PASS", 5, "true", "false", "IGHV3-23", "IGHJ4"],
-    ]
+        ["TGTGCC", "CA", "TRB", "PASS", 30, "true", "false", "TRBV5-1*01", "", "TRBJ2-1*01", ""],
+        ["TGTGGG", "CG", "TRB", "PASS", 10, "true", "false", "TRBV6-5*01", "TRBD1*01", "TRBJ1-1*01", ""],
+        ["TGTTAA", "C_", "TRA/TRD", "PASS", 10, "true", "true", "TRAV1-2*01", "", "TRAJ2*01", ""],
+        ["TGTAAA", "CK", "TRB", "NO_V_ANCHOR", 99, "false", "false", "", "", "", ""],
+        ["TGTCCC", "CPW", "IGH", "PASS", 5, "true", "false", "IGHV3-23*01", "", "IGHJ4*01", "MUTATED"],
+    ]  # fmt: skip
     _write(tmp_path, f"G1/cider/{TUMOR}.cider.vdj.tsv.gz", _tsv(CIDER_VDJ_COLS, rows))
     out = execute_recipe("cider/cdr3_sequences.py", tmp_path)
     # Filtered sequences are not clonotypes: only PASS rows stay.
     assert out.height == 4
     assert out["clone_id"].n_unique() == 4
+    # TRA/TRD is one T-cell locus.
+    assert out.filter(pl.col("locus") == "TRA/TRD")["cell_type"].item() == "T cell"
     t = out.filter(pl.col("cell_type") == "T cell")
     assert t["clone_share"].sum() == pytest.approx(1.0)
     top = t.sort("assigned_reads", descending=True).row(0, named=True)
@@ -784,8 +789,39 @@ def test_cider_cdr3_keeps_pass_and_shares_reads_within_a_cell_type(tmp_path: Pat
     assert top["clone_share"] == pytest.approx(0.6)
     assert out.filter(pl.col("cell_type") == "B cell")["clone_share"].item() == pytest.approx(1.0)
     # A stop codon makes the sequence non-productive.
-    assert out.filter(pl.col("cdr3_aa") == "C*")["productive"].item() is False
+    assert out.filter(pl.col("cdr3_aa") == "C_")["productive"].item() is False
     assert out.filter(pl.col("cdr3_aa") == "CA")["productive"].item() is True
+
+
+def test_cider_cdr3_adds_length_genes_and_hypermutation(tmp_path: Path) -> None:
+    rows = [
+        ["TGT1", "CASSLGQAYEQYF", "TRB", "PASS", 9, "true", "false", "TRBV9*01", "", "TRBJ2-7*01", ""],
+        ["TGT2", "CASSPDRGGYTF", "TRB", "PASS", 4, "true", "false", "TRBV6-5*01", "TRBD1*01", "TRBJ1-2*01", "UNMUTATED"],
+        ["TGT3", "CARDYW", "IGH", "PASS", 3, "true", "false", "IGHV3-23*01", "IGHD3-22*01", "IGHJ4*01", "MUTATED"],
+        ["TGT4", "CQQYGSSPLTF", "IGL", "PASS", 2, "true", "false", "IGLV5-52*01", "", "IGLJ2*01", ""],
+        ["TGT5", "CAVRDSNYQLIW", "TRA/TRD", "PASS", 2, "true", "false", "TRAV14/DV4*01", "", "TRAJ33*01", ""],
+        ["TGT6", "CAAA", "TRG", "PASS", 1, "true", "false", "", "", "", ""],
+    ]  # fmt: skip
+    _write(tmp_path, f"G1/cider/{TUMOR}.cider.vdj.tsv.gz", _tsv(CIDER_VDJ_COLS, rows))
+    out = execute_recipe("cider/cdr3_sequences.py", tmp_path)
+    by_aa = {r["cdr3_aa"]: r for r in out.iter_rows(named=True)}
+    assert by_aa["CASSLGQAYEQYF"]["cdr3_length"] == 13
+    assert by_aa["CARDYW"]["cdr3_length"] == 6
+    assert out["cdr3_length"].dtype == pl.Int64
+    # The V family drops the allele and the member suffix.
+    families = {aa: r["v_family"] for aa, r in by_aa.items()}
+    assert families["CASSLGQAYEQYF"] == "TRBV9"  # TRBV9*01
+    assert families["CASSPDRGGYTF"] == "TRBV6"  # TRBV6-5*01
+    assert families["CQQYGSSPLTF"] == "IGLV5"  # IGLV5-52*01
+    assert families["CARDYW"] == "IGHV3"  # IGHV3-23*01
+    assert families["CAVRDSNYQLIW"] == "TRAV14"  # TRAV14/DV4*01
+    assert families["CAAA"] is None  # no V gene
+    assert by_aa["CAAA"]["v_gene"] is None
+    # An empty D gene or hypermutation call is null, not an empty string.
+    assert by_aa["CASSLGQAYEQYF"]["d_gene"] is None
+    assert by_aa["CASSPDRGGYTF"]["d_gene"] == "TRBD1*01"
+    assert by_aa["CASSLGQAYEQYF"]["shm_status"] is None
+    assert by_aa["CARDYW"]["shm_status"] == "MUTATED"
 
 
 def test_cider_cdr3_survives_a_run_without_optional_columns(tmp_path: Path) -> None:
@@ -793,28 +829,140 @@ def test_cider_cdr3_survives_a_run_without_optional_columns(tmp_path: Path) -> N
     _write(tmp_path, f"G1/cider/{TUMOR}.cider.vdj.tsv.gz", _tsv(cols, [["TGT", "C", "TRB", 4]]))
     out = execute_recipe("cider/cdr3_sequences.py", tmp_path)
     assert out.height == 1
-    assert out["v_gene"].null_count() == 1
+    assert out["cdr3_length"].item() == 1
+    for col in ("v_gene", "v_family", "d_gene", "j_gene", "shm_status"):
+        assert out[col].null_count() == 1
+
+
+def test_cider_repertoire_summarises_one_sample_and_cell_type(tmp_path: Path) -> None:
+    cols = ["locus", "readsUsed", "readsTotal", "downSampled", "sequences", "passSequences"]
+    stats = [
+        ["TRB", 900, 1000, "false", 4, 2],
+        ["TRA/TRD", 400, 500, "false", 2, 0],
+        ["IGH", 50, 60, "false", 5, 4],
+        ["IGK", 10, 10, "false", 0, 0],
+    ]
+    vdj = [
+        ["TGT1", "CASSA", "TRB", "PASS", 60, "true", "false", "TRBV9*01", "", "TRBJ2*01", ""],
+        ["TGT2", "CASSLLA", "TRB", "PASS", 20, "true", "false", "TRBV6-5*01", "", "TRBJ1*01", ""],
+        ["TGT3", "CASSSSSS", "TRB", "NO_V_ANCHOR", 500, "false", "false", "", "", "", ""],
+        ["TGT4", "CARA", "IGH", "PASS", 5, "true", "false", "IGHV3-23*01", "", "IGHJ4*01", "MUTATED"],
+        ["TGT5", "CARAA", "IGH", "PASS", 5, "true", "false", "IGHV3-7*01", "", "IGHJ4*01", "MUTATED"],
+        ["TGT6", "CARAAA", "IGH", "PASS", 5, "true", "false", "IGHV1-2*01", "", "IGHJ4*01", "UNMUTATED"],
+        ["TGT7", "CARAAAA", "IGH", "PASS", 5, "true", "false", "IGHV4-4*01", "", "IGHJ4*01", "MUTATED_BORDERLINE"],
+    ]  # fmt: skip
+    _write(tmp_path, f"G1/cider/{TUMOR}.cider.locus_stats.tsv", _tsv(cols, stats))
+    _write(tmp_path, f"G1/cider/{TUMOR}.cider.vdj.tsv.gz", _tsv(CIDER_VDJ_COLS, vdj))
+    out = execute_recipe("cider/repertoire.py", tmp_path)
+    assert out["cell_type"].to_list() == ["B cell", "T cell"]
+    t = out.filter(pl.col("cell_type") == "T cell").row(0, named=True)
+    b = out.filter(pl.col("cell_type") == "B cell").row(0, named=True)
+    assert t["repertoire_id"] == f"{TUMOR}|T cell"
+    # Locus reads add up TRB and TRA/TRD; the non-PASS row counts nowhere else.
+    assert t["locus_reads"] == 1500
+    assert t["clonotypes"] == 2
+    assert t["rearranged_reads"] == 80
+    assert t["top_clone_share"] == pytest.approx(0.75)
+    shares = [0.75, 0.25]
+    shannon = -sum(x * math.log(x) for x in shares)
+    assert t["shannon"] == pytest.approx(shannon)
+    assert t["clonality"] == pytest.approx(1 - shannon / math.log(2))
+    assert t["median_cdr3_length"] == pytest.approx(6.0)
+    assert t["hypermutated_share"] is None
+    # B cells: 2 of 4 IGH sequences are MUTATED, the borderline one is not.
+    assert b["locus_reads"] == 70
+    assert b["clonotypes"] == 4
+    assert b["hypermutated_share"] == pytest.approx(0.5)
+
+
+def test_cider_repertoire_keeps_a_sample_without_pass_sequences(tmp_path: Path) -> None:
+    cols = ["locus", "readsUsed", "readsTotal", "downSampled", "sequences", "passSequences"]
+    stats = [["TRB", 10, 12, "false", 1, 0], ["IGH", 3, 4, "false", 0, 0]]
+    vdj = [["TGT", "CK", "TRB", "NO_V_ANCHOR", 7, "false", "false", "", "", "", ""]]
+    _write(tmp_path, f"G1/cider/{TUMOR}.cider.locus_stats.tsv", _tsv(cols, stats))
+    _write(tmp_path, f"G1/cider/{TUMOR}.cider.vdj.tsv.gz", _tsv(CIDER_VDJ_COLS, vdj))
+    out = execute_recipe("cider/repertoire.py", tmp_path)
+    assert out.height == 2
+    assert out["clonotypes"].to_list() == [0, 0]
+    assert out["rearranged_reads"].to_list() == [0, 0]
+    assert sorted(out["locus_reads"].to_list()) == [4, 12]
+    for col in ("top_clone_share", "shannon", "clonality", "median_cdr3_length"):
+        assert out[col].null_count() == 2
 
 
 CIDER_FIXTURE = Path(__file__).parents[1] / "fixtures" / "oncoanalyser_cider"
 
 
-def test_cider_fixture_feeds_the_immune_tiles() -> None:
-    """The committed synthetic outputs read through both recipes and show an expansion."""
+def _rep(rep: pl.DataFrame, sample: str, cell_type: str) -> dict:
+    return rep.filter((pl.col("sample") == sample) & (pl.col("cell_type") == cell_type)).row(
+        0, named=True
+    )
+
+
+def test_cider_fixture_tells_four_patient_stories() -> None:
+    """The committed fixture reads through every CIDER recipe and each patient shows."""
     stats = execute_recipe("cider/locus_stats.py", CIDER_FIXTURE)
     cdr3 = execute_recipe("cider/cdr3_sequences.py", CIDER_FIXTURE)
-    assert set(cdr3["sample"]) <= set(stats["sample"])
-    assert set(stats["cell_type"]) == {"T cell", "B cell"}
-    top = cdr3.group_by(["sample", "cell_type"]).agg(pl.col("clone_share").max().alias("top"))
-    expanded = top.filter((pl.col("sample") == "PT1.tumor_dna") & (pl.col("cell_type") == "T cell"))
-    assert expanded["top"].item() > 0.4
-    diverse = top.filter((pl.col("sample") == "PT2.tumor_dna") & (pl.col("cell_type") == "T cell"))
-    assert diverse["top"].item() < expanded["top"].item()
-    # Every sample's shares add up to one per cell type.
+    rep = execute_recipe("cider/repertoire.py", CIDER_FIXTURE)
+    samples = {f"PT{n}.tumor_{seq}" for n in range(1, 5) for seq in ("dna", "rna")}
+    assert set(stats["sample"]) == samples
+    # The real CIDER output names the joint locus TRA/TRD.
+    assert "TRA/TRD" in set(stats["locus"])
+    assert set(cdr3.filter(pl.col("locus") == "TRA/TRD")["cell_type"]) == {"T cell"}
+    # Every sample gets both cell types, PASS sequences or not.
+    assert rep.height == len(samples) * 2
+    assert rep["repertoire_id"].n_unique() == rep.height
+    # Non-PASS candidates never reach the sequence table.
+    assert cdr3["clone_id"].n_unique() == cdr3.height
     sums = cdr3.group_by(["sample", "cell_type"]).agg(pl.col("clone_share").sum())
     assert sums["clone_share"].to_list() == pytest.approx([1.0] * sums.height)
-    # The filtered candidates never reach the table.
-    assert cdr3["clone_id"].n_unique() == cdr3.height
+
+    # PT1: hot and clonal, one TRB clone holds about 40% of the T reads.
+    pt1_trb = cdr3.filter((pl.col("sample") == "PT1.tumor_rna") & (pl.col("locus") == "TRB"))
+    assert pt1_trb["clone_share"].max() > 0.3  # share of TRB within the T-cell total
+    pt1 = _rep(rep, "PT1.tumor_rna", "T cell")
+    assert pt1["top_clone_share"] == pytest.approx(0.4, abs=0.02)
+    # PT2: hot and diverse, so clonality is low next to PT1's.
+    pt2 = _rep(rep, "PT2.tumor_rna", "T cell")
+    assert pt2["clonality"] < 0.1
+    assert pt1["clonality"] > 2 * pt2["clonality"]
+    assert pt2["top_clone_share"] < pt1["top_clone_share"]
+    # Both are hot: far more rearranged reads than the cold PT3.
+    pt3 = _rep(rep, "PT3.tumor_rna", "T cell")
+    assert pt1["rearranged_reads"] > 5 * max(pt3["rearranged_reads"], 1)
+
+    # PT3: cold. Locus reads are there (germline in DNA, background in RNA), no clonotype.
+    for seq in ("dna", "rna"):
+        for cell in ("T cell", "B cell"):
+            row = _rep(rep, f"PT3.tumor_{seq}", cell)
+            assert row["clonotypes"] == 0
+            assert row["rearranged_reads"] == 0
+            assert row["locus_reads"] > 0
+            assert row["clonality"] is None
+
+    # DNA carries germline reads: locus reads are high even for the cold patient,
+    # which is why they are no infiltration measure.
+    assert (
+        _rep(rep, "PT3.tumor_dna", "T cell")["locus_reads"]
+        > _rep(rep, "PT3.tumor_rna", "T cell")["locus_reads"]
+    )
+
+    # PT4: B-cell rich, mostly hypermutated IGH.
+    pt4 = _rep(rep, "PT4.tumor_rna", "B cell")
+    assert pt4["hypermutated_share"] > 0.6
+    assert pt4["clonotypes"] > 20
+    assert _rep(rep, "PT4.tumor_rna", "T cell")["hypermutated_share"] is None
+    # RNA has more receptor reads per locus read than DNA.
+    for pt in ("PT1", "PT2", "PT4"):
+        dna = _rep(rep, f"{pt}.tumor_dna", "T cell")
+        rna = _rep(rep, f"{pt}.tumor_rna", "T cell")
+        assert (
+            rna["rearranged_reads"] / rna["locus_reads"]
+            > dna["rearranged_reads"] / dna["locus_reads"]
+        )
+    # Hypermutation call and CDR3 lengths come through.
+    assert set(cdr3["shm_status"].drop_nulls()) >= {"MUTATED", "UNMUTATED"}
+    assert cdr3["cdr3_length"].min() >= 5
 
 
 TOOL_RECIPES = [
@@ -834,6 +982,7 @@ TOOL_RECIPES = [
     "neo/neoepitopes.py",
     "cider/locus_stats.py",
     "cider/cdr3_sequences.py",
+    "cider/repertoire.py",
     "qsee/status.py",
     "hmf_bamtools/summary.py",
     "hmf_bamtools/coverage_profile.py",
