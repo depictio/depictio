@@ -30,6 +30,7 @@ it reads no MultiQC report (the pipeline writes none). The family rules it follo
 | `lilac_alleles` | `lilac/*.lilac.tsv` | tumor and HLA allele |
 | `cider_locus_stats` | `cider/*.cider.locus_stats.tsv` | tumor DNA or RNA sample and IG or TCR locus |
 | `cider_cdr3` | `cider/*.cider.vdj.tsv.gz` (PASS sequences only) | tumor DNA or RNA sample and CDR3 sequence |
+| `cider_repertoire` | `cider/*.cider.vdj.tsv.gz` and `*.cider.locus_stats.tsv` | tumor DNA or RNA sample and cell type |
 | `teal_telomere_length` | `teal/*.teal.tellength.tsv` | DNA sample |
 | `neo_neoepitopes` | `neo/scorer/*.neo.neoepitope.tsv` | neoepitope |
 | `hmf_bamtools_*` | `bamtools/*/*.bam_metric.{summary,coverage,frag_length}.tsv` | DNA sample |
@@ -45,7 +46,7 @@ CUPPA, SIGS, CHORD, LILAC, CIDER, TEAL, Neo and QSEE can be excluded with `--pro
 targeted (panel) run skips several of them, so their collections are optional. A run without
 them skips those collections at ingest and the import drops the tiles that bind them: the
 Findings row and the Pipeline step that cite them, a section whose tiles all go, and the Immune
-context tab when LILAC, Neo, TEAL and CIDER are all missing.
+context tab when LILAC, Neo and TEAL are all missing, and the Immune repertoire tab without CIDER.
 
 ## Variables
 
@@ -162,20 +163,27 @@ every other tab.
    HLA alleles, neoepitopes, neoepitope expression and telomere length; tumor copy number per
    HLA allele and telomere length per sample (with the tumor to normal ratio); neoepitope
    expression against variant copy number and the neoepitopes per source event, one colour per
-   event. The *Immune repertoire* section reads CIDER: the IG and TCR reads summed by cell type
-   (TR loci are T cells, IG loci B cells), the unique CDR3 sequences, the top clonotype share (the
-   largest share of a sample's reads for one cell type held by a single CDR3 sequence), the reads
-   per sample split by locus, and the top clonotype share per sample and cell type, where a bar near
-   1 is a clonal expansion. CIDER publishes no infiltration score and no cut-off, so these are read
-   counts and shares, not a verdict; a DNA and an RNA sample of one tumor are separate bars. The
-   neoepitope table with a record card and the allele, telomere, CDR3 and locus tables are collapsed.
+   event. The neoepitope table with a record card and the allele and telomere tables are
+   collapsed; the T cells and B cells in the sample are on the next tab.
+9. **Immune repertoire.** *Are T cells and B cells in the tumor, and is one clone taking over?*
+   CIDER's IG and TCR sequences, one repertoire per sample and cell type (TR loci are T cells,
+   TRA and TRD read as one locus; IG loci B cells). The infiltrate is the reads on rearranged
+   (PASS) CDR3 sequences, not the reads on the loci, which in DNA are mostly germline. Cards:
+   T-cell receptor reads, clonotypes by cell type, T-cell clonality (1 minus Shannon entropy over
+   ln(clonotypes)) and the share of IGH sequences CIDER calls hypermutated. Figures: infiltration
+   against clonality with the median clonality of the samples in view, reads per locus, the clonal
+   space per repertoire (largest clone, clones 2 to 5, 6 to 20, the rest, with the top CDR3 named),
+   rank abundance on log axes, the CDR3 length distribution with each cell type's median, and the
+   V gene families per repertoire. CIDER publishes no infiltration score and no cut-off, so no
+   threshold is drawn; compare DNA with DNA and RNA with RNA. The repertoire, CDR3 and locus
+   tables are collapsed.
 
 Every child tab carries the persistent Sample filters and an open tab-local filter section:
 depth band and verdicts (Sequencing QC); PURPLE fit status and QC (Tumor profile); copy-number
 event and chromosome (Copy number); resolved event, SV type and fusion phase (Structural
 variants); driver type, gene role, origin and report status (Drivers); coding effect, variant
 type and allele frequency (Small variants); protein and coding effect (Protein changes); HLA gene
-and neoepitope source (Immune context).
+and neoepitope source (Immune context); DNA or RNA, cell type and locus (Immune repertoire).
 
 ## Genome tracks
 
