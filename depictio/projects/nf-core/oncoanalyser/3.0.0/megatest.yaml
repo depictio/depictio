@@ -58,6 +58,8 @@ keys:
   - "*/cuppa/*.cuppa.vis_data.tsv"
   - "*/sigs/*.sig.allocation.tsv"
   - "*/lilac/*.lilac.tsv"
+  - "*/cider/*.cider.locus_stats.tsv"
+  - "*/cider/*.cider.vdj.tsv.gz"
   - "*/teal/*.teal.tellength.tsv"
   - "*/neo/scorer/*.neo.neoepitope.tsv"
   #
@@ -69,7 +71,7 @@ keys:
   #   amber/, cobalt/: per-window BAF and read depth; PURPLE's segment and copy
   #     number tables are the summarised form.
   #   esvee/: assembler internals; LINX's SV table is the annotated form.
-  #   isofox/, cider/, peach/, virusbreakend/, virusinterpreter/, orange/: no tile
+  #   isofox/, peach/, virusbreakend/, virusinterpreter/, orange/: no tile
   #     reads them yet (the megatest virus table is header-only).
   #   linx vis_* tables: plot inputs in genomic coordinates.
   #   neo/scorer/*.peptide_scores.tsv (20 MB): every scored peptide.

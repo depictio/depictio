@@ -5,7 +5,8 @@ into an Overview and eight tabs in three groups. oncoanalyser runs the Hartwig M
 WiGiTS toolkit on tumor and normal DNA and on tumor RNA: SAGE and PAVE call and annotate small
 variants, ESVEE calls structural variants, AMBER and COBALT feed PURPLE's purity, ploidy and
 copy-number fit, LINX clusters the SVs and calls fusions, and CUPPA, SIGS, CHORD, LILAC, TEAL, Neo
-and QSEE add tissue of origin, signatures, HRD, HLA typing, telomere length, neoepitopes and QC.
+and QSEE add tissue of origin, signatures, HRD, HLA typing, telomere length, neoepitopes and QC, and
+CIDER adds the immune receptor repertoire.
 The template reads their tables and lists PURPLE's VCFs and the BAMs as genome-browser tracks;
 it reads no MultiQC report (the pipeline writes none). The family rules it follows are in `depictio/projects/nf-core/RULES.md`.
 
@@ -27,6 +28,9 @@ it reads no MultiQC report (the pipeline writes none). The family rules it follo
 | `sigs_allocation` | `sigs/*.sig.allocation.tsv` | tumor and signature |
 | `chord_prediction` | `chord/*.chord.prediction.tsv` | tumor |
 | `lilac_alleles` | `lilac/*.lilac.tsv` | tumor and HLA allele |
+| `cider_locus_stats` | `cider/*.cider.locus_stats.tsv` | tumor DNA or RNA sample and IG or TCR locus |
+| `cider_cdr3` | `cider/*.cider.vdj.tsv.gz` (PASS sequences only) | tumor DNA or RNA sample and CDR3 sequence |
+| `cider_repertoire` | `cider/*.cider.vdj.tsv.gz` and `*.cider.locus_stats.tsv` | tumor DNA or RNA sample and cell type |
 | `teal_telomere_length` | `teal/*.teal.tellength.tsv` | DNA sample |
 | `neo_neoepitopes` | `neo/scorer/*.neo.neoepitope.tsv` | neoepitope |
 | `hmf_bamtools_*` | `bamtools/*/*.bam_metric.{summary,coverage,frag_length}.tsv` | DNA sample |
@@ -38,11 +42,11 @@ outdir and every recipe globs its files recursively: a cohort run is several gro
 side by side. The pipeline does not publish its samplesheet, so the template ships the test_full
 sheet under `input/` and reads it by default; point `METADATA_FILE` at the sheet of another run.
 
-CUPPA, SIGS, CHORD, LILAC, TEAL, Neo and QSEE can be excluded with `--processes_exclude`, and a
+CUPPA, SIGS, CHORD, LILAC, CIDER, TEAL, Neo and QSEE can be excluded with `--processes_exclude`, and a
 targeted (panel) run skips several of them, so their collections are optional. A run without
 them skips those collections at ingest and the import drops the tiles that bind them: the
 Findings row and the Pipeline step that cite them, a section whose tiles all go, and the Immune
-context tab when LILAC, Neo and TEAL are all missing.
+context tab when LILAC, Neo and TEAL are all missing, and the Immune repertoire tab without CIDER.
 
 ## Variables
 
@@ -81,8 +85,9 @@ example `tumor_dna`), so the default works on any sheet; any sheet column can be
 - **Fusion structure.** Exon spans are drawn in exon units along the fused transcript (the
   pipeline writes no transcript model), from the fused and total exon counts of each partner.
 - **Not shown.** LINX's protein-domain plot table is in genomic coordinates with no CDS offset,
-  so it is not mapped onto residues; the virus table, Isofox, PEACH, CIDER and ORANGE are not
-  read yet.
+  so it is not mapped onto residues; the virus table, Isofox, PEACH and ORANGE are not
+  read yet. CIDER's BAM, layout and alignment-match files are not read either: only its locus
+  statistics and its PASS CDR3 sequences.
 
 ## Tabs
 
@@ -158,15 +163,27 @@ every other tab.
    HLA alleles, neoepitopes, neoepitope expression and telomere length; tumor copy number per
    HLA allele and telomere length per sample (with the tumor to normal ratio); neoepitope
    expression against variant copy number and the neoepitopes per source event, one colour per
-   event. The neoepitope table with a record card and the allele
-   and telomere tables are collapsed.
+   event. The neoepitope table with a record card and the allele and telomere tables are
+   collapsed; the T cells and B cells in the sample are on the next tab.
+9. **Immune repertoire.** *Are T cells and B cells in the tumor, and is one clone taking over?*
+   CIDER's IG and TCR sequences, one repertoire per sample and cell type (TR loci are T cells,
+   TRA and TRD read as one locus; IG loci B cells). The infiltrate is the reads on rearranged
+   (PASS) CDR3 sequences, not the reads on the loci, which in DNA are mostly germline. Cards:
+   T-cell receptor reads, clonotypes by cell type, T-cell clonality (1 minus Shannon entropy over
+   ln(clonotypes)) and the share of IGH sequences CIDER calls hypermutated. Figures: infiltration
+   against clonality with the median clonality of the samples in view, reads per locus, the clonal
+   space per repertoire (largest clone, clones 2 to 5, 6 to 20, the rest, with the top CDR3 named),
+   rank abundance on log axes, the CDR3 length distribution with each cell type's median, and the
+   V gene families per repertoire. CIDER publishes no infiltration score and no cut-off, so no
+   threshold is drawn; compare DNA with DNA and RNA with RNA. The repertoire, CDR3 and locus
+   tables are collapsed.
 
 Every child tab carries the persistent Sample filters and an open tab-local filter section:
 depth band and verdicts (Sequencing QC); PURPLE fit status and QC (Tumor profile); copy-number
 event and chromosome (Copy number); resolved event, SV type and fusion phase (Structural
 variants); driver type, gene role, origin and report status (Drivers); coding effect, variant
 type and allele frequency (Small variants); protein and coding effect (Protein changes); HLA gene
-and neoepitope source (Immune context).
+and neoepitope source (Immune context); DNA or RNA, cell type and locus (Immune repertoire).
 
 ## Genome tracks
 
@@ -207,4 +224,4 @@ signature (`signature_cause`). Figures, advanced viz and filter chips all read i
 
 Open rows per tab (the collapsed sections excluded, stored `h`): Overview 23, Sequencing QC 13,
 Tumor profile 19, Copy number 16, Structural variants 15, Drivers 13, Small variants 13, Protein
-changes 14, Immune context 15.
+changes 14, Immune context 22.

@@ -15,7 +15,7 @@
 template:
   template_id: init/catalog_conformance
   description: Every catalog output, staged from the catalog's own fixtures
-  version: 3.1.1
+  version: 3.2.0
   variables:
   - name: DATA_ROOT
     description: Project directory holding the recipe seeds and the run tree
@@ -1050,6 +1050,46 @@ workflows:
       source: transformed
       transform:
         recipe: checkv/quality_summary.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: e4d617441d662a6d288f1faf
+    data_collection_tag: cider_cdr3
+    description: 'CDR3 sequences: recipe output (cider/cdr3_sequences.py), seeded from the catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/cdr3_sequences.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: 3eaf22e68c98b9c7dd04824f
+    data_collection_tag: cider_locus_stats
+    description: 'IG and TCR reads per locus: recipe output (cider/locus_stats.py), seeded from the catalog
+      fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/locus_stats.py
+      dc_specific_properties:
+        format: TSV
+        polars_kwargs:
+          separator: "\t"
+  - id: df9f57da953456fbef17394a
+    data_collection_tag: cider_repertoire
+    description: 'Immune repertoire: recipe output (cider/repertoire.py), seeded from the catalog fixture'
+    config:
+      type: Table
+      metatype: Aggregate
+      source: transformed
+      transform:
+        recipe: cider/repertoire.py
       dc_specific_properties:
         format: TSV
         polars_kwargs:
