@@ -28,6 +28,7 @@ from depictio.api.v1.services.export.embed import (
     _script_hashes,
     _synthetic_dc_id,
     build_component_embed_payload,
+    trim_ranked_rows,
 )
 
 DASHBOARD_DOC = {"dashboard_id": "d1", "project_id": "p1", "title": "T"}
@@ -521,3 +522,50 @@ class TestEmbedCsp:
 
         assert "connect-src 'none'" in build_embed_csp()
         assert f"connect-src {BASEMAP_CONNECT_SRC};" in build_embed_csp(basemaps=True)
+
+
+RANKED = {
+    "viz_kind": "ranked_table",
+    "title_col": "gene",
+    "score_col": "rank_score",
+    "columns": [
+        {"column": "impact"},
+        {"column": "rank_score", "display": "bar", "max_from": "rank_score_max"},
+        {"column": "model_class", "display": "badge"},
+    ],
+    "popover_columns": ["hgvs_p", "consequence"],
+    "popover_grid_columns": ["gt_proband"],
+    "top_n": 2,
+}
+
+
+class TestRankedTableExport:
+    def test_nested_bindings_are_collected(self) -> None:
+        found = _advanced_viz_columns(RANKED)
+        for column in (
+            "gene",
+            "rank_score",
+            "impact",
+            "rank_score_max",
+            "model_class",
+            "hgvs_p",
+            "consequence",
+            "gt_proband",
+        ):
+            assert column in found
+
+    def test_only_the_top_rows_plus_a_margin_ship(self) -> None:
+        n = 500
+        loaded = {
+            "rows": {"gene": [f"g{i}" for i in range(n)], "rank_score": list(range(n))},
+            "row_count": n,
+        }
+        out = trim_ranked_rows(loaded, RANKED)
+        assert out["row_count"] == 52
+        assert out["rows"]["rank_score"][-1] == n - 1
+        assert min(out["rows"]["rank_score"]) == n - 52
+        assert len(out["rows"]["gene"]) == 52
+
+    def test_a_filtered_tile_keeps_every_row(self) -> None:
+        loaded = {"rows": {"rank_score": list(range(500))}, "row_count": 500}
+        assert trim_ranked_rows(loaded, {**RANKED, "min_score": 3}) is loaded

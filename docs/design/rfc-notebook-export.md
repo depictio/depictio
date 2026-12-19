@@ -88,7 +88,9 @@ is generated, so a generator bug fails the export rather than the reader's rende
 
 Cell sequence: imports → `client = DepictioClient()` → header (title, provenance from
 `template_origin.run_provenance`, how to run) → `depictio_state = {…}` (the exported state as a
-literal, re-used by API-path cells) → one `df_<dc_tag> = client.data(...)` per data collection →
+literal, re-used by API-path cells) → one `df_<dc_tag> = client.data(<dc>, columns=[...])` per data collection (only the columns the
+tiles, filters and state name; the whole table when a code-mode figure reads the collection, the
+schema is unknown, or a column name holds a comma) →
 **one cell per funnel stage** (`stage_k_<tag> = stage_{k-1}_<tag>.filter(...)`, row counts from
 `funnel_values` in the comment; link-resolved values inlined as literals, columns absent from a
 collection skipped exactly as the server skips them) → `final_<tag>` → `group_<slug>` and
