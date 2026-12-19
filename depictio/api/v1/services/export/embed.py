@@ -461,14 +461,17 @@ def _add_advanced_viz(
 
     columns = _advanced_viz_columns(config)
     if columns:
-        data["advancedVizData"][synthetic_dc_id] = load_tidy_columns(
-            wf_id=wf_id,
-            dc_id=real_dc_id,
-            columns=columns,
-            filter_metadata=filter_metadata,
-            current_user=user,
-            access_token=access_token,
-            viz_kind=viz_kind,
+        data["advancedVizData"][synthetic_dc_id] = trim_ranked_rows(
+            load_tidy_columns(
+                wf_id=wf_id,
+                dc_id=real_dc_id,
+                columns=columns,
+                filter_metadata=filter_metadata,
+                current_user=user,
+                access_token=access_token,
+                viz_kind=viz_kind,
+            ),
+            config,
         )
         _add_table_companions(
             data,
@@ -557,7 +560,63 @@ def _advanced_viz_columns(config: dict[str, Any]) -> list[str]:
             columns.append(value)
         elif isinstance(value, list):
             columns.extend(v for v in value if isinstance(v, str) and v)
+    columns.extend(_nested_binding_columns(config))
     return list(dict.fromkeys(columns))
+
+
+def _nested_binding_columns(config: dict[str, Any]) -> list[str]:
+    """Columns a config binds outside ``*_col`` / ``*_cols`` keys.
+
+    A ranked table draws ``columns[].column`` (with the ``max_from`` / ``min_from``
+    columns its bars scale on) and lists ``popover_columns`` and
+    ``popover_grid_columns`` on hover; none of those end in ``_col(s)``.
+    """
+    found: list[str] = []
+    cells = config.get("columns")
+    if isinstance(cells, list):
+        for cell in cells:
+            if isinstance(cell, dict):
+                found.extend(
+                    v for v in (cell.get("column"), cell.get("max_from"), cell.get("min_from")) if v
+                )
+    for key in ("popover_columns", "popover_grid_columns"):
+        value = config.get(key)
+        if isinstance(value, list):
+            found.extend(v for v in value if isinstance(v, str) and v)
+    return [c for c in found if isinstance(c, str)]
+
+
+#: Rows a ranked table ships beyond its ``top_n``: its own ordering is stable, so
+#: the margin only absorbs ties at the cut.
+RANKED_TABLE_MARGIN = 50
+
+
+def trim_ranked_rows(loaded: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """Keep the best rows of a ranked table's data: ``top_n`` plus a margin.
+
+    The tile draws its ``top_n`` after ordering by ``sort_col`` (else
+    ``score_col``), so the rest of a large table is never drawn. Left alone when
+    the tile filters rows itself (``filter_col`` / ``min_score``): which rows
+    survive then depends on the filter, not on the order.
+    """
+    if config.get("viz_kind") != "ranked_table":
+        return loaded
+    if config.get("min_score") is not None or config.get("filter_values"):
+        return loaded
+    rows = loaded.get("rows")
+    key = config.get("sort_col") or config.get("score_col") or "score"
+    if not isinstance(rows, dict) or key not in rows:
+        return loaded
+    keep = int(config.get("top_n") or 50) + RANKED_TABLE_MARGIN
+    values = rows[key]
+    if len(values) <= keep:
+        return loaded
+    descending = config.get("descending", True) is not False
+    present = [i for i, v in enumerate(values) if v is not None]
+    present.sort(key=lambda i: values[i], reverse=descending)
+    chosen = sorted(present[:keep])
+    trimmed = {c: [v[i] for i in chosen] for c, v in rows.items()}
+    return {**loaded, "rows": trimmed, "row_count": len(chosen)}
 
 
 def _tab_family(dashboard_id: Any, current_user: Any) -> list[dict[str, Any]]:

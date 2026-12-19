@@ -991,3 +991,64 @@ def test_a_section_the_layer_empties_leaves_the_report(ampliseq_tabs):
     assert emptied not in left
     assert left[trimmed] == full[trimmed][1:]
     assert set(left) == set(full) - {emptied}
+
+
+# ---------------------------------------------------------------------------
+# #1497: a collection is loaded with the columns the report reads, no more.
+# ---------------------------------------------------------------------------
+
+
+def _load_line(src: str) -> str:
+    return next(line for line in src.splitlines() if "client.data(" in line)
+
+
+def _table_tab(columns, **extra) -> dict:
+    return {
+        "dashboard_id": PENGUINS_DASHBOARD,
+        "title": "T",
+        "stored_metadata": [
+            {
+                "index": "tbl",
+                "component_type": "table",
+                "title": "Rows",
+                "dc_id": PENGUINS_DC,
+                "columns": columns,
+                **extra,
+            }
+        ],
+    }
+
+
+def test_load_requests_only_the_columns_the_tiles_and_filters_read():
+    plan = penguins_plan([_table_tab(["species", "island"])])
+    line = _load_line(generate_qmd(plan))
+    # table columns + the three filter/group columns of the state; nothing else
+    assert "columns=" in line
+    for read in ("species", "island", "body_mass_g", "individual_id"):
+        assert f"'{read}'" in line
+    for unread in ("bill_depth_mm", "flipper_length_mm", "sex", "year"):
+        assert unread not in line
+
+
+def test_code_figure_keeps_the_whole_table():
+    plan = penguins_plan([_code_figure_tab("fig = px.scatter(df, x='year', y='sex')")])
+    assert "columns=" not in _load_line(generate_qmd(plan))
+
+
+def test_unknown_schema_keeps_the_whole_table():
+    plan = penguins_plan([_table_tab(["species"])], dtypes=None)
+    assert "columns=" not in _load_line(generate_qmd(plan))
+
+
+def test_a_column_with_a_comma_keeps_the_whole_table():
+    dtypes = {**PENGUINS_DTYPES, "a,b": pl.Int64}
+    plan = penguins_plan([_table_tab(["species", "a,b"])], dtypes=dtypes)
+    assert "columns=" not in _load_line(generate_qmd(plan))
+
+
+def test_column_names_are_escaped_in_the_load():
+    name = "x'); import os #"
+    dtypes = {**PENGUINS_DTYPES, name: pl.Int64}
+    src = generate_qmd(penguins_plan([_table_tab([name])], dtypes=dtypes))
+    ast.parse("\n".join(python_chunks(src)))
+    assert repr(name) in _load_line(src)
