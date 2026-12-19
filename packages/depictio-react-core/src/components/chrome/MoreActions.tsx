@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ActionIcon, Popover, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { Icon } from '@iconify/react';
 
@@ -94,8 +94,22 @@ const MULTI_CSS = `
 .depictio-more-multi > button.mantine-ActionIcon-root[data-color="red"]::after { color: inherit; }
 `;
 
+/** Opening one tile's list closes any other: two lists open at once read as one. */
+const MORE_OPENED = 'depictio:more-actions-opened';
+
 const MoreActions: React.FC<{ items: React.ReactNode[] }> = ({ items }) => {
+  const id = useId();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open) window.dispatchEvent(new CustomEvent(MORE_OPENED, { detail: id }));
+  }, [open, id]);
+  useEffect(() => {
+    const onOther = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== id) setOpen(false);
+    };
+    window.addEventListener(MORE_OPENED, onOther);
+    return () => window.removeEventListener(MORE_OPENED, onOther);
+  }, [id]);
   const [sections, setSections] = useState<Record<number, number>>({});
   if (items.length === 0) return null;
   const used = [...new Set(Object.values(sections))].sort((x, y) => x - y);
