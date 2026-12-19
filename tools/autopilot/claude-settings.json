@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Workflow",
+      "Bash(git worktree*)",
+      "Bash(git push origin autopilot/*)",
+      "Bash(git push -u origin autopilot/*)",
+      "Bash(git -C .autopilot *)",
+      "Bash(python3 tools/autopilot/*)",
+      "Bash(tools/autopilot/lean/waitci.sh *)"
+    ],
+    "deny": [
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git push origin main*)",
+      "Bash(git branch -D *)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "python3 tools/autopilot/statusline.py",
+    "refreshInterval": 60
+  },
+  "hooks": {
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {"type": "command", "command": "python3 tools/autopilot/budget.py limit-hit --reason rate_limit"}
+        ]
+      }
+    ]
+  }
+}

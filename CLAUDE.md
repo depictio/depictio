@@ -81,10 +81,14 @@ pre-commit run --all-files         # mandatory after all code changes
 - After significant PRs, update depictio-docs and Obsidian notes
 
 ### Autopilot
-- `/autopilot` solves one GitHub issue labelled `autopilot` per tick: gate, test-first fix,
-  checks, ready PR driven to green. Never merges. `/loop /autopilot` drains the queue;
-  `/autopilot #N` targets one issue. Blocked decisions go to the issue with `needs-thomas`
-- Definition and reserved areas: `.claude/commands/autopilot.md`
+- `/autopilot` (skill, `.claude/skills/autopilot/SKILL.md`) is one tick of an orchestrator: triage
+  the open issues (S/M/L/split/reserved), solve S and M issues through the `issue-lean.js` workflow,
+  review PRs, drive PRs back to green; up to 4 tasks in parallel, under a usage budget
+  (`tools/autopilot/budget.py`). Never merges. `/goal` or `/loop` runs it tick after tick; a
+  scheduled task runs the weekly sprint. Questions go to the issue with `needs-thomas`
+- State and journal live on the orphan branch `autopilot/state` (worktree `.autopilot/`); task
+  branches are `autopilot/<N>-<slug>`. Pushing `autopilot/*` branches is authorised; `main` never
+- **Detail**: `docs/autopilot.md`. Ported from spectio-org/spectio
 
 ## Architecture Pointers
 
