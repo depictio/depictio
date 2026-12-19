@@ -17,7 +17,7 @@ authors:
 repository-code: "https://github.com/depictio/depictio"
 url: "https://depictio.github.io/depictio-docs/latest/"
 license: MIT
-version: 1.25.2
+version: 1.25.3
 keywords:
   - bioinformatics
   - data visualization
