@@ -86,6 +86,10 @@
       "version": "1.1.1",
       "content_hash": "61a4b876774bbee177ffa9136a2cd86672f9bde1807e7ef9cdd4c0f61adb4891"
     },
+    "cider": {
+      "version": "1.0.0",
+      "content_hash": "b0db780b6e015788efb6baf5638085155cadb454dfd15790e6260a54bb4cdcc1"
+    },
     "cmaple": {
       "version": "1.1.1",
       "content_hash": "3c5b4f461bf4570bbd4322822c4be7f5511cac27cb392294cce505578c4bcd26"

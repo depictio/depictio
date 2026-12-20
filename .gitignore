@@ -519,6 +519,9 @@ depictio/cli/uv.lock
 # gene tables beside them are).
 depictio/viewer/public/assets/genomes/*.gff3.gz
 depictio/viewer/public/assets/genomes/*.gff3.gz.tbi
+# Synthetic CIDER outputs of the oncoanalyser template tests
+!depictio/tests/fixtures/oncoanalyser_cider/**/*.tsv
+!depictio/tests/fixtures/oncoanalyser_cider/**/*.tsv.gz
 
 # Autopilot: state worktree (branch autopilot/state) and task worktrees (docs/autopilot.md)
 /.autopilot/
