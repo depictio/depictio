@@ -500,8 +500,8 @@ const SankeyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => 
   ]);
 
   // Encoding tier: how many steps the flow runs through, what the link colour
-  // means and how the nodes are ordered, most used first (a docked panel shows
-  // the first few, see DockedControls). Opacity, labels, the minimum link and
+  // means and how the nodes are ordered, most used first (the chip bar leads with
+  // them). Opacity, labels, the minimum link and
   // the per-step value filters are the second tier.
   const primaryControls = useMemo(
     () => (

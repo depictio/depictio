@@ -178,7 +178,6 @@ import InspectorProviders from './chrome/inspector/InspectorProviders';
 import { CommentsHeaderButton, CommentsProvider } from './components/comments';
 import DashboardLoadError from './chrome/DashboardLoadError';
 import ComponentExportProvider from './components/export/ComponentExportProvider';
-import NotesFooter from './components/NotesFooter';
 import DashboardLoadIndicator from './components/DashboardLoadIndicator';
 import BootSplash from './components/BootSplash';
 import { usePageTitle } from './branding';
@@ -2301,13 +2300,7 @@ const App: React.FC = () => {
             notes, and `saveDashboardNotes` writes the editor's text onto the
             live dashboard it re-reads, so a save here would put a past
             version's notes over the live ones. */}
-        {dashboard && dashboardId && !inspectorEnabled && !previewVersionId && (
-          <NotesFooter
-            dashboardId={dashboardId}
-            initialContent={(dashboard.notes_content as string) ?? ''}
-            permissions={dashboard.permissions as DashboardPermissions | undefined}
-          />
-        )}
+        {/* The notes live in the Notes & comments panel (CommentsProvider). */}
         {dashboard && dashboardId && (
           <MapPanelSurface
             panel={mapPanel}
@@ -2514,6 +2507,14 @@ const App: React.FC = () => {
         onApplyViewState={handleApplyViewState}
         currentUser={currentUser}
         currentUserLoading={userLoading}
+        notes={
+          dashboard && !inspectorEnabled && !previewVersionId
+            ? {
+                initialContent: (dashboard.notes_content as string) ?? '',
+                permissions: dashboard.permissions as DashboardPermissions | undefined,
+              }
+            : undefined
+        }
       >
       <ShellHost
         mode="view"

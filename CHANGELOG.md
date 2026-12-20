@@ -3,6 +3,38 @@
 ### Docker Images 🐳
 
 ```plaintext
+ghcr.io/depictio/depictio:1.25.3
+ghcr.io/depictio/depictio:latest
+ghcr.io/depictio/depictio:stable
+ghcr.io/depictio/depictio:edge
+```
+
+
+<details>
+<summary>Click to expand the changelog for 1.25.3</summary>
+
+### Changes 📜
+
+#### Other Changes 📝
+
+* Bump version: 1.25.2 → 1.25.3 [5ff08fe1a]
+* feat(claude): autopilot v2, an orchestrator ported from spectio ([#1622](https://github.com/depictio/depictio/pull/1622)) [3a7deceaf]
+* fix(viewer): opening a tile's More list closes the one left open on another tile ([#1623](https://github.com/depictio/depictio/pull/1623)) [b772df2f0]
+* feat(notebook): load only the columns a report reads ([#1591](https://github.com/depictio/depictio/pull/1591)) [58c499835]
+* feat(viewer): plot settings as chips, compact tile actions, notes in the comments panel ([#1620](https://github.com/depictio/depictio/pull/1620)) [e566decc2]
+* fix(advanced-viz): say plainly when the public ESMFold service is retired ([#1619](https://github.com/depictio/depictio/pull/1619)) [b56cc4a47]
+* Update CHANGELOG.md for v1.25.2 [61e2151ed]
+
+
+</details>
+
+### Documentation 📖
+
+For more details, please refer to the [documentation](https://depictio.github.io/depictio-docs/)
+
+### Docker Images 🐳
+
+```plaintext
 ghcr.io/depictio/depictio:1.25.2
 ghcr.io/depictio/depictio:latest
 ghcr.io/depictio/depictio:stable

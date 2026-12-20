@@ -349,3 +349,19 @@
     transition: none;
   }
 }
+
+/* Compact tile actions: one pill bar (white, hairline border, soft shadow),
+ * round hover states inside it. */
+.depictio-component-actions.is-round {
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+}
+.depictio-component-actions.is-round::before {
+  border-radius: 999px;
+  box-shadow: var(--mantine-shadow-sm);
+}
+.depictio-component-actions.is-round .mantine-ActionIcon-root {
+  --ai-size: 28px;
+  border-radius: 50%;
+}

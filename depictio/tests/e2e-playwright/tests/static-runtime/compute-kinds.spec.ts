@@ -20,6 +20,7 @@ import {
   COMPUTE_MANIFEST,
   blockNetwork,
   injectedBundleUrl,
+  pickVizSetting,
   skipUnlessBundleBuilt,
 } from "./helpers";
 
@@ -67,8 +68,7 @@ test("another pair is refused with the reason, never relabelled", async ({ page 
   await expect(gc).toContainText("cluster_2 (n=200)", { timeout: 30_000 });
 
   // Group B → cluster_3: the frozen result does not answer it.
-  await gc.getByRole("textbox", { name: "Group B" }).click();
-  await page.getByRole("option", { name: "cluster_3", exact: true }).click();
+  await pickVizSetting(page, gc, "Group B", "cluster_3");
   const compare = gc.getByRole("button", { name: /compare/i });
   if (await compare.isVisible().catch(() => false)) await compare.click();
   await expect(gc).toContainText(

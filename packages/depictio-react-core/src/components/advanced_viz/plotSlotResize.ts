@@ -69,17 +69,38 @@ export function observeResize(
  * between the observer and the import is skipped, not reported.
  */
 export async function resizePlotsIn(root: Element): Promise<void> {
-  const graphs = Array.from(root.querySelectorAll('.js-plotly-plot'));
+  const graphs = Array.from(root.querySelectorAll('.js-plotly-plot')) as PlotlyGraph[];
   if (!graphs.length) return;
-  const mod = (await import('plotly.js')) as unknown as {
-    default?: { Plots?: { resize?: (gd: Element) => Promise<unknown> } };
-    Plots?: { resize?: (gd: Element) => Promise<unknown> };
-  };
-  const resize = (mod.default ?? mod).Plots?.resize;
-  if (!resize) return;
+  const mod = (await import('plotly.js')) as unknown as PlotlyModule & { default?: PlotlyModule };
+  const api = mod.default ?? mod;
   await Promise.all(
-    graphs.filter((gd) => gd.isConnected).map((gd) => resize(gd).catch(() => undefined)),
+    graphs.filter((gd) => gd.isConnected && needsResize(gd)).map((gd) => {
+      // `Plots.resize` waits 100ms before it relays out (its own debounce for
+      // window resizes); the observer has already waited, so relay out now.
+      // A figure with a fixed width and height does not follow its container.
+      if (api.relayout && !(gd.layout?.width && gd.layout?.height)) {
+        return api.relayout(gd, { autosize: true }).catch(() => undefined);
+      }
+      return api.Plots?.resize?.(gd).catch(() => undefined);
+    }),
   );
+}
+
+interface PlotlyGraph extends HTMLElement {
+  layout?: { width?: number; height?: number };
+  _fullLayout?: { width?: number; height?: number };
+}
+interface PlotlyModule {
+  relayout?: (gd: Element, update: Record<string, unknown>) => Promise<unknown>;
+  Plots?: { resize?: (gd: Element) => Promise<unknown> };
+}
+
+/** A graph already drawn at its container's size needs no relayout: a second
+ *  pass over a heavy figure costs as much as the first. */
+function needsResize(gd: PlotlyGraph): boolean {
+  const full = gd._fullLayout;
+  if (!full?.width || !full?.height) return true;
+  return Math.abs(full.width - gd.clientWidth) >= 1 || Math.abs(full.height - gd.clientHeight) >= 1;
 }
 
 /** The frame's hook: observe the plot slot, resize the figures in it. */

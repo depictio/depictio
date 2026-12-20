@@ -602,8 +602,7 @@ const GroupCompareRenderer: React.FC<Props> = ({ metadata, filters, refreshTick,
                 Group A and group B are two sets of rows (cells, samples) of this table. Every
                 numeric column is tested between them, one test per feature, and drawn as effect
                 size against significance: a positive log2 fold change means higher in A. Pick
-                the two groups in the Group A and Group B menus (tile header, or the settings
-                popover)
+                the two groups in the Group A and Group B settings above the plot
                 {autoRun ? '; the comparison then runs by itself.' : ', then press Compare.'}
               </Text>
               <Text size="sm" c="dimmed">

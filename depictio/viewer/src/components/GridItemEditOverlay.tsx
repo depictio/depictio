@@ -160,12 +160,6 @@ const GridItemEditOverlay: React.FC<GridItemEditOverlayProps> = ({
   onResetFit,
   onOpenHistory,
 }) => {
-  // The dropdown shows one page at a time: the actions, the section list or
-  // the tab list. A dashboard can declare any number of sections and tabs, and
-  // a flat list would grow the menu until it ran off the viewport — the
-  // actions the user reaches for most (Edit, Delete) would be the ones that
-  // moved.
-  const [page, setPage] = useState<'actions' | 'sections' | 'tabs' | 'highlight'>('actions');
   // Tabs are listed with the icon and colour their sidebar pill wears.
   const brand = useBranding();
   const isDark = useComputedColorScheme('light') === 'dark';
@@ -223,256 +217,134 @@ const GridItemEditOverlay: React.FC<GridItemEditOverlayProps> = ({
   const tick = (selected: boolean) =>
     selected ? <Icon icon="mdi:check" width={14} /> : undefined;
 
-  return (
-    <Menu
-      position="bottom-end"
-      withinPortal
-      shadow="md"
-      width={220}
-      // Closing always lands back on the actions, so the menu never reopens
-      // halfway through a move the user walked away from.
-      onChange={(opened) => {
-        if (!opened) setPage('actions');
-      }}
+  // Every edit action is its own entry, so the tile's "More" list shows them
+  // flat under "Manage" instead of a second menu behind one icon. Actions with
+  // a list (tabs, sections, font size) open that list next to their entry.
+  const entry = (
+    key: string,
+    style: { icon: string; label: string; color?: string },
+    onClick: () => void,
+    testId?: string,
+  ) => (
+    <ActionIcon
+      key={key}
+      variant="subtle"
+      size="sm"
+      color={style.color}
+      aria-label={style.label}
+      data-testid={testId}
+      onClick={onClick}
     >
+      <Icon icon={style.icon} width={16} />
+    </ActionIcon>
+  );
+  const listEntry = (
+    key: string,
+    style: { icon: string; label: string },
+    items: React.ReactNode,
+  ) => (
+    <Menu key={key} position="left-start" withinPortal shadow="md" width={220}>
       <Menu.Target>
-        <ActionIcon
-          variant="subtle"
-          size="sm"
-          aria-label={TILE_ACTION_STYLE.menu.label}
-          data-tile-action="menu"
-        >
-          <Icon icon={TILE_ACTION_STYLE.menu.icon} width={16} />
+        <ActionIcon variant="subtle" size="sm" aria-label={style.label}>
+          <Icon icon={style.icon} width={16} />
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown>
-        {page === 'actions' ? (
-          <>
-            <Menu.Item
-              leftSection={<Icon icon={EDIT_MENU_STYLE.edit.icon} width={14} />}
-              onClick={handleEdit}
-            >
-              {EDIT_MENU_STYLE.edit.label}
-            </Menu.Item>
-            {onOpenHistory && (
-              // Edit mode only, like the rest of this menu: it can restore the
-              // component, which is a write.
-              <Menu.Item
-                leftSection={<Icon icon={EDIT_MENU_STYLE.history.icon} width={14} />}
-                onClick={() => onOpenHistory(componentId)}
-                data-testid="component-history-action"
-              >
-                {EDIT_MENU_STYLE.history.label}
-              </Menu.Item>
-            )}
-            {showDuplicate && (
-              <Menu.Item
-                leftSection={<Icon icon={EDIT_MENU_STYLE.duplicate.icon} width={14} />}
-                onClick={handleDuplicate}
-              >
-                {EDIT_MENU_STYLE.duplicate.label}
-              </Menu.Item>
-            )}
-            {showResetFit && (
-              <Menu.Item
-                leftSection={<Icon icon="tabler:arrow-autofit-height" width={14} />}
-                onClick={() => onResetFit!(componentId)}
-                data-testid="reset-auto-height"
-              >
-                Reset to auto height
-              </Menu.Item>
-            )}
-            {showMoveToSection && (
-              <Menu.Item
-                // Opens the second page instead of firing an action, so the
-                // menu has to stay open.
-                closeMenuOnClick={false}
-                leftSection={<Icon icon={EDIT_MENU_STYLE['move-section'].icon} width={14} />}
-                rightSection={<Icon icon="mdi:chevron-right" width={14} />}
-                onClick={() => setPage('sections')}
-              >
-                {EDIT_MENU_STYLE['move-section'].label}
-              </Menu.Item>
-            )}
-            {showCopyToTab && (
-              <Menu.Item
-                closeMenuOnClick={false}
-                leftSection={<Icon icon={EDIT_MENU_STYLE['copy-tab'].icon} width={14} />}
-                rightSection={<Icon icon="mdi:chevron-right" width={14} />}
-                onClick={() => setPage('tabs')}
-              >
-                {EDIT_MENU_STYLE['copy-tab'].label}
-              </Menu.Item>
-            )}
-            {showHighlightOn && (
-              <Menu.Item
-                closeMenuOnClick={false}
-                leftSection={<Icon icon={EDIT_MENU_STYLE.highlight.icon} width={14} />}
-                rightSection={<Icon icon="mdi:chevron-right" width={14} />}
-                onClick={() => setPage('highlight')}
-                data-testid="highlight-on-tab"
-              >
-                {EDIT_MENU_STYLE.highlight.label}
-              </Menu.Item>
-            )}
-            {showFontScale && (
-              <>
-                <Menu.Divider />
-                <Menu.Label>{EDIT_MENU_STYLE['font-size'].label}</Menu.Label>
-                {/* Inline control rather than Menu.Items so stepping A− / A+
-                    doesn't close the menu between clicks. */}
-                <Group gap={6} px="sm" pb={6} wrap="nowrap" data-testid="figure-font-scale">
-                  <ActionIcon.Group>
-                    <ActionIcon
-                      variant="default"
-                      size="sm"
-                      disabled={!canScaleDown}
-                      onClick={() => onFontScale!(componentId, FONT_SCALE_STEPS[scaleIdx - 1])}
-                      data-testid="figure-font-scale-decrease"
-                      aria-label="Decrease figure font size"
-                    >
-                      <Icon icon="mdi:format-font-size-decrease" width={14} />
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="default"
-                      size="sm"
-                      disabled={!canScaleUp}
-                      onClick={() => onFontScale!(componentId, FONT_SCALE_STEPS[scaleIdx + 1])}
-                      data-testid="figure-font-scale-increase"
-                      aria-label="Increase figure font size"
-                    >
-                      <Icon icon={EDIT_MENU_STYLE['font-size'].icon} width={14} />
-                    </ActionIcon>
-                  </ActionIcon.Group>
-                  <Text size="xs" c={currentScale === 1 ? 'dimmed' : undefined} w={38} ta="center">
-                    {Math.round(currentScale * 100)}%
-                  </Text>
-                  {currentScale !== 1 && (
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={() => onFontScale!(componentId, 1)}
-                      data-testid="figure-font-scale-reset"
-                      aria-label="Reset figure font size"
-                    >
-                      <Icon icon="mdi:restore" width={14} />
-                    </ActionIcon>
-                  )}
-                </Group>
-              </>
-            )}
-            <Menu.Divider />
-            <Menu.Item
-              color={EDIT_MENU_STYLE.delete.color}
-              leftSection={<Icon icon={EDIT_MENU_STYLE.delete.icon} width={14} />}
-              onClick={handleDelete}
-            >
-              {EDIT_MENU_STYLE.delete.label}
-            </Menu.Item>
-          </>
-        ) : page === 'tabs' || page === 'highlight' ? (
-          <>
-            <Menu.Item
-              closeMenuOnClick={false}
-              leftSection={<Icon icon="mdi:chevron-left" width={14} />}
-              onClick={() => setPage('actions')}
-            >
-              Back
-            </Menu.Item>
-            <Menu.Divider />
-            <Menu.Label>{page === 'tabs' ? 'Copy to tab' : 'Highlight on tab'}</Menu.Label>
-            {page === 'highlight' && (
-              <Text size="xs" c="dimmed" px="sm" pb={6} maw={220}>
-                Shows this figure there, restyled; edits made here show there too.
-              </Text>
-            )}
-            <ScrollArea.Autosize mah={240} type="auto">
-              {(page === 'tabs' ? copyTargets : highlightTargets)?.map((tab) => {
-                const isParent = !tab.parent_dashboard_id;
-                // The same icon as the tab's sidebar pill, image icons included.
-                const image = tabImageSrc(tab, isParent, isDark);
-                return (
-                  <Menu.Item
-                    key={tab.dashboard_id}
-                    leftSection={
-                      image ? (
-                        <img
-                          src={appUrl(image)}
-                          alt=""
-                          width={14}
-                          height={14}
-                          style={{ objectFit: 'contain', display: 'block' }}
-                        />
-                      ) : (
-                        <Glyph
-                          icon={resolveTabIcon(tab, isParent)}
-                          color={resolveTabColor(tab, isParent, brand)}
-                          size={14}
-                        />
-                      )
-                    }
-                    onClick={() =>
-                      page === 'tabs'
-                        ? onCopyToTab?.(componentId, tab.dashboard_id)
-                        : onHighlightOnTab?.(componentId, tab.dashboard_id)
-                    }
-                  >
-                    {tabDisplayName(tab)}
-                  </Menu.Item>
-                );
-              })}
-            </ScrollArea.Autosize>
-          </>
-        ) : (
-          // Second page: the section list, replacing the actions rather than
-          // extending them. Mantine 7.17 ships `MenuSub` in the package but
-          // does not export it, so a real nested menu isn't available.
-          <>
-            <Menu.Item
-              closeMenuOnClick={false}
-              leftSection={<Icon icon="mdi:chevron-left" width={14} />}
-              onClick={() => setPage('actions')}
-            >
-              Back
-            </Menu.Item>
-            <Menu.Divider />
-            <Menu.Label>
-              {groupSize > 1
-                ? `Move to section (all ${groupSize} in this group)`
-                : 'Move to section'}
-            </Menu.Label>
-            {/* Bounded height rather than an unbounded list: a dashboard with a
-                dozen sections would otherwise push the dropdown off screen. */}
-            <ScrollArea.Autosize mah={240} type="auto">
-              {sections?.map((spec) => (
-                <Menu.Item
-                  key={spec.name}
-                  disabled={spec.name === currentSection}
-                  // `fallbackIcon` so a section that never picked one still
-                  // holds the column — otherwise its label alone would sit out
-                  // of line.
-                  leftSection={
-                    <SectionIcon spec={spec} size={14} fallbackIcon="mdi:shape-outline" />
-                  }
-                  rightSection={tick(spec.name === currentSection)}
-                  onClick={() => onMoveToSection?.(componentId, spec.name)}
-                >
-                  {spec.name}
-                </Menu.Item>
-              ))}
-              <Menu.Item
-                disabled={!currentSection}
-                leftSection={<SectionIcon size={14} fallbackIcon="mdi:circle-off-outline" />}
-                rightSection={tick(!currentSection)}
-                onClick={() => onMoveToSection?.(componentId, null)}
-              >
-                No section
-              </Menu.Item>
-            </ScrollArea.Autosize>
-          </>
-        )}
+        <ScrollArea.Autosize mah={240} type="auto">
+          {items}
+        </ScrollArea.Autosize>
       </Menu.Dropdown>
     </Menu>
+  );
+  const tabItems = (targets: DashboardSummary[] | undefined, pick: (id: string) => void) =>
+    targets?.map((tab) => {
+      const isParent = !tab.parent_dashboard_id;
+      const image = tabImageSrc(tab, isParent, isDark);
+      return (
+        <Menu.Item
+          key={tab.dashboard_id}
+          leftSection={
+            image ? (
+              <img src={appUrl(image)} alt="" width={14} height={14} style={{ objectFit: 'contain' }} />
+            ) : (
+              <Glyph
+                icon={resolveTabIcon(tab, isParent)}
+                color={resolveTabColor(tab, isParent, brand)}
+                size={14}
+              />
+            )
+          }
+          onClick={() => pick(tab.dashboard_id)}
+        >
+          {tabDisplayName(tab)}
+        </Menu.Item>
+      );
+    });
+  return (
+    <>
+      {entry('edit', EDIT_MENU_STYLE.edit, handleEdit)}
+      {onOpenHistory &&
+        entry('history', EDIT_MENU_STYLE.history, () => onOpenHistory(componentId), 'component-history-action')}
+      {showDuplicate && entry('duplicate', EDIT_MENU_STYLE.duplicate, handleDuplicate)}
+      {showHighlightOn &&
+        listEntry(
+          'highlight',
+          EDIT_MENU_STYLE.highlight,
+          tabItems(highlightTargets, (id) => onHighlightOnTab?.(componentId, id)),
+        )}
+      {showCopyToTab &&
+        listEntry(
+          'copy',
+          EDIT_MENU_STYLE['copy-tab'],
+          tabItems(copyTargets, (id) => onCopyToTab?.(componentId, id)),
+        )}
+      {showMoveToSection &&
+        listEntry(
+          'move',
+          EDIT_MENU_STYLE['move-section'],
+          <>
+            {sections?.map((spec) => (
+              <Menu.Item
+                key={spec.name}
+                disabled={spec.name === currentSection}
+                leftSection={<SectionIcon spec={spec} size={14} fallbackIcon="mdi:shape-outline" />}
+                rightSection={tick(spec.name === currentSection)}
+                onClick={() => onMoveToSection?.(componentId, spec.name)}
+              >
+                {spec.name}
+              </Menu.Item>
+            ))}
+            <Menu.Item
+              disabled={!currentSection}
+              leftSection={<SectionIcon size={14} fallbackIcon="mdi:circle-off-outline" />}
+              onClick={() => onMoveToSection?.(componentId, null)}
+            >
+              No section
+            </Menu.Item>
+          </>,
+        )}
+      {showResetFit &&
+        entry(
+          'fit',
+          { icon: 'tabler:arrow-autofit-height', label: 'Reset to auto height' },
+          () => onResetFit!(componentId),
+        )}
+      {showFontScale &&
+        listEntry(
+          'font',
+          EDIT_MENU_STYLE['font-size'],
+          FONT_SCALE_STEPS.map((step) => (
+            <Menu.Item
+              key={step}
+              rightSection={tick(step === FONT_SCALE_STEPS[scaleIdx])}
+              onClick={() => onFontScale!(componentId, step)}
+            >
+              {Math.round(step * 100)}%
+            </Menu.Item>
+          )),
+        )}
+      {entry('delete', EDIT_MENU_STYLE.delete, handleDelete)}
+    </>
   );
 };
 

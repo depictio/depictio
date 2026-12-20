@@ -57,11 +57,10 @@ import ParallelCoordinatesRenderer from './ParallelCoordinatesRenderer';
 import RankedDistributionRenderer from './RankedDistributionRenderer';
 import MsaRenderer from './MsaRenderer';
 import SequenceTrackRenderer from './SequenceTrackRenderer';
+import { PlotSettingsVisibilityToggle } from './controls/VizChips';
 import {
   AdvancedVizDataPopover,
-  AdvancedVizDockToggle,
   AdvancedVizExtrasProvider,
-  AdvancedVizSettingsPopover,
   AdvancedVizZoomSyncToggle,
 } from './AdvancedVizExtras';
 import OpenInGenomeBrowserButton from './OpenInGenomeBrowserButton';
@@ -70,22 +69,9 @@ import { useTileHighlight } from './highlight/useTileHighlight';
 import type { DataGridSelection } from '../data/DataGridBody';
 import { vizKindLabel } from './vizKindTag';
 import { AdvancedVizKindContext } from './VizKindBadge';
-import { useDensity } from '../density';
-import { ControlsDockContext, isControlsPlacement } from './controlsDock';
-import type { ControlsDockState } from './controlsDock';
 import type { AdvancedVizExtrasPayload } from './AdvancedVizExtras';
 import { useAdvancedVizInspector } from './AdvancedVizInspectorBridge';
-import {
-  AdvancedVizRegionEchoContext,
-  ControlsPlacementContext,
-  ControlsPlacementPicker,
-  genomeRegionEcho,
-  resolveControlsPlacement,
-  useAdvancedVizPlacementDefault,
-  type ControlsPlacement,
-  type ControlsPlacementState,
-} from './AdvancedVizInlineControls';
-import { useVizConfigWriter } from './usePersistedVizControl';
+import { AdvancedVizRegionEchoContext, genomeRegionEcho } from './AdvancedVizInlineControls';
 import LoadAllButton from '../chrome/LoadAllButton';
 import { ComponentIndexContext } from '../DashboardLoadingProvider';
 import type { GroupRenderState } from '../../selectionGroups';
@@ -122,26 +108,6 @@ import {
   tabLinkName,
 } from './advancedVizShowcase';
 import { describeFilters, traceGenome } from '../genomeLink/genomeDebug';
-
-/** The viewer's fold of a tile's docked controls, kept per component in this
- *  browser. Storage can be missing or refuse (a private window): then the
- *  fold lasts as long as the page. */
-const DOCK_FOLD_KEY = (index: string) => `depictio.vizControls.folded.${index}`;
-function readFolded(index: string): boolean {
-  try {
-    return window.localStorage.getItem(DOCK_FOLD_KEY(index)) === '1';
-  } catch {
-    return false;
-  }
-}
-function writeFolded(index: string, folded: boolean): void {
-  try {
-    if (folded) window.localStorage.setItem(DOCK_FOLD_KEY(index), '1');
-    else window.localStorage.removeItem(DOCK_FOLD_KEY(index));
-  } catch {
-    // Not remembered; the fold still applies to this page.
-  }
-}
 
 /** The hover line behind each way an advanced viz ends up "not grouped". */
 const NOT_GROUPED_REASONS: Record<AdvancedVizGroupBadge, (kind: string) => string[]> = {
@@ -358,25 +324,6 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
     comparing,
     filters: filters as unknown[],
   });
-  // Where a `popover` tile docks its controls (`controls_placement` on the
-  // component, see controlsDock.ts); null when the author left it unsaid.
-  // A linked view cell has little room: unless the author placed them, its
-  // controls stay behind the settings icon of the hover row, whose popover
-  // heads them with the usual placement picker (popover, rail, under the
-  // title). Everywhere else an unsaid placement docks where it fits.
-  const compact = useDensity() === 'compact';
-  const ownDock = isControlsPlacement(metadata.controls_placement)
-    ? metadata.controls_placement
-    : null;
-  const dockPlacement = ownDock ?? (compact ? 'popover' : null);
-  const [folded, setFolded] = React.useState(() => readFolded(String(metadata.index ?? '')));
-  const toggleFolded = React.useCallback(() => {
-    setFolded((f) => {
-      writeFolded(String(metadata.index ?? ''), !f);
-      return !f;
-    });
-  }, [metadata.index]);
-
   // Forward to the inspector, when the app mounted one. Keyed by component so
   // the panel can show whichever component is selected.
   const publishToInspector = useAdvancedVizInspector();
@@ -386,35 +333,6 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
     return () => publishToInspector(metadata.index, null);
   }, [publishToInspector, metadata.index, published]);
 
-  // Where this tile's controls are drawn: its own config wins, the
-  // dashboard-level default applies when it says nothing, `popover` (today's
-  // behaviour) is the floor. Resolved here rather than in the frame because
-  // this is the component that holds the metadata and the config sink, and
-  // because the popover content depends on the same answer.
-  const dashboardPlacement = useAdvancedVizPlacementDefault();
-  const storedPlacement = resolveControlsPlacement(metadata.config, dashboardPlacement);
-  // The pin is a view control everywhere and an authoring control where a
-  // config sink is mounted: local state moves the controls immediately, and
-  // `useVizConfigWriter` persists the same value on the surfaces that own the
-  // component's config (the editor, the builder preview). Dropped as soon as
-  // the stored value catches up, so a saved placement is read from one place.
-  const [placementOverride, setPlacementOverride] = React.useState<ControlsPlacement | null>(
-    null,
-  );
-  React.useEffect(() => setPlacementOverride(null), [storedPlacement]);
-  const placement = placementOverride ?? storedPlacement;
-  const writeConfig = useVizConfigWriter(metadata);
-  const setPlacement = React.useCallback(
-    (next: ControlsPlacement) => {
-      setPlacementOverride(next);
-      writeConfig({ controls_placement: next });
-    },
-    [writeConfig],
-  );
-  const placementState = React.useMemo<ControlsPlacementState>(
-    () => ({ placement, setPlacement }),
-    [placement, setPlacement],
-  );
   // The region a `genome_selection` filter carries into this tile, echoed under
   // its title. The dispatch is the only place that sees the dashboard filters.
   const regionEcho = React.useMemo(() => genomeRegionEcho(filters), [filters]);
@@ -457,32 +375,11 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
     if (published.zoomSync) {
       nodes.push(<AdvancedVizZoomSyncToggle key="zoom-sync" index={String(metadata.index)} />);
     }
-    // `rail` draws both tiers in the tile, so there is nothing left to open;
-    // `header` draws the encoding tier and leaves the cosmetic one here.
-    const popoverControls =
-      placement === 'rail' ? null : placement === 'header' ? (
-        published.controls
-      ) : published.primaryControls && published.controls ? (
-        <>
-          {published.primaryControls}
-          {published.controls}
-        </>
-      ) : (
-        published.primaryControls ?? published.controls
-      );
-    if (popoverControls) {
-      // Docked beside or above the plot (a `popover` tile with room for it),
-      // the controls are already on screen: the icon folds them away instead.
+    // The settings live in the tile as chips: the chrome only offers to hide
+    // or show them.
+    if (published.primaryControls || published.controls) {
       nodes.push(
-        published.docked ? (
-          <AdvancedVizDockToggle key="settings" open={!folded} onToggle={toggleFolded} />
-        ) : (
-          <AdvancedVizSettingsPopover
-            key="settings"
-            controls={popoverControls}
-            headerAction={<ControlsPlacementPicker state={placementState} />}
-          />
-        ),
+        <PlotSettingsVisibilityToggle key="plot-settings" index={String(metadata.index)} />,
       );
     }
     if (published.data) {
@@ -501,17 +398,11 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
     if (published.reduction) {
       nodes.push(<LoadAllButton key="load-all" state={published.reduction} />);
     }
-    // Data and reduction stay in the chrome whatever the placement: they are
-    // about the rows behind the figure, not about how it is drawn. Where the
-    // controls live is picked in the header of the controls block itself
-    // (popover, strip or rail), not from a separate chrome icon.
+    // Data and reduction stay in the chrome: they are about the rows behind
+    // the figure, not about how it is drawn.
     return nodes.length ? <>{nodes}</> : null;
   }, [
     published,
-    placement,
-    placementState,
-    folded,
-    toggleFolded,
     metadata.index,
     tableSelection,
     tableFloating,
@@ -537,12 +428,6 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
   React.useEffect(() => setSplitIneffective(false), [metadata.dc_id, panelKey]);
   const split = Boolean(Renderer) && !splitIneffective && shouldSplitIntoPanels(panels, vizKind, metadata.config);
   const handleIneffective = React.useCallback(() => setSplitIneffective(true), []);
-  // Split into panels, each would dock its own copy of the controls: they
-  // stay behind the icon instead.
-  const dockState = React.useMemo<ControlsDockState>(
-    () => ({ placement: split ? 'popover' : dockPlacement, collapsed: folded }),
-    [split, dockPlacement, folded],
-  );
   // A kind that takes the groups neither as panels nor as colour (see
   // `groupingModeForKind`). Only a Split display asks the question: in the
   // colour overlay every kind is drawn whole with the groups, as before.
@@ -771,27 +656,23 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
           <GroupColouringReportContext.Provider value={reportColouring}>
             <AdvancedVizShowcaseContext.Provider value={showcase}>
               <AdvancedVizCaptionContext.Provider value={caption}>
-                <ControlsPlacementContext.Provider value={placementState}>
-                  <ControlsDockContext.Provider value={dockState}>
-                    <AdvancedVizKindContext.Provider value={kindLabel}>
-                      <AdvancedVizRegionEchoContext.Provider value={regionEcho}>
-                        <HideLegendContext.Provider value={Boolean(metadata.hide_legend)}>
-                          <AdvancedVizDiffContext.Provider value={comparing ? diffView.diff : null}>
-                            {inner}
-                          </AdvancedVizDiffContext.Provider>
-                          {comparing && (
-                            <DiffSummaryChip
-                              floating
-                              diff={diffView.diff}
-                              loading={diffView.loading}
-                              error={diffView.error}
-                            />
-                          )}
-                        </HideLegendContext.Provider>
-                      </AdvancedVizRegionEchoContext.Provider>
-                    </AdvancedVizKindContext.Provider>
-                  </ControlsDockContext.Provider>
-                </ControlsPlacementContext.Provider>
+                <AdvancedVizKindContext.Provider value={kindLabel}>
+                  <AdvancedVizRegionEchoContext.Provider value={regionEcho}>
+                    <HideLegendContext.Provider value={Boolean(metadata.hide_legend)}>
+                      <AdvancedVizDiffContext.Provider value={comparing ? diffView.diff : null}>
+                        {inner}
+                      </AdvancedVizDiffContext.Provider>
+                      {comparing && (
+                        <DiffSummaryChip
+                          floating
+                          diff={diffView.diff}
+                          loading={diffView.loading}
+                          error={diffView.error}
+                        />
+                      )}
+                    </HideLegendContext.Provider>
+                  </AdvancedVizRegionEchoContext.Provider>
+                </AdvancedVizKindContext.Provider>
               </AdvancedVizCaptionContext.Provider>
             </AdvancedVizShowcaseContext.Provider>
           </GroupColouringReportContext.Provider>

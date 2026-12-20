@@ -19,7 +19,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-import { blockNetwork } from "./helpers";
+import { blockNetwork, pickVizSetting } from "./helpers";
 
 const DEMO = join(
   resolve(__dirname, "../../../../.."),
@@ -81,8 +81,7 @@ test("three tiles run the server's Python in the page, zero network", async ({ p
   await expect.poll(() => traceCount(page, "figure-python-code"), { timeout: 60_000 }).toBe(1);
 
   // Any pair: B → cluster_3 is computed, not refused.
-  await gc.getByRole("textbox", { name: "Group B" }).click();
-  await page.getByRole("option", { name: "cluster_3", exact: true }).click();
+  await pickVizSetting(page, gc, "Group B", "cluster_3");
   await expect(gc).toContainText(/cluster_3 \(n=\d+\)/, { timeout: 60_000 });
 
   expect(attempts, `unexpected network attempts:\n${attempts.join("\n")}`).toHaveLength(0);

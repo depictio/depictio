@@ -268,10 +268,9 @@ WebGL slot and one set of chrome, which is the reason for the layout rather than
 The protein tabs put the 3D tile on half the section width, about 520 px high (`w: 4, h: 5`),
 beside the selector that drives it (a scatter or a lollipop whose click names one entity or one
 residue range), with the sequence track and the alignment full width below and the tables
-collapsed under them. At that size the tile keeps its controls behind the settings icon at
-both levels: `controls_placement: popover` on the component (else the frame docks them above
-the canvas, `controlsDock.ts`) and in the config (else the header strip draws them there, about
-200 px of a 520 px tile). Below 560 by 440 px of body the colour legend flows its
+collapsed under them. At that size the tile draws its settings as one line of chips under
+the title, the full panel behind "All settings" (the `controls_placement: popover` the YAML
+still carries is ignored since #1614). Below 560 by 440 px of body the colour legend flows its
 swatches in rows in the bottom-left corner and lets the pointer through. The written sequence
 wraps to the pane width, so nothing overflows sideways.
 

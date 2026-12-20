@@ -25,23 +25,21 @@ import { CARD_FRAME } from '../cardFrame';
 import FigureHeader from '../FigureHeader';
 import { useDensity } from '../density';
 import ComponentInfo, { TileSubtitle, TileTitleRow } from '../chrome/ComponentInfo';
-import { ControlsDockContext, ControlsLeadContext, resolveDock } from './controlsDock';
-import DockedControls from './DockedControls';
-import VizKindBadge from './VizKindBadge';
-import './controlsDock.css';
+import { ControlsLeadContext } from './controlsDock';
 import {
-  ControlsPlacementPicker,
-  InlineControlsRail,
-  InlineControlsStrip,
-  RAIL_WIDTH_PX,
-  inlineLayoutFor,
-  selectionEcho,
-  useControlsPlacement,
-  useRegionEcho,
-} from './AdvancedVizInlineControls';
-import { frameTiers } from './frameTiers';
+  ChipRegistry,
+  VizChipBar,
+  VizSettingsPanel,
+  sizeModeFor,
+  usePinnedPanel,
+  useHiddenPlotSettings,
+  VizSettingsRail,
+} from './controls/VizChips';
+import { VizControlsGrid } from './controls/VizControls';
+import VizKindBadge from './VizKindBadge';
+import { selectionEcho, useRegionEcho } from './AdvancedVizInlineControls';
 import type { OpenLocusReader } from '../jbrowse/locusForAction';
-import { usePlotSlotResize } from './plotSlotResize';
+import { resizePlotsIn, usePlotSlotResize } from './plotSlotResize';
 import { categoricalPalette, semanticColor } from '../../palettes';
 import { DIRECTION_COLORS } from '../../palettes.generated';
 
@@ -73,12 +71,8 @@ interface AdvancedVizFrameProps {
   /** Optional sub-title shown below the title (dim, smaller). */
   subtitle?: string;
   /**
-   * Tier-2 controls (sliders / dropdowns / toggles). Where they are drawn is
-   * the tile's controls placement (`controls_placement` in the config, see
-   * controlsPlacement.ts): in the tile's own strip or rail when pinned there,
-   * otherwise docked beside or above the plot where the tile allows, or
-   * floating over it (see controlsDock.ts), else behind the Settings
-   * ActionIcon in ComponentChrome's hover-revealed action row. Every surface
+   * Tier-2 controls (sliders / dropdowns / toggles). They are drawn as the
+   * tile's settings chips and panel (see controls/VizChips.tsx). Every surface
    * reads the payload published via AdvancedVizExtrasContext, which also feeds
    * the inspector.
    */
@@ -89,18 +83,15 @@ interface AdvancedVizFrameProps {
    * opposed to the cosmetic tier in `controls` (opacity, point size, labels).
    *
    * Pass a fragment of individual compact controls, not a pre-arranged Stack:
-   * the frame lays the same node out as a strip under the title (`header`), as
-   * a column in the rail (`rail`), as the first rows of a docked panel, or
-   * hands it to the settings popover ahead of the cosmetic tier (`popover`,
-   * the default). Sizes are the renderer's to set, `size="xs"` and an explicit
-   * `w`, since Mantine sizes cannot cascade from a wrapper.
+   * the frame lays the same node out in the settings panel and the chip bar,
+   * ahead of the cosmetic tier. Sizes are the renderer's to set, `size="xs"`
+   * and an explicit `w`, since Mantine sizes cannot cascade from a wrapper.
    */
   primaryControls?: React.ReactNode;
   /**
    * How many grid rows this tile's content actually needs, published to the
    * autofit channel so a viz with three bars stops occupying five rows. The
-   * frame adds the inline controls area's own height when it draws one below
-   * the plot.
+   * frame adds the caption's own height when it draws one below the plot.
    */
   contentDemand?: { rows: number };
   /**
@@ -283,12 +274,11 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   badges,
 }) => {
   const publish = useContext(AdvancedVizExtrasContext);
-  // A linked view or a docked column asks for a one-line header (`density.ts`).
+  // A linked view asks for a one-line header (`density.ts`).
   const compact = useDensity() === 'compact';
-  const dock = useContext(ControlsDockContext);
   // A view switch a router put ahead of this renderer's controls (see
   // VolcanoViews). It decides what is plotted, so it heads the encoding tier
-  // wherever that tier is drawn; docked it sits above the fold.
+  // and the settings panel.
   const lead = useContext(ControlsLeadContext);
   // "not grouped", when the dispatch found the analysis groups cannot reach
   // this component. Null otherwise, and with no provider.
@@ -333,11 +323,6 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   openLocusRef.current = openLocus;
   const stableOpenLocus = useCallback(() => openLocusRef.current?.() ?? null, []);
 
-  // Where this tile's controls are drawn. Resolved once by the dispatch (which
-  // holds the config and the dashboard default) and read here and there, so
-  // the strip and the popover cannot disagree about which tier lives where.
-  const placementState = useControlsPlacement();
-  const { placement } = placementState;
   const regionEcho = useRegionEcho();
 
   const encoding = useMemo(
@@ -351,48 +336,29 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     [lead, primaryControls],
   );
 
-  // A renderer with only a cosmetic tier still gets a strip under `header`:
-  // its controls are promoted, which also leaves the popover empty.
-  const tiers = useMemo(
-    () => frameTiers(placement, encoding, controls),
-    [placement, encoding, controls],
-  );
-  const stripControls = tiers.primary;
-  const cosmeticControls = tiers.cosmetic;
-
-  // The tile's share of its grid row, which decides where the controls dock.
-  // Measured rather than read from the layout: a responsive grid puts every
-  // tile on its own row on a phone, and a fullscreen tile spans the screen.
+  // The tile's own width, which picks the chip bar's size mode. Measured
+  // rather than read from the layout: a responsive grid puts every tile on its
+  // own row on a phone, and a fullscreen tile spans the screen.
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const [measure, setMeasure] = useState<{ rowShare: number | null; width: number }>({
-    rowShare: null,
-    width: 0,
-  });
+  const [tileWidth, setTileWidth] = useState(0);
   useLayoutEffect(() => {
     const el = frameRef.current;
     if (!el) return;
     const tile = el.closest('.react-grid-item') as HTMLElement | null;
-    const grid = (tile?.parentElement?.closest('.react-grid-layout') ?? null) as HTMLElement | null;
     const update = () => {
       const width = Math.round((tile ?? el).getBoundingClientRect().width);
-      const gridW = grid?.getBoundingClientRect().width ?? 0;
-      const rowShare = tile && gridW > 0 ? Math.round((width / gridW) * 100) / 100 : null;
-      setMeasure((m) => (m.width === width && m.rowShare === rowShare ? m : { rowShare, width }));
+      setTileWidth((w) => (w === width ? w : width));
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(update);
     ro.observe(tile ?? el);
-    if (grid) ro.observe(grid);
     return () => ro.disconnect();
   }, []);
   const showcase = useAdvancedVizShowcase();
 
-  // Docking is what `popover` placement does on a tile with room for it: a
-  // tile pinned to its strip or rail already draws its controls in place.
-  // Both tiers dock, the encoding one first; the view switch heads the panel
-  // and is never folded under "More options". The panel lays them out itself:
-  // a column beside the plot, one compact line above it.
+  // Both tiers are settings, the encoding one first; the view switch heads the
+  // panel. The chip bar and the panel lay them out themselves.
   const docking = useMemo(
     () =>
       primaryControls || controls ? (
@@ -403,22 +369,36 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
       ) : null,
     [primaryControls, controls],
   );
-  const dockSide =
-    placement === 'popover' && (docking || lead)
-      ? resolveDock(dock?.placement, { ...measure, showcase: Boolean(showcase) })
-      : null;
-  const docked = dockSide != null;
-  const dockOpen = docked && !dock?.collapsed;
+  const hasSettings = Boolean(docking || lead);
+
+  const registry = useMemo(() => new ChipRegistry(), []);
+  const sizeMode = sizeModeFor(tileWidth);
+  const canPin = sizeMode === 'wide' || sizeMode === 'medium';
+  const [pinnedPref, togglePin] = usePinnedPanel(componentIndex ? String(componentIndex) : null);
+  const [dockFolded, setDockFolded] = useState(false);
+  const [settingsHidden, toggleSettingsHidden] = useHiddenPlotSettings(
+    componentIndex ? String(componentIndex) : null,
+  );
+  const pinned = hasSettings && canPin && pinnedPref;
+  const [panelOpen, setPanelOpen] = useState(false);
+  const togglePanel = useCallback(() => setPanelOpen((o) => !o), []);
+  const markTouched = useCallback(() => {
+    registry.touched = true;
+  }, [registry]);
+  const closePanel = useCallback(() => setPanelOpen(false), []);
+  const onPin = useCallback(() => {
+    togglePin();
+    setPanelOpen(false);
+  }, [togglePin]);
 
   // Publish what this renderer has, not how to draw it. AdvancedVizDispatch
   // turns the payload back into the popovers; the inspector turns the same
-  // fields into docked tabs. Publishing finished popovers, as this once did,
-  // left the inspector with nothing it could re-present.
+  // fields into tabs. Publishing finished popovers, as this once did, left the
+  // inspector with nothing it could re-present.
   const extras = useMemo<AdvancedVizExtrasPayload | null>(() => {
     const payload: AdvancedVizExtrasPayload = {};
-    if (cosmeticControls) payload.controls = cosmeticControls;
-    if (stripControls) payload.primaryControls = stripControls;
-    if (docked) payload.docked = true;
+    if (controls) payload.controls = controls;
+    if (encoding) payload.primaryControls = encoding;
     if (zoomSync) payload.zoomSync = true;
     if (hasOpenLocus) payload.openLocus = stableOpenLocus;
     if (!loading && !error && (empty || emptyMessage)) payload.empty = true;
@@ -437,9 +417,8 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     }
     return Object.keys(payload).length ? payload : null;
   }, [
-    cosmeticControls,
-    stripControls,
-    docked,
+    controls,
+    encoding,
     zoomSync,
     hasOpenLocus,
     stableOpenLocus,
@@ -464,45 +443,28 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     return () => publish(null);
   }, [publish, extras]);
 
-  // The rail moves beside the plot only on a tile wide enough for both. Width
-  // rather than the grid's `w`: the frame never sees the layout item, and a
-  // dashboard renders at several breakpoints anyway.
-  const [frameWidth, setFrameWidth] = useState<number | null>(null);
-  useEffect(() => {
-    const node = frameRef.current;
-    if (!node || typeof ResizeObserver === 'undefined') return;
-    const measureWidth = () =>
-      setFrameWidth((prev) => {
-        const next = node.clientWidth;
-        // Sub-pixel churn would re-render the whole subtree on every reflow.
-        return prev !== null && Math.abs(prev - next) < 1 ? prev : next;
-      });
-    measureWidth();
-    const observer = new ResizeObserver(measureWidth);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const hasInlineControls = Boolean(stripControls || cosmeticControls);
-  const inlineLayout = inlineLayoutFor(placement, frameWidth, hasInlineControls);
-
-  // An inline area under the plot is content the tile has to make room for:
-  // without this, turning the strip on squeezes the figure instead of growing
-  // the tile. A side rail takes width, not height, so it adds nothing.
-  const inlineRef = useRef<HTMLDivElement | null>(null);
-  const inlineHeight = useMeasuredHeight(inlineRef, inlineLayout);
-
   // The caption under the plot takes height the content demand does not
-  // count, so it is measured and added like the strip.
+  // count, so it is measured and added to it.
   const caption = useAdvancedVizCaption();
   const captionRef = useRef<HTMLDivElement | null>(null);
   const captionHeight = useMeasuredHeight(captionRef, caption);
 
-  // The strip, the rail, the dock and the badge rows all take room from the
+  // The pinned panel and the badge rows take room from the
   // plot slot without the window moving, which is the only resize Plotly
   // listens to.
   const plotSlotRef = useRef<HTMLDivElement | null>(null);
   usePlotSlotResize(plotSlotRef);
+  // Folding, unfolding or (un)pinning the settings column is a click: resize
+  // the figure in the same frame instead of after the observer's debounce.
+  const firstLayout = useRef(true);
+  useLayoutEffect(() => {
+    if (firstLayout.current) {
+      firstLayout.current = false;
+      return;
+    }
+    const node = plotSlotRef.current;
+    if (node) void resizePlotsIn(node);
+  }, [dockFolded, pinned]);
 
   // Published under the tile's autofit scope, so a copy drawn in the Guide
   // never resizes the tile on the canvas.
@@ -511,10 +473,8 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   const demandRows = contentDemand?.rows;
   useEffect(() => {
     if (!componentIndex || demandRows === undefined) return;
-    const stacked = inlineLayout === 'header' || inlineLayout === 'rail-below';
-    const stackedHeight = (stacked ? inlineHeight : 0) + captionHeight;
     const extraRows =
-      stackedHeight > 0 ? Math.ceil(stackedHeight / (GRID_ROW_PX + GRID_ROW_GAP_PX)) : 0;
+      captionHeight > 0 ? Math.ceil(captionHeight / (GRID_ROW_PX + GRID_ROW_GAP_PX)) : 0;
     publishContentDemand(autofitScope + String(componentIndex), {
       rows: (demandRows + extraRows) * splitRows,
     });
@@ -522,8 +482,6 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     autofitScope,
     componentIndex,
     demandRows,
-    inlineLayout,
-    inlineHeight,
     captionHeight,
     splitRows,
   ]);
@@ -595,12 +553,6 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
       {echoText}
     </Text>
   ) : null;
-  const strip =
-    inlineLayout === 'header' ? (
-      <div ref={inlineRef} style={{ marginTop: 4 }}>
-        <InlineControlsStrip>{stripControls}</InlineControlsStrip>
-      </div>
-    ) : null;
 
   // `minimal`: the landing-page tile. The header is the figures' own (badge,
   // title, subtitle inline, the tab it summarises), the frame the metric
@@ -623,8 +575,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     showcase.source ||
     statusBadges ||
     countBadges ||
-    echoLine ||
-    strip ? (
+    echoLine ? (
       <>
         <FigureHeader
           title={title}
@@ -634,19 +585,18 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
           source={showcase.source}
           badges={statusBadges ?? undefined}
         />
-        {echoLine || countBadges || strip ? (
+        {echoLine || countBadges ? (
           <Stack gap={2} mb={6}>
             {echoLine}
             {countBadges}
-            {strip}
           </Stack>
         ) : null}
       </>
     ) : null
   ) : compact ? (
     // One line: title, the visualization's type, what is on screen, the
-    // status chips. The subtitle moves to the title's info popover, the tier counts
-    // and the inline controls keep their own lines under it.
+    // status chips. The subtitle moves to the title's info popover, the tier
+    // counts keep their own line under it.
     <Stack gap={2} mb={4}>
       <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }} pr={28}>
         {title ? (
@@ -672,12 +622,10 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
         {statusBadges}
       </Group>
       {countBadges}
-      {strip}
     </Stack>
   ) : title ||
     subtitle ||
     echoLine ||
-    strip ||
     countBadges ||
     reductionBadge ||
     estimated ||
@@ -711,7 +659,6 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
           {extraBadges}
         </Group>
       ) : null}
-      {strip}
     </Stack>
   ) : null;
 
@@ -767,13 +714,64 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     drawn
   );
 
-  const rail = inlineLayout === 'rail-side' || inlineLayout === 'rail-below';
-  const sideBySide = inlineLayout === 'rail-side' || dockSide === 'right';
+  const pinSide = pinned ? (sizeMode === 'wide' ? 'right' : 'below') : null;
+  const sideBySide = pinSide === 'right';
+
+  const allSettings =
+    hasSettings ? (
+      <>
+        {lead}
+        {docking}
+      </>
+    ) : null;
+  const panelBody = (maxHeight?: number | string, onFold?: () => void) => (
+    <VizSettingsPanel
+      registry={registry}
+      pinned={pinned}
+      canPin={canPin}
+      onPin={onPin}
+      onClose={closePanel}
+      onFold={onFold}
+      maxHeight={maxHeight}
+    >
+      <VizControlsGrid layout="column">{allSettings}</VizControlsGrid>
+    </VizSettingsPanel>
+  );
+  const chipBar = allSettings ? (
+    <VizChipBar
+      registry={registry}
+      mode={sizeMode}
+      pinned={pinned}
+      host={<VizControlsGrid layout="chips">{allSettings}</VizControlsGrid>}
+      panelOpen={panelOpen && !pinned}
+      onTogglePanel={togglePanel}
+      panel={panelBody(420)}
+      hidden={settingsHidden}
+      onHide={toggleSettingsHidden}
+    />
+  ) : null;
+  // A pinned column folds to a thin strip beside the plot.
+  const pinnedDock = !pinSide || settingsHidden ? null : pinSide === 'right' && dockFolded ? (
+    <VizSettingsRail registry={registry} onUnfold={() => setDockFolded(false)} />
+  ) : (
+    <div className="dpx-vizdock" data-side={pinSide} data-testid="viz-settings-dock">
+      {panelBody(undefined, pinSide === 'right' ? () => setDockFolded(true) : undefined)}
+    </div>
+  );
+  const sheet =
+    allSettings && panelOpen && !canPin && !settingsHidden ? (
+      <div className="dpx-vizsheet" data-testid="viz-settings-sheet">
+        {panelBody()}
+      </div>
+    ) : null;
 
   return (
     <ErrorBoundary>
       <Paper
         ref={frameRef}
+        // The reader's first gesture in the tile fixes the settings' baseline.
+        onPointerDownCapture={markTouched}
+        onKeyDownCapture={markTouched}
         p={compact ? 'xs' : showcase ? 'md' : 'sm'}
         withBorder={!showcase}
         radius="md"
@@ -783,57 +781,31 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
+          position: 'relative',
           ...(showcase ? CARD_FRAME : { borderWidth: 1.5 }),
         }}
       >
         {header}
+        {chipBar}
         <div
           style={{
             flex: '1 1 auto',
             minHeight: 0,
             display: 'flex',
             flexDirection: sideBySide ? 'row' : 'column',
-            gap: dockSide === 'right' ? 10 : rail ? 8 : 0,
+            gap: 0,
+            flexWrap: 'nowrap',
           }}
         >
-          {dockOpen && dockSide === 'top' ? (
-            <DockedControls
-              controls={docking}
-              lead={lead}
-              side="top"
-              headerAction={<ControlsPlacementPicker state={placementState} />}
-            />
-          ) : null}
           <div
             ref={plotSlotRef}
             style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, position: 'relative' }}
           >
             {body}
           </div>
-          {dockOpen && dockSide === 'right' ? (
-            <DockedControls
-              controls={docking}
-              lead={lead}
-              side="right"
-              headerAction={<ControlsPlacementPicker state={placementState} />}
-            />
-          ) : null}
-          {rail ? (
-            <div
-              ref={inlineLayout === 'rail-below' ? inlineRef : undefined}
-              style={
-                inlineLayout === 'rail-side'
-                  ? { flex: `0 0 ${RAIL_WIDTH_PX}px`, minHeight: 0, display: 'flex' }
-                  : { flex: '0 0 auto' }
-              }
-            >
-              <InlineControlsRail layout={inlineLayout}>
-                {stripControls}
-                {cosmeticControls}
-              </InlineControlsRail>
-            </div>
-          ) : null}
+          {pinnedDock}
         </div>
+        {sheet}
         {caption ? (
           // How to read the plot, under it, as on a figure.
           <div ref={captionRef} style={{ flex: 'none' }}>

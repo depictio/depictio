@@ -110,7 +110,12 @@ async function openExport(page: Page, componentId: string) {
   await expect(tile).toBeVisible({ timeout: 30_000 });
   await tile.scrollIntoViewIfNeeded();
   await tile.hover();
-  await tile.getByTestId("tile-export").click();
+  // Export sits in the tile's "More" list, which renders in a portal.
+  await tile.getByTestId("tile-more-actions").click();
+  // Opening this list closes another tile's; wait for that one to leave.
+  const exportButton = page.getByTestId("tile-export");
+  await expect(exportButton).toHaveCount(1);
+  await exportButton.click();
   // Mantine puts a test id on the modal's zero-size root; the dialog itself is
   // the element with the role.
   const dialog = page.getByRole("dialog", { name: /Export \/ embed/ });
@@ -173,6 +178,8 @@ test.describe("Component export", () => {
     const tile = page.locator(`[data-component-id='${target!.figure}']`).first();
     await expect(tile).toBeVisible({ timeout: 30_000 });
     await tile.hover();
+    const more = tile.getByTestId("tile-more-actions");
+    if (await more.count()) await more.click();
     await expect(page.getByTestId("tile-export")).toHaveCount(0);
   });
 });

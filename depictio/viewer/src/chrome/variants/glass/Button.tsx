@@ -36,7 +36,7 @@ const SHORT: Partial<Record<ChromeIconName, string>> = {
   menu: 'Tabs',
   search: 'Search',
   filters: 'Filters',
-  comments: 'Comments',
+  comments: 'Notes',
   analysis: 'Analysis',
   metadata: 'Metadata',
   settings: 'Settings',

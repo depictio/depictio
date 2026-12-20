@@ -525,7 +525,7 @@ test.describe("Dashboard version history", () => {
       const tile = page.locator(".react-grid-item").filter({ hasText: second.body });
       await expect(tile).toHaveCount(1, { timeout: 30_000 });
       await tile.hover();
-      await tile.getByRole("button", { name: "Component actions" }).click();
+      await tile.getByTestId("tile-more-actions").click();
       await page.getByTestId("component-history-action").click();
 
       const modal = dialog(page, "component-version-modal");

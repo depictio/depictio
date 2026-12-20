@@ -655,17 +655,16 @@ keeps its own height rather than growing towards a floor it would never fill.
 
 A renderer splits its controls in two tiers when it calls `AdvancedVizFrame`:
 `primaryControls` (encoding: axes, colour-by, normalise, rank, view switch, run button) and
-`controls` (cosmetic). `controls_placement` on the viz config decides where they are drawn:
-`popover` (default, both tiers behind the settings icon), `header` (encoding tier as a strip
-under the title, cosmetics in the popover) or `rail` (both tiers in a 220 px column beside
-the plot, under it below 480 px of tile width). A dashboard-level `advanced_viz_controls`
-sets the default for every tile; the tile's own value wins. The placement is picked from a
-three-icon switch in the header of the controls block itself (popover, rail or strip), so the
-way back to the popover is always on the block that is showing.
-Data and Load-All stay in the chrome whatever the placement. `primaryControls` is a fragment
-of individual compact controls, never a pre-arranged Stack, so the frame can lay the same
-node out as a strip, a rail or a popover list. The inline area counts towards the tile's
-content demand.
+`controls` (cosmetic). Both are drawn in the tile (#1614): a "Plot settings" bar of chips
+under the title (`controls/VizChips.tsx`), one chip per control, a changed one tinted with a
+reset; "All settings" opens the full panel with both tiers. By tile width: wide (720 px and
+up) can pin the panel as a column beside the plot and fold it to a 24 px strip, medium (440
+px and up) pins it under the plot, smaller tiles open it as a sheet over the plot. Pinned,
+folded and hidden are per tile in localStorage; hiding the bar leaves a "Show plot settings"
+entry in the tile's More list. `controls_placement` and the dashboard's
+`advanced_viz_controls` are still accepted in stored dashboards and ignored.
+Data and Load-All stay in the chrome. `primaryControls` is a fragment of individual compact
+controls, never a pre-arranged Stack, so the chip registry can read each one.
 
 Under the title the frame echoes what the tile shows: the row count (or `shown / total`
 when the server sampled), the region a `genome_selection` filter carried in, and whatever
