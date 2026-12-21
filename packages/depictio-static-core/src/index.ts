@@ -20,3 +20,4 @@ export * from './reportMount';
 export * from './bundledFiles';
 export * from './combined';
 export * from './grouping';
+export * from './tableFormat';

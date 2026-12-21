@@ -44,6 +44,8 @@ import {
   runPrologue,
   sankeyFromColumns,
   sortSlice,
+  distributionSample,
+  tableFormatNumbers,
   translateViaTable,
   type AdvancedVizTailSpec,
   type AggFn,
@@ -56,7 +58,10 @@ import {
   type FilterLike,
   type GroupingOutcome,
   type GroupingRequest,
+  type DistributionSample,
   type PrologueOp,
+  type TableFormatNumbers,
+  type TableFormatSpec,
   type QueryEngine,
   type ResolveHop,
   type SankeyRequest,
@@ -1346,6 +1351,10 @@ export async function renderTableLive(
   limit: number,
   sortBy?: string | null,
   sortDir: 'asc' | 'desc' = 'desc',
+  format?: TableFormatSpec,
+  /** The Distribution view's request (numeric `columns` + `extra` values); the
+   *  sample is taken from the filtered rows, like the server's. */
+  distribution?: { columns?: string[]; extra?: string[] },
 ): Promise<{
   columns: { field: string; headerName: string; type: string }[];
   rows: Record<string, unknown>[];
@@ -1354,7 +1363,8 @@ export async function renderTableLive(
   sort_dir: 'asc' | 'desc';
   sort_disabled: boolean;
   data_version: string | null;
-}> {
+  distribution?: DistributionSample;
+} & TableFormatNumbers> {
   const { ref, handle } = await tableFor(dcId);
 
   // Display columns = the DataRef's schema minus build-time companions
@@ -1402,8 +1412,28 @@ export async function renderTableLive(
   );
   const sort: SortSpec[] = chosen ? [{ column: chosen, desc: dir === 'desc' }] : [];
   const { rows, total } = sortSlice(cols, mask, sort, s, l);
+  // Column formatting (bars, colour scale, summary row): the range and the
+  // aggregates are those of every filtered row, not of this page.
+  const formatNumbers = format
+    ? tableFormatNumbers(
+        cols,
+        mask,
+        Object.fromEntries(display.map((c) => [c.name, c.dtype])),
+        format,
+      )
+    : {};
+  const sample = distribution
+    ? distributionSample(
+        cols,
+        mask,
+        Object.fromEntries(display.map((c) => [c.name, c.dtype])),
+        distribution,
+      )
+    : undefined;
 
   return {
+    ...formatNumbers,
+    ...(sample ? { distribution: sample } : {}),
     columns: display.map((c) => ({
       field: c.name,
       headerName: titleCaseHeader(c.name),

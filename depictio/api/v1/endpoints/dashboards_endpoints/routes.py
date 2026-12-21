@@ -4125,6 +4125,168 @@ def _cached_row_count(
         return _count()
 
 
+#: Table-tile fields that make up its column formatting.
+_TABLE_FORMAT_KEYS = ("columns_format", "format_rules", "summary_row")
+
+
+def _table_format_columns(component: dict) -> list[str]:
+    """Columns a table's formatting reads: its bars and scales and its rules'."""
+    columns = [c for c in (component.get("columns_format") or {}) if isinstance(c, str)]
+    for rule in component.get("format_rules") or []:
+        if isinstance(rule, dict) and isinstance(rule.get("column"), str):
+            columns.append(rule["column"])
+    return list(dict.fromkeys(columns))
+
+
+def _table_format_aggregates(
+    wf_oid,
+    dc_id: str,
+    filter_metadata,
+    init_data,
+    schema: dict,
+    component: dict,
+    delta_version: int | None = None,
+) -> tuple[dict | None, dict | None]:
+    """``(column_stats, summary)`` for a table that asks for formatting, else ``(None, None)``.
+
+    Bars and colour scales need each column's range and the pinned summary row
+    one aggregate per column, both over the *filtered rows* (not the page).
+    Every block of the infinite row model repeats the request, so the answer is
+    memoised per (dc, filters, data version, pin, spec) like ``_cached_row_count``
+    and only the first block pays for the scan. A failure costs the formatting,
+    never the page.
+    """
+    import hashlib
+    import json
+
+    from depictio.api.v1.deltatables_utils import (
+        _generate_filter_hash,
+        _version_salt_for,
+        load_deltatable_lite,
+        open_deltatable_scan,
+    )
+    from depictio.api.v1.services.table_format import (
+        aggregate_table_format,
+        format_columns,
+        histogram_columns,
+    )
+
+    columns_format = component.get("columns_format") or {}
+    summary_row = component.get("summary_row") or {}
+    if not columns_format and not summary_row:
+        return None, None
+    ranged, summary = format_columns(columns_format, summary_row, schema)
+    hist = histogram_columns(columns_format, schema)
+    if not ranged and not summary and not hist[1]:
+        return ({} if columns_format else None), ({} if summary_row else None)
+
+    def _compute() -> dict:
+        needed = list(dict.fromkeys([*ranged, *summary, *hist[1]]))
+        scan = open_deltatable_scan(
+            workflow_id=wf_oid,
+            data_collection_id=dc_id,
+            metadata=filter_metadata or None,
+            init_data=init_data,
+            select_columns=needed,
+            delta_version=delta_version,
+        )
+        if scan is None:
+            scan = load_deltatable_lite(
+                workflow_id=wf_oid,
+                data_collection_id=dc_id,
+                metadata=filter_metadata or None,
+                select_columns=needed,
+                init_data=init_data,
+                delta_version=delta_version,
+            ).lazy()
+        stats, values = aggregate_table_format(scan, schema, ranged, summary, hist)
+        return {"column_stats": stats, "summary": values}
+
+    key: str | None = None
+    cache = None
+    result: dict | None = None
+    try:
+        from depictio.api.cache import get_cache
+
+        spec = json.dumps([ranged, summary, hist], sort_keys=True)
+        filter_hash = _generate_filter_hash(filter_metadata) if filter_metadata else "nofilter"
+        key = (
+            f"tablefmt_{dc_id}_{filter_hash}_{_version_salt_for(dc_id, delta_version)}_"
+            f"{hashlib.sha1(spec.encode()).hexdigest()[:10]}"
+        )
+        cache = get_cache()
+        result = cache.get(key)
+    except Exception as exc:
+        logger.debug(f"_table_format_aggregates: cache unavailable ({exc}); computing directly")
+        cache = None
+    if result is None:
+        # Computed once: a scan that fails costs the formatting, not a second scan.
+        try:
+            result = _compute()
+        except Exception as exc:
+            logger.warning(f"render_table: formatting aggregates failed for {dc_id}: {exc}")
+            return None, None
+        if cache is not None and key is not None:
+            try:
+                cache.set(key, result)
+            except Exception as exc:
+                logger.debug(f"_table_format_aggregates: cache write failed ({exc})")
+    return (
+        result["column_stats"] if columns_format else None,
+        result["summary"] if summary_row else None,
+    )
+
+
+def _table_distribution(
+    wf_oid,
+    dc_id: str,
+    filter_metadata,
+    init_data,
+    schema: dict,
+    wanted: dict,
+    delta_version: int | None = None,
+) -> dict | None:
+    """Rows of the table's Distribution view: ``{"rows", "total", "sampled"}``, or ``None``.
+
+    ``wanted`` is the request's ``{"columns": [...], "extra": [...]}``: the numeric
+    columns to draw and the columns that colour or identify a point (a grouping
+    column, the row key). Over the *filtered rows*, thinned to the sampling cap
+    (``DISTRIBUTION_CAP``). A failure costs the view, never the page.
+    """
+    from depictio.api.v1.deltatables_utils import load_deltatable_lite, open_deltatable_scan
+    from depictio.api.v1.services.table_format import DISTRIBUTION_CAP, sample_distribution
+
+    if not isinstance(wanted, dict):
+        return None
+    columns = [c for c in (wanted.get("columns") or []) if isinstance(c, str)][:12]
+    extra = [c for c in (wanted.get("extra") or []) if isinstance(c, str)][:6]
+    needed = [c for c in dict.fromkeys([*columns, *extra]) if c in schema]
+    if not needed:
+        return None
+    try:
+        scan = open_deltatable_scan(
+            workflow_id=wf_oid,
+            data_collection_id=dc_id,
+            metadata=filter_metadata or None,
+            init_data=init_data,
+            select_columns=needed,
+            delta_version=delta_version,
+        )
+        if scan is None:
+            scan = load_deltatable_lite(
+                workflow_id=wf_oid,
+                data_collection_id=dc_id,
+                metadata=filter_metadata or None,
+                select_columns=needed,
+                init_data=init_data,
+                delta_version=delta_version,
+            ).lazy()
+        return sample_distribution(scan, schema, columns, extra, DISTRIBUTION_CAP)
+    except Exception as exc:
+        logger.warning(f"render_table: distribution sample failed for {dc_id}: {exc}")
+        return None
+
+
 def _load_natural_page(
     wf_oid,
     dc_id: str,
@@ -4444,7 +4606,19 @@ def render_table_endpoint(
         {"columns": [{"field", "headerName", "type"}, ...],
          "rows":    [{...}, ...],
          "total":   <int>,
-         "sort_by": <col|null>, "sort_dir": "asc"|"desc"}
+         "sort_by": <col|null>, "sort_dir": "asc"|"desc",
+         "column_stats": {<col>: {"min", "max", "hist"?, "top"?}},   # only with columns_format
+         "distribution": {"rows", "total", "sampled"},  # only when asked ("distribution": {"columns", "extra"})
+         "summary": {<col>: <value|null>},          # only with summary_row
+         "format": {"columns_format", "format_rules", "summary_row"}}  # non-empty keys only, {} if none
+
+    ``column_stats`` and ``summary`` are taken over the filtered rows (not
+    the page) at the table's data pin. ``format`` is the formatting spec of
+    the component as this render resolved it, so with ``definition_version``
+    it is the version's, and the grid draws bars and rules from it rather than
+    from the live dashboard. ``format`` is always present (``{}`` when the
+    tile has no formatting, which clears the live one); ``column_stats`` and
+    ``summary`` are left out unless the spec asks for them.
 
     Sort runs server-side because the React grid uses AG Grid's *infinite*
     row model — only the visible page is loaded, so client-side header sort
@@ -4566,6 +4740,11 @@ def render_table_endpoint(
             select_columns = list(visible_cols)
             if chosen_sort and chosen_sort not in select_columns:
                 select_columns.append(chosen_sort)
+            # A rule reads its column from the row, shown or not, and a hidden
+            # column still colours the cell or row that carries the verdict.
+            for needed in _table_format_columns(component):
+                if needed in schema and needed not in select_columns:
+                    select_columns.append(needed)
 
         # Total is a cheap pushdown count in both branches (no full-frame
         # materialisation) — the sorted branch used to read it off the fully
@@ -4664,6 +4843,12 @@ def render_table_endpoint(
         )
         columns.append({"field": name, "headerName": name, "type": ag_type})
 
+    # Column formatting (bars, colour scale, summary row): only when the tile
+    # asks, so a plain table's response is the one it always was.
+    column_stats, summary_values = _table_format_aggregates(
+        wf_oid, str(dc_id), filter_metadata, init_data, schema, component, delta_version
+    )
+
     _build_ms = int((_time.perf_counter() - _t_build) * 1000)
     _emit_timing_headers(
         response,
@@ -4681,7 +4866,7 @@ def render_table_endpoint(
         _t0,
         _time,
     )
-    return {
+    payload: dict[str, Any] = {
         "columns": columns,
         "rows": rows,
         "total": total,
@@ -4700,6 +4885,33 @@ def render_table_endpoint(
         # data has changed tables, not just order, and must not keep its blocks.
         "data_version": _version_salt_for(str(dc_id), delta_version),
     }
+    # Over the filtered rows (all of them, not this page), at the same pin.
+    if column_stats is not None:
+        payload["column_stats"] = column_stats
+    if summary_values is not None:
+        payload["summary"] = summary_values
+    # The Distribution view asks for a sample of the filtered rows with the
+    # request; never part of an ordinary page.
+    if request.get("distribution"):
+        sample = _table_distribution(
+            wf_oid,
+            str(dc_id),
+            filter_metadata,
+            init_data,
+            schema,
+            request.get("distribution"),
+            delta_version,
+        )
+        if sample is not None:
+            payload["distribution"] = sample
+    # The formatting spec the numbers above were computed from: the component
+    # as this render resolved it, so a ``definition_version`` render gets the
+    # version's bars and rules, not today's from the dashboard document.
+    # Always present, ``{}`` for a tile without formatting: the grid takes a
+    # present ``format`` as the answer, so a version that has none clears what
+    # the live dashboard has.
+    payload["format"] = {key: component[key] for key in _TABLE_FORMAT_KEYS if component.get(key)}
+    return payload
 
 
 @dashboards_endpoint_router.post("/render_image_paths/{dashboard_id}/{component_id}")

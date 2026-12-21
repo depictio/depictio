@@ -73,6 +73,54 @@ export type {
 // Per-type renderers (top-level)
 export { default as FigureRenderer } from './components/FigureRenderer';
 export { default as TableRenderer } from './components/TableRenderer';
+export {
+  TABLE_FORMAT_COLORS,
+  TABLE_FORMAT_OPERATORS,
+  TABLE_SUMMARY_FUNCTIONS,
+  PILL_PALETTE,
+  barLayout,
+  binColor,
+  columnAccent,
+  cellFormatStyle,
+  cellKinds,
+  columnStatsFromRows,
+  matchingRuleIcon,
+  needsCellRenderer,
+  normalizeColumn,
+  rowFormatStyle,
+  histogramBin,
+  numberList,
+  pillColor,
+  scaleBackground,
+  sparklinePoints,
+  suggestFormat,
+} from './components/tableFormat';
+export type {
+  ColumnFormatSpec,
+  ColumnStat,
+  FormatRuleSpec,
+  TableCellDisplay,
+  TableFormatOperator,
+  TableRuleIcon,
+  TableScale,
+  TableSummaryFunction,
+} from './components/tableFormat';
+export { CellBody as TableCellBody } from './components/tableCells';
+export {
+  DataBar as TableDataBar,
+  MiniCategoryBars,
+  MiniDistribution,
+  MiniHistogram,
+  Pill as TablePill,
+  Sparkline as TableSparkline,
+} from './components/tableMiniCharts';
+export {
+  TableFormatDraftProvider,
+  applyShowAs,
+  useTableFormatDraft,
+} from './components/tableFormatDraft';
+export type { ShowAs, TableFormatDraftSink, TableFormatPatch } from './components/tableFormatDraft';
+export type { TableDistributionRequest } from './api';
 export { default as ImageRenderer } from './components/ImageRenderer';
 export { default as PhylogeneticRenderer } from './components/advanced_viz/PhylogeneticRenderer';
 export { imageS3Path, imageServeUrl } from './components/advanced_viz/spatial_cells/spatialLayout';

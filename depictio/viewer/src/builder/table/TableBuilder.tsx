@@ -17,6 +17,7 @@ import { BuilderSection, BuilderSections, SwitchField } from '../shared/BuilderS
 import DescriptionSection from '../shared/DescriptionSection';
 import PlacementSection from '../shared/PlacementSection';
 import TablePreview from './TablePreview';
+import TableFormatSection from './TableFormatSection';
 
 type ColCfg = { hide?: boolean; pinned?: 'left' | 'right' | null };
 
@@ -139,6 +140,15 @@ const TableBuilder: React.FC = () => {
             </Table.Tbody>
           </Table>
         </ScrollArea>
+      </BuilderSection>
+
+      <BuilderSection
+        value="formatting"
+        icon="mdi:format-color-fill"
+        title="Formatting"
+        subtitle="Data bars, colour scale, rules and a pinned summary row"
+      >
+        <TableFormatSection />
       </BuilderSection>
 
       <CrossFilterSection

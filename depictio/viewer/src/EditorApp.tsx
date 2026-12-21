@@ -136,6 +136,7 @@ import {
   planScopedRequests,
   sectionFilterScopes,
   AdvancedVizConfigDraftProvider,
+  TableFormatDraftProvider,
   AdvancedVizPlacementDefaultProvider,
   DataVersionProvider,
   HttpStatusError,
@@ -1214,6 +1215,30 @@ const EditorApp: React.FC = () => {
             ? { ...m, config: { ...((m.config as Record<string, unknown>) || {}), ...patch } }
             : m,
         ),
+      };
+      scheduleSave(next);
+    },
+    [scheduleSave],
+  );
+
+  /**
+   * A table header's "Show as..." (editor only): the tile's whole new
+   * `columns_format`, written to the same top-level key the builder's table
+   * section writes, and saved with the same debounce. An empty one drops the
+   * key (the stored component carries only what is set).
+   */
+  const handleTableFormatDraft = useCallback(
+    (componentId: string, columnsFormat: Record<string, unknown>) => {
+      const cur = dashboardRef.current;
+      if (!cur || !componentId) return;
+      const empty = Object.keys(columnsFormat).length === 0;
+      const next = {
+        ...cur,
+        stored_metadata: (cur.stored_metadata || []).map((m) => {
+          if (m.index !== componentId) return m;
+          const { columns_format: _drop, ...rest } = m as Record<string, unknown>;
+          return (empty ? rest : { ...rest, columns_format: columnsFormat }) as typeof m;
+        }),
       };
       scheduleSave(next);
     },
@@ -3412,6 +3437,7 @@ const EditorApp: React.FC = () => {
         component's config; the dashboard-wide default decides where every
         advanced-viz tile draws them unless the tile states its own. */}
     <AdvancedVizConfigDraftProvider value={handleVizConfigDraft}>
+    <TableFormatDraftProvider value={handleTableFormatDraft}>
     <AdvancedVizPlacementDefaultProvider value={dashboard?.advanced_viz_controls}>
     <SaveGroupContext.Provider value={saveGroupApi}>
     {/* Same scoping as the viewer, so an editor sees the override they are
@@ -3541,6 +3567,7 @@ const EditorApp: React.FC = () => {
     </BrandScope>
     </SaveGroupContext.Provider>
     </AdvancedVizPlacementDefaultProvider>
+    </TableFormatDraftProvider>
     </AdvancedVizConfigDraftProvider>
     </InspectorProviders>
     </DataVersionProvider>

@@ -561,4 +561,25 @@ components:
     title_size: h3
     title_align: left
     page_size: 100
+    # The run id and ingestion time are internal bookkeeping: leave them out.
+    columns: [sepal.length, sepal.width, petal.length, petal.width, variety]
+    # Column formatting: each numeric column shows its distribution in the
+    # header (hover a row to see where it falls); sepal.length is a bar,
+    # petal.length a colour scale, sepal.width a gradient bar over a fixed 2-5
+    # range, petal.width a bar plus a rule; variety is drawn as pills with its
+    # own header counts. No iris column is centred on zero, so there is no
+    # diverging bar here. Group bands appear when a grouping is active.
+    columns_format:
+      sepal.length: { display: bar, histogram: true }
+      sepal.width: { display: gradient_bar, histogram: true, domain: [2, 5], palette: teal }
+      petal.length: { display: scale, scale: diverging, histogram: true }
+      petal.width: { display: bar, histogram: true, palette: grape }
+      variety: { display: pills, histogram: true }
+    format_rules:
+      - { column: petal.width, operator: ">", value: 1.8, color: teal, target: cell, icon: up }
+    summary_row:
+      sepal.length: mean
+      sepal.width: mean
+      petal.length: mean
+      petal.width: mean
     layout: { x: 0, y: 3, w: 8, h: 5 }

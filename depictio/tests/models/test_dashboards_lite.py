@@ -438,6 +438,104 @@ class TestTableLiteComponent:
         assert comp.filterable is False
 
 
+class TestTableColumnFormatting:
+    """columns_format / format_rules / summary_row on the table tile."""
+
+    TABLE_YAML = """
+title: "Formatting"
+components:
+  - tag: plain
+    component_type: table
+    workflow_tag: python/iris_workflow
+    data_collection_tag: iris_table
+  - tag: formatted
+    component_type: table
+    workflow_tag: python/iris_workflow
+    data_collection_tag: iris_table
+    columns_format:
+      sepal.length: {bar: true}
+      petal.length: {scale: diverging}
+    format_rules:
+      - {column: sepal.width, operator: ">", value: 3.5, color: red, target: row}
+      - {column: petal.width, operator: between, value: [0.1, 0.4], color: teal}
+    summary_row:
+      sepal.length: mean
+      species: count
+"""
+
+    def test_defaults_are_empty(self):
+        comp = TableLiteComponent(tag="t")
+        assert comp.columns_format == {}
+        assert comp.format_rules == []
+        assert comp.summary_row == {}
+
+    def test_valid_formatting(self):
+        comp = TableLiteComponent(
+            tag="t",
+            columns_format={"a": {"bar": True}, "b": {"scale": "sequential"}},
+            format_rules=[
+                {"column": "a", "operator": "between", "value": [1, 2], "color": "teal"},
+                {"column": "b", "operator": "==", "value": "x"},
+            ],
+            summary_row={"a": "sum"},
+        )
+        assert comp.columns_format["a"].bar is True
+        assert comp.columns_format["b"].scale == "sequential"
+        assert comp.format_rules[0].target == "cell"
+        assert comp.summary_row == {"a": "sum"}
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            {"column": "a", "operator": "between", "value": 3},
+            {"column": "a", "operator": "between", "value": [1]},
+            {"column": "a", "operator": "between", "value": [5, 1]},
+            {"column": "a", "operator": ">", "value": [1, 2]},
+            {"column": "a", "operator": ">", "value": "text"},
+            {"column": "a", "operator": "~", "value": 1},
+            {"column": "a", "operator": ">", "value": 1, "color": "#ff0000"},
+            {"column": "a", "operator": ">", "value": 1, "target": "column"},
+            {"column": "", "operator": ">", "value": 1},
+            {"column": "a", "operator": ">", "value": 1, "extra": True},
+        ],
+    )
+    def test_invalid_rules_rejected(self, rule):
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", format_rules=[rule])
+
+    def test_invalid_column_format_and_summary_rejected(self):
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", columns_format={"a": {"scale": "rainbow"}})
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", columns_format={"a": {"bar": True, "gradient": 1}})
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", summary_row={"a": "median"})
+
+    def test_plain_table_stores_no_formatting_keys(self):
+        """A table without formatting must store the document it always did, or
+        every dashboard family's version hash changes on its next save."""
+        full = DashboardDataLite.from_yaml(self.TABLE_YAML).to_full()
+        plain = full["stored_metadata"][0]
+        for key in ("columns_format", "format_rules", "summary_row"):
+            assert key not in plain
+
+    def test_formatting_round_trips_through_full_and_yaml(self):
+        lite = DashboardDataLite.from_yaml(self.TABLE_YAML)
+        full = lite.to_full()
+        formatted = full["stored_metadata"][1]
+        assert formatted["columns_format"]["sepal.length"]["bar"] is True
+        assert formatted["format_rules"][0]["operator"] == ">"
+        assert formatted["summary_row"] == {"sepal.length": "mean", "species": "count"}
+
+        exported = DashboardDataLite.from_full(full).to_yaml()
+        again = DashboardDataLite.from_yaml(exported)
+        plain, formatted_again = again.components
+        assert plain.summary_row == {}
+        assert formatted_again.summary_row == {"sepal.length": "mean", "species": "count"}
+        assert formatted_again.format_rules[1].value == [0.1, 0.4]
+        assert exported.count("summary_row") == 1
+
+
 # ============================================================================
 # TestTextLiteComponent
 # ============================================================================
@@ -1600,3 +1698,66 @@ class TestParseComponentLines:
         raw = "   \n[comp] loc: msg\n   "
         result = self._parse(raw)
         assert len(result) == 1
+
+
+class TestTableColumnDisplays:
+    """The richer column displays: written only when set, validated like the rest."""
+
+    YAML = """
+title: "Displays"
+components:
+  - tag: rich
+    component_type: table
+    workflow_tag: python/iris_workflow
+    data_collection_tag: iris_table
+    columns_format:
+      sepal.length: {display: gradient_bar, palette: teal, domain: [4, 8]}
+      petal.length: {display: diverging_bar, midpoint: 3.5, histogram: true}
+      species: {display: pills, histogram: true}
+      legacy: {bar: true}
+    format_rules:
+      - {column: sepal.width, operator: ">", value: 3.5, color: red, icon: up}
+      - {column: petal.width, operator: "<", value: 0.2, color: teal}
+"""
+
+    def test_options_are_stored_only_when_set(self):
+        full = DashboardDataLite.from_yaml(self.YAML).to_full()
+        stored = full["stored_metadata"][0]
+        assert set(stored["columns_format"]["legacy"]) <= {"bar", "scale"}
+        assert stored["columns_format"]["sepal.length"]["display"] == "gradient_bar"
+        species = stored["columns_format"]["species"]
+        assert species["display"] == "pills" and species["histogram"] is True
+        assert not {"palette", "domain", "midpoint"} & set(species)
+        assert not {"display", "histogram", "palette"} & set(stored["columns_format"]["legacy"])
+        assert stored["format_rules"][0]["icon"] == "up"
+        assert "icon" not in stored["format_rules"][1]
+
+    def test_round_trips_through_yaml(self):
+        full = DashboardDataLite.from_yaml(self.YAML).to_full()
+        again = DashboardDataLite.from_yaml(DashboardDataLite.from_full(full).to_yaml())
+        comp = again.components[0]
+        comp = comp if isinstance(comp, dict) else comp.model_dump(mode="json", exclude_none=True)
+        assert comp["columns_format"]["petal.length"]["midpoint"] == 3.5
+        assert comp["columns_format"]["sepal.length"]["domain"] == [4.0, 8.0]
+        assert comp["format_rules"][0]["icon"] == "up"
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"display": "heatmap"},
+            {"palette": "#ff0000"},
+            {"domain": [5, 1]},
+            {"domain": [1]},
+            {"midpoint": "mid"},
+        ],
+    )
+    def test_invalid_display_options_rejected(self, spec):
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", columns_format={"a": spec})
+
+    def test_invalid_icon_rejected(self):
+        with pytest.raises(ValidationError):
+            TableLiteComponent(
+                tag="t",
+                format_rules=[{"column": "a", "operator": ">", "value": 1, "icon": "star"}],
+            )

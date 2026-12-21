@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Paper,
   Text,
@@ -8,6 +8,7 @@ import {
   ActionIcon,
   Menu,
   Tooltip,
+  SegmentedControl,
   useMantineColorScheme,
 } from '@mantine/core';
 import { Icon } from '@iconify/react';
@@ -25,7 +26,7 @@ import type {
 } from 'ag-grid-community';
 import type { CellMouseOverEvent, IRowNode, RowClickedEvent } from 'ag-grid-community';
 
-import { renderTable, InteractiveFilter, StoredMetadata } from '../api';
+import { renderTable, InteractiveFilter, StoredMetadata, type TableResponse } from '../api';
 import { useDataVersionRequest } from '../dataVersions';
 import { useOverlayNewRuns } from '../changeMarks';
 import { renderDefinitionKey } from '../renderKey';
@@ -39,6 +40,28 @@ import { LoadAllState } from './chrome/LoadAllButton';
 import { TileSubtitle, TileTitleRow } from './chrome/ComponentInfo';
 import { titleCarriesDescription } from './chrome/descriptionText';
 import { visibleTableColumns } from './tableColumns';
+import {
+  cellFormatStyle,
+  formatSummaryValue,
+  rowFormatStyle,
+  summaryRowData,
+  effectiveFormat,
+  hasHistogram,
+  needsCellRenderer,
+  type TableFormatSpec,
+  type ColumnStat,
+} from './tableFormat';
+import { FormattedCell, type CellFormatContext } from './tableCells';
+import {
+  HEADER_HISTOGRAM_PX,
+  TableColumnHeader,
+  createHoverStore,
+  type HeaderFormatContext,
+} from './TableColumnHeader';
+import { applyShowAs, useTableFormatDraft } from './tableFormatDraft';
+import { bandStyle, groupLegend, hasGroupBands, rowGroup } from './tableGroups';
+import { distributionRequest } from './tableDistributionFigure';
+import type { GroupRenderState } from '../selectionGroups';
 import { categoryDotCellRenderer, pinnedColourColumns } from './tableCategoryCell';
 import { useCategoryColorSource } from '../hooks/useCategoryColors';
 import { extractRowSelection } from '../selection';
@@ -88,6 +111,9 @@ import {
   storeDensity,
 } from './tableDensity';
 import type { TableDensity } from './tableDensity';
+
+// Plotly is heavy: the Distribution view's chunk loads only when it is opened.
+const TableDistribution = lazy(() => import('./TableDistribution'));
 
 const NO_ANNOTATIONS: RenderableAnnotation[] = [];
 /** Pinned-left column carrying the ①② badges of annotated rows. Hidden while
@@ -204,6 +230,8 @@ interface TableRendererProps {
   /** Reports the paginated/full state so the chrome can render a "load all
    *  rows" action icon consistent with the figure. */
   onLoadAllState?: (state: LoadAllState | null) => void;
+  /** The dashboard's active grouping ("Color by"): rows are banded by group. */
+  groupRender?: GroupRenderState;
 }
 
 const MAX_BLOCKS_IN_CACHE = 10;
@@ -252,11 +280,69 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   refreshTick,
   activeHighlight,
   onLoadAllState,
+  groupRender,
 }) => {
   const [colDefs, setColDefs] = useState<ColDef[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
+  // Column formatting (#1604-#1606): the range of each barred / scaled column
+  // and the summary row's values, both over the filtered rows. The grid's
+  // column definitions are built once, so their cell styles read them through
+  // a ref, and a change repaints the cells (effect below).
+  const [formatNumbers, setFormatNumbers] = useState<{
+    stats: Record<string, ColumnStat>;
+    summary: Record<string, number | null>;
+  }>({ stats: {}, summary: {} });
+  const formatStatsRef = useRef<Record<string, ColumnStat>>({});
+  // The spec the numbers were computed from: the response's `format` (the
+  // component as the render resolved it, so a stored version's with a pinned
+  // `definition_version`), else this tile's own metadata. Read by every column
+  // through the ref, so a change of spec needs no new column definitions.
+  const [formatSpec, setFormatSpec] = useState<TableFormatSpec>(() => ({
+    columns_format: metadata.columns_format,
+    format_rules: metadata.format_rules,
+    summary_row: metadata.summary_row,
+  }));
+  const formatRef = useRef(formatSpec);
+  const metadataFormatRef = useRef<TableFormatSpec>(formatSpec);
+  metadataFormatRef.current = {
+    columns_format: metadata.columns_format,
+    format_rules: metadata.format_rules,
+    summary_row: metadata.summary_row,
+  };
+  // The row under the pointer, read by every column header (its distribution
+  // marks the row's value) without re-rendering the table on a hover.
+  const hoverStore = useRef(createHoverStore()).current;
+  // Set only in the editor: the header's "Show as..." menu writes the tile's
+  // `columns_format` through it. A viewer has no sink, so no menu.
+  const draftSink = useTableFormatDraft();
+  const headerChangeRef = useRef<HeaderFormatContext['onChangeRef']['current']>(null);
+  headerChangeRef.current = draftSink
+    ? (column, change) =>
+        draftSink(
+          String(metadata.index),
+          applyShowAs(metadataFormatRef.current.columns_format, column, change),
+        )
+    : null;
+  const draftSinkRef = useRef(draftSink);
+  draftSinkRef.current = draftSink;
+  const [view, setView] = useState<'table' | 'distribution'>('table');
+  const [numericFields, setNumericFields] = useState<string[]>([]);
+  const onFormatNumbers = useCallback((res: TableResponse) => {
+    const spec = effectiveFormat(res, metadataFormatRef.current);
+    formatRef.current = spec;
+    setFormatSpec((prev) => (JSON.stringify(prev) === JSON.stringify(spec) ? prev : spec));
+    const stats = res.column_stats ?? {};
+    const summary = res.summary ?? {};
+    formatStatsRef.current = stats;
+    setFormatNumbers((prev) =>
+      JSON.stringify(prev.stats) === JSON.stringify(stats) &&
+      JSON.stringify(prev.summary) === JSON.stringify(summary)
+        ? prev
+        : { stats, summary },
+    );
+  }, []);
   // The identity (data version + definition) the grid was last built for.
   // `ready` is derived from it below, so a new identity unmounts the grid in
   // the same render rather than one render later.
@@ -274,7 +360,10 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   const [density, setDensityState] = useState<TableDensity>(
     () =>
       readStoredDensity(String(dashboardId), String(metadata.index)) ??
-      defaultDensity(metadata.compact),
+      defaultDensity(
+        metadata.compact,
+        Object.values(metadata.columns_format ?? {}).some((f) => !!f && Object.keys(f).length > 0),
+      ),
   );
   const setDensity = (d: TableDensity) => {
     setDensityState(d);
@@ -500,11 +589,24 @@ const TableRenderer: React.FC<TableRendererProps> = ({
           categorySourceRef.current,
           visibleColumns.map((c) => c.field),
         );
+        // A custom header only where it earns its place (a distribution asked
+        // for, or the editor's "Show as..."): other tables keep AG Grid's own.
+        const customHeader =
+          !!draftSinkRef.current ||
+          Object.values(effectiveFormat(res, metadataFormatRef.current).columns_format ?? {}).some(
+            (f) => f?.histogram,
+          );
+        setNumericFields(
+          visibleColumns.filter((c) => c.type === 'numericColumn').map((c) => c.field),
+        );
         setColDefs([
           ...annotationCol,
           ...visibleColumns.map((c, i) => {
             const isNumeric = c.type === 'numericColumn';
             const isDefaultSort = c.field === defaultSortField;
+            const dotRenderer = coloured.has(c.field)
+              ? categoryDotCellRenderer(categorySourceRef, c.field)
+              : undefined;
             // ``type: 'numericColumn'`` is a built-in AG Grid type alias that
             // requires registering ``columnTypes`` on the grid options. We
             // don't, so passing it caused AG Grid to fall back to a no-op
@@ -524,9 +626,61 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               // which put a numeric column's filter icon against the previous
               // column's edge, where it read as belonging to that column.
               cellClass: isNumeric ? 'ag-right-aligned-cell' : undefined,
-              cellRenderer: coloured.has(c.field)
-                ? categoryDotCellRenderer(categorySourceRef, c.field)
-                : undefined,
+              // Bars, colour scale and cell rules, read from the spec in
+              // `formatRef` on every paint, so a column the response's
+              // `format` adds or drops needs no new column definition. The
+              // summary row (a pinned row) is drawn plain.
+              cellStyle: (p: {
+                value: unknown;
+                data?: Record<string, unknown>;
+                node?: { rowPinned?: string | null } | null;
+              }) =>
+                p.node?.rowPinned
+                  ? undefined
+                  : cellFormatStyle({
+                      column: c.field,
+                      value: p.value,
+                      row: p.data,
+                      format: formatRef.current.columns_format?.[c.field],
+                      stat: formatStatsRef.current[c.field],
+                      rules: formatRef.current.format_rules,
+                    }),
+              // Pills, sparklines and rule icons need markup; the rest are
+              // cell styles. Selected per paint so a spec change takes effect.
+              cellRendererSelector: (p: {
+                node?: { rowPinned?: string | null } | null;
+              }): { component: React.ComponentType<never>; params?: object } | undefined => {
+                const ctx: CellFormatContext = {
+                  field: c.field,
+                  formatRef,
+                  statsRef: formatStatsRef,
+                };
+                const fmt = formatRef.current;
+                if (p.node?.rowPinned) {
+                  return fmt.summary_row?.[c.field]
+                    ? { component: FormattedCell as React.ComponentType<never>, params: { ctx } }
+                    : undefined;
+                }
+                if (needsCellRenderer(fmt.columns_format?.[c.field], fmt.format_rules, c.field)) {
+                  return { component: FormattedCell as React.ComponentType<never>, params: { ctx } };
+                }
+                return dotRenderer ? { component: dotRenderer as React.ComponentType<never> } : undefined;
+              },
+              ...(customHeader
+                ? {
+                    headerComponent: TableColumnHeader,
+                    headerComponentParams: {
+                      ctx: {
+                        field: c.field,
+                        numeric: isNumeric,
+                        formatRef,
+                        statsRef: formatStatsRef,
+                        hover: hoverStore,
+                        onChangeRef: headerChangeRef,
+                      } satisfies HeaderFormatContext,
+                    },
+                  }
+                : {}),
               sort: isDefaultSort ? defaultSortDir : undefined,
               sortIndex: isDefaultSort ? 0 : undefined,
               // Surface the selection checkbox in the first column so users
@@ -541,6 +695,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
           }),
         ]);
         setTotal(res.total);
+        onFormatNumbers(res);
         setReadyFor(identity);
       })
       .catch((err) => {
@@ -619,6 +774,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
         );
         rows.push(...(res.rows as Record<string, unknown>[]));
         if (typeof res.total === 'number') setTotal(res.total);
+        onFormatNumbers(res);
         if (res.rows.length < chunk) break; // reached the end early
       }
       setAllRows(rows);
@@ -785,14 +941,67 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   // fade, the new run's rows stay as they are. Rows carry their run in
   // `depictio_run_id`; a table without it is left alone.
   const overlayNewRuns = useOverlayNewRuns(metadata.dc_id as string | undefined);
+  const formatRules = formatSpec.format_rules;
+  const hasRowRules = (formatRules ?? []).some((r) => r.target === 'row');
+  const hasSummary = Object.keys(formatSpec.summary_row ?? {}).length > 0;
+  const bands = hasGroupBands(groupRender);
+  const tableDcId = typeof metadata.dc_id === 'string' ? (metadata.dc_id as string) : undefined;
   const getRowStyle = useMemo(() => {
-    if (overlayNewRuns.length === 0) return undefined;
+    if (overlayNewRuns.length === 0 && !hasRowRules && !hasSummary && !bands) return undefined;
     const fresh = new Set(overlayNewRuns);
-    return (params: { data?: Record<string, unknown> }) => {
+    return (params: { data?: Record<string, unknown>; node?: { rowPinned?: string | null } | null }) => {
+      // The summary row is a pinned row: bold, never faded or rule-coloured.
+      if (params.node?.rowPinned) return { fontWeight: 600 };
+      // A group band under the rules: a rule's own colour wins on its row.
+      const style: Record<string, string | number> = {
+        ...(bands ? bandStyle(rowGroup(params.data, groupRender, tableDcId)) : undefined),
+        ...rowFormatStyle(formatRules, params.data),
+      };
       const run = params.data?.depictio_run_id;
-      return run != null && !fresh.has(String(run)) ? { opacity: 0.35 } : undefined;
+      if (fresh.size > 0 && run != null && !fresh.has(String(run))) style.opacity = 0.35;
+      return Object.keys(style).length ? style : undefined;
     };
-  }, [overlayNewRuns]);
+  }, [overlayNewRuns, hasRowRules, hasSummary, formatRules, bands, groupRender, tableDcId]);
+  // The pinned summary row, labelled in the first visible column and written
+  // as display text (grouped integers, up to 3 decimals). Its values follow the
+  // filters (server `summary`).
+  const summaryRow = useMemo(() => {
+    const row = summaryRowData(
+      formatNumbers.summary,
+      formatSpec.summary_row,
+      colDefs.map((c) => c.field).filter((f): f is string => typeof f === 'string'),
+    );
+    return row
+      ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k, formatSummaryValue(v)]))
+      : null;
+  }, [formatNumbers.summary, formatSpec.summary_row, colDefs]);
+  // The cell styles and row styles read the numbers and the spec through refs:
+  // a change of either repaints them.
+  useEffect(() => {
+    const api = gridApiRef.current;
+    if (!api || api.isDestroyed()) return;
+    api.refreshCells({ force: true });
+    api.redrawRows();
+    // Headers draw the distributions: they repaint with the numbers too.
+    api.refreshHeader();
+  }, [formatNumbers.stats, formatSpec]);
+  // A grouping switched on or off, or recoloured: the rows are redrawn.
+  useEffect(() => {
+    const api = gridApiRef.current;
+    if (api && !api.isDestroyed()) api.redrawRows();
+  }, [groupRender]);
+  // Header strip: tall enough for the histograms only when one is drawn.
+  const headerChartPx = Object.entries(formatSpec.columns_format ?? {}).some(
+    ([col, f]) => f?.histogram && hasHistogram(formatNumbers.stats[col]),
+  )
+    ? HEADER_HISTOGRAM_PX
+    : 0;
+  // The header's shadow shows once rows have scrolled under it.
+  const gridWrapRef = useRef<HTMLDivElement>(null);
+  const onBodyScroll = useCallback((e: { direction?: string; top?: number }) => {
+    if (e.direction === 'horizontal') return;
+    gridWrapRef.current?.classList.toggle('depictio-scrolled', (e.top ?? 0) > 0);
+  }, []);
   const getRowClass = useMemo(() => {
     const legacyOn = !!rowIdColumn && highlightActive && newRowIds.size > 0;
     const batchOn =
@@ -914,6 +1123,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       dataVersionRef,
       purge: () => gridApiRef.current?.purgeInfiniteCache(),
       onTotal: setTotal,
+      onStats: onFormatNumbers,
       // A filter change purges the grid's cache and drops every block still
       // queued for the old filters. Those rejections are the mechanism
       // working, not an error to show the user: the grid is already
@@ -1083,6 +1293,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
   const onCellMouseOver = (event: CellMouseOverEvent) => {
     const data = event.data as Record<string, unknown> | undefined;
     if (!data) return;
+    hoverStore.set(data);
     const key = rowIdColumn ? data[rowIdColumn] : undefined;
     publishHover({
       record: data,
@@ -1091,7 +1302,10 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       positionColumn: RECORD_POSITION_COLUMN,
     });
   };
-  const clearHover = () => publishHover(null);
+  const clearHover = () => {
+    hoverStore.set(null);
+    publishHover(null);
+  };
 
   const onSelectionChanged = (event: SelectionChangedEvent) => {
     if (!selectionEnabled || !selectionColumn || !onFilterChange) return;
@@ -1288,10 +1502,52 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       </Menu.Dropdown>
     </Menu>
   ) : null;
+  // Distribution view: only for a table with numeric columns that carry a
+  // format (its author said which columns matter).
+  const distColumns = (numericFields ?? []).filter((f) => !!formatSpec.columns_format?.[f]);
+  const canDistribute = ready && distColumns.length > 0;
+  const distView = canDistribute && view === 'distribution';
+  const viewToggle = canDistribute ? (
+    <SegmentedControl
+      size="xs"
+      value={view}
+      onChange={(v) => setView(v as 'table' | 'distribution')}
+      data={[
+        { value: 'table', label: 'Table' },
+        { value: 'distribution', label: 'Distribution' },
+      ]}
+      data-testid="table-view-toggle"
+    />
+  ) : null;
+  const request = useMemo(
+    () => distributionRequest(distColumns, groupRender, rowIdColumn),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [distColumns.join('\u0000'), groupRender, rowIdColumn],
+  );
+  // A point clicked in the Distribution view: back to the table, on its row
+  // when that row is among the loaded pages (the infinite model holds only
+  // those), flashed rather than selected (a selection is a dashboard filter).
+  const pickRow = (key: string) => {
+    setView('table');
+    if (!rowIdColumn) return;
+    window.setTimeout(() => {
+      const api = gridApiRef.current;
+      if (!api || api.isDestroyed()) return;
+      api.forEachNode((node) => {
+        const v = (node.data as Record<string, unknown> | undefined)?.[rowIdColumn];
+        if (v !== null && v !== undefined && String(v) === key) {
+          api.ensureNodeVisible(node, 'middle');
+          api.flashCells({ rowNodes: [node] });
+        }
+      });
+    }, 60);
+  };
+  const legend = bands ? groupLegend(groupRender) : [];
   const headBadges =
-    rowBadge || densityMenu ? (
+    rowBadge || densityMenu || viewToggle ? (
       <>
         {rowBadge}
+        {viewToggle}
         {densityMenu}
       </>
     ) : null;
@@ -1355,7 +1611,46 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               first {TABLE_FULL_LOAD_CAP.toLocaleString()} only.
             </Text>
           )}
+          {legend.length > 0 && !distView && (
+            <Group gap={6} mb={6} wrap="wrap" data-testid="table-group-legend">
+              {legend.map((g) => (
+                <Badge
+                  key={g.name}
+                  variant="outline"
+                  size="xs"
+                  radius="sm"
+                  styles={{ root: { borderColor: g.color, textTransform: 'none' } }}
+                  leftSection={
+                    <span
+                      style={{ width: 8, height: 8, borderRadius: 2, background: g.color, display: 'inline-block' }}
+                    />
+                  }
+                >
+                  {g.name}
+                </Badge>
+              ))}
+            </Group>
+          )}
+          {distView && (
+            <Suspense fallback={<ComponentSkeleton variant="table" />}>
+              <TableDistribution
+                dashboardId={dashboardId}
+                tileIndex={metadata.index}
+                filters={filtersForFetch}
+                versionBody={versionBody}
+                fetchKey={JSON.stringify([filtersForFetch, versionKey, definitionKey, refreshTick ?? 0, request])}
+                request={request}
+                keyColumn={rowIdColumn}
+                groupRender={groupRender}
+                dcId={tableDcId}
+                columnsFormat={formatSpec.columns_format}
+                priority={metadata.layout?.y ?? 0}
+                onPickRow={pickRow}
+              />
+            </Suspense>
+          )}
           <div
+            ref={gridWrapRef}
             onMouseLeave={clearHover}
             className={`depictio-grid ${isDark ? 'ag-theme-alpine-dark' : 'ag-theme-alpine'}${
               badgesClickable ? ' depictio-annot-badges-clickable' : ''
@@ -1366,6 +1661,9 @@ const TableRenderer: React.FC<TableRendererProps> = ({
                 flex: 1,
                 minHeight: 0,
                 position: 'relative',
+                // Hidden, not unmounted, in the Distribution view: the grid
+                // keeps its sort, scroll and loaded pages.
+                ...(distView ? { display: 'none' } : {}),
                 ...annotationVars,
                 // Scale the Alpine defaults (13px font, 42px rows, 48px header)
                 // with the dashboard-wide font preference. Compact mode sets
@@ -1404,13 +1702,19 @@ const TableRenderer: React.FC<TableRendererProps> = ({
               // there — only in client-side "Show all" mode.
               paginationPageSizeSelector={showAll ? pageSizeSelector : false}
               rowHeight={densityRowHeight(density, uiScale)}
-              headerHeight={densityHeaderHeight(density, uiScale)}
+              headerHeight={
+                headerChartPx
+                  ? (densityHeaderHeight(density, uiScale) ?? Math.round(40 * uiScale)) + Math.round(headerChartPx * uiScale)
+                  : densityHeaderHeight(density, uiScale)
+              }
               onGridReady={onGridReady}
               onFirstDataRendered={(e) => fitSoon(e.api)}
               onGridSizeChanged={(e) => fitSoon(e.api)}
               onModelUpdated={onModelUpdated}
               getRowClass={getRowClass}
+              onBodyScroll={onBodyScroll}
               getRowStyle={getRowStyle}
+              pinnedBottomRowData={summaryRow ? [summaryRow] : undefined}
               getRowId={
                 rowIdColumn
                   ? (params: { data?: Record<string, unknown> }) =>

@@ -26,6 +26,7 @@
   "main_tab_name": "Overview",
   "tab_icon": "mdi:flower-outline",
   "tab_icon_color": "violet",
+  "tab_group": null,
   "filter_sections": [
     {
       "name": "Variety",
@@ -34,7 +35,14 @@
       "description": "Which flowers to look at, on every tab",
       "collapsed": false,
       "persistent": true,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Measurements",
@@ -43,7 +51,14 @@
       "description": "All four measurement ranges, folded into one card",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Scoped views",
@@ -52,7 +67,14 @@
       "description": "Options computed from a pre-filtered subset",
       "collapsed": true,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
   "grid_sections": [
@@ -63,7 +85,14 @@
       "description": "What the 150 records are made of, and how precisely they were measured",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Measurements",
@@ -72,7 +101,14 @@
       "description": "One card per measurement, each with the summary its own shape calls for",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Distributions",
@@ -81,7 +117,14 @@
       "description": "Where the three varieties separate, and where they do not",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     },
     {
       "name": "Raw Data",
@@ -90,10 +133,26 @@
       "description": "Per-flower records behind every figure, shown on every tab",
       "collapsed": true,
       "persistent": true,
-      "pin": "bottom"
+      "pin": "bottom",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
+  "category_colors": null,
   "funnel_filtering": true,
+  "filter_panel_default": "open",
+  "content_width_default": "full",
+  "show_tab_header": true,
+  "open_with_defaults": false,
+  "show_guide": true,
+  "guide_intro": "",
+  "advanced_viz_controls": "popover",
+  "autofit": true,
   "brand_theme": null,
   "stored_metadata": [
     {
@@ -110,13 +169,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-20T00:00:00",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Cohort",
       "order": 2,
       "alignment": "left",
       "vertical_alignment": "center",
       "body": "Fisher's classic 150-flower dataset across three varieties (*Setosa*, *Versicolor*, *Virginica*), 50 of each. The four cards below count the cohort and say how finely it was measured: petal width takes only 22 distinct values across 150 flowers.",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/iris_workflow"
     },
     {
@@ -162,6 +224,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:counter",
       "icon_color": "#4CAF50",
       "title_color": "#4CAF50",
@@ -212,6 +275,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-donut",
       "icon_color": "#2196F3",
       "title_color": "#2196F3",
@@ -262,6 +326,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:decimal",
       "icon_color": "#00897B",
       "title_color": "#00897B",
@@ -312,6 +377,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:gauge",
       "icon_color": "#607D8B",
       "title_color": "#607D8B",
@@ -333,13 +399,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-20T00:00:00",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Measurements",
       "order": 2,
       "alignment": "left",
       "vertical_alignment": "center",
       "body": "One card per measurement, each carrying the summary its own shape calls for: a box plot where the spread matters, a stat grid where the quartiles do, a histogram where the shape is bimodal, a threshold count where the question is how many clear the line.",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/iris_workflow"
     },
     {
@@ -387,6 +456,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-box-outline",
       "icon_color": "#9C27B0",
       "title_color": "#9C27B0",
@@ -442,6 +512,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:grid-large",
       "icon_color": "#7E57C2",
       "title_color": "#7E57C2",
@@ -492,6 +563,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-histogram",
       "icon_color": "#43A047",
       "title_color": "#43A047",
@@ -542,6 +614,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:check-decagram",
       "icon_color": "#F4511E",
       "title_color": "#F4511E",
@@ -586,6 +659,9 @@
       "group": null,
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#DD8452",
       "icon_name": "mdi:filter-variant",
       "wf_tag": "python/iris_workflow"
@@ -627,6 +703,9 @@
       "group": "Measurement ranges",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#4C72B0",
       "icon_name": "mdi:ruler",
       "wf_tag": "python/iris_workflow"
@@ -668,6 +747,9 @@
       "group": "Measurement ranges",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#8172B2",
       "icon_name": "mdi:ruler",
       "wf_tag": "python/iris_workflow"
@@ -709,6 +791,9 @@
       "group": "Measurement ranges",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#55A467",
       "icon_name": "mdi:ruler",
       "wf_tag": "python/iris_workflow"
@@ -750,6 +835,9 @@
       "group": "Measurement ranges",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#937860",
       "icon_name": "mdi:ruler",
       "wf_tag": "python/iris_workflow"
@@ -792,6 +880,9 @@
       "group": null,
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
+      "show_histogram": null,
+      "slider_mode": null,
       "custom_color": "#C44E52",
       "icon_name": "mdi:filter-cog-outline",
       "wf_tag": "python/iris_workflow"
@@ -810,13 +901,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-20T00:00:00",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Distributions",
       "order": 2,
       "alignment": "left",
       "vertical_alignment": "center",
       "body": "*Setosa* separates on petal size alone, linearly separable from the other two on either petal axis. *Versicolor* and *Virginica* overlap on every measurement and only pull apart when petal length and width are read together, which is what the scatter matrix is for.",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/iris_workflow"
     },
     {
@@ -1072,13 +1166,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-20T00:00:00",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Raw Data",
       "order": 2,
       "alignment": "left",
       "vertical_alignment": "center",
       "body": "This section is `persistent` and pinned to the bottom, so it follows you to the Petal tab: wherever you land, the cards and the table describe the rows the current filters actually leave standing. Collapsed by default because it is reference material, not the point of the page.",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/iris_workflow"
     },
     {
@@ -1124,6 +1221,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:counter",
       "icon_color": "gray",
       "title_color": "gray",
@@ -1172,6 +1270,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-bar",
       "icon_color": "teal",
       "title_color": "teal",
@@ -1225,6 +1324,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:ruler",
       "icon_color": "indigo",
       "title_color": "indigo",
@@ -1275,6 +1375,7 @@
       "threshold_warn": null,
       "attrition_cols": [],
       "trend_col": null,
+      "follow_region_filter": false,
       "icon_name": "mdi:chart-bell-curve",
       "icon_color": "violet",
       "title_color": "violet",
@@ -1309,13 +1410,65 @@
       "title_size": "h3",
       "title_align": "left",
       "section": "Raw Data",
-      "columns": [],
+      "columns": [
+        "sepal.length",
+        "sepal.width",
+        "petal.length",
+        "petal.width",
+        "variety"
+      ],
       "page_size": 100,
       "sortable": true,
       "filterable": true,
       "compact": false,
       "row_selection_enabled": false,
       "row_selection_column": null,
+      "row_selection_mode": "multiple",
+      "columns_format": {
+        "sepal.length": {
+          "display": "bar",
+          "histogram": true
+        },
+        "sepal.width": {
+          "display": "gradient_bar",
+          "histogram": true,
+          "domain": [
+            2,
+            5
+          ],
+          "palette": "teal"
+        },
+        "petal.length": {
+          "display": "scale",
+          "scale": "diverging",
+          "histogram": true
+        },
+        "petal.width": {
+          "display": "bar",
+          "histogram": true,
+          "palette": "grape"
+        },
+        "variety": {
+          "display": "pills",
+          "histogram": true
+        }
+      },
+      "format_rules": [
+        {
+          "column": "petal.width",
+          "operator": ">",
+          "value": 1.8,
+          "color": "teal",
+          "target": "cell",
+          "icon": "up"
+        }
+      ],
+      "summary_row": {
+        "sepal.length": "mean",
+        "sepal.width": "mean",
+        "petal.length": "mean",
+        "petal.width": "mean"
+      },
       "wf_tag": "python/iris_workflow"
     }
   ],

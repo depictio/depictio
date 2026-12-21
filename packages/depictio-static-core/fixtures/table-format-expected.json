@@ -1,0 +1,1041 @@
+{
+  "dtypes": {
+    "length": "Int64",
+    "ratio": "Float64",
+    "constant": "Int64",
+    "empty": "Int64",
+    "label": "String",
+    "huge": "Float64",
+    "cohort": "String"
+  },
+  "columns": {
+    "length": [
+      5,
+      3,
+      null,
+      9,
+      1,
+      7,
+      7,
+      2
+    ],
+    "ratio": [
+      0.5,
+      null,
+      "NaN",
+      2.25,
+      "Infinity",
+      -1.5,
+      "-Infinity",
+      4.0
+    ],
+    "constant": [
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4
+    ],
+    "empty": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "label": [
+      "a",
+      "b",
+      null,
+      "d",
+      "e",
+      "f",
+      "g",
+      "h"
+    ],
+    "huge": [
+      1.7e+308,
+      1.7e+308,
+      1.0,
+      2.0,
+      3.0,
+      4.0,
+      5.0,
+      6.0
+    ],
+    "cohort": [
+      "x",
+      "x",
+      "y",
+      "x",
+      "y",
+      "y",
+      "x",
+      "y"
+    ]
+  },
+  "masks": {
+    "cohort_x": [
+      1,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0
+    ],
+    "odd_rows": [
+      0,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+    ],
+    "none": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "cases": [
+    {
+      "name": "bar on an int column",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "bar": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 9
+          }
+        }
+      }
+    },
+    {
+      "name": "bar and scale on int and float columns",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "bar": true
+          },
+          "ratio": {
+            "bar": true,
+            "scale": "sequential"
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 9
+          },
+          "ratio": {
+            "min": -1.5,
+            "max": 4.0
+          }
+        }
+      }
+    },
+    {
+      "name": "scale only",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "scale": "diverging"
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 9
+          }
+        }
+      }
+    },
+    {
+      "name": "constant column has a one-value range",
+      "spec": {
+        "columns_format": {
+          "constant": {
+            "bar": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "constant": {
+            "min": 4,
+            "max": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "all-null column has no range",
+      "spec": {
+        "columns_format": {
+          "empty": {
+            "bar": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "empty": {
+            "min": null,
+            "max": null
+          }
+        }
+      }
+    },
+    {
+      "name": "formatting a text, an unknown and a no-op column is skipped",
+      "spec": {
+        "columns_format": {
+          "label": {
+            "bar": true
+          },
+          "missing": {
+            "bar": true
+          },
+          "length": {
+            "bar": false
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {}
+      }
+    },
+    {
+      "name": "sum of an int, mean of a constant, min of an all-null column",
+      "spec": {
+        "summary_row": {
+          "length": "sum",
+          "constant": "mean",
+          "empty": "min"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "length": 34,
+          "constant": 4.0,
+          "empty": null
+        }
+      }
+    },
+    {
+      "name": "sum of a float column leaves NaN and inf out, max of a huge one",
+      "spec": {
+        "summary_row": {
+          "ratio": "sum",
+          "huge": "max"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "ratio": 5.25,
+          "huge": 1.7e+308
+        }
+      }
+    },
+    {
+      "name": "mean of a float column",
+      "spec": {
+        "summary_row": {
+          "ratio": "mean"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "ratio": 1.3125
+        }
+      }
+    },
+    {
+      "name": "min of a float column",
+      "spec": {
+        "summary_row": {
+          "ratio": "min"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "ratio": -1.5
+        }
+      }
+    },
+    {
+      "name": "max of a float column",
+      "spec": {
+        "summary_row": {
+          "ratio": "max"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "ratio": 4.0
+        }
+      }
+    },
+    {
+      "name": "count of a float column leaves NaN and inf out",
+      "spec": {
+        "summary_row": {
+          "ratio": "count"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "ratio": 4
+        }
+      }
+    },
+    {
+      "name": "count works on text",
+      "spec": {
+        "summary_row": {
+          "label": "count"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "label": 7
+        }
+      }
+    },
+    {
+      "name": "sum of text is skipped",
+      "spec": {
+        "summary_row": {
+          "label": "sum",
+          "missing": "count"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {}
+      }
+    },
+    {
+      "name": "a float sum that overflows is null",
+      "spec": {
+        "summary_row": {
+          "huge": "sum"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "huge": null
+        }
+      }
+    },
+    {
+      "name": "empty column: sum 0, mean null",
+      "spec": {
+        "summary_row": {
+          "empty": "sum"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "empty": 0
+        }
+      }
+    },
+    {
+      "name": "empty column mean",
+      "spec": {
+        "summary_row": {
+          "empty": "mean"
+        }
+      },
+      "mask": null,
+      "expected": {
+        "summary": {
+          "empty": null
+        }
+      }
+    },
+    {
+      "name": "both keys, filtered to a cohort",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "bar": true
+          },
+          "ratio": {
+            "scale": "diverging"
+          }
+        },
+        "summary_row": {
+          "length": "sum",
+          "ratio": "mean",
+          "label": "count"
+        }
+      },
+      "mask": "cohort_x",
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 3,
+            "max": 9
+          },
+          "ratio": {
+            "min": 0.5,
+            "max": 2.25
+          }
+        },
+        "summary": {
+          "length": 24,
+          "ratio": 1.375,
+          "label": 4
+        }
+      }
+    },
+    {
+      "name": "filtered to odd rows",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "bar": true
+          },
+          "ratio": {
+            "bar": true
+          }
+        },
+        "summary_row": {
+          "length": "sum",
+          "ratio": "max"
+        }
+      },
+      "mask": "odd_rows",
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 7
+          },
+          "ratio": {
+            "min": null,
+            "max": null
+          }
+        },
+        "summary": {
+          "length": 11,
+          "ratio": null
+        }
+      }
+    },
+    {
+      "name": "an empty selection: sum 0, the rest null, count 0",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "bar": true
+          }
+        },
+        "summary_row": {
+          "length": "sum",
+          "ratio": "mean",
+          "label": "count"
+        }
+      },
+      "mask": "none",
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": null,
+            "max": null
+          }
+        },
+        "summary": {
+          "length": 0,
+          "ratio": null,
+          "label": 0
+        }
+      }
+    },
+    {
+      "name": "histogram of an int and a float column",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "histogram": true
+          },
+          "ratio": {
+            "histogram": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 9,
+            "hist": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          "ratio": {
+            "min": -1.5,
+            "max": 4.0,
+            "hist": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "histogram of a constant, an all-null and a huge column",
+      "spec": {
+        "columns_format": {
+          "constant": {
+            "histogram": true
+          },
+          "empty": {
+            "histogram": true
+          },
+          "huge": {
+            "histogram": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "constant": {
+            "min": 4,
+            "max": 4,
+            "hist": [
+              8,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "empty": {
+            "min": null,
+            "max": null
+          },
+          "huge": {
+            "min": 1.0,
+            "max": 1.7e+308,
+            "hist": [
+              6,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "category histogram counts text and leaves nulls out",
+      "spec": {
+        "columns_format": {
+          "label": {
+            "histogram": true
+          },
+          "cohort": {
+            "histogram": true
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "label": {
+            "top": [
+              [
+                "a",
+                1
+              ],
+              [
+                "b",
+                1
+              ],
+              [
+                "d",
+                1
+              ],
+              [
+                "e",
+                1
+              ],
+              [
+                "f",
+                1
+              ],
+              [
+                "g",
+                1
+              ],
+              [
+                "h",
+                1
+              ]
+            ],
+            "other": 0,
+            "total": 7
+          },
+          "cohort": {
+            "top": [
+              [
+                "x",
+                4
+              ],
+              [
+                "y",
+                4
+              ]
+            ],
+            "other": 0,
+            "total": 8
+          }
+        }
+      }
+    },
+    {
+      "name": "histogram follows the filter",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "histogram": true
+          },
+          "ratio": {
+            "histogram": true
+          },
+          "cohort": {
+            "histogram": true
+          }
+        }
+      },
+      "mask": "cohort_x",
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 3,
+            "max": 9,
+            "hist": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          "ratio": {
+            "min": 0.5,
+            "max": 2.25,
+            "hist": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          "cohort": {
+            "top": [
+              [
+                "x",
+                4
+              ]
+            ],
+            "other": 0,
+            "total": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "histogram of an empty selection",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "histogram": true
+          },
+          "cohort": {
+            "histogram": true
+          }
+        }
+      },
+      "mask": "none",
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": null,
+            "max": null
+          },
+          "cohort": {
+            "top": [],
+            "other": 0,
+            "total": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "a numeric display asks for the range only",
+      "spec": {
+        "columns_format": {
+          "length": {
+            "display": "diverging_bar",
+            "midpoint": 4
+          },
+          "ratio": {
+            "display": "gradient_bar",
+            "histogram": true
+          },
+          "cohort": {
+            "display": "pills"
+          }
+        }
+      },
+      "mask": null,
+      "expected": {
+        "column_stats": {
+          "length": {
+            "min": 1,
+            "max": 9
+          },
+          "ratio": {
+            "min": -1.5,
+            "max": 4.0,
+            "hist": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "distributions": [
+    {
+      "name": "every row",
+      "wanted": {
+        "columns": [
+          "length",
+          "ratio"
+        ],
+        "extra": [
+          "cohort"
+        ]
+      },
+      "mask": null,
+      "cap": 2000,
+      "expected": {
+        "rows": [
+          {
+            "length": 5,
+            "ratio": 0.5,
+            "cohort": "x"
+          },
+          {
+            "length": 3,
+            "ratio": null,
+            "cohort": "x"
+          },
+          {
+            "length": null,
+            "ratio": null,
+            "cohort": "y"
+          },
+          {
+            "length": 9,
+            "ratio": 2.25,
+            "cohort": "x"
+          },
+          {
+            "length": 1,
+            "ratio": null,
+            "cohort": "y"
+          },
+          {
+            "length": 7,
+            "ratio": -1.5,
+            "cohort": "y"
+          },
+          {
+            "length": 7,
+            "ratio": null,
+            "cohort": "x"
+          },
+          {
+            "length": 2,
+            "ratio": 4.0,
+            "cohort": "y"
+          }
+        ],
+        "total": 8,
+        "sampled": 8
+      }
+    },
+    {
+      "name": "filtered",
+      "wanted": {
+        "columns": [
+          "length"
+        ],
+        "extra": [
+          "label",
+          "cohort"
+        ]
+      },
+      "mask": "cohort_x",
+      "cap": 2000,
+      "expected": {
+        "rows": [
+          {
+            "length": 5,
+            "label": "a",
+            "cohort": "x"
+          },
+          {
+            "length": 3,
+            "label": "b",
+            "cohort": "x"
+          },
+          {
+            "length": 9,
+            "label": "d",
+            "cohort": "x"
+          },
+          {
+            "length": 7,
+            "label": "g",
+            "cohort": "x"
+          }
+        ],
+        "total": 4,
+        "sampled": 4
+      }
+    },
+    {
+      "name": "thinned to the cap",
+      "wanted": {
+        "columns": [
+          "length"
+        ],
+        "extra": [
+          "cohort"
+        ]
+      },
+      "mask": null,
+      "cap": 3,
+      "expected": {
+        "rows": [
+          {
+            "length": 5,
+            "cohort": "x"
+          },
+          {
+            "length": 9,
+            "cohort": "x"
+          },
+          {
+            "length": 7,
+            "cohort": "x"
+          }
+        ],
+        "total": 8,
+        "sampled": 3
+      }
+    },
+    {
+      "name": "a text column draws nothing",
+      "wanted": {
+        "columns": [
+          "label"
+        ],
+        "extra": [
+          "cohort"
+        ]
+      },
+      "mask": null,
+      "cap": 2000,
+      "expected": {
+        "rows": [],
+        "total": 0,
+        "sampled": 0
+      }
+    },
+    {
+      "name": "an empty selection",
+      "wanted": {
+        "columns": [
+          "length"
+        ],
+        "extra": []
+      },
+      "mask": "none",
+      "cap": 2000,
+      "expected": {
+        "rows": [],
+        "total": 0,
+        "sampled": 0
+      }
+    }
+  ]
+}

@@ -20,7 +20,14 @@ import re
 import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from depictio.models.components.color_scale import ColorScale
 from depictio.models.components.constants import (
@@ -1581,6 +1588,158 @@ class HighlightLiteComponent(BaseLiteComponent):
         return self
 
 
+#: Mantine palette names a formatting rule or colour scale may use. Keep in
+#: step with ``TABLE_FORMAT_COLORS`` (React, ``tableFormat.ts``).
+TABLE_FORMAT_COLORS: tuple[str, ...] = (
+    "gray",
+    "red",
+    "pink",
+    "grape",
+    "violet",
+    "indigo",
+    "blue",
+    "cyan",
+    "teal",
+    "green",
+    "lime",
+    "yellow",
+    "orange",
+)
+
+TableFormatOperator = Literal[">", "<", ">=", "<=", "==", "!=", "between"]
+TableSummaryFunction = Literal["sum", "mean", "min", "max", "count"]
+
+
+#: In-cell renderings of a column (``ColumnFormat.display``). ``bar`` and ``scale`` are also
+#: reachable through the older ``bar`` / ``scale`` flags, which keep working.
+TableCellDisplay = Literal["bar", "gradient_bar", "diverging_bar", "scale", "pills", "sparkline"]
+
+#: Displays that need a numeric column (the grid skips them on any other).
+NUMERIC_CELL_DISPLAYS: tuple[str, ...] = ("bar", "gradient_bar", "diverging_bar", "scale")
+
+
+class ColumnFormat(BaseModel):
+    """In-cell visuals of one column: ``columns_format: {col: {...}}``.
+
+    ``bar`` fills the cell in proportion to the value's place between the
+    column's minimum and maximum (over the filtered rows, not the page).
+    ``scale`` tints the cell along a colour ramp over the same range:
+    ``sequential`` low to high, ``diverging`` around the midpoint.
+
+    ``display`` picks a richer rendering: ``gradient_bar`` (the bar is coloured
+    along the scale instead of one flat tint), ``diverging_bar`` (a bar growing
+    left or right of ``midpoint``, default 0), ``pills`` (a coloured chip per
+    category, a stable colour per value) and ``sparkline`` (a cell holding a
+    list of numbers). ``histogram`` draws the column's distribution under its
+    header (20 bins for a number, the most frequent values for a category).
+    ``palette`` is a Mantine colour name for the bar or scale, ``domain`` fixes
+    the range instead of reading it from the data.
+
+    Numeric displays need a numeric column; a column that does not fit is
+    ignored when the table renders. New keys are written only when set, so a
+    table that does not use them stores the same document as before.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    bar: bool = Field(default=False, description="Data bar sized by the value within the range")
+    scale: Literal["sequential", "diverging"] | None = Field(
+        default=None, description="Colour scale over the column's range (unset = none)"
+    )
+    display: TableCellDisplay | None = Field(
+        default=None,
+        description="Richer cell rendering: bar, gradient_bar, diverging_bar, scale, pills, "
+        "sparkline (unset = plain text or the bar/scale flags)",
+    )
+    histogram: bool = Field(default=False, description="Mini distribution under the column header")
+    palette: str | None = Field(
+        default=None, description="Mantine colour name of the bar or scale (unset = theme)"
+    )
+    domain: tuple[float, float] | None = Field(
+        default=None, description="[min, max] of the bar or scale instead of the data's range"
+    )
+    midpoint: float | None = Field(
+        default=None, description="Centre of a diverging bar or scale (default 0)"
+    )
+
+    @field_validator("palette")
+    @classmethod
+    def _known_palette(cls, v: str | None) -> str | None:
+        if v is not None and v not in TABLE_FORMAT_COLORS:
+            raise ValueError(f"palette must be one of {', '.join(TABLE_FORMAT_COLORS)}; got {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _domain_ordered(self) -> "ColumnFormat":
+        if self.domain is not None and self.domain[0] > self.domain[1]:
+            raise ValueError("domain needs [min, max] with min <= max")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_options(self, handler: Any) -> dict[str, Any]:
+        """The options added after ``bar`` / ``scale`` are written only when set, so a
+        column that does not use them keeps the stored document (and hash) it had."""
+        data = handler(self)
+        for key in ("display", "palette", "domain", "midpoint"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        if not data.get("histogram"):
+            data.pop("histogram", None)
+        return data
+
+
+class FormatRule(BaseModel):
+    """One conditional-formatting rule of a table:
+
+    ``{column, operator, value, color, target}``. ``between`` takes
+    ``value: [lo, hi]`` (inclusive); every other operator takes one value.
+    ``target`` is the cell itself or the whole row.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str = Field(..., min_length=1, description="Column the rule reads")
+    operator: TableFormatOperator = Field(..., description="Comparison")
+    value: float | str | list[float] = Field(
+        ...,
+        description="Number or text to compare with; [lo, hi] for 'between'",
+    )
+    color: str = Field(default="red", description="Mantine palette name (red, teal, ...)")
+    target: Literal["cell", "row"] = Field(default="cell", description="Colour the cell or the row")
+    icon: Literal["up", "down", "flag"] | None = Field(
+        default=None, description="Icon drawn in the cell when the rule matches (unset = none)"
+    )
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_icon(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("icon") is None:
+            data.pop("icon", None)
+        return data
+
+    @field_validator("color")
+    @classmethod
+    def _known_color(cls, v: str) -> str:
+        if v not in TABLE_FORMAT_COLORS:
+            raise ValueError(f"color must be one of {', '.join(TABLE_FORMAT_COLORS)}; got {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _value_matches_operator(self) -> "FormatRule":
+        if self.operator == "between":
+            if (
+                not isinstance(self.value, list)
+                or len(self.value) != 2
+                or self.value[0] > self.value[1]
+            ):
+                raise ValueError("'between' needs value: [lo, hi] with lo <= hi")
+        elif isinstance(self.value, list):
+            raise ValueError(f"operator {self.operator!r} takes one value, not a list")
+        elif self.operator in (">", "<", ">=", "<=") and isinstance(self.value, str):
+            raise ValueError(f"operator {self.operator!r} compares numbers; got text")
+        return self
+
+
 class TableLiteComponent(BaseLiteComponent):
     """Lite table component for user definition.
 
@@ -1611,6 +1770,23 @@ class TableLiteComponent(BaseLiteComponent):
         description="'single': a click picks one row and drops the previous one (a table "
         "driving a genome browser, which frames one feature); 'multiple' adds it to the "
         "selection",
+    )
+
+    # Column formatting (viewer + offline export). Empty = none; the editor and
+    # the YAML export write these keys only when set, so a table without
+    # formatting stores the same document (and the same version hash) as before.
+    columns_format: dict[str, ColumnFormat] = Field(
+        default_factory=dict,
+        description="Per numeric column: in-cell data bar and/or colour scale",
+    )
+    format_rules: list[FormatRule] = Field(
+        default_factory=list,
+        description="Conditional formatting rules, applied in order (a later rule wins)",
+    )
+    summary_row: dict[str, TableSummaryFunction] = Field(
+        default_factory=dict,
+        description="Per column: aggregate shown in a pinned bottom row over the filtered "
+        "rows (empty = no row). sum/mean/min/max need a numeric column; count works on any",
     )
 
 

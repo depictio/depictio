@@ -14,13 +14,14 @@
   --ag-foreground-color: var(--mantine-color-text);
   --ag-border-color: var(--mantine-color-default-border);
   --ag-secondary-border-color: transparent;
-  --ag-row-border-color: transparent;
+  --ag-row-border-color: color-mix(in srgb, var(--mantine-color-text) 5%, transparent);
   /* Brand hooks. Each defaults to a tint of the theme's own colours (the
      primary colour follows the instance branding), so a brand theme gets a
      matching table for free; set any of them on a parent to override:
        --depictio-table-header-bg, --depictio-table-stripe,
        --depictio-table-hover, --depictio-table-selected,
-       --depictio-table-accent */
+       --depictio-table-accent, --depictio-table-bar (in-cell data bars of a
+       column's formatting; defaults to the accent) */
   --depictio-table-accent-resolved: var(
     --depictio-table-accent,
     var(--mantine-primary-color-filled)
@@ -33,7 +34,7 @@
   /* Stripes stay neutral: a tint of the brand colour read as a highlight. */
   --ag-odd-row-background-color: var(
     --depictio-table-stripe,
-    color-mix(in srgb, var(--mantine-color-text) 5%, transparent)
+    color-mix(in srgb, var(--mantine-color-text) 2.5%, transparent)
   );
   --ag-row-hover-color: var(
     --depictio-table-hover,
@@ -66,7 +67,7 @@
 
 :root:root .depictio-grid .ag-header-cell,
 :root:root .depictio-grid .ag-header-group-cell {
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.01em;
 }
 
@@ -97,12 +98,12 @@
 }
 
 :root:root .depictio-grid .ag-header-cell:hover {
-  background: color-mix(in srgb, var(--mantine-color-text) 4%, var(--ag-header-background-color));
+  background-color: color-mix(in srgb, var(--mantine-color-text) 4%, var(--ag-header-background-color));
 }
 
 /* Rows: banded, with a hover tint and a clear selected state. */
 :root:root .depictio-grid .ag-row {
-  border-bottom: 0;
+  border-bottom: 1px solid var(--ag-row-border-color);
   transition: background-color 80ms ease-out;
 }
 
@@ -175,4 +176,86 @@
 :root:root .depictio-grid .ag-pinned-left-cols-container {
   box-shadow: 6px 0 8px -6px color-mix(in srgb, var(--mantine-color-text) 22%, transparent);
   z-index: 1;
+}
+
+/* The header's shadow deepens once the rows have scrolled under it. */
+:root:root .depictio-grid .ag-header {
+  transition: box-shadow 120ms ease-out;
+  position: relative;
+  z-index: 2;
+}
+
+:root:root .depictio-grid.depictio-scrolled .ag-header {
+  box-shadow: 0 6px 10px -8px color-mix(in srgb, var(--mantine-color-text) 40%, transparent);
+}
+
+/* A formatted column's colour, drawn as a slim bar on top of its header (the
+   same colour its cells' bars and its header distribution use). */
+:root:root .depictio-grid .ag-header-cell.depictio-col-accent {
+  background-image: var(--depictio-col-accent);
+  background-size: calc(100% - 20px) 3px;
+  background-position: 50% 0;
+  background-repeat: no-repeat;
+}
+
+/* Data bars, as MultiQC's General Statistics table draws them: the bar IS the
+   cell's background, full height from the left edge, the value over it.
+   `--depictio-bar-mix` is the bar colour's strength: stronger in the dark. */
+.depictio-grid {
+  --depictio-bar-mix: 30%;
+}
+
+.depictio-grid.ag-theme-alpine-dark {
+  --depictio-bar-mix: 46%;
+}
+
+.depictio-databar {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--ag-cell-horizontal-padding, 12px);
+  pointer-events: none;
+}
+
+.depictio-databar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.depictio-databar-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--mantine-color-text) 30%, transparent);
+}
+
+.depictio-databar-value {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* The pinned summary row: set apart by a rule, each value tagged with its function. */
+:root:root .depictio-grid .ag-floating-bottom {
+  border-top: 1px solid var(--mantine-color-default-border);
+  background: color-mix(in srgb, var(--mantine-color-text) 3%, transparent);
+}
+
+.depictio-summary-cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.depictio-summary-fn {
+  font-size: 0.7em;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
 }

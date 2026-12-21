@@ -20,7 +20,9 @@ describe('tableDensity', () => {
   });
 
   it('scales heights with the font preference', () => {
-    expect(densityRowHeight('cozy', 1.25)).toBe(43);
+    expect(densityRowHeight('cozy', 1.25)).toBe(40);
+    expect(defaultDensity(false, true)).toBe('cozy');
+    expect(defaultDensity(true, true)).toBe('compact');
     expect(densityDemandPx('comfortable', 1)).toEqual({ row: 42, header: 48 });
     expect(densityDemandPx('compact', 1)).toEqual({ row: 28, header: 32 });
   });

@@ -65,6 +65,8 @@ export interface TableDatasourceDeps {
   /** Drop every cached block and page again from row 0. */
   purge: () => void;
   onTotal: (total: number) => void;
+  /** Column formatting numbers (`column_stats`, `summary`) of the filtered rows. */
+  onStats?: (res: TableResponse) => void;
   onError: (err: unknown) => void;
 }
 
@@ -105,6 +107,7 @@ export function createTableDatasource(deps: TableDatasourceDeps): IDatasource {
             typeof res.total === 'number' && res.total >= 0 ? res.total : undefined;
           params.successCallback(res.rows, lastRow);
           if (typeof res.total === 'number') deps.onTotal(res.total);
+          deps.onStats?.(res);
         })
         .catch((err) => {
           if (deps.isCurrent()) deps.onError(err);
