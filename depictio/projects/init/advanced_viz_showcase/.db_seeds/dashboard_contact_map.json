@@ -24,13 +24,16 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-12T00:00:00.000000",
-      "title_size": "sm",
       "title_align": "left",
       "section": "Contact matrix",
       "order": 3,
       "alignment": "left",
       "vertical_alignment": "top",
       "body": "A Hi-C matrix drawn as a triangle: x is the position on chr8, y the distance between the two bins, so a TAD reads as a triangle and a loop as a dot at its apex. The collection holds 10, 20 and 40 kb pixels; the tab opens on the 40 kb level for the whole locus, and a zoom (drag on the matrix, or type MYC in the navigator's locus field) re-reads that window at 10 kb. Resolution pins a level, Display flips to the square matrix. Input: the mcool of nf-core/hic, one partition per resolution.\n",
+      "surface": "none",
+      "accent": null,
+      "logo": null,
+      "logo_dark": null,
       "wf_tag": "python/advanced_viz_demo"
     },
     {
@@ -74,18 +77,35 @@
         "end_col": "end",
         "sample_col": null,
         "category_col": "peak_class",
+        "color_scale": null,
         "mark": "bar",
         "facet_by_sample": false,
         "max_facets": 8,
+        "lane_height": null,
+        "facet_y_scale": "shared",
         "annotation": "none",
         "assembly": "hg38",
         "score_title": "CTCF -log10(q)",
         "score_threshold": null,
+        "score_threshold_stat": null,
         "point_size": 5,
+        "hover_cols": [],
+        "top_stars": 0,
         "opacity": 0.85,
+        "click_opens_browser": false,
         "region_filter_enabled": true,
+        "interaction_mode": null,
+        "drag_mode": null,
+        "publish_view_window": false,
+        "auto_height": false,
         "follow_region_filter": false,
         "default_region": "chr8",
+        "default_view": "chromosome",
+        "open_on_data": false,
+        "open_on_view_window": false,
+        "follow_view_window": false,
+        "follow_context_bp": null,
+        "show_legend": true,
         "selection_enabled": false,
         "selection_column": null,
         "file_info_fields": null,
@@ -147,7 +167,90 @@
         "balance": false,
         "display": "triangle",
         "max_separation_bins": 0,
-        "max_bins": 500
+        "max_bins": 500,
+        "renderer": "plotly",
+        "source": "table",
+        "assembly": null,
+        "normalization": "NONE",
+        "hic_sample": null,
+        "raster_scheme": null,
+        "colour_domain": null,
+        "compare": null,
+        "tracks": []
+      },
+      "wf_tag": "python/advanced_viz_demo"
+    },
+    {
+      "index": "cmap-genomespy",
+      "component_type": "advanced_viz",
+      "title": "Contact triangle (GenomeSpy)",
+      "workflow_tag": "advanced_viz_demo",
+      "data_collection_tag": "contact_map_demo",
+      "wf_id": {
+        "$oid": "646b0f3c1e4a2d7f8e5b8d01"
+      },
+      "dc_id": {
+        "$oid": "646b0f3c1e4a2d7f8e5b8d88"
+      },
+      "dc_config": {
+        "type": null,
+        "metatype": null,
+        "description": "Hi-C contact matrix over three GRCh38 loci (HOXA, MYC, IGF2 and KCNQ1) at 10, 20 and 40 kb, one partition per resolution",
+        "data_collection_tag": "contact_map_demo",
+        "dc_specific_properties": null,
+        "_id": {
+          "$oid": "646b0f3c1e4a2d7f8e5b8d88"
+        }
+      },
+      "cols_json": {},
+      "parent_index": null,
+      "last_updated": "2026-05-12T00:00:00.000000",
+      "description": "The same matrix on GenomeSpy's raster mark: the triangle shares its x axis with the gene lane under it, so a loop anchor lines up with the gene it sits on. Zoom re-reads a finer resolution; drag in Select mode to publish the region.",
+      "title_size": "sm",
+      "title_align": "left",
+      "section": "Contact matrix",
+      "viz_kind": "contact_map",
+      "config": {
+        "controls_placement": "header",
+        "viz_kind": "contact_map",
+        "chrom1_col": "chrom",
+        "start1_col": "start",
+        "chrom2_col": "chrom2",
+        "start2_col": "start2",
+        "count_col": "count",
+        "end1_col": "end",
+        "end2_col": "end2",
+        "sample_col": null,
+        "resolution_col": "resolution",
+        "chrom": "chr8",
+        "log_scale": true,
+        "colour_scale": "Viridis",
+        "balance": false,
+        "display": null,
+        "max_separation_bins": 0,
+        "max_bins": 500,
+        "renderer": "genomespy",
+        "source": "table",
+        "assembly": "hg38",
+        "normalization": "NONE",
+        "hic_sample": null,
+        "raster_scheme": null,
+        "colour_domain": null,
+        "compare": null,
+        "tracks": [
+          {
+            "kind": "genes",
+            "label": "Genes",
+            "wf_id": null,
+            "dc_id": null,
+            "dc_tag": null,
+            "chrom_col": "chrom",
+            "start_col": "start",
+            "end_col": null,
+            "value_col": null,
+            "sample_col": null
+          }
+        ]
       },
       "wf_tag": "python/advanced_viz_demo"
     },
@@ -189,7 +292,9 @@
       "group": "Matrix filters",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
       "show_histogram": null,
+      "slider_mode": null,
       "icon_name": "mdi:dna",
       "wf_tag": "python/advanced_viz_demo"
     },
@@ -231,7 +336,9 @@
       "group": "Matrix filters",
       "timescale": null,
       "show_marks": null,
+      "show_mark_labels": null,
       "show_histogram": null,
+      "slider_mode": null,
       "icon_name": "mdi:shape-outline",
       "wf_tag": "python/advanced_viz_demo"
     }
@@ -303,6 +410,21 @@
         "sw",
         "w"
       ]
+    },
+    {
+      "i": "box-cmap-genomespy",
+      "x": 0,
+      "y": 13,
+      "w": 8,
+      "h": 9,
+      "static": false,
+      "resizeHandles": [
+        "se",
+        "s",
+        "e",
+        "sw",
+        "w"
+      ]
     }
   ],
   "buttons_data": {
@@ -353,6 +475,7 @@
   "main_tab_name": null,
   "tab_icon": "mdi:grid",
   "tab_icon_color": "grape",
+  "tab_group": null,
   "parent_dashboard_title": null,
   "filter_sections": [
     {
@@ -362,7 +485,14 @@
       "description": "Restricts the chromosome the matrix is read from and the peak classes drawn above it",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
   "grid_sections": [
@@ -373,11 +503,25 @@
       "description": "A locus navigator above the contact triangle it moves",
       "collapsed": false,
       "persistent": false,
-      "pin": "top"
+      "pin": "top",
+      "appearance": "box",
+      "exclude_tabs": null,
+      "card_variant": null,
+      "display": null,
+      "filter_bar": null,
+      "visible_filters": null,
+      "figure_style": null
     }
   ],
   "funnel_filtering": true,
   "brand_theme": null,
+  "category_colors": null,
+  "filter_panel_default": "open",
+  "content_width_default": "full",
+  "show_tab_header": true,
+  "open_with_defaults": false,
+  "show_guide": true,
+  "guide_intro": "",
   "advanced_viz_controls": "popover",
   "autofit": true
 }

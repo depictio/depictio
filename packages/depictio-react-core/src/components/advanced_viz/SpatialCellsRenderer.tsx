@@ -74,6 +74,9 @@ import {
   unionFrame,
 } from './spatial_cells/spatialLayout';
 
+// Its own chunk: a tile on the Plotly renderer never downloads GenomeSpy.
+const SpatialCellsGenomeSpyView = React.lazy(() => import('./spatial_cells/SpatialCellsGenomeSpyView'));
+
 type LegendPos = 'right' | 'bottom' | 'none';
 type ColorBy = 'value' | 'category';
 type SampleDisplay = 'select' | 'facet';
@@ -123,6 +126,13 @@ interface SpatialCellsConfig {
   show_background?: boolean;
   selection_enabled?: boolean;
   selection_column?: string | null;
+  renderer?: 'plotly' | 'genomespy';
+  section_col?: string | null;
+  embedding_x_col?: string | null;
+  embedding_y_col?: string | null;
+  category_cols?: string[] | null;
+  rank_col?: string | null;
+  gallery_columns?: number | null;
 }
 
 interface Props {
@@ -183,7 +193,7 @@ const GUESS_PLOT_PX = 360;
  * through `layout.images`. Two samples are two images, so they never share a
  * frame: one at a time behind a picker, or side by side in their own frames.
  */
-const SpatialCellsRenderer: React.FC<Props> = ({
+const SpatialCellsPlotlyRenderer: React.FC<Props> = ({
   metadata,
   filters,
   refreshTick,
@@ -1080,6 +1090,26 @@ const SpatialCellsRenderer: React.FC<Props> = ({
       ) : null}
     </AdvancedVizFrame>
   );
+};
+
+/**
+ * `renderer: genomespy` mounts the section yearbook (UMAP, a gallery of slides
+ * and linked bars on one WebGL canvas) in its own chunk; everything else, and a
+ * tile GenomeSpy cannot draw (no WebGL slot, a failed chunk), stays on the
+ * Plotly renderer above.
+ */
+const SpatialCellsRenderer: React.FC<Props> = (props) => {
+  const config = (props.metadata.config || {}) as SpatialCellsConfig;
+  const [fellBack, setFellBack] = useState(false);
+  const onUnavailable = useCallback(() => setFellBack(true), []);
+  if (config.renderer === 'genomespy' && !fellBack) {
+    return (
+      <React.Suspense fallback={null}>
+        <SpatialCellsGenomeSpyView {...props} onUnavailable={onUnavailable} />
+      </React.Suspense>
+    );
+  }
+  return <SpatialCellsPlotlyRenderer {...props} />;
 };
 
 export default SpatialCellsRenderer;

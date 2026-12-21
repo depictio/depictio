@@ -542,6 +542,54 @@ def _viz_config_fields(viz_kind: str | None) -> set[str]:
     return set()
 
 
+def _find_dc_doc(
+    dc_id_str: str, dc_cache: dict[str, dict | None], projects_collection: Any
+) -> dict | None:
+    """The data-collection document ``dc_id_str`` names, cached; None when unknown."""
+    if dc_id_str not in dc_cache:
+        dc_doc = None
+        try:
+            for project in projects_collection.find():
+                for wf in project.get("workflows", []):
+                    dc_doc = next(
+                        (
+                            dc
+                            for dc in wf.get("data_collections", [])
+                            if str(dc.get("_id")) == dc_id_str
+                        ),
+                        None,
+                    )
+                    if dc_doc:
+                        break
+                if dc_doc:
+                    break
+        except Exception as e:
+            logger.debug(f"Failed to lookup data collection {dc_id_str}: {e}")
+        dc_cache[dc_id_str] = dc_doc
+    return dc_cache[dc_id_str]
+
+
+def _enrich_track_dc_tags(
+    config: dict, dc_cache: dict[str, dict | None], projects_collection: Any
+) -> None:
+    """Give each item of a config's ``tracks`` list a ``dc_tag`` beside its ids."""
+    tracks = config.get("tracks")
+    if not isinstance(tracks, list):
+        return
+    for item in tracks:
+        if not isinstance(item, dict):
+            continue
+        for key in ("dc_id", "wf_id"):
+            if item.get(key) is not None:
+                item[key] = str(item[key])
+        if item.get("dc_id") and not item.get("dc_tag"):
+            tag = (_find_dc_doc(item["dc_id"], dc_cache, projects_collection) or {}).get(
+                "data_collection_tag"
+            )
+            if tag:
+                item["dc_tag"] = tag
+
+
 def enrich_component_config_dc_tags(
     comp: dict,
     dc_cache: dict[str, dict | None],
@@ -562,6 +610,8 @@ def enrich_component_config_dc_tags(
     for key in [k for k in config if k.endswith(("_dc_id", "_wf_id"))]:
         if config[key] is not None:
             config[key] = str(config[key])
+
+    _enrich_track_dc_tags(config, dc_cache, projects_collection)
 
     taggable = _viz_config_fields(comp.get("viz_kind") or config.get("viz_kind"))
     for key in [k for k in config if k.endswith("_dc_id") and config[k]]:

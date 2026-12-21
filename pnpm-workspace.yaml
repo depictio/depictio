@@ -11,13 +11,14 @@ onlyBuiltDependencies:
   - esbuild
   - es5-ext
 
-# @genome-spy/core pins @gmod/tabix 3.2.2, which still calls
-# unzipChunkSlice(buf, chunk, cache); @gmod/bgzf-filehandle 6.4+ reads that third
-# argument as a worker pool and throws "workerPool.decompressBlocks is not a
-# function", so every tabix-backed lazy source (VCF, GFF3, tabix) fails to load.
-# 6.3.3 satisfies both @gmod/bam (^6.2.0) and @gmod/tabix (^6.0.9). The override
-# lives in the root package.json (pnpm 9 reads `pnpm.overrides` there); drop it
-# once @genome-spy/core moves to a @gmod/tabix that passes two args.
+# @gmod/bgzf-filehandle is held at 6.3.3 in the root package.json (pnpm 9 reads
+# `pnpm.overrides` there). It was added for @genome-spy/core 0.88, whose
+# @gmod/tabix 3.2.2 passed a cache as the third argument of unzipChunkSlice,
+# which bgzf 6.4+ reads as a worker pool ("workerPool.decompressBlocks is not a
+# function"). @genome-spy/core 1.4 uses @gmod/tabix 3.9.1, which passes a real
+# pool, and imports only `unzip` from bgzf itself: 6.3.3 ignores the pool and
+# decompresses on the main thread, so the hold is still safe. Dropping it (and the
+# tabix hold below) is a separate change that needs the JBrowse tracks rechecked.
 # JBrowse's own @gmod/tabix (^3.10) is held at 3.10.2 for the same reason: 3.12
 # imports unzipChunkSegments, which bgzf-filehandle 6.3.3 does not export.
 

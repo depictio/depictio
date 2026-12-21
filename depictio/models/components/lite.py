@@ -2099,6 +2099,16 @@ class JBrowseLiteComponent(BaseLiteComponent):
         default=True,
         description="Follow the genomic window published by the other genome tiles",
     )
+    link_group: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Name of a link group: this browser and the genome_view / GenomeSpy "
+        "contact_map tiles that name the same group share one genomic window. Moving one "
+        "moves the others to that locus (no filter, no refetch). A grouped browser reads "
+        "only its group's windows. Unset (default): not linked, the browser keeps "
+        "following the ungrouped windows of `follow_window`",
+    )
     auto_height: bool = Field(
         default=False,
         description="Let the tile's height follow the open tracks (their heights plus the "

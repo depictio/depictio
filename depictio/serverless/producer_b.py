@@ -267,6 +267,18 @@ def _component_meta(
                 base = key[: -len("_dc_tag")]
                 config.setdefault(f"{base}_dc_id", synthetic_dc_id(wf_tag, value))
                 config.setdefault(f"{base}_wf_id", synthetic_wf_id(wf_tag))
+        # A contact map's 1D tracks name their companion table inside a list.
+        if isinstance(config.get("tracks"), list) and wf_tag:
+            config["tracks"] = [
+                {
+                    **track,
+                    "dc_id": track.get("dc_id") or synthetic_dc_id(wf_tag, track["dc_tag"]),
+                    "wf_id": track.get("wf_id") or synthetic_wf_id(wf_tag),
+                }
+                if isinstance(track, dict) and track.get("dc_tag")
+                else track
+                for track in config["tracks"]
+            ]
         meta["config"] = config
     if meta["component_type"] == "figure":
         meta["dict_kwargs"] = comp.get("figure_params") or comp.get("dict_kwargs") or {}

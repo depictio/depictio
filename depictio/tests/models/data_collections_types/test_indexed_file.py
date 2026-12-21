@@ -32,6 +32,7 @@ class TestDCIndexedFileConfig:
             ("fasta", ".fai"),
             ("bigwig", ""),
             ("bigbed", ""),
+            ("hic", ""),
             ("pdb", ""),
             ("mmcif", ""),
             ("pae", ""),
@@ -115,6 +116,7 @@ class TestSampleFromPath:
         assert sample_from_path("/data/run1/NA12878.vcf.gz") == "NA12878"
         assert sample_from_path("/data/run1/S1.bigWig") == "S1"
         assert sample_from_path("/data/run1/S1.bam") == "S1"
+        assert sample_from_path("/data/run1/GM12878.hic") == "GM12878"
         assert sample_from_path("/data/run1/genes.gff3.gz") == "genes"
 
     def test_structure_suffixes_are_stripped(self):

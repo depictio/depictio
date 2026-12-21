@@ -83,6 +83,7 @@ _JBROWSE_FIELDS: tuple[str, ...] = (
     "read_pairs_display",
     "call_stepper",
     "follow_window",
+    "link_group",
     "auto_height",
     "views",
     "circular_categories",

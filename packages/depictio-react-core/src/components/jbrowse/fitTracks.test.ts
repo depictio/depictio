@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { anyFittable, fitTrackHeights, isFittableDisplay } from './fitTracks';
+import { anyFittable, fitTrackHeights, isFeatureDisplay, isFittableDisplay, stretchesWith } from './fitTracks';
 
 describe('fitTrackHeights', () => {
   it('shares the free height among the signal tracks', () => {
@@ -49,5 +49,17 @@ describe('anyFittable', () => {
   it('is false for reads, variants, genes or nothing', () => {
     expect(anyFittable(['LinearAlignmentsDisplay', 'LinearVariantDisplay', undefined])).toBe(false);
     expect(anyFittable([])).toBe(false);
+  });
+});
+
+describe('feature tracks', () => {
+  it('stretch only when no signal track is open', () => {
+    expect(isFeatureDisplay('LinearBasicDisplay')).toBe(true);
+    expect(isFeatureDisplay('LinearPileupDisplay')).toBe(false);
+    expect(stretchesWith('LinearBasicDisplay', false)).toBe(true);
+    expect(stretchesWith('LinearBasicDisplay', true)).toBe(false);
+    expect(stretchesWith('LinearWiggleDisplay', true)).toBe(true);
+    expect(anyFittable(['LinearBasicDisplay'])).toBe(true);
+    expect(anyFittable(['LinearPileupDisplay'])).toBe(false);
   });
 });

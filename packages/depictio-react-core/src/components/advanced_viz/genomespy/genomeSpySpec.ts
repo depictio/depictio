@@ -118,6 +118,9 @@ export interface GenomeViewConfig {
   /** The tile's height follows its content instead of the stored grid height. */
   auto_height?: boolean;
   follow_region_filter?: boolean;
+  /** Tiles naming the same group share one genomic window: this axis pans
+   *  and zooms with them, and they with it (exactly, not framed). */
+  link_group?: string | null;
   /** `chr1:10,000,000-12,000,000`: the region the section opens on, emitted
    *  once on the tile's first render. See `defaultRegion.ts`. */
   default_region?: string | null;
@@ -285,6 +288,19 @@ export interface GenomeLegend {
 
 /** Name of the axis-only view under a scrolling stack of lanes. */
 export const STICKY_AXIS_NAME = 'axis';
+/** The y axis of a linked tile: labels inside the plot's left edge, no tick,
+ *  no title (the lane title or the tile names the score). */
+const INSIDE_Y_AXIS = {
+  grid: true,
+  ticks: false,
+  domain: false,
+  title: null,
+  labelAlign: 'left',
+  labelPadding: -4,
+  // No extent: the labels overlap the plot instead of reserving a column.
+  minExtent: 0,
+  maxExtent: 0,
+} as const;
 /** The x axis of a lane in a scrolling stack: the chromosome grid lines stay,
  *  nothing is drawn (and no room reserved) for labels, ticks or a domain line;
  *  the sticky axis view underneath carries those. */
@@ -1036,6 +1052,9 @@ function buildDataLane(
     /** The lane sits in a scrolling stack whose axis is drawn apart (see
      *  `STICKY_AXIS_NAME`): keep its chromosome grid, draw no axis of its own. */
     gridOnly?: boolean;
+    /** The tile is stacked over/under another browser (`link_group`): the y axis
+     *  is drawn inside the plot, so the plot spans the embed edge to edge. */
+    insideAxis?: boolean;
     /** Fixed y domain of a point lane (see `paddedScoreDomain`). */
     scoreDomain?: [number, number] | null;
     /** Name of the lane's y scale (see `SCORE_SCALE_NAME`). */
@@ -1056,7 +1075,7 @@ function buildDataLane(
       field: config.score_col,
       type: 'quantitative',
       title: opts.noYTitle ? null : (config.score_title ?? config.score_col),
-      axis: { grid: true },
+      axis: opts.insideAxis ? INSIDE_Y_AXIS : { grid: true },
       // A point sits centred on its score: the best one, at the top of the
       // domain, lost its upper half to the lane edge (see `paddedScoreDomain`).
       ...(opts.scoreDomain || opts.scoreScale
@@ -1345,6 +1364,7 @@ export function buildGenomeSpySpec({
           // ASCII only: GenomeSpy's bundled font has no middle dot.
           title: i === 0 ? `${sample} | ${config.score_title ?? config.score_col}` : sample,
           noYTitle: true,
+          insideAxis: Boolean(config.link_group),
           height: laneSize(config.lane_height),
           overlay: overlayFor(i),
           scale,
@@ -1370,6 +1390,7 @@ export function buildGenomeSpySpec({
         pickParam: PICK_PARAM,
         clickable,
         thresholdLabel,
+        insideAxis: Boolean(config.link_group),
         // The lone lane fills the tile: unsized, it drew a sliver at the top of
         // a tall one. The gene lane (fixed) and the axis keep their own height.
         height: config.lane_height ? config.lane_height : { grow: 1, minPx: SINGLE_LANE_MIN_HEIGHT },
@@ -1464,6 +1485,17 @@ export function buildGenomeSpySpec({
         },
       ],
     });
+  }
+  if (config.link_group) {
+    // Stacked with a browser: the plot spans the embed, and axis labels overlap
+    // the margin instead of pushing the plot in (every view, nested ones too).
+    const flush = (view: Record<string, unknown>) => {
+      view.overhang = { left: false, right: false };
+      const kids = view.vconcat;
+      if (Array.isArray(kids)) kids.forEach((k) => flush(k as Record<string, unknown>));
+    };
+    flush(spec);
+    spec.padding = 0;
   }
   if (config.region_filter_enabled !== false) {
     // Declared on the vconcat root on purpose: GenomeSpy builds a

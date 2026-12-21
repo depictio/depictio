@@ -16,8 +16,11 @@ Thin endpoints:
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
 
 from bson import ObjectId
@@ -762,56 +765,39 @@ def _load_reduced(
         return None, None, None
 
 
-@advanced_viz_endpoint_router.post("/data")
-def fetch_advanced_viz_data(
-    response: Response,
-    payload: dict = Body(...),
-    current_user=Depends(get_user_or_anonymous),
-    access_token: str | None = Depends(oauth2_scheme_optional),
-) -> dict[str, Any]:
-    """Project requested columns from a DC, apply filter metadata, return rows.
+@dataclass
+class _VizFrame:
+    """What ``_read_viz_frame`` hands both data routes."""
 
-    Input shape:
-        {
-          "wf_id": str,
-          "dc_id": str,
-          "columns": [str],          # column names to project
-          "filter_metadata": [...],  # optional global filters
-          "limit_rows": int | None,  # optional explicit cap (no sampling)
-          "full_load": bool,         # optional; bypass sampling, raise scan cap
-          "viz_kind": str | None,    # optional; selects the reduction policy
-          "roles": {role: column},   # optional; role -> bound column name
-          "tail": {                  # optional; the rows a tail kind must keep
-            "column": str, "direction": "low"|"high"|"both", "threshold": float,
-            "threshold_stat": str,   # instead of threshold: median|mean|p75..p99
-          },
-          "reference_stats": {       # optional; references computed on the data
-            field: {"column": str, "stat": "median"|"mean"|"p75"|"p90"|"p95"|"p99"}
-          },
-        }
+    df: Any
+    total_rows: int
+    sampling: dict
+    filter_metadata: list
+    columns: list
+    aggregate: Any
+    reference_requests: dict
+    reference_values: dict
+    limit_rows: int | None
+    load_ms: int
+    started: float
 
-    Output shape:
-        {
-          "columns": [str],          # echoed back for ordering
-          "rows": {col: [values]},   # column-oriented (post-sampling)
-          "row_count": int,          # returned rows (== len after sampling)
-          "total_rows": int,         # rows before sampling (for the badge)
-          "sampled": bool,           # True when the frame was downsampled
-          "sampling": {              # `degraded`: a kind that must not be
-            "policy": str,           # sampled was, so the renderer's own
-            "exact": bool,           # aggregates are estimates
-            "degraded": bool,
-          },
-          "filter_applied": bool,
-          "reference_stats": {field: float | None},  # only when requested;
-        }                            # computed on the filtered rows before sampling
 
-    How much of the frame a caller gets back depends on its ``viz_kind``: a
-    marker cloud can be sampled uniformly, a renderer that sums or ranks the
-    rows it is handed cannot be sampled at all, and a volcano needs its tail
-    kept whole. The table lives in ``models/components/advanced_viz/sampling.py``.
-    A payload with no ``viz_kind`` samples uniformly, which is what every caller
-    got before that table existed.
+def _read_viz_frame(
+    payload: dict,
+    current_user,
+    access_token: str | None,
+    max_rows: int | None = None,
+    rank_col: str | None = None,
+) -> _VizFrame:
+    """Auth, link filters, version pin, projection and the scan-level reduction.
+
+    Shared by ``POST /advanced_viz/data`` (JSON) and ``POST /advanced_viz/data_arrow``
+    (Arrow IPC): one read path, so both honour the same permission gate, link
+    filters and ``delta_version`` pin. ``max_rows`` replaces the display cap
+    with the Arrow route's ceiling and ignores ``full_load``; it also bounds the
+    row-loader fallback, so no path reads the table unbounded. Only that route
+    caches the read (``frame_cache``), and with ``rank_col`` it caches the frame
+    already ordered by that column.
     """
     import time as _time
 
@@ -882,6 +868,10 @@ def fetch_advanced_viz_data(
     from depictio.models.components.advanced_viz.sampling import policy_for_kind
 
     display_cap = settings.performance.figure_max_points
+    if max_rows is not None:
+        # The Arrow route: a larger, fixed ceiling, never a Load-All opt-in.
+        display_cap = max_rows
+        full_load = False
     # None = no scan-level reduction attempted (explicit cap / full load).
     policy: SamplingPolicy | None = None
     if limit_rows is not None:
@@ -1010,82 +1000,207 @@ def fetch_advanced_viz_data(
     if available_cols is not None:
         projection = [c for c in projection if c in available_cols]
 
-    _t_load = _time.perf_counter()
-    total_rows: int | None = None
-    sampling: dict | None = None
-    df = None
-    if policy is not None:
-        df, total_rows, sampling = _load_reduced(
-            wf_oid,
-            dc_oid,
-            filter_metadata,
-            projection,
-            init_data,
-            display_cap,
-            policy=policy,
-            viz_kind=viz_kind,
-            roles=roles,
-            tail=tail,
-            delta_version=delta_version,
-            reference_requests=reference_requests,
-            reference_out=reference_values,
-        )
-    if df is None:
-        try:
-            df = load_deltatable_lite(
-                workflow_id=wf_oid,
-                data_collection_id=str(dc_oid),
-                metadata=filter_metadata or None,
-                limit_rows=limit_rows,
-                select_columns=projection,
-                init_data=init_data,
+    # With an Arrow ceiling the row loader is bounded by it too: when the scan-level
+    # reduction bails out (None, None, None) the fallback must not read the whole
+    # table. An explicit caller cap is honoured as before.
+    load_cap = limit_rows if limit_rows is not None else max_rows
+
+    def _read() -> tuple[Any, int, dict, dict]:
+        total_rows: int | None = None
+        sampling: dict | None = None
+        df = None
+        reference_values: dict[str, float | None] = {}
+        if policy is not None:
+            df, total_rows, sampling = _load_reduced(
+                wf_oid,
+                dc_oid,
+                filter_metadata,
+                projection,
+                init_data,
+                display_cap,
+                policy=policy,
+                viz_kind=viz_kind,
+                roles=roles,
+                tail=tail,
                 delta_version=delta_version,
+                reference_requests=reference_requests,
+                reference_out=reference_values,
             )
-        except Exception as exc:
-            logger.warning(
-                "advanced_viz/data: load_deltatable_lite failed for dc_id=%s: %s",
-                dc_id,
-                exc,
-                exc_info=True,
-            )
-            # A data problem is not a server fault. The missing-Delta-table case
-            # above already answers 502-style failures with a typed 404; do the
-            # same here so the renderer can say what went wrong instead of
-            # surfacing a bare 500.
-            raise HTTPException(
-                status_code=422,
-                detail=f"Could not read this data collection: {exc}",
-            ) from exc
+        if df is None:
+            try:
+                df = load_deltatable_lite(
+                    workflow_id=wf_oid,
+                    data_collection_id=str(dc_oid),
+                    metadata=filter_metadata or None,
+                    limit_rows=load_cap,
+                    select_columns=projection,
+                    init_data=init_data,
+                    delta_version=delta_version,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "advanced_viz/data: load_deltatable_lite failed for dc_id=%s: %s",
+                    dc_id,
+                    exc,
+                    exc_info=True,
+                )
+                # A data problem is not a server fault. The missing-Delta-table case
+                # above already answers 502-style failures with a typed 404; do the
+                # same here so the renderer can say what went wrong instead of
+                # surfacing a bare 500.
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Could not read this data collection: {exc}",
+                ) from exc
+
+        # ``total_rows`` must be the count *before* any reduction — it is what the
+        # renderer's badge reports as the "of M" half. The sampling path measures it
+        # with a `pl.len()` pushdown; the other paths have the whole frame in hand.
+        if total_rows is None:
+            total_rows = int(df.height)
+        if sampling is None:
+            # The row-loader path: either an explicit cap, a full load, or a
+            # reduction that bailed out. A cap the frame actually reached is a
+            # truncation, and the renderer is entitled to know it isn't looking at
+            # everything.
+            truncated = load_cap is not None and df.height >= load_cap
+            sampling = {
+                "policy": "explicit" if limit_rows is not None else "full",
+                "exact": not truncated,
+                "sampled": False,
+                "degraded": False,
+            }
+            if truncated and limit_rows is None:
+                # The Arrow ceiling cut the frame: a prefix, said as such.
+                sampling = {"policy": "head", "exact": False, "sampled": True, "degraded": False}
+
+        # The row-loader path read the filtered frame unreduced (or to a cap), so its
+        # references are taken on it here. Before ``aggregate``, which sums rows away.
+        if reference_requests and not reference_values:
+            reference_values = compute_requests(df, reference_requests)
+        if rank_col:
+            from depictio.api.v1.services.advanced_viz.arrow_ipc import rank_and_sort
+
+            df = rank_and_sort(df, rank_col)
+        return df, int(total_rows), sampling, reference_values
+
+    _t_load = _time.perf_counter()
+    if max_rows is not None:
+        from depictio.api.v1.services.advanced_viz.frame_cache import arrow_frame_cache
+
+        try:
+            from depictio.api.v1.deltatables_utils import _version_salt_for
+
+            data_salt = _version_salt_for(str(dc_id), delta_version)
+        except Exception:
+            data_salt = None
+        cache_key = json.dumps(
+            [
+                str(dc_id),
+                str(wf_id),
+                data_salt,
+                delta_version,
+                projection,
+                filter_metadata,
+                viz_kind,
+                roles,
+                tail,
+                reference_requests,
+                display_cap,
+                rank_col,
+            ],
+            sort_keys=True,
+            default=str,
+        )
+        df, total_rows, sampling, reference_values = arrow_frame_cache.get_or_build(
+            cache_key, float(settings.performance.advanced_viz_arrow_cache_ttl_s), _read
+        )
+    else:
+        df, total_rows, sampling, reference_values = _read()
     _load_ms = int((_time.perf_counter() - _t_load) * 1000)
 
-    # ``total_rows`` must be the count *before* any reduction — it is what the
-    # renderer's badge reports as the "of M" half. The sampling path measures it
-    # with a `pl.len()` pushdown; the other paths have the whole frame in hand.
-    if total_rows is None:
-        total_rows = int(df.height)
-    if sampling is None:
-        # The row-loader path: either an explicit cap, a full load, or a
-        # reduction that bailed out. A cap the frame actually reached is a
-        # truncation, and the renderer is entitled to know it isn't looking at
-        # everything.
-        truncated = limit_rows is not None and df.height >= limit_rows
-        sampling = {
-            "policy": "explicit" if limit_rows is not None else "full",
-            "exact": not truncated,
-            "sampled": False,
-            "degraded": False,
+    # Requested columns that didn't survive projection (an optional column the
+    # recipe didn't emit) are dropped by the callers; the renderer decides what to
+    # do with them.
+    return _VizFrame(
+        df=df,
+        total_rows=int(total_rows),
+        sampling=sampling,
+        filter_metadata=filter_metadata,
+        columns=columns,
+        aggregate=aggregate,
+        reference_requests=reference_requests,
+        reference_values=reference_values,
+        limit_rows=limit_rows,
+        load_ms=_load_ms,
+        started=_t0,
+    )
+
+
+@advanced_viz_endpoint_router.post("/data")
+def fetch_advanced_viz_data(
+    response: Response,
+    payload: dict = Body(...),
+    current_user=Depends(get_user_or_anonymous),
+    access_token: str | None = Depends(oauth2_scheme_optional),
+) -> dict[str, Any]:
+    """Project requested columns from a DC, apply filter metadata, return rows.
+
+    Input shape:
+        {
+          "wf_id": str,
+          "dc_id": str,
+          "columns": [str],          # column names to project
+          "filter_metadata": [...],  # optional global filters
+          "limit_rows": int | None,  # optional explicit cap (no sampling)
+          "full_load": bool,         # optional; bypass sampling, raise scan cap
+          "viz_kind": str | None,    # optional; selects the reduction policy
+          "roles": {role: column},   # optional; role -> bound column name
+          "tail": {                  # optional; the rows a tail kind must keep
+            "column": str, "direction": "low"|"high"|"both", "threshold": float,
+            "threshold_stat": str,   # instead of threshold: median|mean|p75..p99
+          },
+          "reference_stats": {       # optional; references computed on the data
+            field: {"column": str, "stat": "median"|"mean"|"p75"|"p90"|"p95"|"p99"}
+          },
         }
 
-    # Drop any requested columns that didn't survive projection (e.g. user
-    # bound an optional column the recipe didn't emit). The renderer
-    # decides what to do with missing optional columns.
-    # After the counts above, so ``total_rows`` still says how many rows the
-    # table held, and before the column build, so it measures what is shipped.
-    # The row-loader path read the filtered frame unreduced (or to an explicit
-    # cap the caller asked for), so its references are taken on it here.
-    # Before ``aggregate``, which sums rows away.
-    if reference_requests and not reference_values:
-        reference_values = compute_requests(df, reference_requests)
+    Output shape:
+        {
+          "columns": [str],          # echoed back for ordering
+          "rows": {col: [values]},   # column-oriented (post-sampling)
+          "row_count": int,          # returned rows (== len after sampling)
+          "total_rows": int,         # rows before sampling (for the badge)
+          "sampled": bool,           # True when the frame was downsampled
+          "sampling": {              # `degraded`: a kind that must not be
+            "policy": str,           # sampled was, so the renderer's own
+            "exact": bool,           # aggregates are estimates
+            "degraded": bool,
+          },
+          "filter_applied": bool,
+          "reference_stats": {field: float | None},  # only when requested;
+        }                            # computed on the filtered rows before sampling
+
+    How much of the frame a caller gets back depends on its ``viz_kind``: a
+    marker cloud can be sampled uniformly, a renderer that sums or ranks the
+    rows it is handed cannot be sampled at all, and a volcano needs its tail
+    kept whole. The table lives in ``models/components/advanced_viz/sampling.py``.
+    A payload with no ``viz_kind`` samples uniformly, which is what every caller
+    got before that table existed.
+    """
+    import time as _time
+
+    frame = _read_viz_frame(payload, current_user, access_token)
+    df = frame.df
+    total_rows = frame.total_rows
+    sampling = frame.sampling
+    filter_metadata = frame.filter_metadata
+    columns = frame.columns
+    aggregate = frame.aggregate
+    reference_requests = frame.reference_requests
+    reference_values = frame.reference_values
+    _load_ms = frame.load_ms
+    _t0 = frame.started
 
     if aggregate:
         df = _aggregate_frame(df, aggregate)
@@ -1136,6 +1251,149 @@ def fetch_advanced_viz_data(
     response.headers["X-Sampling-Policy"] = str(sampling["policy"])
     response.headers["X-Total-Ms"] = f"{(_time.perf_counter() - _t0) * 1000:.1f}"
     return result
+
+
+#: Most columns one Arrow request may name (a tile binds a handful).
+_ARROW_MAX_COLUMNS = 64
+
+# One semaphore per event loop (an asyncio primitive binds to the loop that first
+# uses it): the heavy read of ``data_arrow`` runs a few at a time per process.
+_arrow_gate: tuple[Any, int, asyncio.Semaphore] | None = None
+
+
+def _arrow_semaphore() -> asyncio.Semaphore:
+    global _arrow_gate
+    from depictio.api.v1.configs.config import settings
+
+    loop = asyncio.get_running_loop()
+    size = int(settings.performance.advanced_viz_arrow_max_concurrency)
+    if _arrow_gate is None or _arrow_gate[0] is not loop or _arrow_gate[1] != size:
+        _arrow_gate = (loop, size, asyncio.Semaphore(max(1, size)))
+    return _arrow_gate[2]
+
+
+@advanced_viz_endpoint_router.post("/data_arrow")
+async def fetch_advanced_viz_data_arrow(
+    payload: dict = Body(...),
+    current_user=Depends(get_user_or_anonymous),
+    access_token: str | None = Depends(oauth2_scheme_optional),
+) -> Response:
+    """The same read as ``POST /advanced_viz/data``, as an Arrow IPC stream.
+
+    For a GenomeSpy-rendered tile that must hold millions of cells (a MERFISH
+    section table): the JSON route would sample to ``figure_max_points`` and
+    serialise every value as text. Same payload (``wf_id``, ``dc_id``,
+    ``columns``, ``filter_metadata``, ``delta_version``, ``viz_kind``, ``roles``),
+    same permission gate, link filters and version pin; ``limit_rows``,
+    ``full_load`` and ``aggregate`` are not honoured. The ceiling is
+    ``performance.advanced_viz_arrow_max_rows``; past it the frame is
+    hash-sampled across the filtered table.
+
+    ``rank_col`` (optional) names the semantic-zoom rank column. A table that
+    has it ships it as is; one that has not gets a deterministic hash rank
+    under that name (a permutation of ``0..n-1``). The rows leave in rank order,
+    and ``head_rows`` (optional) keeps only the first that many: the cells an
+    overview draws first, which a client shows while it fetches the rest.
+
+    The body is ``application/vnd.apache.arrow.stream``, uncompressed (GenomeSpy
+    cannot read compressed IPC), strings dictionary encoded, numbers
+    ``int32`` / ``float32`` (see ``services/advanced_viz/arrow_ipc.py``).
+    ``X-Total-Rows`` / ``X-Rows-Displayed`` / ``X-Sampling-Policy`` mirror the
+    JSON route's badge.
+
+    The read is memory-heavy, so it runs at most
+    ``performance.advanced_viz_arrow_max_concurrency`` at a time per process;
+    a request that cannot get a slot within
+    ``advanced_viz_arrow_queue_timeout_s`` answers 503 (``Retry-After``). The
+    sorted frame is cached briefly (``advanced_viz_arrow_cache_ttl_s``) so an
+    overview (``head_rows``) request and the full request share one read.
+    """
+    from fastapi.concurrency import run_in_threadpool
+
+    from depictio.api.v1.configs.config import settings
+
+    if int(settings.performance.advanced_viz_arrow_max_rows) <= 0:
+        raise HTTPException(status_code=404, detail="The Arrow data route is turned off.")
+    timeout = float(settings.performance.advanced_viz_arrow_queue_timeout_s)
+    gate = _arrow_semaphore()
+    try:
+        await asyncio.wait_for(gate.acquire(), timeout=timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Too many large table reads are running; this one waited "
+                f"{timeout:g} s for a slot. Try again shortly."
+            ),
+            headers={"Retry-After": "5"},
+        ) from None
+    try:
+        return await run_in_threadpool(_arrow_response, payload, current_user, access_token)
+    finally:
+        gate.release()
+
+
+def _arrow_response(payload: dict, current_user, access_token: str | None) -> Response:
+    """The synchronous body of ``data_arrow`` (permission gate, read, encode)."""
+    from depictio.api.v1.configs.config import settings
+    from depictio.api.v1.services.advanced_viz.arrow_ipc import (
+        ARROW_STREAM_MEDIA_TYPE,
+        to_genomespy_table,
+        to_ipc_stream,
+    )
+
+    cap = int(settings.performance.advanced_viz_arrow_max_rows)
+    if cap <= 0:
+        raise HTTPException(status_code=404, detail="The Arrow data route is turned off.")
+    requested = payload.get("columns")
+    if isinstance(requested, list) and (
+        len(requested) > _ARROW_MAX_COLUMNS or not all(isinstance(c, str) for c in requested)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"columns must be at most {_ARROW_MAX_COLUMNS} column names",
+        )
+    rank_col = payload.get("rank_col")
+    if rank_col is not None and (not isinstance(rank_col, str) or not rank_col):
+        raise HTTPException(status_code=400, detail="rank_col must be a column name")
+
+    head_rows = payload.get("head_rows")
+    if head_rows is not None and (
+        isinstance(head_rows, bool) or not isinstance(head_rows, int) or head_rows < 0
+    ):
+        raise HTTPException(status_code=400, detail="head_rows must be a non-negative integer")
+
+    # The ceiling is the server's: a caller's own row cap or Load-All never raises it.
+    bounded = {
+        k: v
+        for k, v in payload.items()
+        if k not in ("limit_rows", "full_load", "aggregate", "head_rows")
+    }
+    if rank_col and isinstance(bounded.get("columns"), list) and rank_col not in bounded["columns"]:
+        # Read it when the table has it (the projection drops a name it lacks).
+        bounded["columns"] = [*bounded["columns"], rank_col]
+    frame = _read_viz_frame(bounded, current_user, access_token, max_rows=cap, rank_col=rank_col)
+    table = to_genomespy_table(
+        frame.df, frame.columns, rank_col, head_rows, max_rows=cap, presorted=True
+    )
+    body = to_ipc_stream(table)
+    return Response(
+        content=body,
+        media_type=ARROW_STREAM_MEDIA_TYPE,
+        headers={
+            # Naming an encoding keeps the app-wide GZip middleware off this body: float
+            # columns barely compress (about 25% for 98 MB of MERFISH cells) and level 1
+            # costs two seconds of CPU a request, which a local or same-network reader
+            # pays for in full. A reverse proxy in front may still compress.
+            "Content-Encoding": "identity",
+            "X-Total-Rows": str(frame.total_rows),
+            "X-Rows-Displayed": str(int(table.num_rows)),
+            "X-Sampling-Policy": str(frame.sampling["policy"]),
+            "X-Sampled": "1" if frame.sampling["sampled"] else "0",
+            "X-Load-Ms": str(frame.load_ms),
+            "Access-Control-Expose-Headers": "X-Total-Rows, X-Rows-Displayed, X-Sampling-Policy, X-Sampled",
+        },
+    )
 
 
 _CACHE_KEY_VERSION = "v3"

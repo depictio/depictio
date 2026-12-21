@@ -1081,8 +1081,9 @@ def collection_refs(comp: dict[str, Any]) -> list[tuple[str, str]]:
 
     Its own collection (``dc_id``, or MultiQC's ``data_collection_id``), every
     ``<base>_dc_id`` an advanced_viz config binds (companion tables, the
-    phylogenetic tree, object files, the MA table) with its ``<base>_wf_id``, and
-    the collections a text tile's live values read.
+    phylogenetic tree, object files, the MA table) with its ``<base>_wf_id``, a
+    contact map's track tables (``tracks[].dc_id``), and the collections a text
+    tile's live values read.
     """
     refs: list[tuple[str, str]] = []
     own = comp.get("dc_id") or comp.get("data_collection_id")
@@ -1099,6 +1100,13 @@ def collection_refs(comp: dict[str, Any]) -> list[tuple[str, str]]:
             ):
                 wf_id = config.get(f"{key[: -len('_dc_id')]}_wf_id")
                 refs.append((str(wf_id or ""), str(value)))
+        # A contact map's 1D tracks name their own table (``tracks[].dc_id`` /
+        # ``wf_id``), written by the dashboard's editors like every id above.
+        tracks = config.get("tracks")
+        if isinstance(tracks, list):
+            for track in tracks:
+                if isinstance(track, dict) and track.get("dc_id"):
+                    refs.append((str(track.get("wf_id") or ""), str(track["dc_id"])))
     if comp.get("component_type") == "text" and comp.get("values"):
         for card in text_value_cards([comp]):
             if card.get("dc_id"):

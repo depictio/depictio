@@ -7810,6 +7810,22 @@ def _resolve_workflow_tags(component: dict, project_id: PyObjectId | None = None
                             f"'{wf.get('name')}' — cleared {base}_dc_id/{base}_wf_id"
                         )
 
+                # Companion tables named inside a list (a contact map's 1D
+                # tracks): each item's `dc_tag` resolves to its own dc_id/wf_id.
+                for item in config.get("tracks") or []:
+                    if not isinstance(item, dict) or not item.get("dc_tag"):
+                        continue
+                    resolved = next(
+                        (
+                            dc
+                            for dc in wf.get("data_collections", [])
+                            if dc.get("data_collection_tag") == item["dc_tag"]
+                        ),
+                        None,
+                    )
+                    item["dc_id"] = str(resolved["_id"]) if resolved is not None else None
+                    item["wf_id"] = str(wf["_id"]) if resolved is not None else None
+
             return
 
 

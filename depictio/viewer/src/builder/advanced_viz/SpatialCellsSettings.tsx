@@ -7,9 +7,23 @@
  * image underlay (an Image DC of previews, one per sample, or a URL template)
  * and whether a lasso selects cells. All plain config, written as viz
  * overrides like the protein kinds' settings.
+ *
+ * `renderer: genomespy` swaps the frame and underlay for the section yearbook's
+ * columns (section, embedding, categories, draw rank, gallery width). Those
+ * fields are nullable: clearing one writes `null`, which the model accepts.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Group, NumberInput, Paper, SegmentedControl, Stack, Switch, Text } from '@mantine/core';
+import {
+  Group,
+  MultiSelect,
+  NumberInput,
+  Paper,
+  SegmentedControl,
+  Select,
+  Stack,
+  Switch,
+  Text,
+} from '@mantine/core';
 import { fetchProjectFromDashboard } from 'depictio-react-core';
 import type { WorkflowEntry } from 'depictio-react-core';
 import { useBuilderStore } from '../store/useBuilderStore';
@@ -22,6 +36,32 @@ export interface SpatialCellsSettingsProps {
   /** Writes config fields; `undefined` drops a key the saved config never had. */
   onChange: (patch: Record<string, unknown>) => void;
 }
+
+/** A clearable column select for a nullable config field. */
+const OptionalColumn: React.FC<{
+  label: string;
+  description?: string;
+  field: string;
+  columns: string[];
+  config: Record<string, unknown> | null;
+  onChange: (patch: Record<string, unknown>) => void;
+}> = ({ label, description, field, columns, config, onChange }) => {
+  const value = str(config?.[field]);
+  const data = value && !columns.includes(value) ? [value, ...columns] : columns;
+  return (
+    <Select
+      size="xs"
+      label={label}
+      description={description}
+      data={data}
+      value={value}
+      onChange={(v) => onChange({ [field]: v })}
+      placeholder="None"
+      clearable
+      searchable
+    />
+  );
+};
 
 const SpatialCellsSettings: React.FC<SpatialCellsSettingsProps> = ({ config, onChange }) => {
   const dashboardId = useBuilderStore((s) => s.dashboardId);
@@ -48,6 +88,12 @@ const SpatialCellsSettings: React.FC<SpatialCellsSettingsProps> = ({ config, onC
     [workflows, boundDcId],
   );
   const imageColumns = useDcColumns(str(config?.background_dc_id));
+  const tableColumns = useDcColumns(boundDcId);
+  const genomespy = config?.renderer === 'genomespy';
+  const categoryCols = Array.isArray(config?.category_cols)
+    ? (config.category_cols as unknown[]).filter((c): c is string => typeof c === 'string')
+    : [];
+  const galleryColumns = typeof config?.gallery_columns === 'number' ? config.gallery_columns : '';
   const yAxis = str(config?.y_axis) ?? 'image';
   const sampleDisplay = str(config?.sample_display) ?? 'select';
   const scale = typeof config?.background_image_scale === 'number' ? config.background_image_scale : 1;
@@ -55,6 +101,95 @@ const SpatialCellsSettings: React.FC<SpatialCellsSettingsProps> = ({ config, onC
   return (
     <Paper withBorder p="md" radius="md">
       <Stack gap="sm">
+        <Stack gap={4}>
+          <Text size="xs" fw={500}>
+            Renderer
+          </Text>
+          <SegmentedControl
+            size="xs"
+            value={genomespy ? 'genomespy' : 'plotly'}
+            onChange={(v) => onChange({ renderer: v })}
+            data={[
+              { value: 'plotly', label: 'Plotly' },
+              { value: 'genomespy', label: 'GenomeSpy (millions of cells)' },
+            ]}
+          />
+        </Stack>
+
+        {genomespy ? (
+          <>
+            <Text fw={600} size="sm">
+              Section yearbook
+            </Text>
+            <Group grow gap="xs" align="flex-start">
+              <OptionalColumn
+                label="Section"
+                description="One gallery tile per value (slide, replicate)"
+                field="section_col"
+                columns={tableColumns}
+                config={config}
+                onChange={onChange}
+              />
+              <OptionalColumn
+                label="Draw rank"
+                description="Stable shuffle, so a sample is unbiased"
+                field="rank_col"
+                columns={tableColumns}
+                config={config}
+                onChange={onChange}
+              />
+            </Group>
+            <Group grow gap="xs" align="flex-start">
+              <Select
+                size="xs"
+                label="Embedding X"
+                data={str(config?.embedding_x_col) && !tableColumns.includes(str(config?.embedding_x_col) as string)
+                  ? [str(config?.embedding_x_col) as string, ...tableColumns]
+                  : tableColumns}
+                value={str(config?.embedding_x_col)}
+                // Both axes or none: clearing one clears the pair.
+                onChange={(v) => onChange(v ? { embedding_x_col: v } : { embedding_x_col: null, embedding_y_col: null })}
+                placeholder="None"
+                clearable
+                searchable
+              />
+              <Select
+                size="xs"
+                label="Embedding Y"
+                data={str(config?.embedding_y_col) && !tableColumns.includes(str(config?.embedding_y_col) as string)
+                  ? [str(config?.embedding_y_col) as string, ...tableColumns]
+                  : tableColumns}
+                value={str(config?.embedding_y_col)}
+                onChange={(v) => onChange(v ? { embedding_y_col: v } : { embedding_x_col: null, embedding_y_col: null })}
+                placeholder="None"
+                clearable
+                searchable
+              />
+            </Group>
+            <MultiSelect
+              size="xs"
+              label="Categories"
+              description="The first colours the cells and the legend; the others each get a linked bar chart (up to 6)"
+              data={Array.from(new Set([...categoryCols, ...tableColumns]))}
+              value={categoryCols}
+              onChange={(v) => onChange({ category_cols: v.length ? v : null })}
+              maxValues={6}
+              searchable
+              clearable
+            />
+            <NumberInput
+              size="xs"
+              label="Gallery columns"
+              description="Tiles per row; empty picks a landscape grid"
+              value={galleryColumns}
+              min={1}
+              max={64}
+              allowDecimal={false}
+              onChange={(v) => onChange({ gallery_columns: typeof v === 'number' && v >= 1 ? v : null })}
+            />
+          </>
+        ) : (
+          <>
         <Text fw={600} size="sm">
           Spatial frame
         </Text>
@@ -139,10 +274,16 @@ const SpatialCellsSettings: React.FC<SpatialCellsSettingsProps> = ({ config, onC
             />
           </>
         ) : null}
+          </>
+        )}
 
         <Switch
           size="xs"
-          label="Lasso selects cells (emits their ids as a dashboard filter)"
+          label={
+            genomespy
+              ? 'Brush selects cells (emits their ids as a dashboard filter)'
+              : 'Lasso selects cells (emits their ids as a dashboard filter)'
+          }
           checked={config?.selection_enabled === true}
           onChange={(e) => onChange({ selection_enabled: e.currentTarget.checked })}
         />

@@ -12,6 +12,15 @@ export const MIN_FIT_TRACK_PX = 40;
 export const isFittableDisplay = (type: unknown): boolean =>
   typeof type === 'string' && type.includes('Wiggle');
 
+/** Feature (gene, peak, interval) tracks: they take the free height only when
+ *  the view has no signal track to take it, so a tile of annotations fills too. */
+export const isFeatureDisplay = (type: unknown): boolean =>
+  typeof type === 'string' && /^Linear(Basic|Feature)Display$/.test(type);
+
+/** Whether `type` stretches, given whether any open track is a signal. */
+export const stretchesWith = (type: unknown, anySignal: boolean): boolean =>
+  anySignal ? isFittableDisplay(type) : isFeatureDisplay(type);
+
 /**
  * The height each fittable track takes so the view fills `hostPx`. Everything
  * in the view that is not a track (header, ruler, resize handles) is
@@ -34,7 +43,7 @@ export function fitTrackHeights(
 
 /** Whether any open track can stretch; the "Fit tracks" option is offered only then. */
 export const anyFittable = (displayTypes: readonly unknown[]): boolean =>
-  displayTypes.some(isFittableDisplay);
+  displayTypes.some(isFittableDisplay) || displayTypes.some(isFeatureDisplay);
 
 /** Why the option is off when `anyFittable` is false. */
-export const FIT_TRACKS_HINT = 'Only coverage/signal tracks can stretch';
+export const FIT_TRACKS_HINT = 'Only signal and feature tracks can stretch';

@@ -180,7 +180,12 @@ def test_advanced_viz_data_calls_dc_access_gate():
 
     from depictio.api.v1.endpoints.advanced_viz_endpoints import routes as viz_routes
 
-    src = inspect.getsource(viz_routes.fetch_advanced_viz_data)
+    # The read is shared by the JSON and the Arrow route: the gate lives in the
+    # shared helper, and both routes must go through it.
+    src = inspect.getsource(viz_routes._read_viz_frame)
+    # (the Arrow route is an async gate around ``_arrow_response``)
+    for route in (viz_routes.fetch_advanced_viz_data, viz_routes._arrow_response):
+        assert "_read_viz_frame(" in inspect.getsource(route)
     assert "_assert_dc_access(" in src, (
         "/advanced_viz/data must assert DC access before loading data — "
         "without it any caller can exfiltrate any data collection by id."

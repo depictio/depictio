@@ -518,10 +518,10 @@ export function pushOverlayRows(
 
 /** Set a top-level param of the spec (`false` when the embed is finalized or
  *  does not declare it: a file-backed tile, an older build). */
-export function setSpecParam(api: EmbedResult, name: string, value: string): boolean {
+export function setSpecParam(api: EmbedResult, name: string, value: unknown): boolean {
   if (!isGenomeSpyLive(api)) return false;
   try {
-    (api as unknown as { params?: { get?: (n: string) => { setValue: (v: string) => void } } }).params
+    (api as unknown as { params?: { get?: (n: string) => { setValue: (v: unknown) => void } } }).params
       ?.get?.(name)
       .setValue(value);
     return true;

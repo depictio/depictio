@@ -303,6 +303,98 @@ export function advancedVizSelectionFilter(
   };
 }
 
+/**
+ * A brush as a rule, not a list: a range on one column plus the exact
+ * predicate as a filter expression.
+ *
+ * A tile that brushes millions of cells (`spatial_cells` on GenomeSpy) cannot
+ * name them: an id list is read back from the canvas (slow), capped, and
+ * larger than the 200 KB a persisted filter state may hold. The brush is a
+ * box (or a few, one per tissue section), so it travels as the ordinary
+ * `RangeSlider` on one column (`add_filter`: `col >= lo & col <= hi`, which the
+ * Delta scan pushes down) and the server ANDs `filter_expr` onto it. Every
+ * other tile, a link into another collection and a card filter by it the way
+ * they filter by any range.
+ */
+export function advancedVizRangeSelectionFilter(
+  metadata: StoredMetadata,
+  column: string,
+  range: readonly [number, number] | null,
+  filterExpr?: string,
+): InteractiveFilter {
+  const cleared = range === null;
+  const entry: InteractiveFilter = {
+    index: metadata.index,
+    value: cleared ? [] : [range[0], range[1]],
+    source: 'scatter_selection',
+    column_name: column,
+    interactive_component_type: 'RangeSlider',
+    metadata: {
+      dc_id: metadata.dc_id,
+      column_name: column,
+      interactive_component_type: 'RangeSlider',
+      selection_column: column,
+      // One region, however many cells it holds: the "Clear selection (N)" label.
+      selection_count: 1,
+    },
+  };
+  if (!cleared && filterExpr) {
+    entry.filter_expr = filterExpr;
+    entry.metadata = { ...entry.metadata, filter_expr: filterExpr };
+  }
+  return entry;
+}
+
+/** Index suffix of the legend half of a `spatial_cells` selection: the cell
+ *  types the reader picked in the tile's legend. Own key, so it coexists with
+ *  the brush's range (`mergeFiltersBySource` dedupes by `(index, source)`) and
+ *  the two AND on the server. */
+export const CATEGORY_FOCUS_INDEX_SUFFIX = '::type';
+
+export function categoryFocusFilterIndex(componentIndex: string): string {
+  return `${componentIndex}${CATEGORY_FOCUS_INDEX_SUFFIX}`;
+}
+
+/**
+ * The filter a legend click on a `spatial_cells` tile emits: the picked values
+ * of the colour column as an ordinary `MultiSelect` (`col in (...)`), so every
+ * other tile, a card and a link into another collection narrow by them like by
+ * any picked categories. `[]` clears (`mergeFiltersBySource` drops it).
+ */
+export function advancedVizCategoryFocusFilter(
+  metadata: StoredMetadata,
+  column: string,
+  values: readonly string[],
+): InteractiveFilter {
+  return {
+    index: categoryFocusFilterIndex(metadata.index),
+    value: [...values],
+    source: 'scatter_selection',
+    column_name: column,
+    interactive_component_type: 'MultiSelect',
+    metadata: {
+      dc_id: metadata.dc_id,
+      column_name: column,
+      interactive_component_type: 'MultiSelect',
+      selection_column: column,
+    },
+  };
+}
+
+/** The legend picks a tile has published, read back from the filter list. */
+export function categoryFocusValues(
+  filters: readonly InteractiveFilter[],
+  componentIndex: string,
+): string[] {
+  return (
+    selectionValuesFor(
+      filters as InteractiveFilter[],
+      categoryFocusFilterIndex(componentIndex),
+      'scatter_selection',
+    ) ?? []
+  );
+}
+
 /** A genomic region as a `genome_view` brush reports it. */
 export interface GenomeRegionSelection {
   /** Chromosomes the brush covers, in genome order. */
@@ -697,14 +789,18 @@ export function filtersExcludingOwnResidue(
  *
  * A component that filtered on its own selection would only ever draw the rows
  * it already picked, so the selection could never be widened again. It keeps
- * every row and dims the excluded ones instead.
+ * every row and dims the excluded ones instead. A `spatial_cells` tile's legend
+ * picks (`categoryFocusFilterIndex`) are part of its own selection.
  */
 export function filtersExcludingOwn(
   filters: InteractiveFilter[],
   componentIndex: string,
   source: InteractiveFilterSource,
 ): InteractiveFilter[] {
-  return filters.filter((f) => !(f.index === componentIndex && f.source === source));
+  const focusIndex = categoryFocusFilterIndex(componentIndex);
+  return filters.filter(
+    (f) => !((f.index === componentIndex || f.index === focusIndex) && f.source === source),
+  );
 }
 
 /**
@@ -818,22 +914,30 @@ export function ownSelection(
   const posIndex = genomePosFilterIndex(componentIndex);
   const resIndex = residueRangeFilterIndex(componentIndex);
   const chainIndex = chainSelectionFilterIndex(componentIndex);
-  const halves = new Set([componentIndex, posIndex, resIndex, chainIndex]);
+  const focusIndex = categoryFocusFilterIndex(componentIndex);
+  const halves = new Set([componentIndex, posIndex, resIndex, chainIndex, focusIndex]);
   const own: InteractiveFilter[] = [];
   let count = 0;
   let residueHalfOnly = false;
+  let focusCount = 0;
   for (const f of filters) {
     if (!halves.has(f.index)) continue;
     if (!f.source || !CLEARABLE_SELECTION_SOURCES.has(f.source)) continue;
     const v = f.value;
     if (v == null || (Array.isArray(v) && v.length === 0)) continue;
     own.push(f);
-    if (f.index === componentIndex) count += Array.isArray(v) ? v.length : 1;
+    if (f.index === componentIndex) {
+      const hinted = f.metadata?.selection_count;
+      count += typeof hinted === 'number' ? hinted : Array.isArray(v) ? v.length : 1;
+    }
     else if (f.index === resIndex || f.index === chainIndex) residueHalfOnly = true;
+    else if (f.index === focusIndex) focusCount += Array.isArray(v) ? v.length : 1;
   }
   // A residue range on a single-entity tile has no entity half; it is still
   // one selection the reader can clear (so is a chain pick left on its own).
   if (count === 0 && residueHalfOnly) count = 1;
+  // Legend picks alone count the types picked (with a brush, the brush counts).
+  if (count === 0) count = focusCount;
   return { filters: own, count };
 }
 

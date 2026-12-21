@@ -126,6 +126,30 @@ components:
       selection_enabled: true
     layout: { x: 4, y: 3, w: 4, h: 6 }
 
+  - tag: viz-spatial-cells-yearbook
+    index: 'spatial-cells-yearbook'
+    component_type: advanced_viz
+    workflow_tag: advanced_viz_demo
+    data_collection_tag: 'spatial_cells_demo'
+    title: 'Image yearbook (GenomeSpy)'
+    description: 'The GenomeSpy renderer of spatial_cells. A marker plot of every cell (CD3 against CD20), a gallery with one tile per image and a bar chart per category, all linked: brush the markers or an image, or hover a bar, and the same cells light up everywhere. The brush filters the dashboard with range filters on the brushed columns, not by cell id. The same configuration reads millions of cells from an Arrow stream.'
+    section: 'Cells in the image'
+    viz_kind: 'spatial_cells'
+    config:
+      viz_kind: "spatial_cells"
+      renderer: "genomespy"
+      cell_id_col: "cell_id"
+      x_col: "X_centroid"
+      y_col: "Y_centroid"
+      section_col: "sample"
+      embedding_x_col: "CD3"
+      embedding_y_col: "CD20"
+      category_cols:
+        - "cell_type"
+        - "sample"
+      selection_enabled: true
+    layout: { x: 0, y: 9, w: 8, h: 8 }
+
   - tag: filter-spatial-cells-sample
     index: spatial-cells-f-sample
     component_type: interactive

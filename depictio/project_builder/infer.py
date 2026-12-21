@@ -65,6 +65,7 @@ INDEXED_SUFFIXES: dict[str, str] = {
     ".bigwig": "bigwig",
     ".bb": "bigbed",
     ".bigbed": "bigbed",
+    ".hic": "hic",
     ".gff3.gz": "gff3",
     ".gff.gz": "gff3",
     ".fa": "fasta",

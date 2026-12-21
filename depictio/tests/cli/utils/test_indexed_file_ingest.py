@@ -148,6 +148,16 @@ class TestPlanUploads:
         assert skipped == []
         assert uploads[0]["index_key"] is None
 
+    def test_hic_is_self_indexed_and_named_by_its_stem(self, tmp_path):
+        hic = tmp_path / "GM12878.hic"
+        hic.write_bytes(b"HiC\0" + b"0" * 16)
+        uploads, skipped = plan_indexed_file_uploads(
+            [_FileDoc(str(hic))], DC_ID, DCIndexedFileConfig(format="hic")
+        )
+        assert skipped == []
+        assert uploads[0]["index_key"] is None
+        assert uploads[0]["sample"] == "GM12878"
+
     @pytest.mark.parametrize(
         ("fmt", "name"),
         [("pdb", "Q9XYZ1.pdb"), ("pdb", "Q9XYZ1.pdb.gz"), ("mmcif", "Q9XYZ1.cif.gz")],

@@ -31,6 +31,8 @@ export interface ViewWindowPublishOptions {
   contigs: readonly Contig[] | null;
   /** False when publishing is off (no window store, or the tile opted out). */
   enabled?: boolean;
+  /** The link group the windows go out on (`link_group`); unset, the ungrouped one. */
+  group?: string | null;
   /** True while the axis moves because the tile moved it. Read at event time. */
   isCodeZoom: () => boolean;
 }
@@ -41,9 +43,10 @@ export function useViewWindowPublish({
   index,
   contigs,
   enabled = true,
+  group,
   isCodeZoom,
 }: ViewWindowPublishOptions): { lastPublished: { current: ReturnType<typeof windowFromDomain> } } {
-  const publish = usePublishViewWindow(index);
+  const publish = usePublishViewWindow(index, group);
   const lastPublished = useRef<ReturnType<typeof windowFromDomain>>(null);
   const isCodeZoomRef = useRef(isCodeZoom);
   isCodeZoomRef.current = isCodeZoom;

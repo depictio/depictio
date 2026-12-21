@@ -1558,6 +1558,28 @@ def test_collection_refs_cover_companions_and_text_values():
     assert producer_a.foreign_collections(comp, project_dcs) == ["x" * 24]
 
 
+def test_contact_map_track_tables_are_scoped_to_the_project():
+    """A track's own table (``tracks[].dc_id``) is a reference like ``ma_dc_id``: a
+    dashboard that names another project's collection there is omitted, so its
+    table never reaches the bundle."""
+    comp = {
+        "component_type": "advanced_viz",
+        "wf_id": WF_OID,
+        "dc_id": AV_DC_OID,
+        "config": {
+            "tracks": [
+                {"kind": "bars", "dc_id": "y" * 24, "wf_id": "w"},
+                {"kind": "genes"},
+            ]
+        },
+    }
+    assert producer_a.collection_refs(comp) == [
+        (str(WF_OID), str(AV_DC_OID)),
+        ("w", "y" * 24),
+    ]
+    assert producer_a.foreign_collections(comp, {str(AV_DC_OID): str(WF_OID)}) == ["y" * 24]
+
+
 def test_an_unused_matrix_dc_id_is_not_a_collection_the_tile_reads():
     """An UpSet seed carries the deprecated ``matrix_dc_id`` of the instance it
     was written on. Counted as a reference it omitted the tile, and the report

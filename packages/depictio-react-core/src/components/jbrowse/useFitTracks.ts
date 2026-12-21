@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { comparer, reaction } from 'mobx';
 import { isAlive } from '@jbrowse/mobx-state-tree';
 
-import { fitTrackHeights, isFittableDisplay } from './fitTracks';
+import { fitTrackHeights, isFittableDisplay, stretchesWith } from './fitTracks';
 
 interface Display {
   type?: string;
@@ -48,11 +48,12 @@ export function useFitTracks(
       const content = box.firstElementChild as HTMLElement | null;
       const displays = displaysOf(view);
       if (!content || !displays.length) return;
-      const tracks = displays.map((d) => ({ height: d.height, fittable: isFittableDisplay(d.type) }));
+      const anySignal = displays.some((d) => isFittableDisplay(d.type));
+      const tracks = displays.map((d) => ({ height: d.height, fittable: stretchesWith(d.type, anySignal) }));
       const target = fitTrackHeights(tracks, content.offsetHeight, box.clientHeight);
       if (target == null) return;
       for (const d of displays) {
-        if (!isFittableDisplay(d.type) || Math.abs(d.height - target) <= 1) continue;
+        if (!stretchesWith(d.type, anySignal) || Math.abs(d.height - target) <= 1) continue;
         if (!original.has(d)) original.set(d, d.height);
         d.setHeight(target);
       }

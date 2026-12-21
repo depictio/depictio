@@ -564,6 +564,38 @@ def test_companion_tables_of_a_live_kind_ship_under_their_real_ids() -> None:
     assert advanced_viz_companions(_stored_comp("molecule_3d", msa_dc_id="x" * 24)) == {}
 
 
+def test_contact_map_track_tables_ship_with_only_the_columns_they_read() -> None:
+    """A bars / rect track reads a companion table named inside a list; the gene
+    lane reads none."""
+    from depictio.serverless.pruning import advanced_viz_companion_tags, advanced_viz_companions
+
+    comp = _stored_comp(
+        "contact_map",
+        renderer="genomespy",
+        tracks=[
+            {"kind": "genes"},
+            {
+                "kind": "bars",
+                "dc_id": "i" * 24,
+                "wf_id": "w" * 24,
+                "dc_tag": "insulation",
+                "chrom_col": "chr",
+                "start_col": "pos",
+                "value_col": "score",
+            },
+            {"kind": "rect", "dc_id": "t" * 24, "dc_tag": "tads", "end_col": "stop"},
+        ],
+    )
+    companions = advanced_viz_companions(comp)
+    assert set(companions) == {"i" * 24, "t" * 24}
+    assert companions["i" * 24][0] == "w" * 24
+    assert {"chr", "pos", "score"} <= companions["i" * 24][1]
+    assert {"chrom", "start", "stop"} <= companions["t" * 24][1]
+
+    assert set(advanced_viz_companion_tags(comp)) == {"insulation", "tads"}
+    assert advanced_viz_companions(_stored_comp("contact_map", renderer="genomespy")) == {}
+
+
 _SHOWCASE_SEEDS = (
     Path(__file__).resolve().parents[3]
     / "projects"

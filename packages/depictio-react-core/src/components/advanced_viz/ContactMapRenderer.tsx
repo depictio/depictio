@@ -20,6 +20,7 @@ import {
   VizSwitch,
 } from './controls/VizControls';
 import { COLOUR_SCALES, type ColourScale } from './colourScales';
+import type { ContactMapConfig, ContactMapDisplay } from './contactmap/contactMapConfig';
 import { plotlyColorscale } from '../../utils/colorScale';
 import {
   chooseResolution,
@@ -36,37 +37,14 @@ import { regionFilterActive } from './genomespy/defaultRegionGate';
 import { applyDataTheme, applyLayoutTheme, plotlyThemeFragment } from './plotlyTheme';
 import { usePersistedVizControl } from './usePersistedVizControl';
 
-/** Square puts genomic position on both axes; triangle rotates the matrix 45
- *  degrees so x alone carries position, on the same scale a `genome_view`
- *  track above it uses, and y carries the separation between the two bins. */
-type ContactMapDisplay = 'square' | 'triangle';
-
-/** Mirrors `ContactMapConfig` in depictio/models/components/advanced_viz/configs.py.
- *  Every key read here has a field there, and `test_advanced_viz_config_alignment`
- *  enforces it. */
-interface ContactMapConfig {
-  chrom1_col: string;
-  start1_col: string;
-  chrom2_col: string;
-  start2_col: string;
-  count_col: string;
-  end1_col?: string | null;
-  end2_col?: string | null;
-  sample_col?: string | null;
-  resolution_col?: string | null;
-  chrom?: string | null;
-  log_scale?: boolean;
-  colour_scale?: ColourScale;
-  balance?: boolean;
-  display?: ContactMapDisplay;
-  max_separation_bins?: number;
-  max_bins?: number;
-}
+const ContactMapGenomeSpyView = React.lazy(() => import('./contactmap/ContactMapGenomeSpyView'));
 
 interface Props {
   metadata: StoredMetadata & { viz_kind?: string; config?: ContactMapConfig };
   filters: InteractiveFilter[];
   refreshTick?: number;
+  /** Takes the region brushed on the GenomeSpy renderer's axis. Plotly ignores it. */
+  onFilterChange?: (filter: InteractiveFilter) => void;
 }
 
 // `contact_map` reads client-side as a whole grid, so the server never
@@ -166,7 +144,7 @@ ContactMapPlot.displayName = 'ContactMapPlot';
  * Neither path needs the dashboard to declare anything: a collection with a
  * single resolution behaves exactly as it did before the column existed.
  */
-const ContactMapRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => {
+const ContactMapPlotlyRenderer: React.FC<Props> = ({ metadata, filters, refreshTick }) => {
   const { colorScheme } = useMantineColorScheme();
   const theme = useMantineTheme();
   const config = (metadata.config || {}) as ContactMapConfig;
@@ -785,6 +763,27 @@ const ContactMapRenderer: React.FC<Props> = ({ metadata, filters, refreshTick })
       ) : null}
     </AdvancedVizFrame>
   );
+};
+
+/**
+ * `renderer: genomespy` mounts the GenomeSpy raster view (triangle map, 1D
+ * tracks, two matrices, `.hic` files) in its own chunk; everything else, and a
+ * table source GenomeSpy cannot draw (no WebGL runtime, a failed chunk), stays
+ * on the Plotly renderer above. A `.hic` source has no Plotly fallback: Plotly
+ * cannot read the file, so the tile says why instead.
+ */
+const ContactMapRenderer: React.FC<Props> = (props) => {
+  const config = (props.metadata.config || {}) as ContactMapConfig;
+  const [fellBack, setFellBack] = useState(false);
+  const onUnavailable = useCallback(() => setFellBack(true), []);
+  if (config.renderer === 'genomespy' && !fellBack) {
+    return (
+      <React.Suspense fallback={null}>
+        <ContactMapGenomeSpyView {...props} onUnavailable={onUnavailable} />
+      </React.Suspense>
+    );
+  }
+  return <ContactMapPlotlyRenderer {...props} />;
 };
 
 export default ContactMapRenderer;

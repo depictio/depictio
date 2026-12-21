@@ -113,6 +113,35 @@ components:
       max_bins: 500
     layout: { x: 0, y: 5, w: 8, h: 8 }
 
+  - tag: viz-contact-map-genomespy
+    index: 'cmap-genomespy'
+    component_type: advanced_viz
+    workflow_tag: advanced_viz_demo
+    data_collection_tag: 'contact_map_demo'
+    title: 'Contact triangle (GenomeSpy)'
+    description: 'The same matrix on GenomeSpy''s raster mark: the triangle shares its x axis with the gene lane under it, so a loop anchor lines up with the gene it sits on. Zoom re-reads a finer resolution; drag in Select mode to publish the region.'
+    section: 'Contact matrix'
+    viz_kind: 'contact_map'
+    config:
+      viz_kind: "contact_map"
+      controls_placement: "header"
+      renderer: "genomespy"
+      assembly: "hg38"
+      chrom: "chr8"
+      chrom1_col: "chrom"
+      start1_col: "start"
+      end1_col: "end"
+      chrom2_col: "chrom2"
+      start2_col: "start2"
+      end2_col: "end2"
+      count_col: "count"
+      resolution_col: "resolution"
+      log_scale: true
+      tracks:
+        - kind: "genes"
+          label: "Genes"
+    layout: { x: 0, y: 13, w: 8, h: 9 }
+
   - tag: filter-contact-map-chrom
     index: cmap-f-chrom
     component_type: interactive
