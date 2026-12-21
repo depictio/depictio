@@ -27,6 +27,21 @@ export interface GroupComparePayload {
  *  remainder folds into a "+N more" note (values stay reachable via chips). */
 const MAX_RING_COLS = 3;
 
+/** The stacked per-group rows (bars, box, histogram, meters) cap at this many
+ *  groups. A card's tile has a ceiling (4 grid rows, see `FIT_POLICIES.card`),
+ *  and every row costs ~30px: past about eight rows the strip outgrows the
+ *  tile and is cut off, since the grid cannot make the tile any taller. The
+ *  remainder folds into a "+N more" note, like the ring columns; the server
+ *  keeps at most `MAX_SERVER_GROUPS` (24) groups, and the figures still show
+ *  them all. */
+export const MAX_STACKED_ROWS = 6;
+
+/** How many of `total` groups a stacked-rows strip shows, and how many it folds. */
+export function capStackedGroups(total: number, max: number = MAX_STACKED_ROWS) {
+  const shown = Math.min(Math.max(0, total), max);
+  return { shown, hidden: Math.max(0, total) - shown };
+}
+
 interface Row {
   key: string;
   color: string | null;
@@ -533,7 +548,16 @@ const GroupCompareStrip: React.FC<{
   // visible groups (default 3) and folds the remainder into a "+N more" note.
   // The chip fallback stays uncapped. "All" and "Other" don't count.
   const hiddenGroups = isRing ? Math.max(0, payload.groups.length - MAX_RING_COLS) : 0;
-  const richRows = hiddenGroups ? compose(groupRows.slice(0, MAX_RING_COLS)) : rows;
+  // The stacked rows fold the same way past `MAX_STACKED_ROWS`; trend (one
+  // overlay chart plus a wrapping legend) and the chips need no cap.
+  const stacked = !isRing && payload.layout !== 'trend';
+  const stackedCap = stacked ? capStackedGroups(payload.groups.length) : { shown: 0, hidden: 0 };
+  const foldedGroups = stackedCap.hidden;
+  const richRows = hiddenGroups
+    ? compose(groupRows.slice(0, MAX_RING_COLS))
+    : foldedGroups
+      ? compose(groupRows.slice(0, stackedCap.shown))
+      : rows;
 
   const mini = (r: Row) =>
     miniRendering(
@@ -701,6 +725,11 @@ const GroupCompareStrip: React.FC<{
             </Group>
           </Tooltip>
         ))}
+        {foldedGroups > 0 && (
+          <Text size="xs" c="dimmed" ta="center" data-testid="group-strip-more">
+            +{foldedGroups} more
+          </Text>
+        )}
       </Stack>
     );
   }
