@@ -263,6 +263,9 @@ export interface PanelBlocks {
   showOther: boolean;
   /** The Cards section: "Break cards down by group" (or by value). */
   cards: boolean;
+  /** Under Column with no column yet: the section shows, its switch disabled
+   *  until a column is picked (there are no values to break down by). */
+  cardsNeedColumn: boolean;
   /** "Show overall (All)", a reference entry of the card breakdown. */
   showOverall: boolean;
 }
@@ -270,8 +273,8 @@ export interface PanelBlocks {
 /**
  * Everything below "Colour by" depends on that choice, so what does not apply
  * is hidden. Cards follow the colouring: one entry per group, or per value of
- * the chosen column. With no colouring, or a column not yet picked, there is
- * nothing for them to follow.
+ * the chosen column. With no colouring there is nothing for them to follow;
+ * under Column the section shows at once, its switch waiting for the column.
  */
 export function panelBlocks(
   view: ColourByView,
@@ -284,7 +287,8 @@ export function panelBlocks(
     noneHint: view === 'none',
     figures: view !== 'none',
     showOther: view === 'groups',
-    cards: view === 'groups' || (view === 'column' && state.columnChosen),
+    cards: view === 'groups' || view === 'column',
+    cardsNeedColumn: view === 'column' && !state.columnChosen,
     showOverall:
       (view === 'groups' || (view === 'column' && state.columnChosen)) && state.compareInCards,
   };
@@ -311,6 +315,8 @@ export function canResetAnalysis(state: {
 }
 
 /** The words of the Cards section, which break down by groups or by values. */
+export const CARDS_NEED_COLUMN_HINT = 'Pick a column first';
+
 export function cardsCopy(view: ColourByView): {
   label: string;
   hint: string;

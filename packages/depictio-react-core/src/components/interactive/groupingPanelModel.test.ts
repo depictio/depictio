@@ -204,6 +204,7 @@ describe('panelBlocks', () => {
       figures: true,
       showOther: true,
       cards: true,
+      cardsNeedColumn: false,
       showOverall: true,
     });
   });
@@ -213,14 +214,15 @@ describe('panelBlocks', () => {
       showOverall: false,
     });
   });
-  it('shows the picker alone until a column is chosen, then the values and the cards', () => {
+  it('shows the picker and a waiting Cards section until a column is chosen, then the values', () => {
     const picking = panelBlocks('column', { columnChosen: false, compareInCards: true });
     expect(picking).toMatchObject({
       columnPicker: true,
       columnValues: false,
       groups: false,
       showOther: false,
-      cards: false,
+      cards: true,
+      cardsNeedColumn: true,
       showOverall: false,
     });
     const chosen = panelBlocks('column', { columnChosen: true, compareInCards: true });
@@ -230,6 +232,7 @@ describe('panelBlocks', () => {
       groups: false,
       showOther: false,
       cards: true,
+      cardsNeedColumn: false,
       showOverall: true,
     });
   });
@@ -248,6 +251,7 @@ describe('panelBlocks', () => {
       figures: false,
       showOther: false,
       cards: false,
+      cardsNeedColumn: false,
       showOverall: false,
     });
   });

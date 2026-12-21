@@ -49,6 +49,7 @@ import {
   describeGroupSize,
   formatShare,
   panelBlocks,
+  CARDS_NEED_COLUMN_HINT,
   figureDisplayMode,
   figureDisplayValue,
   summarizeReach,
@@ -1107,8 +1108,8 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
             size="sm"
             data-testid="analysis-cards-switch"
             label={cards.label}
-            checked={compareInCards && !cardsRefused}
-            disabled={cardsRefused}
+            checked={compareInCards && !cardsRefused && !blocks.cardsNeedColumn}
+            disabled={cardsRefused || blocks.cardsNeedColumn}
             onChange={(e) => onCompareInCardsChange(e.currentTarget.checked)}
             styles={CONTROL_LABEL_STYLES}
           />
@@ -1117,9 +1118,9 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
             c={cardsHint ? 'orange' : 'dimmed'}
             className="dc-ap-note"
             mt={4}
-            data-testid={cardsHint ? 'analysis-cards-refused' : undefined}
+            data-testid={cardsHint ? 'analysis-cards-refused' : blocks.cardsNeedColumn ? 'analysis-cards-need-column' : undefined}
           >
-            {cardsHint ?? cards.description}
+            {blocks.cardsNeedColumn ? CARDS_NEED_COLUMN_HINT : (cardsHint ?? cards.description)}
           </Text>
           {blocks.showOverall && !cardsRefused && (
             <Tooltip
