@@ -193,6 +193,33 @@ const SegOption: React.FC<{ icon: string; text: string; tip: string }> = ({ icon
   </Tooltip>
 );
 
+/** A delimited block of the panel (Figures, Cards): a light icon, the title and
+ *  a one-line hint on top, its controls underneath. */
+const PanelSection: React.FC<{
+  icon: string;
+  title: string;
+  hint: string;
+  testId: string;
+  children: React.ReactNode;
+}> = ({ icon, title, hint, testId, children }) => (
+  <section className="dc-ap-block dc-ap-section" data-testid={testId}>
+    <div className="dc-ap-section-head">
+      <span className="dc-ap-section-icon" aria-hidden>
+        <Icon icon={icon} width={16} height={16} />
+      </span>
+      <div className="dc-ap-section-titles">
+        <Text size="sm" fw={600} className="dc-ap-label">
+          {title}
+        </Text>
+        <Text size="xs" c="dimmed" className="dc-ap-section-hint">
+          {hint}
+        </Text>
+      </div>
+    </div>
+    <div className="dc-ap-section-body">{children}</div>
+  </section>
+);
+
 /** A column's values, each with the colour the figures give it: the preview of
  *  what "Colour by a column" is about to do. */
 const MAX_COLUMN_CHIPS = 8;
@@ -993,14 +1020,15 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
 
       {/* ── Figures: how they draw the groups or column ───────────────── */}
       {blocks.figures && (
-        <div className="dc-ap-block" data-testid="analysis-figures">
-          <Text size="sm" fw={600} className="dc-ap-label">
-            Figures
-          </Text>
+        <PanelSection
+          testId="analysis-figures"
+          icon="tabler:chart-dots"
+          title="Figures"
+          hint="How plots draw the groups or column"
+        >
           <SegmentedControl
             className="dc-ap-seg"
             size="sm"
-            mt={6}
             fullWidth
             data-testid="analysis-figures-display"
             value={figureDisplay}
@@ -1045,18 +1073,19 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
               </span>
             </Tooltip>
           )}
-        </div>
+        </PanelSection>
       )}
 
       {/* ── Cards: whether summary cards break down by group ──────────── */}
       {blocks.cards && (
-        <div className="dc-ap-block" data-testid="analysis-cards">
-          <Text size="sm" fw={600} className="dc-ap-label">
-            Cards
-          </Text>
+        <PanelSection
+          testId="analysis-cards"
+          icon="tabler:layout-cards"
+          title="Cards"
+          hint="How summary cards report the groups"
+        >
           <Switch
             size="sm"
-            mt={6}
             data-testid="analysis-cards-switch"
             label="Break cards down by group"
             checked={compareInCards}
@@ -1083,7 +1112,7 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
               </span>
             </Tooltip>
           )}
-        </div>
+        </PanelSection>
       )}
 
       {/* ── Reach: which figures took the groups ──────────────────────── */}
