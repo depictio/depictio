@@ -180,6 +180,9 @@ export function advancedVizSelectionColumn(metadata: StoredMetadata): string | u
       // brush is a separate path (`genomeRegionFilters` below) that needs no
       // opt-in, because a chromosome and a position range are never ambiguous.
       return named;
+    case 'strandseq':
+      // A lane is one cell: a click on it filters the dashboard to that cell.
+      return named ?? configColumn('cell_col');
     case 'profile':
       return named ?? configColumn('series_col');
     case 'spatial_cells':

@@ -444,6 +444,21 @@ log2 ratio, copy number and expected BAF) and `controlfreec` (segments recovered
 encoding `MedianRatio`), all on nf-core/sarek's somatic `variant_calling/` layout and gated
 behind a somatic run.
 
+**`strandseq`.** Single-cell Strand-seq on a GenomeSpy genome axis, one lane per picked cell:
+the Watson reads of each bin as bars above the baseline, the Crick reads below it (orange and
+teal, from the Mantine theme at the shade that reads on the current scheme), a strand-state
+ribbon (WW / WC / CC) and, when bound, the SV call covering the bin. One collection, one row per
+cell and bin (`cell`, `chr`, `start`, `end`, `watson`, `crick`; optional `state`, `sv`,
+`sv_color`). Without `state_col` the ribbon is derived from the counts (`state_threshold`).
+`max_cells` (24 at most: one WebGL context) bounds the lanes; the header's cell picker lists the
+cells the dashboard filters leave, so a lasso or a cells-table pick decides what stacks. The
+server never samples it (a hole in a lane reads as a deletion). A drag brushes a region
+(`genome_selection`, followed by a `jbrowse` tile), a click on a lane emits a filter on
+`selection_column` (the cell). Layout, spec and colours are in `components/advanced_viz/strandseq/`
+(pure, vitest-covered); notebook export draws the same counts as a Plotly figure
+(`notebook/native/genome.py`). The idioms, the literature and the phases are in
+`docs/design/strandseq-visualisation.md`.
+
 **`genome_chord`.** The one kind with no library behind it: Plotly has no chord trace and d3 is
 not a dependency, so `GenomeChordRenderer` draws plain SVG and keeps every number in
 `genome_chord/chordLayout.ts`, unit-tested without a DOM. Chromosomes are arcs proportional to

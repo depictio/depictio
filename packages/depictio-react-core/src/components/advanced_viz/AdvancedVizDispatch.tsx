@@ -47,6 +47,7 @@ import GenomeViewRenderer from './GenomeViewRenderer';
 import GroupCompareRenderer from './GroupCompareRenderer';
 import TranscriptStructureRenderer from './TranscriptStructureRenderer';
 import CnvProfileRenderer from './CnvProfileRenderer';
+import StrandseqRenderer from './StrandseqRenderer';
 import GenomeChordRenderer from './GenomeChordRenderer';
 import IdeogramRenderer from './IdeogramRenderer';
 import AlleleGridRenderer from './AlleleGridRenderer';
@@ -261,6 +262,7 @@ const RENDERERS: Record<string, React.ComponentType<any>> = {
   knee_plot: KneePlotRenderer,
   damage_profile: DamageProfileRenderer,
   genome_view: GenomeViewRenderer,
+  strandseq: StrandseqRenderer,
   group_compare: GroupCompareRenderer,
   transcript_structure: TranscriptStructureRenderer,
   cnv_profile: CnvProfileRenderer,

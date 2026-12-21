@@ -88,6 +88,9 @@ AdvancedVizKind = Literal[
     "group_compare",
     "transcript_structure",
     "cnv_profile",
+    # Strand-seq cells on a GenomeSpy genome axis: Watson above / Crick below,
+    # strand-state ribbon and SV calls per cell (docs/design/strandseq-visualisation.md).
+    "strandseq",
     "genome_chord",
     # A reader-facing pair rather than a new chart family. `record_card` is the
     # detail half of a master/detail dashboard: it shows ONE row of a

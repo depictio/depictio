@@ -217,6 +217,11 @@ const VIZ_KIND: Readonly<Record<string, VizKindLabel>> = {
     'tabler:dna-2',
     'Ancient-DNA damage: substitution frequency by position from the read end',
   ),
+  strandseq: label(
+    'Strand-seq',
+    'tabler:dna-2',
+    'Single cells: Watson above, Crick below, strand states and SV calls per cell',
+  ),
   genome_view: label(
     'Overview',
     'tabler:dna-2',

@@ -307,6 +307,7 @@ export const GROUPING_MODE_BY_KIND: Readonly<Record<AdvancedVizKind, GroupingMod
   // and does not take the dashboard's groups, so it is honest about doing
   // neither.
   genome_view: 'none',
+  strandseq: 'none',
   // Computed on demand between two groups: the groups are the input, not a
   // split to apply on top.
   group_compare: 'none',
