@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { type MutableRefObject, useEffect, useRef } from 'react';
 
 import type { ColorByState } from '../selectionGroups';
 
@@ -27,11 +27,16 @@ export function armsOnPick(before: string | null | undefined, active: string | n
  * Fires on a change of the picked column once the annotations are loaded, not
  * on the load itself: a dashboard reopened with a column still picked keeps
  * the Analysis state it was left in. Unpicking a column changes nothing here.
+ *
+ * `quiet` names a column that became the active one without the reader asking
+ * (the groups of an earlier version turned into labels): that change arms
+ * nothing, and the ref is cleared once it has been seen.
  */
 export function useArmAnalysisOnCompare(
   activeColumnId: string | null | undefined,
   loaded: boolean,
   controls: AnalysisControls,
+  quiet?: MutableRefObject<string | null>,
 ): void {
   const previous = useRef<string | null | undefined>(undefined);
   const latest = useRef(controls);
@@ -41,6 +46,10 @@ export function useArmAnalysisOnCompare(
     const active = activeColumnId ?? null;
     const before = previous.current;
     previous.current = active;
+    if (quiet && quiet.current !== null && quiet.current === active) {
+      quiet.current = null;
+      return;
+    }
     if (armsOnPick(before, active)) {
       latest.current.setAnalysisArmed(true);
       latest.current.setColorBy({ kind: 'groups' });

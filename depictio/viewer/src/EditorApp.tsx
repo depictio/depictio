@@ -113,7 +113,6 @@ import {
   useSelectionGroups,
   useArmAnalysisOnCompare,
   withShared,
-  emptyAnnotations,
   annotationColumnBudget,
   labelScope,
   useCategoricalColumns,
@@ -173,6 +172,7 @@ import type {
   ControlsPlacement,
   BulkComputeOptions,
 } from 'depictio-react-core';
+import { canResetAnalysis } from 'depictio-react-core';
 
 import GridItemEditOverlay from './components/GridItemEditOverlay';
 import SectionModal from './components/sections/SectionModal';
@@ -184,6 +184,8 @@ import MetadataHeaderControl, {
   useMetadataPanelWidth,
 } from './components/annotations/MetadataHeaderControl';
 import { useAnnotationTables } from './components/annotations/useAnnotationTables';
+import { useGroupRowCounts } from './components/annotations/useGroupRowCounts';
+import { useGroupingSource } from './components/annotations/useGroupingSource';
 import {
   defaultAnnotationTable,
   warmAnnotationTable,
@@ -221,6 +223,7 @@ import './chrome/chrome.css';
 import { usePageTitle } from './branding';
 import { DashboardGuide, useGuideRoute } from './guide';
 import { DashboardSpotlight } from './spotlight';
+import { focusComponent as focusSpotlightTile } from './spotlight/focus';
 import { useLayoutOverride } from './layoutOverride';
 import type { GuideAuthorSettings, SettingsSectionKey } from './chrome/SettingsDrawer';
 import { focusComponent } from './lib/focusComponent';
@@ -951,6 +954,8 @@ const EditorApp: React.FC = () => {
   );
   const annotationTables = annotationTablesState.tables;
   const hasMetadataTable = annotationTables.some((t) => t.eligible);
+  // Rows each group covers, for the Analysis panel's cards (not on a past version).
+  const groupRows = useGroupRowCounts(dashboard && dashboardId ? dashboardId : undefined, groupsApi.groups, !asOfVersionId);
   const annotationView = useMemo(
     () => withShared(annotationsState.annotations, annotationTablesState.shared),
     [annotationsState.annotations, annotationTablesState.shared],
@@ -959,8 +964,20 @@ const EditorApp: React.FC = () => {
   useEffect(() => {
     if (annotationsState.loaded) syncAnnotationGroups(annotationView);
   }, [annotationsState.loaded, annotationView, syncAnnotationGroups]);
+  // One grouping source at a time: hand-made groups are labels of "My selections".
+  const groupingSource = useGroupingSource({
+    groupsApi,
+    own: annotationsState,
+    tables: annotationTablesState,
+    view: annotationView,
+  });
   // "Compare in the charts" on a label column arms Analysis, coloured by its groups.
-  useArmAnalysisOnCompare(annotationView?.activeColumnId, annotationsState.loaded, groupsApi);
+  useArmAnalysisOnCompare(
+    annotationView?.activeColumnId,
+    annotationsState.loaded,
+    groupsApi,
+    groupingSource.quietColumn,
+  );
   const annotationPins = useMemo(
     () => (timeTravelling ? dataPinBody({ asOfVersionId, pins: dataPins }) : null),
     [timeTravelling, asOfVersionId, dataPins],
@@ -987,7 +1004,7 @@ const EditorApp: React.FC = () => {
   const labelColumnChoices = useMemo(
     () =>
       (annotationView?.columns ?? []).map((c) => {
-        const budget = annotationColumnBudget(c, groupsApi.groups);
+        const budget = annotationColumnBudget(c);
         return {
           id: c.id,
           name: c.name,
@@ -996,20 +1013,15 @@ const EditorApp: React.FC = () => {
           scope: labelScope(c, annotationStorage ?? 'browser'),
         };
       }),
-    [annotationView, groupsApi.groups, annotationStorage],
+    [annotationView, annotationStorage],
   );
-  const { setAnnotations: setOwnAnnotations, annotations: ownAnnotations } = annotationsState;
-  const pickLabelColumn = useCallback(
-    (id: string | null) => {
-      setOwnAnnotations({ ...(ownAnnotations ?? emptyAnnotations()), activeColumnId: id });
-    },
-    [ownAnnotations, setOwnAnnotations],
-  );
+  const pickLabelColumn = groupingSource.pickLabelColumn;
 
   const saveGroupApi = useMemo(
     () => ({
-      groups: groupsApi.groups,
-      createGroup: groupsApi.createGroupFromFilter,
+      groups: groupingSource.namingGroups,
+      createGroup: groupingSource.createGroup,
+      failureReason: groupingSource.createFailure,
       clearSelection: handleFilterChange,
       // "Engaged" spans both ways into analysis: the panel being open (the user
       // is looking for where to act) and a grouping mode being on (the
@@ -1018,8 +1030,9 @@ const EditorApp: React.FC = () => {
       analysisEngaged: analysisArmed || groupsApi.colorBy.kind !== 'none',
     }),
     [
-      groupsApi.groups,
-      groupsApi.createGroupFromFilter,
+      groupingSource.namingGroups,
+      groupingSource.createGroup,
+      groupingSource.createFailure,
       handleFilterChange,
       analysisArmed,
       groupsApi.colorBy.kind,
@@ -2120,6 +2133,22 @@ const EditorApp: React.FC = () => {
     userActedRef.current = false;
   }
 
+  // Reset sits in the Analysis panel's header: every analysis mode back to
+  // defaults, and no grouping source. The labels themselves are kept.
+  const analysisHasSource = labelColumnChoices.some((l) => l.active);
+  const canResetAnalysisNow = canResetAnalysis({
+    colorBy: groupsApi.colorBy,
+    compareInCards: groupsApi.compareInCards,
+    displayMode: groupsApi.displayMode,
+    showOther: groupsApi.showOther,
+    showOverall: groupsApi.showOverall,
+    hasSource: analysisHasSource,
+  });
+  const resetAnalysis = () => {
+    groupsApi.resetAnalysis();
+    if (analysisHasSource) pickLabelColumn?.(null);
+  };
+
   // The Grouping panel's body, mounted in the header popover (mirrors App.tsx).
   const groupsSection = (
     <SelectionGroupsPanel
@@ -2129,10 +2158,14 @@ const EditorApp: React.FC = () => {
       colorBy={groupsApi.colorBy}
       colorByColumns={colorByColumns}
       compareInCards={groupsApi.compareInCards}
-      onCreateGroup={groupsApi.createGroupFromFilter}
+      onCreateGroup={groupingSource.createGroup}
+      createFailure={groupingSource.createFailure}
+      namingGroups={groupingSource.namingGroups}
+      notice={groupingSource.notice}
+      onDismissNotice={groupingSource.dismissNotice}
       onClearSelection={handleFilterChange}
-      onUpdateGroup={groupsApi.updateGroup}
-      onDeleteGroup={groupsApi.deleteGroup}
+      onUpdateGroup={groupingSource.updateGroup}
+      onDeleteGroup={groupingSource.deleteGroup}
       onToggleGroupFilter={groupsApi.toggleGroupFilter}
       onColorByChange={groupsApi.setColorBy}
       onCompareInCardsChange={groupsApi.setCompareInCards}
@@ -2142,9 +2175,11 @@ const EditorApp: React.FC = () => {
       onShowOtherChange={groupsApi.setShowOther}
       showOverall={groupsApi.showOverall}
       onShowOverallChange={groupsApi.setShowOverall}
-      onResetAnalysis={groupsApi.resetAnalysis}
       labelColumns={labelColumnChoices}
       onPickLabelColumn={pickLabelColumn}
+      onOpenMetadata={() => handleMetadataOpenChange(true)}
+      groupRows={groupRows}
+      onFocusTile={(id) => void focusSpotlightTile(id)}
     />
   );
 
@@ -2886,6 +2921,8 @@ const EditorApp: React.FC = () => {
           armed={analysisArmed}
           onToggle={handleAnalysisToggle}
           pushesContent={!isNarrow}
+          onReset={resetAnalysis}
+          canReset={canResetAnalysisNow}
         >
           {groupsSection}
         </GroupingHeaderControl>
@@ -2912,7 +2949,6 @@ const EditorApp: React.FC = () => {
             sharing={annotationTablesState}
             pins={annotationPins}
             state={annotationsState}
-            groups={groupsApi.groups}
             onDataWritten={() => setPlotThemeTick((t) => t + 1)}
           />
         </MetadataHeaderControl>

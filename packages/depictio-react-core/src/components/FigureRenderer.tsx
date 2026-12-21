@@ -714,10 +714,18 @@ const FigureRenderer: React.FC<FigureRendererProps> = ({
     />
   ) : null;
   // Pooled for the Analysis panel, only while groups are asked for and the
-  // server has answered for them. A column override is a different question.
+  // server has answered for them. Under a column override the question is
+  // whether the server recoloured by that column.
   useReportGroupReach(
     metadata.index,
-    groupRender?.colorByGroup && (splitting || groupStatus) ? splitting || groupColored : null,
+    groupRender?.colorByGroup
+      ? splitting || groupStatus
+        ? splitting || groupColored
+        : null
+      : groupRender?.colorByColumn && renderMeta
+        ? Boolean(renderMeta.column_colored)
+        : null,
+    { title: metadata.title, noun: 'figure', mode: splitting ? 'split' : 'colours' },
   );
 
   // Publish the sample/full state so the chrome can render the "load all points"

@@ -44,6 +44,16 @@ export interface SelectionGroup {
   annotationLabel?: string;
 }
 
+/** What a label group remembers of itself while its column is not the grouping
+ *  source: its colour and whether it filters. Keyed by `labelGroupKey`, so
+ *  picking the column again brings both back (#1613). */
+export interface LabelStyle {
+  color: string;
+  filterActive: boolean;
+  createdAt?: number;
+}
+export type LabelStyles = Record<string, LabelStyle>;
+
 /** Payload sent to the figure render endpoint when "color by group" is on. */
 export interface GroupRenderDef {
   name: string;
@@ -174,16 +184,20 @@ export function useGroupingColorVar(): string {
  *  action) so the wording can't drift between them. */
 export const GROUP_SAVE_ERROR = `Couldn't save this selection as a group — it may exceed the ${MAX_GROUP_VALUES.toLocaleString()}-value cap.`;
 
+/** What "Break cards down by group" is until the reader chooses. */
+export const CARDS_DEFAULT = true;
+
 const STORAGE_PREFIX = 'depictio:selection-groups:';
-const STORAGE_VERSION = 2;
+const STORAGE_VERSION = 3;
 
 export interface SelectionGroupsPayload {
   version: number;
   groups: SelectionGroup[];
   /** Dashboard-global "Color by" state, persisted alongside the groups. */
   colorBy: ColorByState;
-  /** Global "compare groups in cards" toggle. */
-  compareInCards: boolean;
+  /** "Break cards down by group". Absent means the reader never chose, which
+   *  reads as ON (see `cardsDefault`); an explicit false is kept. */
+  compareInCards?: boolean;
   /** Overlay vs small-multiples display for the "Color by" override.
    *  Additive to v2: absent in older payloads, read as "color". */
   displayMode: GroupingDisplay;
@@ -201,11 +215,31 @@ export interface SelectionGroupsPayload {
    *  (`labelGroupKey`), until the label column is picked again. The labels
    *  themselves stay in the Metadata panel. Additive to v2: absent means none. */
   hiddenLabels?: string[];
+  /** Colour and filter toggle of every label group seen, so a column that is
+   *  picked again (one grouping source at a time, #1613) looks as it was left.
+   *  Additive to v2: absent means none. */
+  labelStyles?: LabelStyles;
 }
 
 /** The key a label group is hidden under: its label column and its label. */
 export function labelGroupKey(columnId: string, label: string): string {
   return `${columnId}\u0000${label}`;
+}
+
+function parseLabelStyles(raw: unknown): LabelStyles {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+  const out: LabelStyles = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'object' || value === null) continue;
+    const v = value as Record<string, unknown>;
+    if (typeof v.color !== 'string') continue;
+    out[key] = {
+      color: v.color,
+      filterActive: v.filterActive === true,
+      ...(typeof v.createdAt === 'number' ? { createdAt: v.createdAt } : {}),
+    };
+  }
+  return out;
 }
 
 function parseColorBy(raw: unknown): ColorByState {
@@ -387,7 +421,7 @@ export function readSelectionGroups(dashboardId: string): SelectionGroupsPayload
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const version = parsed?.version;
-    if (version !== 1 && version !== STORAGE_VERSION) return null;
+    if (version !== 1 && version !== 2 && version !== STORAGE_VERSION) return null;
     if (!Array.isArray(parsed.groups)) return null;
     const groups = (parsed.groups as unknown[]).filter(
       (g): g is SelectionGroup =>
@@ -411,7 +445,12 @@ export function readSelectionGroups(dashboardId: string): SelectionGroupsPayload
       version: STORAGE_VERSION,
       groups,
       colorBy,
-      compareInCards: version === 1 ? false : Boolean(parsed.compareInCards),
+      // Versions 1 and 2 wrote this flag for everyone, `false` included, so a
+      // stored false there cannot be told from "never touched": only v3 keeps
+      // a choice. The control sat in a corner of the panel, so reading the
+      // old false as unset is the likelier truth.
+      compareInCards:
+        version === STORAGE_VERSION && typeof parsed.compareInCards === 'boolean' ? parsed.compareInCards : undefined,
       displayMode: parsed.displayMode === 'facet' ? 'facet' : 'color',
       showOther: parsed.showOther !== false,
       showOverall: parsed.showOverall !== false,
@@ -419,6 +458,7 @@ export function readSelectionGroups(dashboardId: string): SelectionGroupsPayload
       hiddenLabels: Array.isArray(parsed.hiddenLabels)
         ? (parsed.hiddenLabels as unknown[]).filter((k): k is string => typeof k === 'string')
         : [],
+      labelStyles: parseLabelStyles(parsed.labelStyles),
     };
   } catch {
     return null;
@@ -429,18 +469,25 @@ export function writeSelectionGroups(
   dashboardId: string,
   groups: SelectionGroup[],
   colorBy: ColorByState,
-  compareInCards: boolean,
+  compareInCards: boolean | null,
   displayMode: GroupingDisplay = 'color',
   showOther = true,
   showOverall = true,
   analysisArmed = false,
   hiddenLabels: string[] = [],
+  labelStyles: LabelStyles = {},
 ): void {
   try {
     const key = STORAGE_PREFIX + dashboardId;
     // Armed-with-nothing-else is still worth keeping: arming the mode and then
     // switching tab before saving a group is an ordinary flow.
-    if (groups.length === 0 && colorBy.kind === 'none' && !compareInCards && !analysisArmed) {
+    if (
+      groups.length === 0 &&
+      colorBy.kind === 'none' &&
+      compareInCards === null &&
+      !analysisArmed &&
+      Object.keys(labelStyles).length === 0
+    ) {
       window.localStorage.removeItem(key);
       return;
     }
@@ -450,12 +497,13 @@ export function writeSelectionGroups(
         version: STORAGE_VERSION,
         groups,
         colorBy,
-        compareInCards,
+        ...(compareInCards !== null ? { compareInCards } : {}),
         displayMode,
         showOther,
         showOverall,
         analysisArmed,
         ...(hiddenLabels.length > 0 ? { hiddenLabels } : {}),
+        ...(Object.keys(labelStyles).length > 0 ? { labelStyles } : {}),
       }),
     );
   } catch {

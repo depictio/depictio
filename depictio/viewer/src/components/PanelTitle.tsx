@@ -14,7 +14,9 @@ export const PanelTitle: React.FC<{
   title: string;
   subtitle: string;
   count?: string | null;
-}> = ({ icon, title, subtitle, count }) => (
+  /** A control at the end of the row (the Analysis panel's Reset). */
+  action?: React.ReactNode;
+}> = ({ icon, title, subtitle, count, action }) => (
   <div className="dc-ph">
     <span className="dc-ph-tile" aria-hidden>
       <Icon icon={icon} width={20} height={20} />
@@ -24,6 +26,7 @@ export const PanelTitle: React.FC<{
       <span className="dc-ph-sub">{subtitle}</span>
     </span>
     {count ? <span className="dc-ph-pill">{count}</span> : null}
+    {action}
   </div>
 );
 

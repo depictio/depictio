@@ -43,20 +43,39 @@ const PendingGroupForm: React.FC<{
   /** Stored metadata, to name the source tile in the read-out. */
   components: StoredMetadata[];
   groups: SelectionGroup[];
-  /** The app's `createGroupFromFilter` — null when the selection can't become
-   *  a group (over the value cap, no resolvable column). */
-  onCreateGroup: (filter: InteractiveFilter, name: string, color: string) => SelectionGroup | null;
+  /** The app's group creation — null when the selection can't become a group
+   *  (over the value cap, no resolvable column, a refused shared save). A
+   *  promise when the answer comes from the server. */
+  onCreateGroup: (
+    filter: InteractiveFilter,
+    name: string,
+    color: string,
+  ) => SelectionGroup | null | Promise<SelectionGroup | null>;
+  /** Why the last create failed, when there is a specific reason. */
+  failureReason?: () => string | null;
+  /** Where the group goes: the label column it becomes a label of, said under
+   *  the button so a save never surprises (and a switch of source is named). */
+  destination?: string | null;
   /** Called with the emptied source filter after a save, freeing the
    *  `(index, source)` slot for the next selection. */
   onClearSelection: (filter: InteractiveFilter) => void;
-}> = ({ candidates, components, groups, onCreateGroup, onClearSelection }) => {
+}> = ({
+  candidates,
+  components,
+  groups,
+  onCreateGroup,
+  failureReason,
+  destination,
+  onClearSelection,
+}) => {
   const [sourceKey, setSourceKey] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState<string | null>(null);
   // The selection a refusal belongs to, rather than a bare flag: the user
   // answers "too many values" by lassoing a smaller cohort, and the warning
   // has to clear itself the moment they do.
-  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<{ key: string; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
   const groupingColor = useGroupingColor();
   const groupingColorVar = useGroupingColorVar();
 
@@ -71,11 +90,14 @@ const PendingGroupForm: React.FC<{
 
   const key = selectionKey(selected);
 
-  const save = () => {
-    const created = onCreateGroup(selected, name.trim() || placeholder, effectiveColor);
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    const created = await onCreateGroup(selected, name.trim() || placeholder, effectiveColor);
+    setSaving(false);
     if (!created) {
       // Keep the selection so the user can retry or shrink it.
-      setErrorKey(key);
+      setErrorKey({ key, text: failureReason?.() ?? GROUP_SAVE_ERROR });
       return;
     }
     setErrorKey(null);
@@ -177,9 +199,9 @@ const PendingGroupForm: React.FC<{
           <GroupColorSwatches value={effectiveColor} onSelect={setColor} />
         </Stack>
 
-        {errorKey === key && (
+        {errorKey?.key === key && (
           <Text size="sm" c="red" className="dc-ap-error">
-            {GROUP_SAVE_ERROR}
+            {errorKey.text}
           </Text>
         )}
 
@@ -189,6 +211,7 @@ const PendingGroupForm: React.FC<{
           fullWidth
           color={groupingColor}
           leftSection={<Icon icon="mdi:select-group" width={14} height={14} />}
+          loading={saving}
           onClick={save}
           data-testid="save-selection-as-group"
         >
@@ -196,6 +219,11 @@ const PendingGroupForm: React.FC<{
               (chrome/SaveGroupAction) — one action, one name. */}
           Save group
         </Button>
+        {destination && (
+          <Text size="xs" c="dimmed" className="dc-ap-meta" data-testid="pending-group-destination">
+            {destination}
+          </Text>
+        )}
       </Stack>
     </Paper>
   );

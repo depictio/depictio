@@ -1,7 +1,8 @@
 import './panelAccents.css';
 import './panelsPhone.css';
 import React from 'react';
-import { Drawer } from '@mantine/core';
+import { Button, Drawer, Tooltip } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import {
   ANALYSIS_PANEL_TOGGLE_EVENT,
   ChromeButton,
@@ -81,6 +82,11 @@ const GroupingHeaderControl: React.FC<{
    *  does not work yet): the button is then disabled with this as its
    *  tooltip, and the panel never opens. */
   unavailable?: string | null;
+  /** Back to defaults: no colouring, overlay, no card comparison, no grouping
+   *  source. Labels are kept. Shown in the panel's header. */
+  onReset?: () => void;
+  /** Whether there is anything to reset (the button is off otherwise). */
+  canReset?: boolean;
 }> = ({
   groupCount,
   colorBy,
@@ -91,6 +97,8 @@ const GroupingHeaderControl: React.FC<{
   pushesContent,
   children,
   unavailable = null,
+  onReset,
+  canReset = true,
 }) => {
   // Tell the dashboard grid the content column is about to lose (or regain)
   // this much width, so it re-lays out and pumps resize events for the length
@@ -178,7 +186,34 @@ const GroupingHeaderControl: React.FC<{
             icon="mdi:select-group"
             title="Analysis"
             subtitle="Save selections as groups, colour or split figures"
-            count={groupCount > 0 ? `${groupCount} group${groupCount === 1 ? '' : 's'}` : null}
+            // The pill counts groups: under a column colouring it would describe
+            // something the panel is not showing.
+            count={groupCount > 0 && colorBy.kind !== 'column' ? `${groupCount} group${groupCount === 1 ? '' : 's'}` : null}
+            action={
+              onReset ? (
+                <Tooltip
+                  label="Back to defaults: no colouring, overlay display, no card comparison, no grouping source. Your labels are kept."
+                  withArrow
+                  multiline
+                  w={260}
+                  openDelay={400}
+                  zIndex={Z_LAYERS.tooltip + 1}
+                >
+                  <Button
+                    className="dc-ap-reset"
+                    size="compact-sm"
+                    variant="subtle"
+                    color="gray"
+                    disabled={!canReset}
+                    onClick={onReset}
+                    leftSection={<Icon icon="mdi:restore" width={14} height={14} />}
+                    data-testid="analysis-reset"
+                  >
+                    Reset
+                  </Button>
+                </Tooltip>
+              ) : null
+            }
           />
         }
         data-testid="analysis-panel"

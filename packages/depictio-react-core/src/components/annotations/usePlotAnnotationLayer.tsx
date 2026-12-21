@@ -68,24 +68,53 @@ const NO_STATS: Record<string, AnnotationStats> = {};
 type PlotlyTarget = Parameters<typeof Plotly.relayout>[0];
 
 /** Wipe a drawn lasso/box and un-dim every trace. Best effort: the graph div
- *  may have unmounted between scheduling and running. */
+ *  may have unmounted, or be in the middle of a redraw, between scheduling and
+ *  running.
+ *
+ *  Saving a lasso as a group clears the selection while the figure refetches
+ *  and redraws. A `relayout({selections})` and a `restyle` fired into a div
+ *  Plotly has not finished (or has just emptied) reach its `reselect` with a
+ *  trace that is not in `_fullData` yet, a TypeError no `.catch` sees. So: do
+ *  nothing on a div that is not drawn, touch `selections` only when there are
+ *  some, and restyle after the relayout settled, on what is then in the div. */
 export function clearDrawnSelection(gd: HTMLElement | null): void {
   if (!gd) return;
+  type Drawn = {
+    _fullLayout?: unknown;
+    _fullData?: unknown[];
+    layout?: { selections?: unknown[] };
+    data?: unknown[];
+  };
+  const drawn = (): Drawn | null => {
+    const g = gd as unknown as Drawn;
+    return g._fullLayout && Array.isArray(g._fullData) && gd.isConnected ? g : null;
+  };
   try {
     // Casts: @types/plotly.js wants Plotly types on gd but the wrapper
     // exposes a regular HTMLElement that Plotly accepts at runtime; and
     // `selections` / `selectedpoints` aren't in the typed layout/style
     // surface but Plotly accepts them as a known clear-state idiom.
     const target = gd as unknown as PlotlyTarget;
-    Plotly.relayout(target, { selections: null } as Partial<Plotly.Layout>).catch(() => {});
-    const data = (gd as unknown as { data?: unknown[] }).data;
-    const traceCount = Array.isArray(data) ? data.length : 0;
-    if (traceCount > 0) {
-      const indices = Array.from({ length: traceCount }, (_, i) => i);
-      Plotly.restyle(target, { selectedpoints: [null] } as Partial<Plotly.PlotData>, indices).catch(
-        () => {},
-      );
-    }
+    const g = drawn();
+    if (!g) return;
+    const hasShapes = Array.isArray(g.layout?.selections) && g.layout.selections.length > 0;
+    const relayout = hasShapes
+      ? Plotly.relayout(target, { selections: null } as Partial<Plotly.Layout>)
+      : Promise.resolve();
+    void relayout
+      .catch(() => {})
+      .then(() => {
+        const now = drawn();
+        const traceCount = Array.isArray(now?.data) ? now.data.length : 0;
+        if (!now || traceCount === 0 || (now._fullData?.length ?? 0) < traceCount) return;
+        const indices = Array.from({ length: traceCount }, (_, i) => i);
+        return Plotly.restyle(
+          target,
+          { selectedpoints: [null] } as Partial<Plotly.PlotData>,
+          indices,
+        ).catch(() => {});
+      })
+      .catch(() => {});
   } catch {
     // best-effort
   }

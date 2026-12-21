@@ -148,8 +148,6 @@ export interface AnnotationPanelProps {
   /** Data pins of a past-version view, or null on a live view. */
   pins: DataPinFields | null;
   state: DashboardAnnotationsState;
-  /** Every group on the dashboard, for the 24-group budget. */
-  groups: SelectionGroup[];
   /** A real write landed: re-render the dashboard. */
   onDataWritten: () => void;
   /** Tables a comparison's measure may come from. */
@@ -171,7 +169,6 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
   sharing,
   pins,
   state,
-  groups,
   onDataWritten,
   measureCollections = [],
 }) => {
@@ -1167,7 +1164,7 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
   const colDefs = useMemo<ColDef<GridRow>[]>(
     () => {
       const labelCols = (bound?.columns ?? []).map<ColDef<GridRow>>((c) => {
-        const budget = annotationColumnBudget(c, groups);
+        const budget = annotationColumnBudget(c);
         const kind: LabelColumnKind = c.shared
           ? canShare
             ? 'shared'
@@ -1253,7 +1250,6 @@ const AnnotationPanel: React.FC<AnnotationPanelProps> = ({
       setLabelCell,
       setTableCell,
       cellEdits,
-      groups,
       table,
       pinned,
       writeBlocked,

@@ -10,8 +10,10 @@ import {
 import type { DashboardAnnotations } from 'depictio-react-core';
 
 /** Where a reader's annotations are kept: the account for a signed-in
- *  account (and single-user mode), the browser for a temporary or anonymous one. */
-export type AnnotationStorage = 'account' | 'browser';
+ *  account (and single-user mode), the browser for a temporary or anonymous one,
+ *  and nowhere ('memory') in an offline file, which has no server and must not
+ *  write to the reader's browser: what they group lasts until the page closes. */
+export type AnnotationStorage = 'account' | 'browser' | 'memory';
 
 export interface DashboardAnnotationsState {
   annotations: DashboardAnnotations | null;
@@ -59,6 +61,11 @@ export function useDashboardAnnotations(
     setState(null);
     latest.current = null;
     if (!scopeId || !storage) return;
+    if (storage === 'memory') {
+      setBrowserUnavailable(false);
+      setLoaded(true);
+      return;
+    }
     if (storage === 'browser') {
       const read = readBrowserAnnotations(scopeId);
       setBrowserUnavailable(!read.ok);
@@ -139,7 +146,7 @@ export function useDashboardAnnotations(
     (next: DashboardAnnotations | null) => {
       latest.current = next;
       setState(next);
-      if (!scopeId || !storage) return;
+      if (!scopeId || !storage || storage === 'memory') return;
       if (storage === 'browser') {
         setBrowserUnavailable(!writeBrowserAnnotations(scopeId, next));
         return;

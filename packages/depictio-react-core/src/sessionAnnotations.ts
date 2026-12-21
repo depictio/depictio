@@ -134,10 +134,10 @@ export const LABEL_SCOPE: Record<LabelScope, { icon: string; short: string; tip:
 /** Scope of a label column given where the reader's own labels are stored. */
 export function labelScope(
   column: Pick<AnnotationColumn, 'local' | 'shared'>,
-  storage: 'account' | 'browser',
+  storage: 'account' | 'browser' | 'memory',
 ): LabelScope {
   if (column.shared) return 'shared';
-  if (column.local || storage === 'browser') return 'browser';
+  if (column.local || storage !== 'account') return 'browser';
   return 'account';
 }
 

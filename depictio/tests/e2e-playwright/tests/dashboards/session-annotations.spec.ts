@@ -287,10 +287,13 @@ test.describe("Session labels", () => {
     await page.locator("[data-testid='analysis-button']").click();
     await expect(page.locator("[data-testid='metadata-panel']")).toBeHidden();
     const analysis = page.getByRole("dialog", { name: /^Analysis/ });
+    // The groups live under "Colour by: Groups"; choosing it again is harmless.
+    await analysis.locator("[data-testid='analysis-colour-by']").getByText("Groups", { exact: true }).click();
     await expect(analysis).toContainText("responder");
     await expect(analysis).toContainText("non-responder");
     // Said once at the top: the comparison is the reader's own, never saved.
-    await expect(analysis.locator("[data-testid='analysis-temporary-note']")).toContainText("Temporary view");
+    await expect(analysis.locator("[data-testid='analysis-temporary-note']")).toContainText("Switching keeps every set");
+    await expect(analysis.locator("[data-testid='analysis-temporary-info']")).toHaveAttribute("aria-label", /Temporary view/);
     await expect(page.locator("[data-testid='analysis-tabs']")).toHaveCount(0);
 
     // Account storage: a reload (a fresh read) brings them back.

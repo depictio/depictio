@@ -5,16 +5,17 @@ import type { DashboardAnnotations } from '../sessionAnnotations';
 import type { BulkComputeOptions, InteractiveFilter } from '../api';
 import type { GroupSummaryRow } from '../components/interactive/ActiveFilterSummary';
 import {
+  CARDS_DEFAULT,
   COLOR_BY_NONE,
-  groupFromSelectionFilter,
   groupsRenderPayload,
   groupsToFilters,
   labelGroupKey,
-  nextGroupColor,
   readSelectionGroups,
   uniqueGroupName,
   writeSelectionGroups,
   type ColorByState,
+  type LabelStyle,
+  type LabelStyles,
   type GroupingDisplay,
   type GroupRenderDef,
   type SelectionGroup,
@@ -25,9 +26,22 @@ import {
  * editor roots so both apps see the same groups (they share the localStorage
  * key). Groups are annotation state: they sit *next to* the filter list, and
  * the roots compose `groupFilters` into the fetch-bound list themselves.
+ *
+ * One grouping source at a time (#1613): `groups` are the labels of the active
+ * label column, derived from it. Hand-made groups are labels of the "My
+ * selections" column (`mySelections.ts`), written by the roots, not held here.
+ * What this hook keeps is how each label looks (colour, filter toggle), by
+ * `labelGroupKey`, so a column picked again is as it was left.
  */
 export interface SelectionGroupsApi {
+  /** The groups of the active label column. */
   groups: SelectionGroup[];
+  /** Hand-made groups stored by an earlier version, not yet turned into labels
+   *  of "My selections", or that could not be (no table, no values, over a
+   *  budget). They keep filtering as they were. */
+  legacyGroups: SelectionGroup[];
+  /** How each label group looks, kept while its column is not the source. */
+  labelStyles: LabelStyles;
   /** Dashboard-global "Color by": nothing, the saved groups, or a column. */
   colorBy: ColorByState;
   /** Global "compare groups in cards" toggle. */
@@ -42,20 +56,26 @@ export interface SelectionGroupsApi {
    *  tab switch is a full page navigation: local state would drop the mode on
    *  every tab the groups themselves survive into. */
   analysisArmed: boolean;
-  /** Snapshot a selection filter into a new group. Returns the created group,
-   *  or null when the filter isn't usable (empty, oversized, no column). */
-  createGroupFromFilter: (
-    filter: InteractiveFilter,
-    name: string,
-    color?: string,
-  ) => SelectionGroup | null;
-  /** Patch a group's name and/or color (empty/absent fields are ignored). */
+  /** Set (or keep) the colour and filter toggle a label group starts with. */
+  setLabelStyle: (columnId: string, label: string, style: Partial<LabelStyle>) => void;
+  /** Drop what is remembered of a label (its group was deleted for good). */
+  forgetLabelStyle: (columnId: string, label: string) => void;
+  /** The earlier groups `ids` are now labels (not yet kept for good): they stop
+   *  filtering and drawing, and how they looked is remembered. The other earlier
+   *  groups are left as they are. They stay in storage until `releaseLegacy`,
+   *  so a reload before the labels are saved converts them again. */
+  adoptLegacy: (styles: LabelStyles, ids: readonly string[]) => void;
+  /** The labels of the adopted groups are saved: drop those groups from storage. */
+  releaseLegacy: () => void;
+  /** Patch a group's color (a label's name is renamed in its column, not here). */
   updateGroup: (id: string, patch: { name?: string; color?: string }) => void;
-  deleteGroup: (id: string) => void;
+  /** Remove a group from the analysis. A label group is hidden until its column
+   *  is picked again, unless `hide` is false (its label is gone for good). */
+  deleteGroup: (id: string, opts?: { hide?: boolean }) => void;
   toggleGroupFilter: (id: string) => void;
   /** Replace the groups derived from session annotations with those of
-   *  `annotations` (null: none). Lasso and table groups are left alone; a
-   *  label keeps its colour and filter toggle. A no-op when nothing changes. */
+   *  `annotations` (null: none); a label keeps its colour and filter toggle,
+   *  also across a switch to another column and back. A no-op when nothing changes. */
   syncAnnotationGroups: (annotations: DashboardAnnotations | null) => void;
   /** Turn off every group's filter participation (dashboard "Reset all"). */
   deactivateAllGroupFilters: () => void;
@@ -90,10 +110,14 @@ export interface SelectionGroupsApi {
  *  disagree on what "no stored payload" means. */
 function hydrate(dashboardId: string | undefined) {
   const stored = dashboardId ? readSelectionGroups(dashboardId) : null;
+  const all = stored?.groups ?? [];
   return {
-    groups: stored?.groups ?? [],
+    groups: all.filter((g) => g.annotationColumnId),
+    legacy: all.filter((g) => !g.annotationColumnId),
+    labelStyles: stored?.labelStyles ?? {},
     colorBy: stored?.colorBy ?? COLOR_BY_NONE,
-    compareInCards: stored?.compareInCards ?? false,
+    // null: never chosen, so the default (on) applies and nothing is stored.
+    cardsChoice: stored?.compareInCards ?? null,
     displayMode: stored?.displayMode ?? ('color' as GroupingDisplay),
     showOther: stored?.showOther ?? true,
     showOverall: stored?.showOverall ?? true,
@@ -107,8 +131,17 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
   // localStorage payload).
   const [initial] = useState(() => hydrate(dashboardId));
   const [groups, setGroups] = useState<SelectionGroup[]>(initial.groups);
+  const [legacyGroups, setLegacyGroups] = useState<SelectionGroup[]>(initial.legacy);
+  // Earlier groups already turned into labels, kept in storage until those
+  // labels are durable (see `releaseLegacy`).
+  const [adoptedLegacy, setAdoptedLegacy] = useState<SelectionGroup[]>([]);
+  const legacyRef = useRef(legacyGroups);
+  legacyRef.current = legacyGroups;
+  const [labelStyles, setLabelStyles] = useState<LabelStyles>(initial.labelStyles);
   const [colorBy, setColorByState] = useState<ColorByState>(initial.colorBy);
-  const [compareInCards, setCompareInCardsState] = useState<boolean>(initial.compareInCards);
+  const [cardsChoice, setCardsChoice] = useState<boolean | null>(initial.cardsChoice);
+  const compareInCards = cardsChoice ?? CARDS_DEFAULT;
+  const setCompareInCardsState = setCardsChoice;
   const [displayMode, setDisplayModeState] = useState<GroupingDisplay>(initial.displayMode);
   const [showOther, setShowOtherState] = useState<boolean>(initial.showOther);
   const [showOverall, setShowOverallState] = useState<boolean>(initial.showOverall);
@@ -135,8 +168,11 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     idRef.current = dashboardId;
     const next = hydrate(dashboardId);
     setGroups(next.groups);
+    setLegacyGroups(next.legacy);
+    setAdoptedLegacy([]);
+    setLabelStyles(next.labelStyles);
     setColorByState(next.colorBy);
-    setCompareInCardsState(next.compareInCards);
+    setCardsChoice(next.cardsChoice);
     setDisplayModeState(next.displayMode);
     setShowOtherState(next.showOther);
     setShowOverallState(next.showOverall);
@@ -151,21 +187,25 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     if (!dashboardId || hydratedFor !== dashboardId) return;
     writeSelectionGroups(
       dashboardId,
-      groups,
+      [...legacyGroups, ...adoptedLegacy, ...groups],
       colorBy,
-      compareInCards,
+      cardsChoice,
       displayMode,
       showOther,
       showOverall,
       analysisArmed,
       hiddenLabels,
+      labelStyles,
     );
   }, [
     dashboardId,
     hydratedFor,
     groups,
+    legacyGroups,
+    adoptedLegacy,
+    labelStyles,
     colorBy,
-    compareInCards,
+    cardsChoice,
     displayMode,
     showOther,
     showOverall,
@@ -173,47 +213,85 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     hiddenLabels,
   ]);
 
-  // Mirror of `groups` so `createGroupFromFilter` can build the group outside
-  // the state updater (updaters are double-invoked under StrictMode and must
-  // stay pure — id generation isn't).
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
 
-  const createGroupFromFilter = useCallback(
-    (filter: InteractiveFilter, name: string, color?: string): SelectionGroup | null => {
-      const created = groupFromSelectionFilter(
-        filter,
-        // Names are identity on the wire (server dedups by name) — suffix
-        // rather than let a duplicate silently vanish from coloring/compare.
-        uniqueGroupName(name, groupsRef.current),
-        color ?? nextGroupColor(groupsRef.current),
-      );
-      if (created) setGroups((prev) => [...prev, created]);
-      return created;
+  // What each label group looks like is remembered as it changes (a colour
+  // pick, a filter toggle), so picking its column again restores it.
+  useEffect(() => {
+    setLabelStyles((prev) => {
+      let next = prev;
+      for (const g of groups) {
+        if (!g.annotationColumnId) continue;
+        const key = labelGroupKey(g.annotationColumnId, g.annotationLabel ?? g.name);
+        const seen = prev[key];
+        if (
+          seen &&
+          seen.color === g.color &&
+          seen.filterActive === g.filterActive &&
+          seen.createdAt === g.createdAt
+        ) {
+          continue;
+        }
+        if (next === prev) next = { ...prev };
+        next[key] = { color: g.color, filterActive: g.filterActive, createdAt: g.createdAt };
+      }
+      return next;
+    });
+  }, [groups]);
+
+  const setLabelStyle = useCallback(
+    (columnId: string, label: string, style: Partial<LabelStyle>) => {
+      const key = labelGroupKey(columnId, label);
+      setLabelStyles((prev) => {
+        const before = prev[key];
+        return {
+          ...prev,
+          [key]: {
+            color: style.color ?? before?.color ?? '',
+            filterActive: style.filterActive ?? before?.filterActive ?? false,
+            ...(before?.createdAt !== undefined ? { createdAt: before.createdAt } : {}),
+          },
+        };
+      });
     },
     [],
   );
 
-  const updateGroup = useCallback((id: string, patch: { name?: string; color?: string }) => {
-    // Renames go through the same uniqueness rule as creation (see above).
-    const name = patch.name?.trim()
-      ? uniqueGroupName(patch.name, groupsRef.current, id)
-      : undefined;
-    const color = patch.color;
-    if (!name && !color) return;
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === id ? { ...g, ...(name ? { name } : {}), ...(color ? { color } : {}) } : g,
-      ),
-    );
+  const forgetLabelStyle = useCallback((columnId: string, label: string) => {
+    const key = labelGroupKey(columnId, label);
+    setLabelStyles((prev) => {
+      if (!(key in prev)) return prev;
+      const { [key]: _gone, ...rest } = prev;
+      return rest;
+    });
   }, []);
 
-  const deleteGroup = useCallback((id: string) => {
-    // A label group's × removes it from the analysis like any group's, but
-    // its label lives in the Metadata panel, which this does not edit: the
-    // group is hidden until its label column is picked again.
+  const adoptLegacy = useCallback((styles: LabelStyles, ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    const taken = new Set(ids);
+    // Read from the ref, not inside an updater: updaters must stay pure.
+    const adopted = legacyRef.current.filter((g) => taken.has(g.id));
+    setLabelStyles((prev) => ({ ...prev, ...styles }));
+    if (adopted.length === 0) return;
+    setLegacyGroups((prev) => prev.filter((g) => !taken.has(g.id)));
+    setAdoptedLegacy((was) => [...was.filter((g) => !taken.has(g.id)), ...adopted]);
+  }, []);
+
+  const releaseLegacy = useCallback(() => setAdoptedLegacy((prev) => (prev.length > 0 ? [] : prev)), []);
+
+  const updateGroup = useCallback((id: string, patch: { color?: string }) => {
+    const color = patch.color;
+    if (!color) return;
+    setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, color } : g)));
+  }, []);
+
+  const deleteGroup = useCallback((id: string, opts?: { hide?: boolean }) => {
+    // A label group's × removes it from the analysis; for a column other than
+    // "My selections" its label lives in the Metadata panel, which this does
+    // not edit: the group is hidden until its label column is picked again.
     const target = groupsRef.current.find((g) => g.id === id);
-    if (target?.annotationColumnId) {
+    if (target?.annotationColumnId && opts?.hide !== false) {
       const key = labelGroupKey(target.annotationColumnId, target.annotationLabel ?? target.name);
       if (!hiddenRef.current.includes(key)) {
         hiddenRef.current = [...hiddenRef.current, key];
@@ -232,10 +310,17 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
   }, []);
 
   const toggleGroupFilter = useCallback((id: string) => {
-    setGroups((prev) =>
-      prev.map((g) => (g.id === id ? { ...g, filterActive: !g.filterActive } : g)),
-    );
+    const flip = (prev: SelectionGroup[]) =>
+      prev.some((g) => g.id === id)
+        ? prev.map((g) => (g.id === id ? { ...g, filterActive: !g.filterActive } : g))
+        : prev;
+    setGroups(flip);
+    setLegacyGroups(flip);
   }, []);
+
+  // Read by the sync, which must see a style set just before a label is written.
+  const stylesRef = useRef(labelStyles);
+  stylesRef.current = labelStyles;
 
   // The label column the last sync saw: picking a column (again) brings back
   // the label groups hidden from it. `undefined` until the first sync, so a
@@ -253,16 +338,18 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     // The stamp is taken outside the updater, which must stay pure.
     const now = Date.now();
     const hidden = new Set(hiddenRef.current);
+    const styles = stylesRef.current;
     setGroups((prev) => {
-      const next = deriveAnnotationGroups(annotations, prev, undefined, now, hidden);
+      const next = deriveAnnotationGroups(annotations, prev, undefined, now, hidden, styles);
       return sameGroups(prev, next) ? prev : next;
     });
   }, []);
 
   const deactivateAllGroupFilters = useCallback(() => {
-    setGroups((prev) =>
-      prev.some((g) => g.filterActive) ? prev.map((g) => ({ ...g, filterActive: false })) : prev,
-    );
+    const off = (prev: SelectionGroup[]) =>
+      prev.some((g) => g.filterActive) ? prev.map((g) => ({ ...g, filterActive: false })) : prev;
+    setGroups(off);
+    setLegacyGroups(off);
   }, []);
 
   const resetAnalysis = useCallback(() => {
@@ -271,18 +358,24 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     hiddenRef.current = [];
     setHiddenLabels([]);
     setColorByState(COLOR_BY_NONE);
-    setCompareInCardsState(false);
+    setCardsChoice(null);
     setDisplayModeState('color');
     setShowOtherState(true);
     setShowOverallState(true);
   }, []);
 
-  const groupFilters = useMemo(() => groupsToFilters(groups), [groups]);
-  const renderGroups = useMemo(() => groupsRenderPayload(groups), [groups]);
+  // Earlier hand-made groups keep filtering and colouring until they are
+  // turned into labels (or when the labels cannot be read to do so).
+  const effective = useMemo(
+    () => (legacyGroups.length > 0 ? [...legacyGroups, ...groups] : groups),
+    [legacyGroups, groups],
+  );
+  const groupFilters = useMemo(() => groupsToFilters(effective), [effective]);
+  const renderGroups = useMemo(() => groupsRenderPayload(effective), [effective]);
 
   const summaryRows = useMemo<GroupSummaryRow[]>(
     () =>
-      groups
+      effective
         .filter((g) => g.filterActive)
         .map((g) => ({
           id: g.id,
@@ -291,16 +384,16 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
           count: g.values.length,
           onClear: () => toggleGroupFilter(g.id),
         })),
-    [groups, toggleGroupFilter],
+    [effective, toggleGroupFilter],
   );
 
   const bulkOptions = useMemo<BulkComputeOptions | undefined>(
     () =>
-      // Suspended (not cleared) while coloring by a column: cards comparing
-      // selection groups under figures grouped by a different column would put
-      // two grouping semantics on screen at once. Leaving column mode resumes
-      // the comparison with its stored settings.
-      compareInCards && colorBy.kind !== 'column' && renderGroups.length > 0
+      // Only while colouring by groups: under a column, cards comparing
+      // selection groups beside figures grouped by another column would put two
+      // grouping semantics on screen at once, and with no colouring there is
+      // nothing to break down. The switch keeps its value meanwhile.
+      compareInCards && colorBy.kind === 'groups' && renderGroups.length > 0
         ? { groups: renderGroups, compareGroups: true, showOther, showOverall }
         : undefined,
     [compareInCards, colorBy.kind, renderGroups, showOther, showOverall],
@@ -309,13 +402,18 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
   return useMemo(
     () => ({
       groups,
+      legacyGroups,
+      labelStyles,
       colorBy,
       compareInCards,
       displayMode,
       showOther,
       showOverall,
       analysisArmed,
-      createGroupFromFilter,
+      setLabelStyle,
+      forgetLabelStyle,
+      adoptLegacy,
+      releaseLegacy,
       updateGroup,
       deleteGroup,
       toggleGroupFilter,
@@ -336,13 +434,18 @@ export function useSelectionGroups(dashboardId: string | undefined): SelectionGr
     }),
     [
       groups,
+      legacyGroups,
+      labelStyles,
       colorBy,
       compareInCards,
       displayMode,
       showOther,
       showOverall,
       analysisArmed,
-      createGroupFromFilter,
+      setLabelStyle,
+      forgetLabelStyle,
+      adoptLegacy,
+      releaseLegacy,
       updateGroup,
       deleteGroup,
       toggleGroupFilter,

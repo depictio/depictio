@@ -36,7 +36,6 @@ import {
   mergeFiltersBySource,
   withInteractiveDefaults,
   withShared,
-  emptyAnnotations,
   annotationColumnBudget,
   labelScope,
   enrichFilterWithDcId,
@@ -167,6 +166,8 @@ import MetadataHeaderControl, {
   useMetadataPanelWidth,
 } from './components/annotations/MetadataHeaderControl';
 import { useAnnotationTables } from './components/annotations/useAnnotationTables';
+import { useGroupRowCounts } from './components/annotations/useGroupRowCounts';
+import { useGroupingSource } from './components/annotations/useGroupingSource';
 import { defaultAnnotationTable, warmAnnotationTable } from './components/annotations/annotationTableRead';
 import {
   type AnnotationStorage,
@@ -186,6 +187,7 @@ import { useBundleProjectPage } from './chrome/bundlePage';
 import { shouldSuppressWalkthrough } from './coach';
 import { LandingHost } from './landing';
 import { DashboardSpotlight } from './spotlight';
+import { focusComponent as focusSpotlightTile } from './spotlight/focus';
 import { useLayoutOverride } from './layoutOverride';
 import type { SettingsSectionKey } from './chrome/SettingsDrawer';
 import VersionPreviewBanner from './versions/VersionPreviewBanner';
@@ -194,7 +196,7 @@ import ChangeMarksProvider from './changes/ChangeMarksProvider';
 import ChangesHeaderButton from './changes/ChangesHeaderButton';
 import type { NewsSplit } from './changes/newsSplit';
 import type { BulkComputeOptions } from 'depictio-react-core';
-import { ChromeButton, isExcludeFilter, panelsFromGroups } from 'depictio-react-core';
+import { canResetAnalysis, ChromeButton, isExcludeFilter, panelsFromGroups } from 'depictio-react-core';
 import { useFocusFromUrl } from './lib/focusComponent';
 
 /**
@@ -1585,7 +1587,9 @@ const App: React.FC = () => {
   // single user), in the browser for a temporary or anonymous one. Each label
   // of the active annotation becomes a group; groups follow the annotations,
   // never the other way round.
-  const annotationStorage: AnnotationStorage | null = userLoading
+  const annotationStorage: AnnotationStorage | null = isStaticBundle
+    ? 'memory'
+    : userLoading
     ? null
     : isSingleUserMode || (currentUser && !currentUser.is_temporary)
       ? 'account'
@@ -1600,6 +1604,8 @@ const App: React.FC = () => {
   );
   const annotationTables = annotationTablesState.tables;
   const hasMetadataTable = annotationTables.some((t) => t.eligible);
+  // Rows each group covers, for the Analysis panel's cards (not on a past version).
+  const groupRows = useGroupRowCounts(dashboard && dashboardId ? dashboardId : undefined, groupsApi.groups, !previewVersionId);
   // What the reader sees and compares by: their own labels and the shared ones.
   const annotationView = useMemo(
     () => withShared(annotationsState.annotations, annotationTablesState.shared),
@@ -1609,8 +1615,21 @@ const App: React.FC = () => {
   useEffect(() => {
     if (annotationsState.loaded) syncAnnotationGroups(annotationView);
   }, [annotationsState.loaded, annotationView, syncAnnotationGroups]);
+  // One grouping source at a time: hand-made groups are labels of "My selections".
+  const groupingSource = useGroupingSource({
+    groupsApi,
+    own: annotationsState,
+    tables: annotationTablesState,
+    view: annotationView,
+    preview: Boolean(previewVersionId),
+  });
   // "Compare in the charts" on a label column arms Analysis, coloured by its groups.
-  useArmAnalysisOnCompare(annotationView?.activeColumnId, annotationsState.loaded, groupsApi);
+  useArmAnalysisOnCompare(
+    annotationView?.activeColumnId,
+    annotationsState.loaded,
+    groupsApi,
+    groupingSource.quietColumn,
+  );
   // The tables a comparison's measure may come from: the label tables, then
   // the collections the dashboard's own components read.
   const measureCollections = useMemo(() => {
@@ -1655,7 +1674,7 @@ const App: React.FC = () => {
   const labelColumnChoices = useMemo(
     () =>
       (annotationView?.columns ?? []).map((c) => {
-        const budget = annotationColumnBudget(c, groupsApi.groups);
+        const budget = annotationColumnBudget(c);
         return {
           id: c.id,
           name: c.name,
@@ -1664,15 +1683,25 @@ const App: React.FC = () => {
           scope: labelScope(c, annotationStorage ?? 'browser'),
         };
       }),
-    [annotationView, groupsApi.groups, annotationStorage],
+    [annotationView, annotationStorage],
   );
-  const { setAnnotations: setOwnAnnotations, annotations: ownAnnotations } = annotationsState;
-  const pickLabelColumn = useCallback(
-    (id: string | null) => {
-      setOwnAnnotations({ ...(ownAnnotations ?? emptyAnnotations()), activeColumnId: id });
-    },
-    [ownAnnotations, setOwnAnnotations],
-  );
+  const pickLabelColumn = groupingSource.pickLabelColumn;
+
+  // Reset sits in the Analysis panel's header: every analysis mode back to
+  // defaults, and no grouping source. The labels themselves are kept.
+  const analysisHasSource = labelColumnChoices.some((l) => l.active);
+  const canResetAnalysisNow = canResetAnalysis({
+    colorBy: groupsApi.colorBy,
+    compareInCards: groupsApi.compareInCards,
+    displayMode: groupsApi.displayMode,
+    showOther: groupsApi.showOther,
+    showOverall: groupsApi.showOverall,
+    hasSource: analysisHasSource,
+  });
+  const resetAnalysis = () => {
+    groupsApi.resetAnalysis();
+    if (analysisHasSource) pickLabelColumn?.(null);
+  };
 
   // The Grouping panel's body. Mounted once, inside the header "Analysis"
   // popover (GroupingHeaderControl) — the panel is dashboard-family state and
@@ -1685,10 +1714,15 @@ const App: React.FC = () => {
       colorBy={groupsApi.colorBy}
       colorByColumns={colorByColumns}
       compareInCards={groupsApi.compareInCards}
-      onCreateGroup={groupsApi.createGroupFromFilter}
+      onCreateGroup={groupingSource.createGroup}
+      createFailure={groupingSource.createFailure}
+      namingGroups={groupingSource.namingGroups}
+      notice={groupingSource.notice}
+      onDismissNotice={groupingSource.dismissNotice}
+      ephemeral={annotationStorage === 'memory'}
       onClearSelection={handleFilterChange}
-      onUpdateGroup={groupsApi.updateGroup}
-      onDeleteGroup={groupsApi.deleteGroup}
+      onUpdateGroup={groupingSource.updateGroup}
+      onDeleteGroup={groupingSource.deleteGroup}
       onToggleGroupFilter={groupsApi.toggleGroupFilter}
       onColorByChange={groupsApi.setColorBy}
       onCompareInCardsChange={groupsApi.setCompareInCards}
@@ -1698,16 +1732,19 @@ const App: React.FC = () => {
       onShowOtherChange={groupsApi.setShowOther}
       showOverall={groupsApi.showOverall}
       onShowOverallChange={groupsApi.setShowOverall}
-      onResetAnalysis={groupsApi.resetAnalysis}
       labelColumns={labelColumnChoices}
       onPickLabelColumn={pickLabelColumn}
+      onOpenMetadata={() => handleMetadataOpenChange(true)}
+      groupRows={groupRows}
+      onFocusTile={(id) => void focusSpotlightTile(id)}
     />
   );
 
   const saveGroupApi = useMemo(
     () => ({
-      groups: groupsApi.groups,
-      createGroup: groupsApi.createGroupFromFilter,
+      groups: groupingSource.namingGroups,
+      createGroup: groupingSource.createGroup,
+      failureReason: groupingSource.createFailure,
       clearSelection: handleFilterChange,
       // "Engaged" spans both ways into analysis: the panel being open (the user
       // is looking for where to act) and a grouping mode being on (the
@@ -1716,8 +1753,9 @@ const App: React.FC = () => {
       analysisEngaged: analysisArmed || groupsApi.colorBy.kind !== 'none',
     }),
     [
-      groupsApi.groups,
-      groupsApi.createGroupFromFilter,
+      groupingSource.namingGroups,
+      groupingSource.createGroup,
+      groupingSource.createFailure,
       handleFilterChange,
       analysisArmed,
       groupsApi.colorBy.kind,
@@ -1864,6 +1902,8 @@ const App: React.FC = () => {
           armed={analysisArmed}
           onToggle={handleAnalysisToggle}
           pushesContent={!isNarrow}
+          onReset={resetAnalysis}
+          canReset={canResetAnalysisNow}
           unavailable={
             isStaticBundle
               ? 'Not available in an offline file yet: groups cannot be made here.'
@@ -1895,7 +1935,6 @@ const App: React.FC = () => {
             sharing={annotationTablesState}
             pins={annotationPins}
             state={annotationsState}
-            groups={groupsApi.groups}
             onDataWritten={triggerRefresh}
             measureCollections={measureCollections}
           />
