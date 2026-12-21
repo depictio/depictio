@@ -10,43 +10,105 @@
  *
  * A module-level store rather than a context: the panel and the grid are
  * mounted in different corners of each app, and a provider would have to be
- * threaded through both. Tiles report by component index and withdraw on
- * unmount, so the store only ever describes what is mounted.
+ * threaded through both. Tiles report by component index (one entry per
+ * mounted instance, pooled per component) and withdraw on unmount, so the
+ * store only ever describes what is mounted. It also remembers what each tile
+ * is, so the panel can say which ones the groups reached.
  */
 
-import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useId, useSyncExternalStore } from 'react';
 
 import type { GroupRenderState } from './selectionGroups';
 
+/** What a tile is, for the panel's sentence ("3 figures, 1 table"). */
+export type ReachNoun = 'figure' | 'table';
+
+/** How a tile draws the groups: recoloured, one panel per group, or the
+ *  General Stats table's coloured bands. */
+export type ReachMode = 'colours' | 'split' | 'bands';
+
+/** What a tile says about itself next to its answer. */
+export interface ReachInfo {
+  title?: string;
+  noun?: ReachNoun;
+  mode?: ReachMode;
+}
+
+/** One component's pooled answer. */
+export interface ReachTile {
+  id: string;
+  title: string;
+  noun: ReachNoun;
+  mode: ReachMode;
+  applied: boolean;
+}
+
 export interface GroupReachSnapshot {
-  /** Tiles that were asked to draw the groups and know whether they did. */
+  /** Components that were asked to draw the groups and know whether they did. */
   reported: number;
   /** Of those, the ones that drew them. */
   applied: number;
+  /** Each of those components, in the order they first answered. */
+  tiles: readonly ReachTile[];
 }
 
-const outcomes = new Map<string, boolean>();
+interface Entry {
+  componentId: string;
+  applied: boolean;
+  info: ReachInfo;
+}
+
+// One entry per mounted instance, not per component: the same tile can be
+// mounted twice at once (the grid and its fullscreen copy, a pinned view), and
+// one instance leaving must not erase what the other said.
+const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
-let snapshot: GroupReachSnapshot = { reported: 0, applied: 0 };
+const EMPTY: GroupReachSnapshot = { reported: 0, applied: 0, tiles: [] };
+let snapshot: GroupReachSnapshot = EMPTY;
 
 function publish(): void {
-  let applied = 0;
-  for (const ok of outcomes.values()) if (ok) applied += 1;
+  const byComponent = new Map<string, ReachTile>();
+  for (const { componentId, applied, info } of entries.values()) {
+    const before = byComponent.get(componentId);
+    // A component drew the groups when any of its instances did.
+    if (before && (before.applied || !applied)) continue;
+    byComponent.set(componentId, {
+      id: componentId,
+      title: info.title || before?.title || '',
+      noun: info.noun ?? before?.noun ?? 'figure',
+      mode: info.mode ?? before?.mode ?? 'colours',
+      applied,
+    });
+  }
+  const tiles = [...byComponent.values()];
   // A fresh object only when something changed: `useSyncExternalStore`
   // compares snapshots by identity.
-  snapshot = { reported: outcomes.size, applied };
+  snapshot = tiles.length
+    ? { reported: tiles.length, applied: tiles.filter((t) => t.applied).length, tiles }
+    : EMPTY;
   listeners.forEach((listener) => listener());
 }
 
+const sameInfo = (a: ReachInfo, b: ReachInfo) =>
+  a.title === b.title && a.noun === b.noun && a.mode === b.mode;
+
 /** Record whether the groups reached `componentId`. `null` withdraws the
- *  tile: it was not asked, or cannot tell. */
-export function reportGroupReach(componentId: string, applied: boolean | null): void {
+ *  tile: it was not asked, or cannot tell. `instance` tells apart two mounts of
+ *  the same component (default: the component itself). */
+export function reportGroupReach(
+  componentId: string,
+  applied: boolean | null,
+  info: ReachInfo = {},
+  instance: string = componentId,
+): void {
   if (!componentId) return;
+  const key = `${componentId}\u0000${instance}`;
   if (applied === null) {
-    if (!outcomes.delete(componentId)) return;
+    if (!entries.delete(key)) return;
   } else {
-    if (outcomes.get(componentId) === applied) return;
-    outcomes.set(componentId, applied);
+    const before = entries.get(key);
+    if (before && before.applied === applied && sameInfo(before.info, info)) return;
+    entries.set(key, { componentId, applied, info });
   }
   publish();
 }
@@ -63,7 +125,7 @@ export function getGroupReach(): GroupReachSnapshot {
 }
 
 /** True when at least one tile answered and none of them drew the groups. */
-export function noTileReceivesGroups(reach: GroupReachSnapshot): boolean {
+export function noTileReceivesGroups(reach: Pick<GroupReachSnapshot, 'reported' | 'applied'>): boolean {
   return reach.reported > 0 && reach.applied === 0;
 }
 
@@ -73,13 +135,39 @@ export function useGroupReach(): GroupReachSnapshot {
 }
 
 /** Report this tile's answer for as long as it holds, withdrawing it when the
- *  answer becomes `null` or the tile unmounts. */
-export function useReportGroupReach(componentId: string | undefined, applied: boolean | null): void {
+ *  answer becomes `null` or the tile unmounts. Each mount reports on its own. */
+export function useReportGroupReach(
+  componentId: string | undefined,
+  applied: boolean | null,
+  info: ReachInfo = {},
+): void {
+  const instance = useId();
+  const { title, noun, mode } = info;
   useEffect(() => {
     if (!componentId || applied === null) return;
-    reportGroupReach(componentId, applied);
-    return () => reportGroupReach(componentId, null);
-  }, [componentId, applied]);
+    reportGroupReach(componentId, applied, { title, noun, mode }, instance);
+    return () => reportGroupReach(componentId, null, {}, instance);
+  }, [componentId, applied, title, noun, mode, instance]);
+}
+
+const MODE_ORDER: readonly ReachMode[] = ['colours', 'split', 'bands'];
+const MODE_VERB: Record<ReachMode, string> = {
+  colours: 'Colours',
+  split: 'Splits',
+  bands: 'Bands',
+};
+
+/** The tiles that drew the groups, by how they drew them: "Colours 3 figures",
+ *  "Bands 1 table". Empty when none did. */
+export function describeReach(tiles: readonly ReachTile[]): string[] {
+  const parts: string[] = [];
+  for (const mode of MODE_ORDER) {
+    for (const noun of ['figure', 'table'] as const) {
+      const n = tiles.filter((t) => t.applied && t.mode === mode && t.noun === noun).length;
+      if (n) parts.push(`${MODE_VERB[mode]} ${n} ${noun}${n === 1 ? '' : 's'}`);
+    }
+  }
+  return parts;
 }
 
 /**

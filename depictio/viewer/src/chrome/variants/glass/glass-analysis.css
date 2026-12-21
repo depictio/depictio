@@ -3,11 +3,10 @@
  * (SelectionGroupsPanel, GroupingSteps, PendingGroupForm); only the look
  * changes, in the filter panel's own vocabulary:
  *
- *  - a section is a small-capitals caption (no rule), the panel's one action
- *    (Reset) a quiet text button on the same row;
+ *  - the panel's one action (Reset), in the header, is a quiet text button;
  *  - one outlined 34px input, one paper card (hairline, the Glass radius),
  *    one set of quiet pills;
- *  - the "Color figures by" switch is a hairline track with a white thumb;
+ *  - the "Colour by" and "Figures" switches are a hairline track with a white thumb;
  *  - the getting-started steps are one calm list: a ring per step (a filled
  *    check once done), a hairline connector, a single type scale.
  *
@@ -62,32 +61,6 @@
   outline: none;
 }
 
-/* ---------------------------------------------------------------- captions */
-
-/* Section captions: the filter panel's group caption (small capitals, muted),
- * without the rule that ran to the edge. */
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption {
-  margin: 22px 0 10px !important;
-}
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption-row {
-  min-height: 24px;
-  margin-bottom: 10px;
-}
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption-row .dc-ap-caption {
-  margin: 0 !important;
-}
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption .mantine-Divider-label {
-  font-size: 11px !important;
-  font-weight: 650 !important;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--gl-muted);
-}
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption .mantine-Divider-label::before,
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption .mantine-Divider-label::after {
-  display: none;
-}
-
 /* Reset: a quiet text button, lit only when there is something to reset. */
 :root[data-chrome='glass'] .dc-analysis-panel .dc-ap-reset {
   --button-height: 24px;
@@ -120,9 +93,6 @@
   border-radius: 12px;
   background: var(--gl-well);
 }
-:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-caption-row + .dc-ap-seg {
-  margin-top: 0 !important;
-}
 :root[data-chrome='glass'] .dc-analysis-panel .dc-ap-seg .mantine-SegmentedControl-indicator {
   border-radius: 9px;
   background: var(--gl-surface);
@@ -149,6 +119,33 @@
 }
 :root[data-chrome='glass'] .dc-analysis-panel .dc-ap-seg .mantine-SegmentedControl-label[data-disabled] {
   color: var(--gl-faint);
+}
+
+/* ------------------------------------------- Figures and Cards sections */
+
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section {
+  padding: 12px 14px 14px;
+  border: 1px solid var(--gl-hair);
+  border-radius: 14px;
+  background: var(--gl-surface);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section-head {
+  border-bottom-color: var(--gl-hair);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section-icon {
+  border-radius: 8px;
+  background: var(--gl-accent-soft);
+  color: var(--gl-accent-fg);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section-hint {
+  font-size: 12px;
+  color: var(--gl-muted) !important;
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section .dc-ap-seg {
+  margin-top: 0 !important;
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-section .dc-ap-note {
+  margin-top: 6px !important;
 }
 
 /* ------------------------------------------------------------- copy, hints */
@@ -223,6 +220,34 @@
 :root[data-chrome='glass'] .dc-analysis-panel .dc-ap-card .mantine-Text-root[data-fw='600'] {
   color: var(--gl-fg);
 }
+/* Group cards in the Source / Groups / Compare layout: tighter than the
+   pending form, with the share bar and notice row in the glass tokens. */
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-card.dc-ap-group {
+  padding: 8px 10px !important;
+  border-radius: 12px;
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-card.dc-ap-group[data-active] {
+  border-color: color-mix(in srgb, var(--gl-accent) 30%, var(--gl-hair));
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-bar {
+  background: var(--gl-well);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-group-count {
+  color: var(--gl-muted) !important;
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-notice {
+  border: 1px solid var(--gl-hair);
+  border-radius: 12px;
+  background: var(--gl-accent-soft);
+  color: var(--gl-fg);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-reach-line {
+  color: var(--gl-muted);
+}
+:root[data-chrome='glass'] .dc-analysis-panel .dc-ap-reach-line:hover {
+  color: var(--gl-fg);
+}
+
 /* The selection waiting to be saved: the same card, ringed in the accent. */
 :root[data-chrome='glass'] .dc-analysis-panel .dc-ap-card--pending {
   margin-top: 10px !important;

@@ -1,0 +1,196 @@
+/*
+ * Analysis panel: Colour by, then Figures, Cards and Reach.
+ *
+ * Chrome-agnostic (Classic and Glass alike): Mantine variables only, so light
+ * and dark follow the theme. The Glass chrome tightens a few of these in
+ * `chrome/variants/glass/glass-analysis.css`.
+ */
+.dc-ap {
+  /* The switches fold to icons when the panel is narrow (phone overlay). */
+  container: dc-ap / inline-size;
+}
+/* A block under a switch: the column, the groups, "Figures". */
+.dc-ap-block {
+  margin-top: 20px;
+}
+
+/* Figures and Cards: each a delimited section (a hairline frame, a head with a
+   light icon, title and hint, then its controls). */
+.dc-ap-section {
+  padding: 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-body);
+}
+.dc-ap-section + .dc-ap-section {
+  margin-top: 14px;
+}
+.dc-ap-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+.dc-ap-section-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-primary-color-light);
+  color: var(--mantine-primary-color-light-color);
+}
+.dc-ap-section-icon svg * {
+  stroke-width: 1.5;
+}
+.dc-ap-section-titles {
+  min-width: 0;
+}
+.dc-ap-section-hint {
+  line-height: 1.35;
+}
+
+/* A switch option: a light icon before its label. */
+.dc-ap-seg-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.dc-ap-seg-opt svg {
+  flex: none;
+  opacity: 0.7;
+}
+/* Tabler glyphs ship at stroke 2; a lighter 1.5 reads quieter at 14px. */
+.dc-ap-seg-opt svg * {
+  stroke-width: 1.5;
+}
+[data-active] > .dc-ap-seg-opt svg,
+[data-active] .dc-ap-seg-opt svg {
+  opacity: 1;
+}
+[data-disabled] .dc-ap-seg-opt svg {
+  opacity: 0.4;
+}
+@container dc-ap (max-width: 300px) {
+  .dc-ap-seg-text {
+    display: none;
+  }
+}
+
+/* The notice row: one line of text, Undo, close. */
+.dc-ap-notice {
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+}
+
+/* Group card. */
+.dc-ap-group {
+  position: relative;
+  padding: 8px 10px;
+}
+.dc-ap-group-count {
+  font-variant-numeric: tabular-nums;
+}
+.dc-ap-bar {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: var(--mantine-color-default-border);
+  overflow: hidden;
+}
+.dc-ap-bar-fill {
+  width: var(--dc-ap-share, 0%);
+  height: 100%;
+  border-radius: 2px;
+  /* The colour is the group's own, passed as data by the card. */
+  background: var(--dc-ap-group-color, var(--mantine-color-dimmed));
+}
+
+/* Secondary actions: hidden until the card is hovered or holds focus; always
+   there on a touch screen, where there is no hover. */
+.dc-ap-group-secondary {
+  opacity: 0;
+  max-width: 0;
+  overflow: hidden;
+  transition:
+    opacity 120ms ease,
+    max-width 120ms ease;
+}
+.dc-ap-group:hover .dc-ap-group-secondary,
+.dc-ap-group:focus-within .dc-ap-group-secondary,
+.dc-ap-group[data-active] .dc-ap-group-secondary {
+  opacity: 1;
+  max-width: 120px;
+}
+@media (hover: none) {
+  .dc-ap-group-secondary {
+    opacity: 1;
+    max-width: 120px;
+  }
+}
+
+/* "Reaches": which tiles took the groups. */
+.dc-ap-reach {
+  margin-top: 10px;
+}
+.dc-ap-reach-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  cursor: default;
+}
+.dc-ap-reach-line:hover {
+  color: var(--mantine-color-text);
+}
+.dc-ap-reach-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px;
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  text-align: left;
+}
+.dc-ap-reach-item[data-applied] {
+  color: var(--mantine-color-text);
+}
+.dc-ap-reach-item:hover {
+  background: var(--mantine-color-default-hover);
+}
+.dc-ap-reach-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-ap-source-badge {
+  font-weight: 500;
+}
+.dc-ap-note-row .dc-ap-note {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The last row of the group list: how to add another. Dashed, so it reads as
+   an empty slot rather than a group. */
+.dc-ap-addrow {
+  padding: 8px;
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mantine-color-dimmed);
+}

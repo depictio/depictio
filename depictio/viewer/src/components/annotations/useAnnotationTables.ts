@@ -9,6 +9,11 @@ export interface AnnotationTablesState {
   shared: AnnotationColumn[];
   /** Whether this reader may change the shared labels (never on a past version). */
   canShare: boolean;
+  /** False until the first read answered (whether or not it succeeded). */
+  loaded: boolean;
+  /** Whether that read succeeded: after a failed one `tables` is empty because
+   *  it is unknown, not because no table is eligible. */
+  ok: boolean;
   /** Replace the shared labels. Resolves to an error message, or null once saved. */
   saveShared: (columns: AnnotationColumn[]) => Promise<string | null>;
 }
@@ -29,17 +34,24 @@ export function useAnnotationTables(
   const [tables, setTables] = useState<AnnotationTable[]>([]);
   const [shared, setShared] = useState<AnnotationColumn[]>([]);
   const [canShare, setCanShare] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [ok, setOk] = useState(false);
   const latest = useRef<AnnotationColumn[]>([]);
 
   useEffect(() => {
     setTables([]);
     setShared([]);
     setCanShare(false);
+    setLoaded(false);
+    setOk(false);
     latest.current = [];
     if (!dashboardId) return;
     let cancelled = false;
     void fetchAnnotationTables(dashboardId, versionId).then((res) => {
-      if (cancelled || !res.ok) return;
+      if (cancelled) return;
+      setLoaded(true);
+      if (!res.ok) return;
+      setOk(true);
       setTables(res.tables);
       setShared(res.shared);
       latest.current = res.shared;
@@ -79,5 +91,5 @@ export function useAnnotationTables(
     [dashboardId],
   );
 
-  return { tables, shared, canShare, saveShared };
+  return { tables, shared, canShare, loaded, ok, saveShared };
 }

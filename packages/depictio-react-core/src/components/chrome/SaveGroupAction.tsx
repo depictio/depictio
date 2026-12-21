@@ -24,9 +24,17 @@ const STYLE = TILE_ACTION_STYLE.group;
  */
 export interface SaveGroupApi {
   groups: SelectionGroup[];
-  /** The root's `createGroupFromFilter` — returns null when the selection
-   *  can't become a group (over the value cap, no resolvable column). */
-  createGroup: (filter: InteractiveFilter, name: string, color: string) => SelectionGroup | null;
+  /** The root's group creation — returns null when the selection can't become
+   *  a group (over the value cap, no resolvable column, a refused shared save);
+   *  a promise when the answer comes from the server. */
+  createGroup: (
+    filter: InteractiveFilter,
+    name: string,
+    color: string,
+  ) => SelectionGroup | null | Promise<SelectionGroup | null>;
+  /** Why the last `createGroup` returned null, when there is a specific reason
+   *  (a label budget, a table the labels cannot be kept on). */
+  failureReason?: () => string | null;
   /** The root's filter-change handler; called with the emptied selection
    *  filter after a save so the `(index, source)` slot frees up. */
   clearSelection: (filter: InteractiveFilter) => void;
@@ -59,6 +67,7 @@ const SaveGroupAction: React.FC<{ filter: InteractiveFilter }> = ({ filter }) =>
   const [name, setName] = useState('');
   const [color, setColor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const groupingColor = useGroupingColor();
   if (!api) return null;
 
@@ -66,10 +75,13 @@ const SaveGroupAction: React.FC<{ filter: InteractiveFilter }> = ({ filter }) =>
   const placeholder = defaultGroupName(api.groups);
   const fallbackColor = nextGroupColor(api.groups);
 
-  const save = () => {
-    const created = api.createGroup(filter, name.trim() || placeholder, color ?? fallbackColor);
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    const created = await api.createGroup(filter, name.trim() || placeholder, color ?? fallbackColor);
+    setSaving(false);
     if (!created) {
-      setError(GROUP_SAVE_ERROR);
+      setError(api.failureReason?.() ?? GROUP_SAVE_ERROR);
       return;
     }
     api.clearSelection({ ...filter, value: [] });
@@ -128,7 +140,7 @@ const SaveGroupAction: React.FC<{ filter: InteractiveFilter }> = ({ filter }) =>
             {error}
           </Text>
         )}
-        <Button size="compact-xs" mt={8} fullWidth onClick={save}>
+        <Button size="compact-xs" mt={8} fullWidth loading={saving} onClick={save}>
           Save group
         </Button>
       </Popover.Dropdown>

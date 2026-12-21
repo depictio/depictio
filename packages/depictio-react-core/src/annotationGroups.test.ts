@@ -7,7 +7,7 @@ import {
   sameGroups,
 } from './annotationGroups';
 import type { DashboardAnnotations } from './sessionAnnotations';
-import { labelGroupKey, type SelectionGroup } from './selectionGroups';
+import { labelGroupKey, type LabelStyles, type SelectionGroup } from './selectionGroups';
 
 const PALETTE = ['#a', '#b', '#c', '#d'];
 
@@ -50,10 +50,10 @@ describe('deriveAnnotationGroups', () => {
     expect(out.every((g) => g.annotationColumnId === 'c1' && !g.filterActive)).toBe(true);
   });
 
-  it('leaves lasso and table groups untouched and avoids their colours', () => {
+  it('derives only the active column: no second list of hand-made groups', () => {
     const out = deriveAnnotationGroups(annotations({ S1: 'yes' }), [lasso], PALETTE, 5);
-    expect(out[0]).toBe(lasso);
-    expect(out[1].color).toBe('#b');
+    expect(out.map((g) => g.name)).toEqual(['yes']);
+    expect(out.every((g) => g.annotationColumnId === 'c1')).toBe(true);
   });
 
   it('keeps a label colour and filter toggle across recomputation', () => {
@@ -66,28 +66,45 @@ describe('deriveAnnotationGroups', () => {
   });
 
   it('replaces the groups of another annotation when the active one changes', () => {
-    const first = deriveAnnotationGroups(annotations({ S1: 'yes' }), [lasso], PALETTE);
+    const first = deriveAnnotationGroups(annotations({ S1: 'yes' }), [], PALETTE);
     const out = deriveAnnotationGroups({ ...annotations({ S1: 'yes' }), activeColumnId: 'c2' }, first, PALETTE);
-    expect(out.map((g) => g.name)).toEqual(['Lasso', 'b1', 'b2']);
+    expect(out.map((g) => g.name)).toEqual(['b1', 'b2']);
   });
 
   it('drops derived groups when nothing is active', () => {
-    const first = deriveAnnotationGroups(annotations({ S1: 'yes' }), [lasso], PALETTE);
-    expect(deriveAnnotationGroups(annotations({ S1: 'yes' }, null), first)).toEqual([lasso]);
-    expect(deriveAnnotationGroups(null, first)).toEqual([lasso]);
+    const first = deriveAnnotationGroups(annotations({ S1: 'yes' }), [], PALETTE);
+    expect(deriveAnnotationGroups(annotations({ S1: 'yes' }, null), first)).toEqual([]);
+    expect(deriveAnnotationGroups(null, first)).toEqual([]);
   });
 
-  it('renames a label that collides with another group or with "Other"', () => {
-    const out = deriveAnnotationGroups(annotations({ S1: 'Lasso', S2: 'Other' }), [lasso], PALETTE);
-    expect(out.slice(1).map((g) => [g.name, g.annotationLabel])).toEqual([
-      ['Lasso 2', 'Lasso'],
+  it('restores colours and filter toggles when a column is picked again', () => {
+    const first = deriveAnnotationGroups(annotations({ S1: 'yes', S2: 'no' }), [], PALETTE, 5);
+    const toggled = first.map((g) => (g.name === 'yes' ? { ...g, filterActive: true, color: '#d' } : g));
+    const styles: LabelStyles = Object.fromEntries(
+      toggled.map((g) => [
+        labelGroupKey('c1', g.annotationLabel!),
+        { color: g.color, filterActive: g.filterActive, createdAt: g.createdAt },
+      ]),
+    );
+    // Switch to batch (nothing of c1 survives in the groups), then back.
+    const other = deriveAnnotationGroups({ ...annotations({ S1: 'yes', S2: 'no' }), activeColumnId: 'c2' }, toggled, PALETTE, 6, new Set(), styles);
+    expect(other.every((g) => g.annotationColumnId === 'c2')).toBe(true);
+    const back = deriveAnnotationGroups(annotations({ S1: 'yes', S2: 'no' }), other, PALETTE, 7, new Set(), styles);
+    expect(back.find((g) => g.name === 'yes')).toMatchObject({ color: '#d', filterActive: true, createdAt: 5 });
+    expect(back.find((g) => g.name === 'no')).toMatchObject({ filterActive: false });
+  });
+
+  it('renames a label that collides with "Other"', () => {
+    const out = deriveAnnotationGroups(annotations({ S1: 'Lasso', S2: 'Other' }), [], PALETTE);
+    expect(out.map((g) => [g.name, g.annotationLabel])).toEqual([
+      ['Lasso', 'Lasso'],
       ['Other 2', 'Other'],
     ]);
   });
 
   it('derives nothing past the server group cap', () => {
     const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`S${i}`, `L${i}`]));
-    expect(deriveAnnotationGroups(annotations(many), [lasso])).toEqual([lasso]);
+    expect(deriveAnnotationGroups(annotations(many), [])).toEqual([]);
   });
 });
 
@@ -99,19 +116,13 @@ describe('annotationColumnBudget', () => {
     keyColumn: 'sample',
     values: Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, `L${i}`])),
   });
-  it('counts the other groups against the 24 the server keeps', () => {
-    expect(annotationColumnBudget(column(24), [])).toEqual({ ok: true });
-    expect(annotationColumnBudget(column(24), [lasso]).ok).toBe(false);
-    expect(annotationColumnBudget(column(23), [lasso])).toEqual({ ok: true });
-    const r = annotationColumnBudget(column(25), []);
+  it('counts the 24 groups the server keeps against the active column alone', () => {
+    expect(annotationColumnBudget(column(24))).toEqual({ ok: true });
+    const r = annotationColumnBudget(column(25));
     expect(r.ok === false && r.reason).toMatch(/at most 24 groups/);
   });
-  it('ignores groups the column itself derived', () => {
-    const derived = { ...lasso, annotationColumnId: 'c1' };
-    expect(annotationColumnBudget(column(24), [derived])).toEqual({ ok: true });
-  });
   it('refuses an empty column', () => {
-    expect(annotationColumnBudget(column(0), []).ok).toBe(false);
+    expect(annotationColumnBudget(column(0)).ok).toBe(false);
   });
 });
 

@@ -517,7 +517,11 @@ const AdvancedVizDispatch: React.FC<AdvancedVizDispatchProps> = ({
       ) : null,
     [groupOutcome.badge],
   );
-  useReportGroupReach(metadata.index, groupOutcome.reach);
+  useReportGroupReach(metadata.index, groupOutcome.reach, {
+    title: metadata.title,
+    noun: 'figure',
+    mode: split ? 'split' : 'colours',
+  });
   // Memoised so that `published` changing — which is this component's own
   // state, and says nothing about what the renderer should draw — hands React
   // the same element and it skips the whole subtree. Without that, every

@@ -1,12 +1,14 @@
 /**
  * Selection groups derived from session annotations.
  *
- * For the active annotation, each distinct non-empty label becomes one group
+ * One grouping source at a time (#1613): the active annotation column. Each
+ * distinct non-empty label becomes one group
  * `{name: label, dcId: column.dcId, columnName: column.keyColumn, values: keys}`, so the Analysis
- * panel filters, colours and splits by it like any other group. Derived groups
- * carry `annotationColumnId`; recomputing replaces exactly those and leaves
- * groups made by lasso or table selection alone. A label keeps its colour and
- * its filter toggle across recomputations.
+ * panel filters, colours and splits by it. Hand-made groups (lasso, table
+ * selection) are labels of the "My selections" column (`mySelections.ts`), not
+ * a second list next to it. A label keeps its colour and its filter toggle
+ * across recomputations, and across a switch to another column and back
+ * (`LabelStyles`, keyed by `labelGroupKey`).
  */
 
 import {
@@ -15,7 +17,13 @@ import {
   MAX_SERVER_GROUPS,
 } from './sessionAnnotations';
 import { TAB10_PALETTE } from './colors';
-import { labelGroupKey, nextGroupColor, type SelectionGroup, uniqueGroupName } from './selectionGroups';
+import {
+  type LabelStyles,
+  labelGroupKey,
+  nextGroupColor,
+  type SelectionGroup,
+  uniqueGroupName,
+} from './selectionGroups';
 
 /** The server's name for rows in no group (`OTHER_LABEL`); a group may not take it. */
 const OTHER_LABEL = 'Other';
@@ -29,22 +37,15 @@ export function distinctLabels(column: AnnotationColumn): string[] {
 
 export type Budget = { ok: true } | { ok: false; reason: string };
 
-/** Whether a column can drive the comparison without the server dropping groups. */
-export function annotationColumnBudget(
-  column: AnnotationColumn,
-  groups: SelectionGroup[],
-): Budget {
+/** Why a column cannot be the grouping source, or ok. Only the active column
+ *  counts against the server's 24 groups: no other source is drawn beside it. */
+export function annotationColumnBudget(column: AnnotationColumn): Budget {
   const labels = distinctLabels(column).length;
   if (labels === 0) return { ok: false, reason: 'This annotation has no labels yet.' };
-  const others = groups.filter((g) => !g.annotationColumnId).length;
-  if (labels + others > MAX_SERVER_GROUPS) {
-    const room = MAX_SERVER_GROUPS - others;
+  if (labels > MAX_SERVER_GROUPS) {
     return {
       ok: false,
-      reason:
-        others > 0
-          ? `Charts show at most ${MAX_SERVER_GROUPS} groups: this annotation has ${labels} labels and ${others} other groups exist, so it can have at most ${Math.max(room, 0)}.`
-          : `Charts show at most ${MAX_SERVER_GROUPS} groups: this annotation has ${labels} labels.`,
+      reason: `Charts show at most ${MAX_SERVER_GROUPS} groups: this annotation has ${labels} labels.`,
     };
   }
   return { ok: true };
@@ -60,10 +61,10 @@ export function deriveAnnotationGroups(
   palette: readonly string[] = TAB10_PALETTE,
   now: number = Date.now(),
   hiddenLabels: ReadonlySet<string> = new Set(),
+  styles: LabelStyles = {},
 ): SelectionGroup[] {
-  const manual = groups.filter((g) => !g.annotationColumnId);
   const column = annotations?.columns.find((c) => c.id === annotations.activeColumnId);
-  if (!annotations || !column || !annotationColumnBudget(column, manual).ok) return manual;
+  if (!annotations || !column || !annotationColumnBudget(column).ok) return [];
 
   const previous = new Map(
     groups
@@ -78,24 +79,25 @@ export function deriveAnnotationGroups(
     keysByLabel.set(label, keys);
   }
 
-  const out = [...manual];
+  const out: SelectionGroup[] = [];
   // A placeholder so no derived group is named like the server's "Other".
   const reserved = { id: '__other__', name: OTHER_LABEL } as SelectionGroup;
   for (const label of distinctLabels(column)) {
-    // Removed from the analysis with its ×: the label stays in the Metadata
+    // Removed from the analysis with its x: the label stays in the Metadata
     // panel, the group comes back when the column is picked again.
     if (hiddenLabels.has(labelGroupKey(column.id, label))) continue;
     const prev = previous.get(label);
+    const remembered = styles[labelGroupKey(column.id, label)];
     const values = (keysByLabel.get(label) ?? []).sort(collator.compare);
     out.push({
       id: prev?.id ?? `annotation:${column.id}:${label}`,
       name: uniqueGroupName(label, [...out, reserved]),
-      color: prev?.color ?? nextGroupColor(out, palette),
+      color: prev?.color ?? remembered?.color ?? nextGroupColor(out, palette),
       dcId: column.dcId,
       columnName: column.keyColumn,
       values,
-      createdAt: prev?.createdAt ?? now,
-      filterActive: prev?.filterActive ?? false,
+      createdAt: prev?.createdAt ?? remembered?.createdAt ?? now,
+      filterActive: prev?.filterActive ?? remembered?.filterActive ?? false,
       annotationColumnId: column.id,
       annotationLabel: label,
     });

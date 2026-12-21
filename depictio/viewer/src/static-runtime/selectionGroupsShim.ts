@@ -10,6 +10,12 @@
  * the two storage functions of `selectionGroups.ts` and re-exports the rest
  * untouched, so `useSelectionGroups` and the panel run as in the live app.
  *
+ * The groups the manifest seeds carry no label column: `useSelectionGroups`
+ * holds them as earlier-version groups and `useGroupingSource` turns them into
+ * labels of an in-memory "My selections" column (the annotations of a file live
+ * in memory too, see `useDashboardAnnotations` storage `memory`). A seeded group
+ * with no table cannot be keyed and keeps filtering as it is.
+ *
  * The store opens on the export's own state (`manifest.initial_grouping`): the
  * groups the exporter had, with the colour-by and split on. Reloading the page
  * goes back to it.
@@ -19,11 +25,20 @@ import {
   COLOR_BY_NONE,
   type ColorByState,
   type GroupingDisplay,
+  type LabelStyles,
   type SelectionGroup,
   type SelectionGroupsPayload,
 } from '../../../../packages/depictio-react-core/src/selectionGroups';
 
 export * from '../../../../packages/depictio-react-core/src/selectionGroups';
+
+/**
+ * "Break cards down by group" opens off in a file: the offline bulk compute
+ * ignores the group options, so a switch reading on would promise a
+ * breakdown the cards never show. A local export overrides the `export *`
+ * above, so `useSelectionGroups` and `canResetAnalysis` read this value.
+ */
+export const CARDS_DEFAULT = false;
 
 /** The state the page opens on, from the manifest; null when it carries none. */
 export function initialSelectionGroups(): SelectionGroupsPayload | null {
@@ -45,9 +60,11 @@ export function initialSelectionGroups(): SelectionGroupsPayload | null {
     colorBy = { kind: 'column', columnName: grouping.color_by.column_name };
   }
   return {
-    version: 2,
+    version: 3,
     groups,
     colorBy,
+    // The bundle's grouping carries no card comparison, and the offline bulk
+    // compute has none: an explicit false, not the live default (on).
     compareInCards: false,
     displayMode: grouping.display_mode,
     showOther: grouping.show_other,
@@ -69,20 +86,24 @@ export function writeSelectionGroups(
   _dashboardId: string,
   groups: SelectionGroup[],
   colorBy: ColorByState,
-  compareInCards: boolean,
+  compareInCards: boolean | null,
   displayMode: GroupingDisplay = 'color',
   showOther = true,
   showOverall = true,
   analysisArmed = false,
+  hiddenLabels: string[] = [],
+  labelStyles: LabelStyles = {},
 ): void {
   memory = {
-    version: 2,
+    version: 3,
     groups,
     colorBy,
-    compareInCards,
+    compareInCards: compareInCards ?? false,
     displayMode,
     showOther,
     showOverall,
     analysisArmed,
+    hiddenLabels,
+    labelStyles,
   };
 }

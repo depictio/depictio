@@ -245,6 +245,11 @@ const MultiQCFigure: React.FC<MultiQCFigureProps> = (props) => {
   useReportGroupReach(
     props.bare || newsActive ? undefined : String(props.metadata.index),
     plan.kind === 'none' ? null : !decline,
+    {
+      title: props.metadata.title,
+      noun: plan.kind === 'bands' ? 'table' : 'figure',
+      mode: plan.kind === 'bands' ? 'bands' : plan.kind === 'overlay' ? 'colours' : 'split',
+    },
   );
 
   if (panels.length > 1) {

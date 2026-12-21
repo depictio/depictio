@@ -1913,7 +1913,9 @@ button.hy-sheet-link {
   top: var(--gl-top-offset, 0px) !important;
 }
 :root[data-chrome='glass'] :is(.dc-analysis-panel, [data-testid='comments-drawer']) .mantine-Drawer-header {
-  background: transparent;
+  /* The head is sticky and the body scrolls under it: the panel's glass laid
+   * over solid paper, so what scrolls by is hidden rather than showing through. */
+  background: linear-gradient(var(--gl-panel-bg), var(--gl-panel-bg)), var(--gl-paper);
   border-bottom: 1px solid var(--gl-line-soft);
 }
 @media (min-width: 48em) {

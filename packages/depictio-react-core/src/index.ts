@@ -252,6 +252,7 @@ export { default as FilterPanel } from './components/interactive/FilterPanel';
 export { FILTER_PANEL_RAIL_WIDTH } from './components/interactive/FilterPanel';
 export type { FilterPanelProps } from './components/interactive/FilterPanel';
 export { default as SelectionGroupsPanel } from './components/interactive/SelectionGroupsPanel';
+export { canResetAnalysis, countGroupRows } from './components/interactive/groupingPanelModel';
 export type {
   SelectionGroupsPanelProps,
   LabelColumnChoice,
@@ -1022,6 +1023,7 @@ export {
   defaultGroupName,
   readSelectionGroups,
   writeSelectionGroups,
+  labelGroupKey,
 } from './selectionGroups';
 export type {
   SelectionGroup,
@@ -1030,6 +1032,8 @@ export type {
   GroupRenderState,
   ColorByState,
   GroupingDisplay,
+  LabelStyle,
+  LabelStyles,
 } from './selectionGroups';
 export {
   GROUP_DECLINED_REASONS,
@@ -1088,6 +1092,29 @@ export {
 } from './annotationGroups';
 export type { Budget } from './annotationGroups';
 export {
+  assignLabel,
+  convertLegacyGroups,
+  describeConversion,
+  describeMoves,
+  editColumn,
+  findMySelections,
+  isMySelections,
+  MY_SELECTIONS,
+  removeLabel,
+  renameLabel,
+  saveSelectionAsLabel,
+  undoConflicts,
+} from './mySelections';
+export type {
+  Assignment,
+  LegacyConflict,
+  LegacyConversion,
+  LegacySkip,
+  Move,
+  SaveSelectionInput,
+  SaveSelectionResult,
+} from './mySelections';
+export {
   asKey,
   fileColumnKeys,
   matchDroppedTable,
@@ -1099,6 +1126,8 @@ export type { DropMatch, ParsedTable } from './annotationInput';
 export { planAnnotationMerge, suggestedMergeMode } from './annotationMerge';
 export type { AnnotationMergeMode, AnnotationMergeReport } from './annotationMerge';
 export { useCategoricalColumns, useColorByColumnRender } from './hooks/useColorByColumns';
+export { cardBulkOptions, columnValueGroups } from './columnGroups';
+export type { ColumnBreakdown, ColumnRenderLike } from './columnGroups';
 export { defaultFilterValue, withInteractiveDefaults } from './interactiveDefaults';
 export type { ColorByColumn, ColorByColumnRender } from './hooks/useColorByColumns';
 export type { GroupSummaryRow } from './components/interactive/ActiveFilterSummary';
