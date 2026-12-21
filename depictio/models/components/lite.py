@@ -16,6 +16,7 @@ Index vs Tag:
     Users write `tag` in YAML, system manages `index` as UUID internally.
 """
 
+import math
 import re
 import uuid
 from typing import Any, Literal
@@ -1671,6 +1672,9 @@ class ColumnFormat(BaseModel):
 
     @model_validator(mode="after")
     def _domain_ordered(self) -> "ColumnFormat":
+        bounds = [*(self.domain or ()), *([] if self.midpoint is None else [self.midpoint])]
+        if not all(math.isfinite(b) for b in bounds):
+            raise ValueError("domain and midpoint must be finite numbers")
         if self.domain is not None and self.domain[0] > self.domain[1]:
             raise ValueError("domain needs [min, max] with min <= max")
         return self

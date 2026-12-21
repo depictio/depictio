@@ -463,6 +463,18 @@ components:
       species: count
 """
 
+    @pytest.mark.parametrize(
+        "fmt",
+        [
+            {"display": "bar", "domain": [0, float("inf")]},
+            {"display": "bar", "domain": [float("nan"), 1]},
+            {"display": "diverging_bar", "midpoint": float("nan")},
+        ],
+    )
+    def test_non_finite_bounds_rejected(self, fmt):
+        with pytest.raises(ValidationError):
+            TableLiteComponent(tag="t", columns_format={"a": fmt})
+
     def test_defaults_are_empty(self):
         comp = TableLiteComponent(tag="t")
         assert comp.columns_format == {}
