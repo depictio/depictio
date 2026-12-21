@@ -410,6 +410,17 @@ export function buildHicGenomeSpySpec(input: BuildHicSpecInput): BuiltHicSpec {
     input.assembly && BUILTIN_ASSEMBLIES.includes(input.assembly) ? input.assembly : null;
   const xScale: Record<string, unknown> = { name: GENOME_SCALE_NAME };
   const region = input.initialRegion;
+  // One chromosome at a time: zooming out stops at its ends instead of
+  // wandering onto the whole genome (a window no refetch could answer).
+  const axisContig = region ? input.contigs.find((c) => c.name === region.chrom) : null;
+  if (axisContig && onAxis.has(axisContig.name) && axisContig.size > 0) {
+    xScale.zoom = {
+      extent: [
+        { chrom: axisContig.name, pos: 0 },
+        { chrom: axisContig.name, pos: axisContig.size },
+      ],
+    };
+  }
   if (region && onAxis.has(region.chrom) && region.end > region.start) {
     xScale.domain = [
       { chrom: region.chrom, pos: region.start },

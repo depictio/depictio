@@ -51,6 +51,8 @@ export interface ContactMapConfig {
   hic_sample?: string | null;
   raster_scheme?: string | null;
   colour_domain?: number[] | null;
+  /** `robust` (default) ends the colour scale at the 99th percentile of the window, `full` at its maximum. */
+  colour_range?: 'robust' | 'full' | null;
   compare?: { samples: string[] } | null;
   tracks?: ContactMapTrackConfig[];
 }

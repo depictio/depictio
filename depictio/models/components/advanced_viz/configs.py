@@ -2918,6 +2918,7 @@ class ContactMapConfig(_BaseVizConfig):
         "hic_sample",
         "raster_scheme",
         "colour_domain",
+        "colour_range",
         "compare",
         "tracks",
     )
@@ -3057,6 +3058,15 @@ class ContactMapConfig(_BaseVizConfig):
             "Explicit [low, high] colour domain, shared by both matrices of a "
             "comparison so the same colour means the same count. Null derives it "
             "from the data on show (shared across the two matrices)"
+        ),
+    )
+    colour_range: Literal["robust", "full"] | None = Field(
+        default=None,
+        description=(
+            "GenomeSpy table path: where the colour scale ends. ``robust`` (the "
+            "default, null) ends it at the 99th percentile of the cells on show so "
+            "one dark pixel does not wash the rest out; ``full`` ends it at the "
+            "maximum. Ignored when ``colour_domain`` is set"
         ),
     )
     compare: ContactMapCompare | None = Field(

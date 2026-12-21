@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildYearbookSpec,
   defaultGalleryColumns,
+  DEFAULT_EMPHASIS,
   densityBoost,
+  densityOpacity,
   EXPRESSION_BRUSH,
   fitGalleryColumns,
   galleryGeometry,
@@ -11,6 +13,7 @@ import {
   overviewFraction,
   tileSlot,
   TISSUE_BRUSH,
+  TYPE_FOCUS,
   YEARBOOK_DATASET,
 } from './yearbookSpec';
 import type { YearbookInput } from './yearbookSpec';
@@ -108,6 +111,14 @@ describe('gallery geometry', () => {
     expect(densityBoost(4_000_000)).toBe(1);
     expect(densityBoost(10_000)).toBe(8);
   });
+
+  it('raises the overview opacity of a small table, up to a cap', () => {
+    expect(densityOpacity(4_000_000, 0.2)).toBe(0.2);
+    expect(densityOpacity(250_000, 0.2)).toBeCloseTo(0.4);
+    expect(densityOpacity(10_000, 0.2)).toBe(0.9);
+    expect(densityOpacity(10_000, 0.6, 0.95)).toBe(0.95);
+    expect(densityOpacity(0, 0.2)).toBe(0.9);
+  });
 });
 
 describe('buildYearbookSpec', () => {
@@ -140,12 +151,45 @@ describe('buildYearbookSpec', () => {
     const spec = build();
     const tissue = views(spec).find((v) => v.name === 'tissue')!;
     const refs = tissue.predicates.highlighted.and.map((p: Json) => p.param);
-    expect(refs).toEqual([EXPRESSION_BRUSH, TISSUE_BRUSH, 'hoveredCategory']);
+    expect(refs).toEqual([EXPRESSION_BRUSH, TISSUE_BRUSH, 'hoveredCategory', TYPE_FOCUS]);
     const left = spec.hconcat[0];
     expect(left.encoding.color.condition.test).toEqual({ ref: 'highlighted' });
     expect(left.encoding.color.condition.field).toBe('cellGroup');
     expect(left.encoding.color.condition.scale.range).toEqual(['rgb(1, 1, 1)', 'rgb(2, 2, 2)']);
     expect(left.encoding.color.value).toBe(COLORS.muted);
+  });
+
+  it('binds the legend to a local type focus that fades the rest', () => {
+    const spec = build();
+    const left = spec.hconcat[0];
+    expect(left.params).toEqual([
+      { name: TYPE_FOCUS, bind: 'legend', select: { type: 'point', encodings: ['color'] }, persist: false },
+    ]);
+    const tissue = views(spec).find((v) => v.name === 'tissue')!;
+    const { focused } = tissue.predicates;
+    // inside the selection AND a selection exists, so an empty one fades nothing
+    expect(focused.and.slice(0, -1)).toEqual(tissue.predicates.highlighted.and);
+    const any = focused.and[focused.and.length - 1].or;
+    expect(any.every((t: Json) => t.empty === false)).toBe(true);
+    const { opacity, size, order } = tissue.encoding;
+    expect(opacity.condition).toEqual({ test: { ref: 'focused' }, value: DEFAULT_EMPHASIS.focusOpacity });
+    expect(opacity.value.expr).toContain(`selectionActive(${TYPE_FOCUS})`);
+    expect(opacity.value.expr).toContain(`${DEFAULT_EMPHASIS.dimOpacityGallery} :`);
+    expect(size.condition.test).toEqual({ ref: 'focused' });
+    expect(order.condition.value).toBe(1);
+    const emb = views(spec).find((v) => v.name === 'expression')!;
+    expect(emb.encoding.opacity.value.expr).toContain(`${DEFAULT_EMPHASIS.dimOpacityEmbedding} :`);
+  });
+
+  it('has no legend focus without a colour category', () => {
+    const spec = build({ fields: { ...input().fields, categories: [] } });
+    expect(JSON.stringify(spec)).not.toContain(TYPE_FOCUS);
+  });
+
+  it('lets the emphasis be overridden', () => {
+    const tissue = views(build({ emphasis: { focusOpacity: 0.5, focusScale: 2 } })).find((v) => v.name === 'tissue')!;
+    expect(tissue.encoding.opacity.condition.value).toBe(0.5);
+    expect(tissue.encoding.size.condition.value.expr).toContain('2 * (');
   });
 
   it('pins the embedding domain, which GenomeSpy would infer from no rows', () => {
@@ -223,7 +267,8 @@ describe('buildYearbookSpec', () => {
     expect(spec.params.map((p: Json) => p.name)).not.toContain(EXPRESSION_BRUSH);
     expect(JSON.stringify(spec)).not.toContain(EXPRESSION_BRUSH);
     const tissue = views(spec).find((v) => v.name === 'tissue')!;
-    expect(tissue.predicates.highlighted.and).toHaveLength(1);
+    // the tissue brush and the legend focus
+    expect(tissue.predicates.highlighted.and).toHaveLength(2);
   });
 
   it('colours by the accent when no category is given', () => {

@@ -51,6 +51,33 @@ export const BRUSH_SAMPLE_SIZE = 16_384;
 export const TOP_BARS = 10;
 export const SHARE_BARS = 16;
 
+/** Name of the legend-bound selection: clicking a legend entry focuses that
+ *  type on the canvas (others fade), shift-click adds more. Local to the tile:
+ *  it never becomes a dashboard filter. */
+export const TYPE_FOCUS = 'typeFocus';
+
+/** How the cells of a selection stand out from the ones left out. */
+export interface YearbookEmphasis {
+  /** Opacity of a cell inside the selection (the overview keeps its own). */
+  focusOpacity: number;
+  /** Opacity of the cells outside a selection (embedding, gallery). */
+  dimOpacityEmbedding: number;
+  dimOpacityGallery: number;
+  /** Point size multiplier of the cells inside the selection. */
+  focusScale: number;
+}
+
+export const DEFAULT_EMPHASIS: YearbookEmphasis = {
+  focusOpacity: 0.95,
+  dimOpacityEmbedding: 0.08,
+  dimOpacityGallery: 0.14,
+  focusScale: 1.6,
+};
+
+/** Opacity of the untouched overview, per view. */
+export const EMBEDDING_OPACITY = 0.2;
+export const GALLERY_OPACITY = 0.6;
+
 export interface YearbookFields {
   x: string;
   y: string;
@@ -100,6 +127,8 @@ export interface YearbookInput {
    *  side of its extent is padded to it so a tile stays square. */
   galleryAspect?: number | null;
   colors: YearbookColors;
+  /** How a selection stands out; omitted: the defaults. */
+  emphasis?: Partial<YearbookEmphasis>;
 }
 
 /** A column name as a JSON-quoted datum accessor: `datum["a b"]`. */
@@ -193,6 +222,14 @@ export function densityBoost(total: number): number {
   return Math.max(1, Math.min(8, Math.sqrt(1_000_000 / total)));
 }
 
+/** Few cells are drawn denser too: a sparse sample needs more opacity to read
+ *  as a colour. `base` at a million cells and up, `cap` at most. */
+export function densityOpacity(total: number, base: number, cap = 0.9): number {
+  if (!(total > 0)) return cap;
+  const boost = Math.max(1, Math.min(8, Math.sqrt(1_000_000 / total)));
+  return Math.min(cap, Math.round(base * boost * 1000) / 1000);
+}
+
 const round = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 type Json = Record<string, unknown>;
@@ -208,17 +245,48 @@ export function buildYearbookSpec(input: YearbookInput): Json {
   const active = hasEmbedding
     ? `selectionActive(${EXPRESSION_BRUSH}) || selectionActive(${TISSUE_BRUSH})`
     : `selectionActive(${TISSUE_BRUSH})`;
+  const emphasis: YearbookEmphasis = { ...DEFAULT_EMPHASIS, ...input.emphasis };
+  const embeddingOpacity = densityOpacity(input.total, EMBEDDING_OPACITY);
+  const galleryOpacity = densityOpacity(input.total, GALLERY_OPACITY, 0.95);
+  // Something is picked, on a canvas, a bar or the legend: the rest fades.
+  const anyActive = [
+    active,
+    ...(topField ? ['selectionActive(hoveredCategory)'] : []),
+    ...(colourField ? [`selectionActive(${TYPE_FOCUS})`] : []),
+  ].join(' || ');
 
   const galleryProjection = {
     param: TISSUE_BRUSH,
     project: { x: { field: GALLERY_X }, y: { field: GALLERY_Y } },
   };
-  const highlighted = {
-    and: [
-      ...(hasEmbedding ? [{ param: EXPRESSION_BRUSH, project: 'source' }] : []),
-      galleryProjection,
-      ...(topField ? [{ param: 'hoveredCategory', project: { y: { field: topField } } }] : []),
-    ],
+  const hoverProjection = topField ? { param: 'hoveredCategory', project: { y: { field: topField } } } : null;
+  const embeddingProjection = hasEmbedding ? { param: EXPRESSION_BRUSH, project: 'source' } : null;
+  const typeProjection = colourField ? { param: TYPE_FOCUS } : null;
+  const highlightedTerms = [embeddingProjection, galleryProjection, hoverProjection, typeProjection].filter(
+    (t): t is NonNullable<typeof t> => t !== null,
+  );
+  const highlighted = { and: highlightedTerms };
+  // Inside the selection AND a selection exists (an empty one lets every cell through).
+  const focused = {
+    and: [...highlightedTerms, { or: highlightedTerms.map((t) => ({ ...t, empty: false })) }],
+  };
+  const predicates = { highlighted, focused };
+
+  /** Opacity, size and draw order of a cell: the selection's cells stand out, the
+   *  rest fade. Same encodings on both views, all evaluated on the GPU. */
+  const emphasisEncoding = (sizeExpr: string, maxSize: number, base: number, dim: number): Json => {
+    const focusTest = { ref: 'focused' };
+    return {
+      opacity: {
+        condition: { test: focusTest, value: emphasis.focusOpacity },
+        value: { expr: `${anyActive} ? ${dim} : ${base}` },
+      },
+      size: {
+        condition: { test: focusTest, value: { expr: `min(${round(maxSize * emphasis.focusScale)}, ${emphasis.focusScale} * (${sizeExpr}))` } },
+        value: { expr: sizeExpr },
+      },
+      order: { condition: { test: focusTest, value: 1 }, value: 0 },
+    };
   };
 
   const brushFilters = (empty: boolean): Json[] => [
@@ -254,6 +322,9 @@ export function buildYearbookSpec(input: YearbookInput): Json {
   const embeddingScale = (domain?: [number, number]): Json =>
     domain ? { domain: [round(domain[0]), round(domain[1])], nice: false } : {};
 
+  const embeddingSize = `min(${round(42 * boost)}, ${round(0.8 * boost)} * zoomLevel())`;
+  const tissueSize = `min(${round(40 * boost)}, (width * height / 1000000) * ${round(0.7 * boost)} * zoomLevel())`;
+
   // ---- Views ----------------------------------------------------------------
   const embeddingView: Json | null = hasEmbedding
     ? {
@@ -262,8 +333,8 @@ export function buildYearbookSpec(input: YearbookInput): Json {
         width: { grow: 1 },
         mark: {
           type: 'point',
-          size: { expr: `min(${round(42 * boost)}, ${round(0.8 * boost)} * zoomLevel())` },
-          opacity: 0.2,
+          size: { expr: embeddingSize },
+          opacity: embeddingOpacity,
           semanticZoomFraction: {
             base: round(embeddingFraction),
             selected: { expr: `min(1, ${round(embeddingFraction)} + brushDetailBoost)` },
@@ -282,11 +353,11 @@ export function buildYearbookSpec(input: YearbookInput): Json {
             axis: null,
             scale: { ...embeddingScale(input.embeddingDomain?.y), zoom: true },
           },
-          order: { condition: { test: { ref: 'highlighted' }, value: 1 }, value: 0 },
+          ...emphasisEncoding(embeddingSize, 42 * boost, embeddingOpacity, emphasis.dimOpacityEmbedding),
           semanticScore: { field: fields.rank },
         },
         params: [brushParam(EXPRESSION_BRUSH)],
-        predicates: { highlighted },
+        predicates,
       }
     : null;
 
@@ -294,9 +365,8 @@ export function buildYearbookSpec(input: YearbookInput): Json {
     name: TISSUE_VIEW,
     mark: {
       type: 'point',
-      size: {
-        expr: `min(${round(40 * boost)}, (width * height / 1000000) * ${round(0.7 * boost)} * zoomLevel())`,
-      },
+      size: { expr: tissueSize },
+      opacity: galleryOpacity,
       semanticZoomFraction: {
         base: round(galleryFraction),
         selected: { expr: `min(1, ${round(galleryFraction)} + brushDetailBoost)` },
@@ -315,9 +385,10 @@ export function buildYearbookSpec(input: YearbookInput): Json {
         axis: null,
         scale: { domain: [0, round(geometry.height)], nice: false, reverse: true, zoom: true },
       },
+      ...emphasisEncoding(tissueSize, 40 * boost, galleryOpacity, emphasis.dimOpacityGallery),
       semanticScore: { field: fields.rank },
     },
-    predicates: { highlighted },
+    predicates,
   };
 
   const labelLayer: Json = {
@@ -381,6 +452,18 @@ export function buildYearbookSpec(input: YearbookInput): Json {
 
   const leftView: Json = {
     spacing: 10,
+    ...(colourField
+      ? {
+          params: [
+            {
+              name: TYPE_FOCUS,
+              bind: 'legend',
+              select: { type: 'point', encodings: ['color'] },
+              persist: false,
+            },
+          ],
+        }
+      : {}),
     resolve: {
       scale: { x: 'independent', y: 'independent', color: 'shared' },
       legend: { color: 'shared' },

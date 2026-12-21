@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { contigOrigins, maxSeparationBp, sharedColourDomain, windowToRasterTile } from './hicRasterTiles';
+import {
+  contigOrigins,
+  maxSeparationBp,
+  positiveQuantile,
+  robustColourDomain,
+  sharedColourDomain,
+  windowToRasterTile,
+} from './hicRasterTiles';
 
 const contigs = [
   { name: 'chr1', size: 1000 },
@@ -182,5 +189,40 @@ describe('maxSeparationBp', () => {
     } as any;
     expect(maxSeparationBp(tile)).toBe(30);
     expect(maxSeparationBp(null)).toBeNull();
+  });
+});
+
+describe('robustColourDomain', () => {
+  const tileOf = (values: number[]) => {
+    const r = windowToRasterTile(
+      cells(values.map((v, i) => ['chr1', i * 10, 'chr1', i * 10, v] as [string, number, string, number, number])),
+      contigs,
+      { resolution: 10, zeroAsMissing: true },
+    );
+    return r;
+  };
+
+  it('ends the scale below one outlier that the full range would follow', () => {
+    const values = Array.from({ length: 200 }, (_, i) => 1 + (i % 20));
+    values.push(100000);
+    const r = tileOf(values);
+    expect(sharedColourDomain([r], true)![1]).toBe(100000);
+    const robust = robustColourDomain([r], true)!;
+    expect(robust[1]).toBeLessThan(100);
+    expect(robust[0]).toBe(1);
+  });
+
+  it('starts a linear scale at 0 and keeps two matrices on the higher top', () => {
+    const a = tileOf(Array.from({ length: 100 }, (_, i) => i + 1));
+    const b = tileOf(Array.from({ length: 100 }, (_, i) => 2 * (i + 1)));
+    const [lo, hi] = robustColourDomain([a, b], false)!;
+    expect(lo).toBe(0);
+    expect(hi).toBeGreaterThan(robustColourDomain([a], false)![1]);
+  });
+
+  it('is null when no tile holds a positive value, and the quantile skips missing cells', () => {
+    expect(robustColourDomain([], true)).toBeNull();
+    expect(positiveQuantile(new Float32Array([NaN, 0, -1]), 0.99)).toBeNull();
+    expect(positiveQuantile(new Float32Array([NaN, 4, 8]), 0.5)).toBe(8);
   });
 });

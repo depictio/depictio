@@ -218,6 +218,49 @@ export function sharedColourDomain(
   return lo < hi ? [lo, hi] : [Math.max(lo / 10, Number.MIN_VALUE), hi];
 }
 
+/** The share of values the robust colour domain keeps below its top. */
+export const ROBUST_QUANTILE = 0.99;
+const ROBUST_SAMPLE = 200_000;
+
+/** The `q` quantile (0 to 1) of the positive values of a tile, from an even
+ *  sample of at most `ROBUST_SAMPLE` cells. `null` when the tile holds none. */
+export function positiveQuantile(values: ArrayLike<number>, q: number): number | null {
+  const stride = Math.max(1, Math.ceil(values.length / ROBUST_SAMPLE));
+  const kept: number[] = [];
+  for (let i = 0; i < values.length; i += stride) {
+    const v = values[i];
+    if (v > 0 && Number.isFinite(v)) kept.push(v);
+  }
+  if (!kept.length) return null;
+  kept.sort((a, b) => a - b);
+  return kept[Math.min(kept.length - 1, Math.max(0, Math.floor(q * kept.length)))];
+}
+
+/**
+ * Like `sharedColourDomain`, but the top is a quantile of the visible cells
+ * instead of their maximum: one very dark pixel (the diagonal, a repeat) would
+ * otherwise set the scale and wash the rest out. Several tiles share the
+ * highest of their quantiles, so two matrices stay comparable. A log scale
+ * starts at the smallest positive value, a linear one at 0.
+ */
+export function robustColourDomain(
+  results: readonly Pick<TileResult, 'tile' | 'max' | 'minPositive'>[],
+  log: boolean,
+  quantile: number = ROBUST_QUANTILE,
+): [number, number] | null {
+  let hi = -Infinity;
+  for (const r of results) {
+    const top = r.tile ? positiveQuantile(r.tile.fields.value, quantile) : null;
+    if (top !== null && top > hi) hi = top;
+  }
+  if (!Number.isFinite(hi)) return sharedColourDomain(results, log);
+  const full = sharedColourDomain(results, log);
+  if (!full) return null;
+  if (!log) return [0, hi];
+  const lo = full[0];
+  return lo < hi ? [lo, hi] : [Math.max(hi / 10, Number.MIN_VALUE), hi];
+}
+
 /** What to tell the reader when a window could not be drawn. */
 export const REFUSAL_MESSAGE: Record<TileRefusal, string> = {
   empty: 'No contacts in this window.',

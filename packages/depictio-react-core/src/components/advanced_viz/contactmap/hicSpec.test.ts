@@ -194,9 +194,18 @@ describe('buildHicGenomeSpySpec', () => {
     expect((spec.genomes as any).data.contigs).toHaveLength(2);
   });
 
+  it('bounds the zoom to the chromosome it opens on', () => {
+    const { spec } = buildHicGenomeSpySpec(input());
+    const extent = (spec.scales as any).x.zoom.extent;
+    expect(extent[0]).toEqual({ chrom: 'chr7', pos: 0 });
+    expect(extent[1].chrom).toBe('chr7');
+    expect(extent[1].pos).toBeGreaterThan(113444896);
+  });
+
   it('opens on no domain when the region is off the axis', () => {
     const { spec } = buildHicGenomeSpySpec(input({ initialRegion: { chrom: 'chrZ', start: 0, end: 10 } }));
     expect((spec.scales as any).x.domain).toBeUndefined();
+    expect((spec.scales as any).x.zoom).toBeUndefined();
   });
 
   it('sizes a triangle from the plot width, not from the tile height', () => {

@@ -139,3 +139,13 @@ def test_dump_leaves_the_new_fields_out_while_they_hold_their_default():
     used = ContactMapConfig(renderer="genomespy", link_group="g").model_dump()
     assert used["renderer"] == "genomespy" and used["link_group"] == "g"
     assert ContactMapConfig.model_validate(used).link_group == "g"
+
+
+def test_colour_range_is_robust_or_full_and_left_out_when_unset():
+    assert "colour_range" not in ContactMapConfig(renderer="genomespy").model_dump()
+    assert (
+        ContactMapConfig(renderer="genomespy", colour_range="full").model_dump()["colour_range"]
+        == "full"
+    )
+    with pytest.raises(ValidationError):
+        ContactMapConfig(renderer="genomespy", colour_range="percentile")

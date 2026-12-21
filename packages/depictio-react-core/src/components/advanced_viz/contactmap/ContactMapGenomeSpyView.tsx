@@ -18,7 +18,8 @@
  * does; a region another tile sends moves this one.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Text, useMantineColorScheme, useMantineTheme } from '@mantine/core';
+import { ActionIcon, Badge, Group, Loader, Text, TextInput, Tooltip, useMantineColorScheme, useMantineTheme } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import type { RootSpec } from '@genome-spy/core/spec/root.js';
 
 import {
@@ -61,6 +62,7 @@ import {
   useGenomeSpy,
   zoomToRegion,
 } from '../genomespy/useGenomeSpy';
+import { formatLocus } from '../genomespy/locusParse';
 import { windowRows } from '../genomespy/overlayRows';
 import { useViewWindowPublish } from '../genomespy/useViewWindowPublish';
 import { approxSameWindow, CODE_ZOOM_QUIET_MS, windowFromDomain } from '../genomespy/viewWindowPublish';
@@ -75,7 +77,8 @@ import {
   resolutionsOf,
 } from './hicData';
 import type { Columns } from './hicData';
-import { contigOrigins, maxSeparationBp, REFUSAL_MESSAGE, sharedColourDomain, windowToRasterTile } from './hicRasterTiles';
+import { contigOrigins, maxSeparationBp, REFUSAL_MESSAGE, robustColourDomain, sharedColourDomain, windowToRasterTile } from './hicRasterTiles';
+import { atFinestDetail, jumpTarget, minSpanBp, scaledWindow } from './navigation';
 import type { TileResult, WindowCells } from './hicRasterTiles';
 import {
   buildHicGenomeSpySpec,
@@ -184,6 +187,14 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
     metadata,
     'raster_scheme',
     config.raster_scheme ?? DEFAULT_RASTER_SCHEME,
+  );
+  // `robust` ends the colour scale at the 99th percentile of the visible cells,
+  // so one dark pixel (the diagonal) does not wash the rest out; `full` ends it
+  // at the maximum. Two matrices always share the one scale.
+  const [colourRange, setColourRange] = usePersistedVizControl<string>(
+    metadata,
+    'colour_range',
+    config.colour_range ?? 'robust',
   );
   const [normalization, setNormalization] = usePersistedVizControl<string>(
     metadata,
@@ -528,11 +539,14 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
         : null;
   const contigsRef = useRef(contigs);
   contigsRef.current = contigs;
+  const activeChromRef = useRef<string | null>(null);
 
   const activeChrom: string | null =
     wanted?.chrom ??
     loaded?.chrom ??
     (config.chrom && contigs?.some((c) => c.name === config.chrom) ? config.chrom : (contigs?.[0]?.name ?? null));
+
+  activeChromRef.current = activeChrom;
 
   // ---- Tiles ----------------------------------------------------------------
   const results: TileResult[] = useMemo(() => {
@@ -549,13 +563,19 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
     config.colour_domain && config.colour_domain.length === 2 && config.colour_domain.every(Number.isFinite)
       ? ([config.colour_domain[0], config.colour_domain[1]] as [number, number])
       : null;
-  // Two matrices are read on one scale; one matrix takes its own.
+  // Two matrices are read on one scale (the table path); the `.hic` path leaves
+  // the scale to GenomeSpy's own extent of the tiles it reads.
   const colourDomain: [number, number] | null =
-    configDomain ?? (results.length > 1 ? sharedColourDomain(results, logScale) : null);
+    configDomain ??
+    (source === 'table'
+      ? colourRange === 'full'
+        ? sharedColourDomain(results, logScale)
+        : robustColourDomain(results, logScale)
+      : null);
   const colourDomainKey = colourDomain ? colourDomain.map((v) => v.toPrecision(3)).join(',') : '';
   // The colour scale reads its domain and scheme from spec params: a zoom, a
   // resolution or a filter changes the counts, and the embed stays mounted.
-  const liveDomain = Boolean(configDomain) || (source === 'table' && samples.length > 1);
+  const liveDomain = Boolean(configDomain) || source === 'table';
   const colourDomainRef = useRef(colourDomain);
   colourDomainRef.current = colourDomain;
   const schemeRef = useRef(scheme);
@@ -924,6 +944,98 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
   // ---- Chrome ---------------------------------------------------------------
   const resolutions = loaded?.resolutions ?? [];
   const effectiveResolution = results[0]?.resolution ?? null;
+  // ---- Navigation bar --------------------------------------------------------
+  // What the axis shows now (read off the scale, so a wheel zoom, a drag, a
+  // button and a followed browser all update it), a reset to the opening
+  // window, zoom buttons and a locus field.
+  const [liveWin, setLiveWin] = useState<Window | null>(null);
+  useEffect(() => {
+    if (!api) {
+      setLiveWin(null);
+      return undefined;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      if (!isGenomeSpyLive(api)) return;
+      const w = windowFromDomain(readViewDomain(api), contigsRef.current);
+      setLiveWin((prev) => {
+        if (!w) return null;
+        const next = { chrom: w.entity, start: w.start, end: w.end };
+        return prev && approxSameWindow({ entity: prev.chrom, start: prev.start, end: prev.end }, w) ? prev : next;
+      });
+    };
+    read();
+    const off = onScaleDomainChange(api, () => {
+      clearTimeout(timer);
+      timer = setTimeout(read, 80);
+    });
+    return () => {
+      clearTimeout(timer);
+      off();
+    };
+  }, [api]);
+
+  // The window a reset returns to: the followed or authored region, else what
+  // the first whole-contig read of the table covered, else the opening span.
+  const homeRef = useRef<{ chrom: string; win: Window } | null>(null);
+  if (source === 'table' && activeChrom && contigs && results.length && !wanted && homeRef.current?.chrom !== activeChrom) {
+    const contig = contigs.find((c) => c.name === activeChrom);
+    if (contig) {
+      const extent = tableExtent(results, contigOrigins(contigs).get(activeChrom)?.origin ?? 0, contig.size, activeChrom);
+      homeRef.current = { chrom: activeChrom, win: extent ?? { chrom: activeChrom, start: 0, end: contig.size } };
+    }
+  }
+  const activeContig = contigs?.find((c) => c.name === activeChrom) ?? null;
+  const finestResolution = resolutions.length ? Math.min(...resolutions) : null;
+  const minSpan = minSpanBp(finestResolution);
+
+  // A move on the chromosome on screen goes through the axis (the scale event
+  // refetches at the right resolution and publishes to the link group, as a
+  // wheel zoom does); another chromosome re-opens the plot on it.
+  const goTo = useCallback((win: Window) => {
+    const a = apiRef.current;
+    if (!a || win.chrom !== activeChromRef.current) {
+      setZoomWindow(win);
+      return;
+    }
+    void zoomToRegion(a, win, contigsRef.current).catch(() => undefined);
+  }, []);
+  const resetView = () => {
+    if (!activeContig || !activeChrom) return;
+    const home: Window =
+      regionWindow && regionWindow.chrom === activeChrom
+        ? regionWindow
+        : source === 'hic'
+          ? { chrom: activeChrom, start: 0, end: Math.min(activeContig.size, HIC_OPENING_SPAN_BP) }
+          : (homeRef.current?.chrom === activeChrom ? homeRef.current.win : null) ?? {
+              chrom: activeChrom,
+              start: 0,
+              end: activeContig.size,
+            };
+    goTo(home);
+  };
+  const zoomBy = (factor: number) => {
+    const current = liveWin ?? wanted;
+    if (!current || !activeContig) return;
+    goTo(scaledWindow(current, factor, activeContig.size, minSpan));
+  };
+  const [locusDraft, setLocusDraft] = useState<string | null>(null);
+  const [locusError, setLocusError] = useState(false);
+  const commitLocus = () => {
+    if (locusDraft === null) return;
+    const target = contigs ? jumpTarget(locusDraft, contigs, allGenes, minSpan) : null;
+    if (!target) {
+      setLocusError(true);
+      return;
+    }
+    setLocusError(false);
+    setLocusDraft(null);
+    goTo(target);
+  };
+  const visibleSpan = liveWin ? liveWin.end - liveWin.start : null;
+  const finestHint =
+    source === 'table' && visibleSpan !== null && atFinestDetail(visibleSpan, finestResolution, effectiveResolution);
+
   const echo = useMemo(() => {
     const parts: string[] = [];
     if (activeChrom) {
@@ -990,6 +1102,18 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
         data={RASTER_SCHEMES}
         allowDeselect={false}
       />
+      {source === 'table' ? (
+        <VizSelect
+          label="Colour range"
+          value={colourRange === 'full' ? 'full' : 'robust'}
+          onChange={(v) => setColourRange(v === 'full' ? 'full' : 'robust')}
+          data={[
+            { value: 'robust', label: 'Robust (99th percentile of the window)' },
+            { value: 'full', label: 'Full range (to the maximum)' },
+          ]}
+          allowDeselect={false}
+        />
+      ) : null}
       <VizSwitch
         checked={logScale}
         onChange={(e) => setLogScale(e.currentTarget.checked)}
@@ -1008,22 +1132,98 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
       echo={echo}
       primaryControls={primaryControls}
       controls={controls}
-      loading={source === 'table' ? loading : manifest === null && !manifestError}
-      error={message ?? (embedError && source === 'hic' ? `GenomeSpy: ${embedError}` : null)}
-      emptyMessage={refusal ? REFUSAL_MESSAGE[refusal] : undefined}
+      // Only the first read hides the plot: a zoom's refetch keeps the drawn map
+      // under a corner spinner (stale-while-revalidate), never a grey skeleton.
+      loading={source === 'table' ? loading && loaded === null : manifest === null && !manifestError}
+      // A failure after the map is drawn is a note over it (the plot stays
+      // mounted: replacing it would rebuild the embed on the next success).
+      error={
+        (source === 'hic' || loaded === null ? message : null) ??
+        (embedError && source === 'hic' ? `GenomeSpy: ${embedError}` : null)
+      }
       bleedPlot={stackedOverBrowser}
     >
-      <div ref={tileRef} style={{ width: '100%', height: '100%', position: 'relative' }}>
+      <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {activeContig ? (
+        <Group gap={4} wrap="nowrap" px={6} py={2} data-testid="hic-nav" style={{ flex: '0 0 auto' }}>
+          <Tooltip label="Zoom out" withArrow openDelay={300}>
+            <ActionIcon size="sm" variant="subtle" aria-label="Zoom out" data-testid="hic-zoom-out" onClick={() => zoomBy(2)}>
+              <Icon icon="mdi:magnify-minus-outline" width={16} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label="Zoom in" withArrow openDelay={300}>
+            <ActionIcon size="sm" variant="subtle" aria-label="Zoom in" data-testid="hic-zoom-in" onClick={() => zoomBy(0.5)}>
+              <Icon icon="mdi:magnify-plus-outline" width={16} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label="Reset view" withArrow openDelay={300}>
+            <ActionIcon size="sm" variant="subtle" aria-label="Reset view" data-testid="hic-reset-view" onClick={resetView}>
+              <Icon icon="mdi:fit-to-screen-outline" width={16} />
+            </ActionIcon>
+          </Tooltip>
+          <TextInput
+            size="xs"
+            w={230}
+            aria-label="Locus or gene"
+            data-testid="hic-locus"
+            placeholder="chr8:127,000,000-128,000,000 or a gene"
+            value={locusDraft ?? (liveWin ? formatLocus(liveWin.chrom, liveWin.start, liveWin.end) : (activeChrom ?? ''))}
+            error={locusError}
+            onChange={(e) => {
+              setLocusDraft(e.currentTarget.value);
+              setLocusError(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitLocus();
+              if (e.key === 'Escape') {
+                setLocusDraft(null);
+                setLocusError(false);
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={() => {
+              setLocusDraft(null);
+              setLocusError(false);
+            }}
+          />
+          {finestHint ? (
+            <Tooltip label="The table holds no finer bins than this: zooming further only enlarges them." withArrow multiline w={240}>
+              <Badge size="xs" variant="light" color="gray" data-testid="hic-finest">
+                finest resolution{effectiveResolution ? ` (${formatResolution(effectiveResolution)})` : ''}
+              </Badge>
+            </Tooltip>
+          ) : null}
+        </Group>
+      ) : null}
+      <div ref={tileRef} style={{ width: '100%', flex: '1 1 auto', minHeight: 0, position: 'relative' }}>
         <div
           ref={containerRef}
           className="depictio-contactmap-genomespy"
           style={{ width: '100%', height: '100%', minHeight: 240, position: 'relative' }}
         />
+        {source === 'table' && loading && loaded !== null ? (
+          <Loader
+            size="xs"
+            data-testid="hic-refreshing"
+            style={{ position: 'absolute', top: 6, right: 10, zIndex: 2, pointerEvents: 'none' }}
+          />
+        ) : null}
         {embedError && source === 'table' ? (
           <Text size="xs" c="red" style={{ position: 'absolute', top: 4, left: 8 }}>
             GenomeSpy: {embedError}
           </Text>
         ) : null}
+        {source === 'table' && loaded !== null && (error || refusal) ? (
+          <Text
+            size="xs"
+            c={error ? 'red' : 'dimmed'}
+            data-testid="hic-note"
+            style={{ position: 'absolute', top: '40%', left: 0, right: 0, textAlign: 'center', pointerEvents: 'none' }}
+          >
+            {error ?? (refusal ? REFUSAL_MESSAGE[refusal] : '')}
+          </Text>
+        ) : null}
+      </div>
       </div>
     </AdvancedVizFrame>
   );
