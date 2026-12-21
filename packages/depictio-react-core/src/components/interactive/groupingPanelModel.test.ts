@@ -10,6 +10,7 @@ import {
   describeGroupSize,
   formatShare,
   groupShares,
+  cardsCopy,
   panelBlocks,
   summarizeReach,
   summarizeSource,
@@ -212,11 +213,31 @@ describe('panelBlocks', () => {
       showOverall: false,
     });
   });
-  it('shows the picker, then the values, and no cards under Column', () => {
+  it('shows the picker alone until a column is chosen, then the values and the cards', () => {
     const picking = panelBlocks('column', { columnChosen: false, compareInCards: true });
-    expect(picking).toMatchObject({ columnPicker: true, columnValues: false, groups: false, showOther: false });
+    expect(picking).toMatchObject({
+      columnPicker: true,
+      columnValues: false,
+      groups: false,
+      showOther: false,
+      cards: false,
+      showOverall: false,
+    });
     const chosen = panelBlocks('column', { columnChosen: true, compareInCards: true });
-    expect(chosen).toMatchObject({ columnValues: true, figures: true, cards: false, showOverall: false });
+    expect(chosen).toMatchObject({
+      columnValues: true,
+      figures: true,
+      groups: false,
+      showOther: false,
+      cards: true,
+      showOverall: true,
+    });
+  });
+  it('offers "Show overall" under Column only while the cards break down', () => {
+    expect(panelBlocks('column', { columnChosen: true, compareInCards: false })).toMatchObject({
+      cards: true,
+      showOverall: false,
+    });
   });
   it('shows nothing but a hint under None', () => {
     expect(panelBlocks('none', { columnChosen: false, compareInCards: true })).toEqual({
@@ -229,6 +250,15 @@ describe('panelBlocks', () => {
       cards: false,
       showOverall: false,
     });
+  });
+});
+
+describe('cardsCopy', () => {
+  it('says group under Groups and value under Column', () => {
+    expect(cardsCopy('groups').label).toBe('Break cards down by group');
+    expect(cardsCopy('column').label).toBe('Break cards down by value');
+    expect(cardsCopy('column').description).toContain('per value');
+    expect(cardsCopy('groups').description).toContain('per group');
   });
 });
 

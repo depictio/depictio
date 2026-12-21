@@ -23,7 +23,12 @@ import { Icon } from '@iconify/react';
 import type { InteractiveFilter, StoredMetadata } from '../../api';
 import { useGroupReach, type ReachTile } from '../../groupReach';
 import { requestRevealComponent } from '../../reveal';
-import { useColorByColumnRender, type ColorByColumn } from '../../hooks/useColorByColumns';
+import {
+  useColorByColumnRender,
+  type ColorByColumn,
+  type ColorByColumnRender,
+} from '../../hooks/useColorByColumns';
+import { columnValueGroups } from '../../columnGroups';
 import {
   COLOR_BY_NONE,
   selectableSelectionFilters,
@@ -39,6 +44,7 @@ import GroupingSteps from './GroupingSteps';
 import PendingGroupForm from './PendingGroupForm';
 import ValueListPreview from './ValueListPreview';
 import {
+  cardsCopy,
   colourByView,
   describeGroupSize,
   formatShare,
@@ -225,11 +231,7 @@ const PanelSection: React.FC<{
 const MAX_COLUMN_CHIPS = 8;
 /** How long the panel waits for a first tile to answer before saying none did. */
 const REACH_WAIT_MS = 4000;
-const ColumnValueChips: React.FC<{ colorBy: ColorByState; columns: ColorByColumn[] }> = ({
-  colorBy,
-  columns,
-}) => {
-  const render = useColorByColumnRender(colorBy, columns);
+const ColumnValueChips: React.FC<{ render: ColorByColumnRender | undefined }> = ({ render }) => {
   const entries = Object.entries(render?.colorMap ?? {});
   if (entries.length === 0) return null;
   const shown = entries.slice(0, MAX_COLUMN_CHIPS);
@@ -265,8 +267,9 @@ const ColumnValueChips: React.FC<{ colorBy: ColorByState; columns: ColorByColumn
  *    grouping source, the way to make groups and the group cards; Column the
  *    column picker with its values and their colours.
  * 2. **Figures** Overlay / Split: how figures draw the groups or column.
- * 3. **Cards** "Break cards down by group" (on until the reader chooses):
- *    whether summary cards show their metric per group. Two separate
+ * 3. **Cards** "Break cards down by group" (by value under Column; on until the
+ *    reader chooses): whether summary cards show their metric per group or per
+ *    value of the column, up to the server's group cap. Two separate
  *    questions, so two controls.
  *
  * One `ColorByState` backs Colour by, so groups and a column are mutually
@@ -345,6 +348,15 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
   const view = colourByView(colorBy, pending);
   const blocks = panelBlocks(view, { columnChosen: colorBy.kind === 'column', compareInCards });
   const figureDisplay = figureDisplayValue(displayMode);
+  // The column's values with their colours: the chips below the picker, and the
+  // groups the cards break down by (one per value, within the server's cap).
+  const columnRender = useColorByColumnRender(colorBy, colorByColumns);
+  const columnBreakdown = columnValueGroups(columnRender);
+  const cards = cardsCopy(view);
+  // Over the cap the breakdown cannot happen, so the switch reads off and says
+  // why; while the values load it only waits.
+  const cardsRefused = view === 'column' && !columnBreakdown.ok && !columnBreakdown.pending;
+  const cardsHint = !columnBreakdown.ok && cardsRefused ? columnBreakdown.reason : null;
   const pickColourBy = (next: string) => {
     const to = next as ColourByView;
     if (to === 'column') {
@@ -604,6 +616,9 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
               // active, so `clearable`'s x only appears once there is something
               // to clear.
               value={colorBy.kind === 'column' ? colorBy.columnName : null}
+              label="Column"
+              description="Each value of the column gets its own colour"
+              styles={CONTROL_LABEL_STYLES}
               placeholder="Pick a column…"
               aria-label="Column to colour by"
               data-testid="analysis-colour-column"
@@ -622,7 +637,7 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
               comboboxProps={{ withinPortal: true, zIndex: Z_LAYERS.tooltip }}
             />
           </Tooltip>
-          {blocks.columnValues && <ColumnValueChips colorBy={colorBy} columns={colorByColumns} />}
+          {blocks.columnValues && <ColumnValueChips render={columnRender} />}
           <Text size="xs" c="dimmed" mt={8} className="dc-ap-note">
             Recolours every figure whose data carries this column.
           </Text>
@@ -651,10 +666,14 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
             comboboxProps={{
               withinPortal: true,
               zIndex: Z_LAYERS.tooltip,
-              // Below the field: opening upward would cover its own title.
+              // Below the field: opening upward would cover the title and the
+              // field above it.
               position: 'bottom-start',
               middlewares: { flip: false, shift: false },
             }}
+            label="Grouping source"
+            description="Each label of the column becomes a group"
+            styles={CONTROL_LABEL_STYLES}
             aria-label="Grouping source"
             data-testid="analysis-label-column"
           />
@@ -1076,26 +1095,33 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
         </PanelSection>
       )}
 
-      {/* ── Cards: whether summary cards break down by group ──────────── */}
+      {/* ── Cards: whether summary cards break down by group, or by the values of the column ── */}
       {blocks.cards && (
         <PanelSection
           testId="analysis-cards"
           icon="tabler:layout-cards"
           title="Cards"
-          hint="How summary cards report the groups"
+          hint={cards.hint}
         >
           <Switch
             size="sm"
             data-testid="analysis-cards-switch"
-            label="Break cards down by group"
-            checked={compareInCards}
+            label={cards.label}
+            checked={compareInCards && !cardsRefused}
+            disabled={cardsRefused}
             onChange={(e) => onCompareInCardsChange(e.currentTarget.checked)}
             styles={CONTROL_LABEL_STYLES}
           />
-          <Text size="xs" c="dimmed" className="dc-ap-note" mt={4}>
-            Each card shows its metric once per group instead of once overall.
+          <Text
+            size="xs"
+            c={cardsHint ? 'orange' : 'dimmed'}
+            className="dc-ap-note"
+            mt={4}
+            data-testid={cardsHint ? 'analysis-cards-refused' : undefined}
+          >
+            {cardsHint ?? cards.description}
           </Text>
-          {blocks.showOverall && (
+          {blocks.showOverall && !cardsRefused && (
             <Tooltip
               label="Add an “All rows” reference entry above the per-group rows"
               withArrow
@@ -1106,6 +1132,7 @@ const SelectionGroupsPanel: React.FC<SelectionGroupsPanelProps> = ({
                   size="sm"
                   label="Show overall (All)"
                   checked={showOverall}
+                  disabled={cardsRefused}
                   onChange={(e) => onShowOverallChange(e.currentTarget.checked)}
                   styles={CONTROL_LABEL_STYLES}
                 />

@@ -1126,6 +1126,8 @@ export type { DropMatch, ParsedTable } from './annotationInput';
 export { planAnnotationMerge, suggestedMergeMode } from './annotationMerge';
 export type { AnnotationMergeMode, AnnotationMergeReport } from './annotationMerge';
 export { useCategoricalColumns, useColorByColumnRender } from './hooks/useColorByColumns';
+export { cardBulkOptions, columnValueGroups } from './columnGroups';
+export type { ColumnBreakdown, ColumnRenderLike } from './columnGroups';
 export { defaultFilterValue, withInteractiveDefaults } from './interactiveDefaults';
 export type { ColorByColumn, ColorByColumnRender } from './hooks/useColorByColumns';
 export type { GroupSummaryRow } from './components/interactive/ActiveFilterSummary';

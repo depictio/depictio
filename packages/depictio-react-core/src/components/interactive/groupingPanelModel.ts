@@ -247,7 +247,7 @@ export const figureDisplayMode = (next: FigureDisplay): GroupingDisplay =>
 
 /** Which blocks of the panel show for a given "Colour by". Figures and cards
  *  are two separate questions: how figures show the groups, and whether the
- *  summary cards break down by them. */
+ *  summary cards break down by them (by group, or by the values of a column). */
 export interface PanelBlocks {
   /** Source picker, its badges and note, lasso hint, guide, cards of groups. */
   groups: boolean;
@@ -261,7 +261,7 @@ export interface PanelBlocks {
   figures: boolean;
   /** "Show ungrouped (Other)". */
   showOther: boolean;
-  /** The Cards section: "Break cards down by group". */
+  /** The Cards section: "Break cards down by group" (or by value). */
   cards: boolean;
   /** "Show overall (All)", a reference entry of the card breakdown. */
   showOverall: boolean;
@@ -269,8 +269,9 @@ export interface PanelBlocks {
 
 /**
  * Everything below "Colour by" depends on that choice, so what does not apply
- * is hidden. Cards break down by groups only: under a column or with no
- * colouring there is nothing for them to follow.
+ * is hidden. Cards follow the colouring: one entry per group, or per value of
+ * the chosen column. With no colouring, or a column not yet picked, there is
+ * nothing for them to follow.
  */
 export function panelBlocks(
   view: ColourByView,
@@ -283,8 +284,9 @@ export function panelBlocks(
     noneHint: view === 'none',
     figures: view !== 'none',
     showOther: view === 'groups',
-    cards: view === 'groups',
-    showOverall: view === 'groups' && state.compareInCards,
+    cards: view === 'groups' || (view === 'column' && state.columnChosen),
+    showOverall:
+      (view === 'groups' || (view === 'column' && state.columnChosen)) && state.compareInCards,
   };
 }
 
@@ -306,4 +308,20 @@ export function canResetAnalysis(state: {
     state.showOverall &&
     !state.hasSource
   );
+}
+
+/** The words of the Cards section, which break down by groups or by values. */
+export function cardsCopy(view: ColourByView): {
+  label: string;
+  hint: string;
+  description: string;
+} {
+  const byValue = view === 'column';
+  return {
+    label: byValue ? 'Break cards down by value' : 'Break cards down by group',
+    hint: byValue ? 'How summary cards report the column values' : 'How summary cards report the groups',
+    description: byValue
+      ? 'Each card shows its metric once per value of the column instead of once overall.'
+      : 'Each card shows its metric once per group instead of once overall.',
+  };
 }

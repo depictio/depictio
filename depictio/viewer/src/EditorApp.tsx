@@ -116,6 +116,7 @@ import {
   annotationColumnBudget,
   labelScope,
   useCategoricalColumns,
+  cardBulkOptions,
   useColorByColumnRender,
   resolveGroupRender,
   SelectionGroupsPanel,
@@ -422,12 +423,31 @@ const EditorApp: React.FC = () => {
     () => (runNews?.mode === 'new' ? panelsFromGroups(runNews.groups)[0]?.constraints ?? [] : []),
     [runNews],
   );
+  // Categorical columns offered by the global "Color by" select, and the stable
+  // palette of the selected column (built from its unfiltered universe so
+  // colours survive filtering). Read here too: under Column the cards break
+  // down by that column's values (`cardBulkOptions`).
+  const colorByColumns = useCategoricalColumns(dashboard?.stored_metadata);
+  const colorByColumnRender = useColorByColumnRender(groupsApi.colorBy, colorByColumns);
   const bulkOptions = useMemo<BulkComputeOptions | undefined>(
     () =>
       runSplit
         ? { groups: runSplit.groups, compareGroups: true, showOther: runSplit.showOther, showOverall: true }
-        : groupsApi.bulkOptions,
-    [runSplit, groupsApi.bulkOptions],
+        : cardBulkOptions({
+            colorBy: groupsApi.colorBy,
+            compareInCards: groupsApi.compareInCards,
+            showOverall: groupsApi.showOverall,
+            groupOptions: groupsApi.bulkOptions,
+            columnRender: colorByColumnRender,
+          }),
+    [
+      runSplit,
+      groupsApi.colorBy,
+      groupsApi.compareInCards,
+      groupsApi.showOverall,
+      groupsApi.bulkOptions,
+      colorByColumnRender,
+    ],
   );
   const combinedFilters = useMemo(
     () =>
@@ -2038,9 +2058,6 @@ const EditorApp: React.FC = () => {
 
   // Filter-active groups as removable active-filter summary rows.
   const groupSummaryRows = groupsApi.summaryRows;
-  // Global "Color by" column discovery + stable palette (mirrors App.tsx).
-  const colorByColumns = useCategoricalColumns(dashboard?.stored_metadata);
-  const colorByColumnRender = useColorByColumnRender(groupsApi.colorBy, colorByColumns);
   // Memoised for the grid's per-item render memo (mirrors App.tsx).
   const groupRender = useMemo(
     () =>
