@@ -183,7 +183,8 @@ def test_advanced_viz_data_calls_dc_access_gate():
     # The read is shared by the JSON and the Arrow route: the gate lives in the
     # shared helper, and both routes must go through it.
     src = inspect.getsource(viz_routes._read_viz_frame)
-    for route in (viz_routes.fetch_advanced_viz_data, viz_routes.fetch_advanced_viz_data_arrow):
+    # (the Arrow route is an async gate around ``_arrow_response``)
+    for route in (viz_routes.fetch_advanced_viz_data, viz_routes._arrow_response):
         assert "_read_viz_frame(" in inspect.getsource(route)
     assert "_assert_dc_access(" in src, (
         "/advanced_viz/data must assert DC access before loading data — "

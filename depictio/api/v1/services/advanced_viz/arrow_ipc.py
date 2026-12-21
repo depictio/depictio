@@ -99,27 +99,40 @@ def _narrow(column: pa.ChunkedArray) -> pa.Array:
     return _dictionary(column)
 
 
+def rank_and_sort(frame: pl.DataFrame, rank_col: str) -> pl.DataFrame:
+    """``frame`` ordered by ``rank_col`` (a hash rank is added when it has none)."""
+    if rank_col not in frame.columns:
+        frame = with_hash_rank(frame, rank_col)
+    return frame.sort(rank_col, nulls_last=True, maintain_order=True)
+
+
 def to_genomespy_table(
     frame: pl.DataFrame,
     columns: list[str],
     rank_col: str | None = None,
     head: int | None = None,
+    max_rows: int | None = None,
+    presorted: bool = False,
 ) -> pa.Table:
     """The requested ``columns`` of ``frame``, narrowed for the GenomeSpy reader.
 
     With ``rank_col`` the rows are ordered by it (ascending, stable), and
     ``head`` keeps the first that many: the cells a semantic-zoom overview
-    draws first.
+    draws first. ``max_rows`` is a hard ceiling on what leaves, whatever the
+    reduction policy of the frame's kind did upstream. ``presorted`` says the
+    frame already went through :func:`rank_and_sort` (the route caches it so).
     """
     wanted = list(dict.fromkeys(columns))
-    if rank_col and rank_col not in frame.columns:
-        frame = with_hash_rank(frame, rank_col)
+    if rank_col:
+        if not presorted:
+            frame = rank_and_sort(frame, rank_col)
         if rank_col not in wanted:
             wanted.append(rank_col)
-    if rank_col and rank_col in frame.columns:
-        frame = frame.sort(rank_col, nulls_last=True, maintain_order=True)
-    if head is not None and head >= 0:
-        frame = frame.head(head)
+    limit = head if head is not None and head >= 0 else None
+    if max_rows is not None and max_rows >= 0:
+        limit = max_rows if limit is None else min(limit, max_rows)
+    if limit is not None:
+        frame = frame.head(limit)
     present = [c for c in wanted if c in frame.columns]
     table = frame.select(present).to_arrow()
     arrays = [_narrow(table.column(name)) for name in present]

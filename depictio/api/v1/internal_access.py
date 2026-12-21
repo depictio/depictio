@@ -195,6 +195,8 @@ READ_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # advanced visualisations: data, computes and their polls
         (_AV, "list_kinds"),
         (_AV, "fetch_advanced_viz_data"),
+        # the same read as an Arrow IPC stream (GenomeSpy tiles): same gate, same data
+        (_AV, "fetch_advanced_viz_data_arrow"),
         (_AV, "get_geojson"),
         (_AV, "get_phylogeny_newick"),
         (_AV, "dispatch_compute_complex_heatmap"),

@@ -26,6 +26,7 @@ import {
   ContactMapResult,
   dispatchContactMap,
   fetchAdvancedVizData,
+  HttpStatusError,
   InteractiveFilter,
   pollContactMap,
   StoredMetadata,
@@ -151,6 +152,8 @@ const HIC_OPENING_SPAN_BP = 5_000_000;
 const ZOOM_DEBOUNCE_MS = 300;
 const POLL_MS = 700;
 const POLL_TIMEOUT_MS = 60_000;
+/** What an API without the window route answers: the only reason to read the whole frame. */
+const WINDOW_ROUTE_MISSING = new Set([404, 405]);
 
 const RASTER_SCHEMES = ['juiceboxred', 'higlassfall', 'viridis', 'plasma', 'inferno', 'magma', 'cividis'];
 
@@ -467,7 +470,11 @@ const ContactMapGenomeSpyView: React.FC<ContactMapGenomeSpyViewProps> = ({
         };
       } catch (err) {
         if (cancelled) throw err;
-        // An API that predates the window route must not leave the tile empty.
+        // Only an API that predates the window route (404 or 405) falls back to
+        // the whole frame. Any other failure (a refusal, a server error, a
+        // failed job) is shown in the tile: silently reading the full frame
+        // there would load the whole table the window exists to avoid.
+        if (!(err instanceof HttpStatusError && WINDOW_ROUTE_MISSING.has(err.status))) throw err;
         console.warn('contact_map: windowed fetch unavailable, reading the whole frame', err);
         return whole();
       }

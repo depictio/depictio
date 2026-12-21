@@ -3164,14 +3164,14 @@ export async function dispatchContactMap(payload: ContactMapPayload): Promise<Co
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`Failed to dispatch compute_contact_map: ${res.status}`);
+  if (!res.ok) throw new HttpStatusError(`Failed to dispatch compute_contact_map: ${res.status}`, res.status);
   return res.json();
 }
 
 /** Poll a previously-dispatched contact-map window. */
 export async function pollContactMap(jobId: string): Promise<ContactMapJob> {
   const res = await authFetch(`${API_BASE}/advanced_viz/compute_contact_map/${jobId}`);
-  if (!res.ok) throw new Error(`Failed to poll compute_contact_map: ${res.status}`);
+  if (!res.ok) throw new HttpStatusError(`Failed to poll compute_contact_map: ${res.status}`, res.status);
   return res.json();
 }
 

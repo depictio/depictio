@@ -2610,7 +2610,42 @@ class PerformanceConfig(BaseSettings):
             "hash-sampled across the whole filtered table, so the reader is told it "
             "is looking at a subset. Memory-bound: dictionary-encoded strings and "
             "32-bit numbers, a few bytes per cell and column. 0 turns the route "
-            "off (404) and the tiles fall back to the sampled JSON path."
+            "off (404) and the tiles fall back to the sampled JSON path. Memory "
+            "cost: the Polars frame behind one read is held un-narrowed (8 bytes a "
+            "numeric cell, more for text), so at the default 5 000 000 rows and ~8 "
+            "columns one read is roughly 0.3 to 1 GB per API worker process. Up to "
+            "`advanced_viz_arrow_max_concurrency` reads run at once, and the "
+            "last two frames stay cached for `advanced_viz_arrow_cache_ttl_s` "
+            "seconds, so budget (concurrency + 2) frames of that size per worker "
+            "(not yet benchmarked) or lower this ceiling."
+        ),
+    )
+    advanced_viz_arrow_max_concurrency: int = Field(
+        default=2,
+        ge=1,
+        description=(
+            "Reads of `POST /advanced_viz/data_arrow` that may run at once in one "
+            "API worker process. Others queue for up to "
+            "`advanced_viz_arrow_queue_timeout_s`, then get a 503 with Retry-After."
+        ),
+    )
+    advanced_viz_arrow_queue_timeout_s: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Seconds a `POST /advanced_viz/data_arrow` request waits for one of the "
+            "`advanced_viz_arrow_max_concurrency` slots before answering 503."
+        ),
+    )
+    advanced_viz_arrow_cache_ttl_s: float = Field(
+        default=60.0,
+        ge=0,
+        description=(
+            "Seconds the sorted, reduced frame behind `POST /advanced_viz/data_arrow` "
+            "is kept (two frames at most, per worker process), so the overview "
+            "(`head_rows`) request and the full request of one tile share a single "
+            "read. Keyed by collection, its data version or pin, the filters, the "
+            "columns and the rank column. 0 disables the cache."
         ),
     )
     table_sort_max_rows: int = Field(

@@ -7,6 +7,7 @@ route's schema is part of its contract.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import polars as pl
@@ -70,10 +71,23 @@ def _install(monkeypatch: pytest.MonkeyPatch, frame: pl.DataFrame, cap: int) -> 
     return seen
 
 
-def _call(payload: dict) -> tuple[pa.Table, Any]:
-    response = routes.fetch_advanced_viz_data_arrow(
-        payload=payload, current_user=None, access_token=None
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    from depictio.api.v1.services.advanced_viz.frame_cache import arrow_frame_cache
+
+    arrow_frame_cache.clear()
+    yield
+    arrow_frame_cache.clear()
+
+
+def _invoke(payload: dict) -> Any:
+    return asyncio.run(
+        routes.fetch_advanced_viz_data_arrow(payload=payload, current_user=None, access_token=None)
     )
+
+
+def _call(payload: dict) -> tuple[pa.Table, Any]:
+    response = _invoke(payload)
     assert response.media_type == ARROW_STREAM_MEDIA_TYPE
     reader = pa.ipc.open_stream(pa.BufferReader(response.body))
     return reader.read_all(), response
@@ -110,9 +124,7 @@ def test_schema_is_what_genomespy_reads(monkeypatch) -> None:
 
 def test_stream_is_uncompressed(monkeypatch) -> None:
     _install(monkeypatch, _cells(), cap=10_000)
-    response = routes.fetch_advanced_viz_data_arrow(
-        payload=_payload(), current_user=None, access_token=None
-    )
+    response = _invoke(_payload())
     reader = pa.ipc.open_stream(pa.BufferReader(response.body))
     # An IPC stream is a plain message sequence; no codec marker is set and the
     # uncompressed re-encoding of the same table is the same size.
@@ -182,18 +194,14 @@ def test_head_rows_must_be_a_count(monkeypatch) -> None:
     _install(monkeypatch, _cells(), cap=10_000)
     for bad in (-1, "10", True, 1.5):
         with pytest.raises(HTTPException) as err:
-            routes.fetch_advanced_viz_data_arrow(
-                payload=_payload(head_rows=bad), current_user=None, access_token=None
-            )
+            _invoke(_payload(head_rows=bad))
         assert err.value.status_code == 400
 
 
 def test_route_is_off_with_a_zero_cap(monkeypatch) -> None:
     _install(monkeypatch, _cells(), cap=0)
     with pytest.raises(HTTPException) as err:
-        routes.fetch_advanced_viz_data_arrow(
-            payload=_payload(), current_user=None, access_token=None
-        )
+        _invoke(_payload())
     assert err.value.status_code == 404
 
 
@@ -205,9 +213,7 @@ def test_requires_dc_access(monkeypatch) -> None:
 
     monkeypatch.setattr(routes, "_assert_dc_access", deny)
     with pytest.raises(HTTPException) as err:
-        routes.fetch_advanced_viz_data_arrow(
-            payload=_payload(), current_user=None, access_token=None
-        )
+        _invoke(_payload())
     assert err.value.status_code == 404
 
 
@@ -230,3 +236,87 @@ def test_nulls_survive_narrowing() -> None:
     assert table.column("a").to_pylist() == [1.5, None]
     assert table.column("b").to_pylist() == ["u", None]
     assert table.column("c").to_pylist() == [1, None]
+
+
+def test_row_loader_fallback_is_bounded_by_the_arrow_cap(monkeypatch) -> None:
+    """A reduction that bails out must not land on an unbounded full read."""
+    _install(monkeypatch, _cells(), cap=250)
+    monkeypatch.setattr(routes, "_load_reduced", lambda *_a, **_k: (None, None, None))
+    asked: list[Any] = []
+
+    def fake_lite(**kwargs: Any) -> pl.DataFrame:
+        asked.append(kwargs["limit_rows"])
+        return _cells().head(kwargs["limit_rows"])
+
+    monkeypatch.setattr("depictio.api.v1.deltatables_utils.load_deltatable_lite", fake_lite)
+    table, response = _call(_payload(columns=["cellId", "x"]))
+    assert asked == [250]
+    assert table.num_rows == 250
+    assert response.headers["X-Sampled"] == "1"
+    assert response.headers["X-Sampling-Policy"] == "head"
+
+
+def test_table_is_clamped_to_the_cap_whatever_the_frame() -> None:
+    table = to_genomespy_table(_cells(), ["cellId", "x"], "drawRank", head=None, max_rows=100)
+    assert table.num_rows == 100
+    table = to_genomespy_table(_cells(), ["cellId"], None, head=500, max_rows=100)
+    assert table.num_rows == 100
+
+
+def test_columns_are_capped(monkeypatch) -> None:
+    _install(monkeypatch, _cells(), cap=10_000)
+    for bad in ([f"c{i}" for i in range(routes._ARROW_MAX_COLUMNS + 1)], ["x", 3]):
+        with pytest.raises(HTTPException) as err:
+            _invoke(_payload(columns=bad))
+        assert err.value.status_code == 400
+
+
+def test_head_and_full_requests_share_one_read(monkeypatch) -> None:
+    seen = _install(monkeypatch, _cells(), cap=10_000)
+    head, _ = _call(_payload(columns=["x"], rank_col="drawRank", head_rows=100))
+    full, _ = _call(_payload(columns=["x"], rank_col="drawRank"))
+    assert len(seen) == 1
+    assert head.num_rows == 100 and full.num_rows == 600
+    assert head.column("drawRank").to_pylist() == list(range(100))
+    # A different filter is a different frame.
+    _call(
+        _payload(
+            columns=["x"],
+            rank_col="drawRank",
+            filter_metadata=[{"column_name": "section", "value": [1]}],
+        )
+    )
+    assert len(seen) == 2
+
+
+def test_cache_can_be_turned_off(monkeypatch) -> None:
+    seen = _install(monkeypatch, _cells(), cap=10_000)
+    from depictio.api.v1.configs.config import settings
+
+    monkeypatch.setattr(settings.performance, "advanced_viz_arrow_cache_ttl_s", 0)
+    _call(_payload(columns=["x"]))
+    _call(_payload(columns=["x"]))
+    assert len(seen) == 2
+
+
+def test_saturated_route_answers_503_after_the_queue_timeout(monkeypatch) -> None:
+    _install(monkeypatch, _cells(), cap=10_000)
+    from depictio.api.v1.configs.config import settings
+
+    monkeypatch.setattr(settings.performance, "advanced_viz_arrow_max_concurrency", 1)
+    monkeypatch.setattr(settings.performance, "advanced_viz_arrow_queue_timeout_s", 0.05)
+
+    async def scenario() -> int:
+        gate = routes._arrow_semaphore()
+        await gate.acquire()  # a read already holds the only slot
+        try:
+            with pytest.raises(HTTPException) as err:
+                await routes.fetch_advanced_viz_data_arrow(
+                    payload=_payload(), current_user=None, access_token=None
+                )
+        finally:
+            gate.release()
+        assert err.value.headers == {"Retry-After": "5"}
+        return err.value.status_code
+
+    assert asyncio.run(scenario()) == 503

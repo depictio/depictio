@@ -7,10 +7,13 @@
  * hover it is in-memory and never a filter: nothing any tile fetches changes,
  * so panning a browser does not refetch the dashboard.
  *
- * One window in force at a time, the last one published (a dashboard rarely
- * holds two genome browsers). The publisher debounces its own pan; the store
- * only drops repeats. A `null` publish with `sourceIndex` clears only a window
- * that source put up, so one browser unmounting never wipes another's.
+ * One window in force per link group, the last one published in it (the
+ * ungrouped windows are a group of their own: a dashboard rarely holds two
+ * genome browsers). Two groups never overwrite each other, so a tile that
+ * mounts late reads the latest window of its own group. The publisher
+ * debounces its own pan; the store only drops repeats. A `null` publish with
+ * `sourceIndex` clears only a window that source put up, so one browser
+ * unmounting never wipes another's.
  *
  * Positions are 1-based and inclusive, like the hover bus's.
  *
@@ -47,9 +50,11 @@ export type ViewWindowPayload = Omit<ViewWindowEvent, 'sourceIndex'> & { sourceI
 
 export interface ViewWindowStore {
   /** Put a window in force (or `null` to clear). With `sourceIndex`, a `null`
-   *  only clears a window that source published. */
-  publish(ev: ViewWindowEvent | null, sourceIndex?: string): void;
-  get(): ViewWindowEvent | null;
+   *  only clears a window that source published; `group` narrows a clear to
+   *  one link group (every group the source published in, when omitted). */
+  publish(ev: ViewWindowEvent | null, sourceIndex?: string, group?: string): void;
+  /** The window in force for a link group (none: the ungrouped one). */
+  get(group?: string | null): ViewWindowEvent | null;
   subscribe(listener: () => void): () => void;
   dispose(): void;
 }
@@ -75,19 +80,31 @@ export function sameViewWindow(a: ViewWindowEvent | null, b: ViewWindowEvent | n
 }
 
 export function createViewWindowStore(): ViewWindowStore {
-  let current: ViewWindowEvent | null = null;
+  // Keyed by link group; the ungrouped windows live under ''.
+  const byGroup = new Map<string, ViewWindowEvent>();
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const l of [...listeners]) l();
   };
   return {
-    publish(ev, sourceIndex) {
-      if (ev === null && sourceIndex !== undefined && current?.sourceIndex !== sourceIndex) return;
-      if (sameViewWindow(current, ev)) return;
-      current = ev;
+    publish(ev, sourceIndex, group) {
+      if (ev === null) {
+        let changed = false;
+        for (const [key, held] of [...byGroup]) {
+          if (group !== undefined && key !== group) continue;
+          if (sourceIndex !== undefined && held.sourceIndex !== sourceIndex) continue;
+          byGroup.delete(key);
+          changed = true;
+        }
+        if (changed) notify();
+        return;
+      }
+      const key = ev.group ?? '';
+      if (sameViewWindow(byGroup.get(key) ?? null, ev)) return;
+      byGroup.set(key, ev);
       notify();
     },
-    get: () => current,
+    get: (group) => byGroup.get(group || '') ?? null,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -96,7 +113,7 @@ export function createViewWindowStore(): ViewWindowStore {
     },
     dispose() {
       listeners.clear();
-      current = null;
+      byGroup.clear();
     },
   };
 }
@@ -133,9 +150,10 @@ export function useViewWindow(
 ): ViewWindowEvent | null {
   const ctx = useContext(ViewWindowContext);
   const store = enabled ? ctx : null;
+  const getSnapshot = useCallback(() => (store ? store.get(group) : null), [store, group]);
   const ev = useSyncExternalStore(
     store ? store.subscribe : noopSubscribe,
-    store ? store.get : nullSnapshot,
+    getSnapshot,
     nullSnapshot,
   );
   return viewWindowFor(ev, ownIndex, group);
@@ -155,7 +173,7 @@ export function usePublishViewWindow(
     (ev: ViewWindowPayload | null) => {
       if (!store) return;
       if (ev === null) {
-        store.publish(null, sourceIndex);
+        store.publish(null, sourceIndex, group || '');
         return;
       }
       const src = ev.sourceIndex ?? sourceIndex;

@@ -220,7 +220,7 @@
       "cols_json": {},
       "parent_index": null,
       "last_updated": "2026-05-12T00:00:00.000000",
-      "description": "The GenomeSpy renderer of spatial_cells. A marker plot of every cell (CD3 against CD20), a gallery with one tile per image and a bar chart per category, all linked: brush the markers or an image, or hover a bar, and the same cells light up everywhere. The brush filters the dashboard by cell id. The same configuration reads millions of cells from an Arrow stream.",
+      "description": "The GenomeSpy renderer of spatial_cells. A marker plot of every cell (CD3 against CD20), a gallery with one tile per image and a bar chart per category, all linked: brush the markers or an image, or hover a bar, and the same cells light up everywhere. The brush filters the dashboard with range filters on the brushed columns, not by cell id. The same configuration reads millions of cells from an Arrow stream.",
       "title_size": "sm",
       "title_align": "left",
       "section": "Cells in the image",

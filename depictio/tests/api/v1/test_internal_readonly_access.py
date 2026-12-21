@@ -1177,7 +1177,9 @@ class TestAllowlist:
                 name = key[1]
                 assert name.startswith(
                     ("render_", "dispatch_compute_", "bulk_", "sign_")
-                ) or name.endswith(("_endpoint", "_filtered", "_metric", "_data", "_link")), key
+                ) or name.endswith(
+                    ("_endpoint", "_filtered", "_metric", "_data", "_link", "_data_arrow")
+                ), key
 
 
 # ---------------------------------------------------------------------------

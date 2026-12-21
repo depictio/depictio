@@ -68,3 +68,42 @@ describe('link groups', () => {
     expect(sameViewWindow(win({ group: 'g' }), win({ group: 'g' }))).toBe(true);
   });
 });
+
+describe('one window per link group', () => {
+  it('two groups do not overwrite each other', () => {
+    const store = createViewWindowStore();
+    const a = win({ sourceIndex: 'jb-a', group: 'a', start: 1, end: 2 });
+    const b = win({ sourceIndex: 'jb-b', group: 'b', start: 5, end: 6 });
+    store.publish(a);
+    store.publish(b);
+    expect(store.get('a')).toEqual(a);
+    expect(store.get('b')).toEqual(b);
+    expect(store.get()).toBeNull();
+    const plain = win({ sourceIndex: 'jb-c' });
+    store.publish(plain);
+    expect(store.get()).toEqual(plain);
+    expect(store.get('a')).toEqual(a);
+  });
+
+  it('a late tile reads the latest window of its own group', () => {
+    const store = createViewWindowStore();
+    store.publish(win({ group: 'a', end: 99 }));
+    store.publish(win({ sourceIndex: 'other', group: 'b' }));
+    expect(viewWindowFor(store.get('a'), 'late', 'a')?.end).toBe(99);
+  });
+
+  it('a clear is scoped to its source and group', () => {
+    const store = createViewWindowStore();
+    store.publish(win({ sourceIndex: 'x', group: 'a' }));
+    store.publish(win({ sourceIndex: 'y', group: 'b' }));
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.publish(null, 'x', 'b');
+    expect(listener).not.toHaveBeenCalled();
+    store.publish(null, 'x', 'a');
+    expect(store.get('a')).toBeNull();
+    expect(store.get('b')?.sourceIndex).toBe('y');
+    store.publish(null, 'y');
+    expect(store.get('b')).toBeNull();
+  });
+});

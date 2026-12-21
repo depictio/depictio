@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, ClassVar, Literal, get_args
 
 from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -88,6 +90,22 @@ class _BaseVizConfig(BaseModel):
             "a side rail, or the tile header"
         ),
     )
+
+    #: Fields added later for an opt-in feature (the GenomeSpy renderer, link
+    #: groups). A dump leaves one out while it holds its default, so a tile that
+    #: never uses the feature serialises (and hashes, in the dashboard version
+    #: ledger) exactly as it did before the field existed.
+    _OMIT_WHEN_DEFAULT: ClassVar[tuple[str, ...]] = ()
+
+    @model_serializer(mode="wrap")
+    def _omit_new_fields_at_default(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        for name in self._OMIT_WHEN_DEFAULT:
+            if name in data and data[name] == type(self).model_fields[name].get_default(
+                call_default_factory=True
+            ):
+                del data[name]
+        return data
 
 
 class VolcanoConfig(_BaseVizConfig):
@@ -2889,6 +2907,21 @@ class ContactMapConfig(_BaseVizConfig):
 
     viz_kind: Literal["contact_map"] = "contact_map"
 
+    _OMIT_WHEN_DEFAULT: ClassVar[tuple[str, ...]] = (
+        "window_start",
+        "window_end",
+        "link_group",
+        "renderer",
+        "source",
+        "assembly",
+        "normalization",
+        "hic_sample",
+        "raster_scheme",
+        "colour_domain",
+        "compare",
+        "tracks",
+    )
+
     chrom1_col: str = Field(default="chrom1", description="Chromosome of the first bin")
     start1_col: str = Field(default="start1", description="Start of the first bin")
     chrom2_col: str = Field(default="chrom2", description="Chromosome of the second bin")
@@ -3206,6 +3239,8 @@ class GenomeViewConfig(_BaseVizConfig):
     """
 
     viz_kind: Literal["genome_view"] = "genome_view"
+
+    _OMIT_WHEN_DEFAULT: ClassVar[tuple[str, ...]] = ("link_group",)
 
     source: Literal["table", "file"] = Field(
         default="table",
@@ -5418,6 +5453,16 @@ class SpatialCellsConfig(_BaseVizConfig):
 
     viz_kind: Literal["spatial_cells"] = "spatial_cells"
 
+    _OMIT_WHEN_DEFAULT: ClassVar[tuple[str, ...]] = (
+        "renderer",
+        "section_col",
+        "embedding_x_col",
+        "embedding_y_col",
+        "category_cols",
+        "rank_col",
+        "gallery_columns",
+    )
+
     cell_id_col: str = Field(
         default="cell_id",
         description=(
@@ -5630,7 +5675,8 @@ class SpatialCellsConfig(_BaseVizConfig):
     # chunk). `genomespy` draws every cell the Arrow route serves (millions, not
     # the 10 000-point sample) in ONE WebGL embed: an embedding, a gallery of
     # sections and linked bar charts, all brushed together. Every field below
-    # is written only when set, so a saved tile keeps its dump.
+    # is left out of a dump while it holds its default (``_OMIT_WHEN_DEFAULT``),
+    # so a saved tile that does not use it keeps the dump it had.
     renderer: Literal["plotly", "genomespy"] = Field(
         default="plotly",
         description=(

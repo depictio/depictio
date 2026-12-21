@@ -121,3 +121,21 @@ def test_link_group_is_opt_in_and_needs_genomespy():
         ContactMapConfig(link_group="chr8")
     with pytest.raises(ValidationError):
         ContactMapConfig(renderer="genomespy", link_group="")
+
+
+def test_dump_leaves_the_new_fields_out_while_they_hold_their_default():
+    """A tile that never opts in serialises as it did before the fields existed,
+    so re-saving it does not change its content hash in the version ledger."""
+    from depictio.models.components.advanced_viz.configs import (
+        GenomeViewConfig,
+        SpatialCellsConfig,
+    )
+
+    plain = ContactMapConfig().model_dump()
+    for name in ("renderer", "source", "tracks", "compare", "link_group", "window_start"):
+        assert name not in plain
+    assert "link_group" not in GenomeViewConfig().model_dump()
+    assert "renderer" not in SpatialCellsConfig().model_dump()
+    used = ContactMapConfig(renderer="genomespy", link_group="g").model_dump()
+    assert used["renderer"] == "genomespy" and used["link_group"] == "g"
+    assert ContactMapConfig.model_validate(used).link_group == "g"

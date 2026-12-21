@@ -1547,6 +1547,8 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
   // it (a 5 Mb span is shown on 1 Mb), is not published: the group's other
   // tiles would otherwise follow the narrower view and lose their own zoom.
   const followedWindowRef = useRef<ViewWindowEvent | null>(null);
+  // The last window of the group the browser followed (see the follow effect).
+  const lastFollowed = useRef<ViewWindowEvent | null>(null);
   // The canonical reference name of the assembly can differ from the one a
   // plot's rows use (NC_045512v2 against MN908947.3), so events also carry the
   // other names the assembly knows the contig by.
@@ -1679,6 +1681,13 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
             win ? `${win.entity}:${win.start}-${win.end}` : 'none',
           );
           publishViewWindow(win);
+          // The user moved on: the window the group told us no longer holds
+          // them back, so coming back to it publishes like any other, and the
+          // group's next publication of it is followed again.
+          if (win) {
+            followedWindowRef.current = null;
+            lastFollowed.current = null;
+          }
         }, 150);
       },
       { fireImmediately: true, equals: comparer.structural },
@@ -1847,7 +1856,6 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
     !(toolbar.bothSides && hasMate) &&
     !!viewState;
   const followed = useViewWindow(ownIndex, followActive, linkGroup);
-  const lastFollowed = useRef<ViewWindowEvent | null>(null);
   const followBaselined = useRef(false);
   useEffect(() => {
     if (!followActive) {
