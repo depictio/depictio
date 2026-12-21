@@ -1002,3 +1002,21 @@ describe('top_stars', () => {
     expect(json).toContain('"rank":3');
   });
 });
+
+describe('a tile stacked over a linked browser (link_group)', () => {
+  const yAxis = (s: any) => s.vconcat[0].layer[0].encoding.y.axis;
+
+  it('draws the plot edge to edge with the score axis inside it', () => {
+    const { spec } = buildGenomeSpySpec({ rows, config: { ...base, link_group: 'chr8' }, colors });
+    expect((spec as any).overhang).toEqual({ left: false, right: false });
+    expect((spec as any).padding).toBe(0);
+    expect(yAxis(spec)).toMatchObject({ labelAlign: 'left', ticks: false, domain: false });
+  });
+
+  it('leaves an unlinked tile as it was', () => {
+    const { spec } = buildGenomeSpySpec({ rows, config: base, colors });
+    expect((spec as any).overhang).toBeUndefined();
+    expect((spec as any).padding).toBeUndefined();
+    expect(yAxis(spec)).toEqual({ grid: true });
+  });
+});

@@ -40,8 +40,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@genome-spy/core':
-        specifier: 0.88.1
-        version: 0.88.1
+        specifier: 1.4.0
+        version: 1.4.0
       '@iconify/react':
         specifier: ^5.0.2
         version: 5.2.1(react@18.3.1)
@@ -98,7 +98,7 @@ importers:
         version: link:../../packages/depictio-components
       depictio-react-core:
         specifier: file:../../packages/depictio-react-core
-        version: file:packages/depictio-react-core(3232b3c7f6e43ccdee6ac35c90116cdb)
+        version: file:packages/depictio-react-core(f309599a972a3da16fe87a6141d580b8)
       depictio-static-core:
         specifier: file:../../packages/depictio-static-core
         version: link:../../packages/depictio-static-core
@@ -312,8 +312,8 @@ importers:
         version: 5.7.0
     devDependencies:
       '@genome-spy/core':
-        specifier: 0.88.1
-        version: 0.88.1
+        specifier: 1.4.0
+        version: 1.4.0
       '@iconify/react':
         specifier: ^5.0.2
         version: 5.2.1(react@18.3.1)
@@ -437,7 +437,7 @@ importers:
         version: link:../depictio-components
       depictio-react-core:
         specifier: file:../depictio-react-core
-        version: file:packages/depictio-react-core(3232b3c7f6e43ccdee6ac35c90116cdb)
+        version: file:packages/depictio-react-core(f309599a972a3da16fe87a6141d580b8)
       depictio-static-core:
         specifier: file:../depictio-static-core
         version: link:../depictio-static-core
@@ -1531,8 +1531,12 @@ packages:
   '@fontsource-variable/inter@5.3.0':
     resolution: {integrity: sha512-OupL48va4JNofb97w6NYeF9S7W/kHNKM0Er8Dem5nqi4jeOLrVJDoE8tZEpnMJmtkvNbB1EIPPwHcdkF6b1oUA==}
 
-  '@genome-spy/core@0.88.1':
-    resolution: {integrity: sha512-E94TbZBi/baHApXXWHA7UHc5mT7c3BJblk/lUJWE8ArvemEoonIIe5sn50yHRiHACPxV2hL4sjswESpAPCn1Zw==}
+  '@genome-spy/core@1.4.0':
+    resolution: {integrity: sha512-gRKRD2ONmibN8wrzZeRH6IZ5FcxHVfwzgbQkdW/XTVcGWzijOsMjnGkuNCOWB1yVhj12eS7EuG83jaIbSsgioQ==}
+
+  '@genome-spy/figwig@0.4.0':
+    resolution: {integrity: sha512-Q9aGsNhKZCgd5VRbT3COK4nOQQQyL+G1gI2tmY7DY3GsEb19wlYW7KTUVCVXWr7BxwyaHUfCPiA8jgnjGfQXxg==}
+    engines: {node: '>=22'}
 
   '@gmod/abortable-promise-cache@3.0.4':
     resolution: {integrity: sha512-kxRJj5fyRKFuZDp/YvnHeadYCV2EEUKyH2T4a2Iz9O7T/thOWWHUDiiD/Mg6WZP/RNNDIcfSHl/xVHHy/+j8qg==}
@@ -1555,14 +1559,23 @@ packages:
   '@gmod/hclust@3.0.4':
     resolution: {integrity: sha512-s+Qg6UW68Alxp0P8ruOozeXH0mBkKyVYr+Fbx5g3PZxn0E7YmxixLsPQuXaFMtVxQ2NjmkF9FTrzp8Efthdccg==}
 
+  '@gmod/hic@3.0.0':
+    resolution: {integrity: sha512-h1wnVlWr84Vqeca9Hhp3JzQbClkI9+obr5nij9kvf8I7yDfz1uQeWJSSE6spSuvOMYJ6+Sf0ShqnQb6ZH8UfCw==}
+
   '@gmod/http-range-fetcher@5.0.7':
     resolution: {integrity: sha512-WEOm5SnRbdhtB5RDXDW7LSUsam/fJH1hiGsyqjdG1vvkn6Ddv4wcCAY8AP4qqxPZicg1KNz53qhifMMksg6eLQ==}
 
   '@gmod/indexedfasta@5.0.11':
     resolution: {integrity: sha512-wyfFH/sEcTAuwRmp3a8jVColo5Y328GIZGTmzFv+ZY1Qu3SOQH8se2L1QZ5/3GZH6d057ZZm65/LgqOFWOQL8A==}
 
+  '@gmod/inflate@1.0.0':
+    resolution: {integrity: sha512-sYVWYJyl8gyU/Q8FqpEe682Kpv527ZVwln2dDqJXr1/lRPWfjCJGuVTxR78SPZAgoRYDDtIUsN3D4if3F7/cBA==}
+
   '@gmod/nclist@3.0.15':
     resolution: {integrity: sha512-HCpoyJ1CUYQQvJgSIFMvjsn0nA0tnyABPTUvOq895ECeHQfbcpl4JrddFpBisfEZXOWp5+rcYucL/kx89AqaAA==}
+
+  '@gmod/range-cache-filehandle@1.6.0':
+    resolution: {integrity: sha512-alx66pckI4cENXv5dPcDnL9s9pMwPsodSwXhktAhP0wbVoONjnLySW8w8rJovt0tvgZcpqxuxV4v0TZX9YgdwQ==}
 
   '@gmod/shared-read-cache@1.7.2':
     resolution: {integrity: sha512-N71dzJHYYSEAZYQCl38QGZ8cx468lFZE9VdS29N2DhRbKMf/X7Qb+cJsuIt1MeVDmpvKui5wDiNILgkQREpwlw==}
@@ -1573,9 +1586,8 @@ packages:
   '@gmod/tabix@3.10.2':
     resolution: {integrity: sha512-vlHs03ILhRNuVWbqaA01nNQvRZBR+/uXia/1hWVu4wsHoArVfro5bUBCcYAhBo+kes7tdYJRc7xVWxwxT4Jscw==}
 
-  '@gmod/tabix@3.2.2':
-    resolution: {integrity: sha512-lQQCuanjsnVNzH9n21LTMGykvRbpLbEQk3AL+aKnjf72gfV07mLZ116gtvDFu5huxbxWialOHGGC7iJAQDEi5Q==}
-    engines: {node: '>=6'}
+  '@gmod/tabix@3.9.1':
+    resolution: {integrity: sha512-RaiSL3O4eclLOYaoHkkqdpr0EfhwmmGPj5xdbmsNNItdVlpnEM4lJ1dRzl26nFYVodEJSv+Krqr/5hWxMy1Q6w==}
 
   '@gmod/trix@3.1.0':
     resolution: {integrity: sha512-A+JPMdH87Ncie4WyFC7L6H/mTVGsL5qYZkojMveBDcLYQsFwS9ralYMsOio5vxGLoqphV/1G2xhKr7nyn4b06g==}
@@ -3294,7 +3306,7 @@ packages:
   depictio-react-core@file:packages/depictio-react-core:
     resolution: {directory: packages/depictio-react-core, type: directory}
     peerDependencies:
-      '@genome-spy/core': 0.88.1
+      '@genome-spy/core': 1.4.0
       '@iconify/react': ^5.0.2
       '@mantine/colors-generator': ^7.17.8
       '@mantine/core': ^7.14.0
@@ -6562,13 +6574,17 @@ snapshots:
 
   '@fontsource-variable/inter@5.3.0': {}
 
-  '@genome-spy/core@0.88.1':
+  '@genome-spy/core@1.4.0':
     dependencies:
+      '@genome-spy/figwig': 0.4.0
       '@gmod/bam': 7.9.1
       '@gmod/bbi': 9.3.3
       '@gmod/bed': 2.3.0
+      '@gmod/bgzf-filehandle': 6.3.3
+      '@gmod/hic': 3.0.0
       '@gmod/indexedfasta': 5.0.11
-      '@gmod/tabix': 3.2.2
+      '@gmod/range-cache-filehandle': 1.6.0
+      '@gmod/tabix': 3.9.1
       '@gmod/vcf': 7.2.0
       '@types/d3-array': 3.2.2
       '@types/d3-dsv': 3.0.7
@@ -6584,7 +6600,7 @@ snapshots:
       d3-format: 3.1.2
       events: 3.3.0
       flatqueue: 3.1.0
-      generic-filehandle2: 2.4.0
+      generic-filehandle2: 2.5.1
       gff-nostream: 3.0.11
       hyparquet: 1.31.0
       internmap: 2.0.3
@@ -6596,6 +6612,12 @@ snapshots:
       vega-util: 2.1.0
     transitivePeerDependencies:
       - buffer
+
+  '@genome-spy/figwig@0.4.0':
+    dependencies:
+      '@gmod/shared-read-cache': 1.7.2
+      generic-filehandle2: 2.5.1
+      pako-esm2: 2.0.2
 
   '@gmod/abortable-promise-cache@3.0.4': {}
 
@@ -6632,6 +6654,12 @@ snapshots:
 
   '@gmod/hclust@3.0.4': {}
 
+  '@gmod/hic@3.0.0':
+    dependencies:
+      '@gmod/inflate': 1.0.0
+      '@gmod/shared-read-cache': 2.1.0
+      generic-filehandle2: 2.5.1
+
   '@gmod/http-range-fetcher@5.0.7':
     dependencies:
       '@jbrowse/quick-lru': 7.3.5
@@ -6642,10 +6670,16 @@ snapshots:
       '@gmod/shared-read-cache': 1.7.2
       generic-filehandle2: 2.4.0
 
+  '@gmod/inflate@1.0.0': {}
+
   '@gmod/nclist@3.0.15':
     dependencies:
       '@gmod/shared-read-cache': 2.1.0
       '@jridgewell/resolve-uri': 3.1.2
+
+  '@gmod/range-cache-filehandle@1.6.0':
+    dependencies:
+      generic-filehandle2: 2.5.1
 
   '@gmod/shared-read-cache@1.7.2': {}
 
@@ -6658,12 +6692,12 @@ snapshots:
       '@jbrowse/quick-lru': 8.0.0
       generic-filehandle2: 2.5.1
 
-  '@gmod/tabix@3.2.2':
+  '@gmod/tabix@3.9.1':
     dependencies:
-      '@gmod/abortable-promise-cache': 3.0.4
       '@gmod/bgzf-filehandle': 6.3.3
-      '@jbrowse/quick-lru': 7.3.5
-      generic-filehandle2: 2.4.0
+      '@gmod/shared-read-cache': 1.7.2
+      '@jbrowse/quick-lru': 8.0.0
+      generic-filehandle2: 2.5.1
 
   '@gmod/trix@3.1.0': {}
 
@@ -9133,10 +9167,10 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  depictio-react-core@file:packages/depictio-react-core(3232b3c7f6e43ccdee6ac35c90116cdb):
+  depictio-react-core@file:packages/depictio-react-core(f309599a972a3da16fe87a6141d580b8):
     dependencies:
       3dmol: 2.5.5
-      '@genome-spy/core': 0.88.1
+      '@genome-spy/core': 1.4.0
       '@iconify/react': 5.2.1(react@18.3.1)
       '@jbrowse/core': 4.3.0(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@18.3.28)(react@18.3.1))(@types/react@18.3.28)(react@18.3.1))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@jbrowse/embedded-core': 4.3.0(@emotion/react@11.14.0(@types/react@18.3.28)(react@18.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@18.3.28)(react@18.3.1))(@types/react@18.3.28)(react@18.3.1))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)

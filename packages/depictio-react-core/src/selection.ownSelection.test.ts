@@ -69,3 +69,21 @@ describe('clearedSelectionFilters', () => {
     expect(clearedSelectionFilters([entry])).toEqual([{ ...entry, value: [] }]);
   });
 });
+
+describe('a brush published as a range', () => {
+  it('counts as one selection, however wide its range', async () => {
+    const { advancedVizRangeSelectionFilter, ownSelection, hasOwnSelection } = await import('./selection');
+    const metadata = { index: 'tile', dc_id: 'dc' } as never;
+    const f = advancedVizRangeSelectionFilter(metadata, 'x', [1, 9], "col('y').is_between(0, 1)");
+    expect(f.source).toBe('scatter_selection');
+    expect(f.interactive_component_type).toBe('RangeSlider');
+    expect(f.value).toEqual([1, 9]);
+    expect(f.filter_expr).toBe("col('y').is_between(0, 1)");
+    expect(ownSelection([f], 'tile').count).toBe(1);
+    expect(hasOwnSelection([f], 'tile', 'scatter_selection')).toBe(true);
+    const cleared = advancedVizRangeSelectionFilter(metadata, 'x', null);
+    expect(cleared.value).toEqual([]);
+    expect(cleared.filter_expr).toBeUndefined();
+    expect(hasOwnSelection([cleared], 'tile', 'scatter_selection')).toBe(false);
+  });
+});

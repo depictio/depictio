@@ -102,6 +102,12 @@ interface AdvancedVizFrameProps {
    * tile.
    */
   echo?: string;
+  /**
+   * The plot runs to the tile's edges (the card's padding and border are
+   * cancelled on the left and right), so it lines up with a tile stacked
+   * above or below it that has none, such as a genome browser.
+   */
+  bleedPlot?: boolean;
   /** Loading state for initial fetch. */
   loading?: boolean;
   /** Error to display in place of children. */
@@ -261,6 +267,7 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   loading,
   error,
   emptyMessage,
+  bleedPlot,
   empty,
   dataRows,
   dataColumns,
@@ -276,6 +283,8 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
   const publish = useContext(AdvancedVizExtrasContext);
   // A linked view asks for a one-line header (`density.ts`).
   const compact = useDensity() === 'compact';
+  // The card's own side padding, read where it is set (a theme can size it).
+  const [bleedPx, setBleedPx] = useState(0);
   // A view switch a router put ahead of this renderer's controls (see
   // VolcanoViews). It decides what is plotted, so it heads the encoding tier
   // and the settings panel.
@@ -355,6 +364,12 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
     ro.observe(tile ?? el);
     return () => ro.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const el = frameRef.current;
+    if (!bleedPlot || !el) return;
+    const padding = Math.round(parseFloat(getComputedStyle(el).paddingLeft) || 0);
+    setBleedPx((px) => (px === padding ? px : padding));
+  });
   const showcase = useAdvancedVizShowcase();
 
   // Both tiers are settings, the encoding one first; the view switch heads the
@@ -799,7 +814,15 @@ const AdvancedVizFrame: React.FC<AdvancedVizFrameProps> = ({
         >
           <div
             ref={plotSlotRef}
-            style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, position: 'relative' }}
+            style={{
+              flex: '1 1 auto',
+              minHeight: 0,
+              minWidth: 0,
+              position: 'relative',
+              ...(bleedPlot
+                ? { marginInline: -bleedPx }
+                : {}),
+            }}
           >
             {body}
           </div>

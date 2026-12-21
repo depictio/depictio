@@ -17,7 +17,7 @@ everything below and correct two claims earlier revisions of this page made:
 | --- | --- |
 | "GenomeSpy's own `line` mark" | **There is no line or area mark.** `markTypes` in `view/unitView.js` is point / rect / arrow / rule / tick / link / text. A profile is `rect` anchored at a baseline, which `genome_view` exposes as `mark: "bar"`. |
 | "`facet_by_sample` maps to GenomeSpy's `sample` facet" | `facet` is an **app-level** feature; core's `FacetSpec` is undocumented. Per-sample lanes are a hand-built `vconcat`, one view per sample, each narrowed by a `filter` transform over one shared dataset. |
-| a second genomic axis for `contact_map` | Still absent. `contact_map` stays on Plotly; the two are linked by the region filter instead (see below). |
+| a second genomic axis for `contact_map` | Absent in 0.88.1. 1.x adds the `raster` mark and `projection: "triangle"`, which carry the map on one locus axis shared with 1D tracks (`renderer: genomespy`, #1541, `docs/design/genomespy-eval.md` section 9). The default stays Plotly, linked to `genome_view` by the region filter (see below). |
 
 Being coordinate-bound is a property of the *rows*, not of the kind's name:
 `knee_plot` and `damage_profile` are summaries over rank / read-position, not

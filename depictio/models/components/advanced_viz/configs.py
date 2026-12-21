@@ -8,6 +8,7 @@ its ``config`` field; Pydantic discriminates by ``viz_kind``.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Annotated, Any, Literal, get_args
 
@@ -2801,6 +2802,82 @@ class SashimiConfig(_BaseVizConfig):
     )
 
 
+#: GenomeSpy raster colour schemes the contact map offers. ``juiceboxred`` and
+#: ``higlassfall`` are the two Hi-C ramps GenomeSpy ships; the rest are the
+#: perceptual ramps every other tile already offers.
+ContactMapRasterScheme = Literal[
+    "juiceboxred", "higlassfall", "viridis", "plasma", "inferno", "magma", "cividis"
+]
+
+
+class ContactMapTrack(BaseModel):
+    """One 1D track drawn under a GenomeSpy triangle map, on the same x axis.
+
+    ``genes`` is the bundled gene lane of the map's assembly and needs nothing
+    else. ``bars`` (one bar per bin, height = value: an insulation score) and
+    ``rect`` (one interval per row: TAD domains, boundaries, peaks) read a
+    second data collection of the same project, named by ``dc_tag`` like every
+    other companion table (resolved to ``dc_id`` / ``wf_id`` at import).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["genes", "bars", "rect"] = Field(description="How the track is drawn")
+    label: str | None = Field(default=None, description="Track name shown beside it")
+    wf_id: str | None = Field(default=None, description="Workflow id of the track's DC")
+    dc_id: str | None = Field(default=None, description="Data-collection id of the track's DC")
+    dc_tag: str | None = Field(
+        default=None,
+        description="Data-collection tag of the track's DC (resolved to ids at import)",
+    )
+    chrom_col: str = Field(default="chrom", description="Chromosome column of the track's DC")
+    start_col: str = Field(default="start", description="Interval / bin start column")
+    end_col: str | None = Field(
+        default=None,
+        description="Interval / bin end column; a bars track without one draws one bar per start",
+    )
+    value_col: str | None = Field(
+        default=None, description="Column giving a bars track's height (required for bars)"
+    )
+    sample_col: str | None = Field(
+        default=None,
+        description=(
+            "Column naming the sample a row belongs to. When set, the track keeps the "
+            "rows of the sample the matrix shows"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_binding(self) -> ContactMapTrack:
+        if self.kind == "genes":
+            if self.dc_id or self.dc_tag:
+                raise ValueError("a genes track reads the bundled gene lane, not a collection")
+            return self
+        if not (self.dc_id or self.dc_tag):
+            raise ValueError(f"a {self.kind} track needs dc_tag (or dc_id)")
+        if self.kind == "bars" and not self.value_col:
+            raise ValueError("a bars track needs value_col")
+        return self
+
+
+class ContactMapCompare(BaseModel):
+    """Two matrices drawn mirrored (upper triangle up, lower triangle down)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    samples: list[str] = Field(
+        min_length=2,
+        max_length=2,
+        description=(
+            "The two matrices, top then bottom: two values of ``sample_col`` of a "
+            "table collection, or two samples of a ``.hic`` collection"
+        ),
+    )
+
+
+_HIC_NORMALIZATION_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
+
+
 class ContactMapConfig(_BaseVizConfig):
     """Binned Hi-C style contact matrix: one row per (bin1, bin2) pair.
 
@@ -2838,6 +2915,30 @@ class ContactMapConfig(_BaseVizConfig):
         default=None,
         description="Chromosome to display (intra-chromosomal view); null picks the first seen",
     )
+    window_start: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "GenomeSpy renderer: start (bp) of the window the tile opens on, on ``chrom``. "
+            "Unset, a ``.hic`` source opens on the first 5 Mb and a table on its data."
+        ),
+    )
+    window_end: int | None = Field(
+        default=None,
+        ge=1,
+        description="GenomeSpy renderer: end (bp) of the opening window; needs window_start",
+    )
+    link_group: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description=(
+            "Name of a link group: tiles (a genome_view, a contact_map) "
+            "that name the same group share one genomic window. Panning or "
+            "zooming one moves the others to exactly that span, with no filter "
+            "and no refetch on the dashboard. Unset (default): not linked"
+        ),
+    )
     log_scale: bool = Field(default=True, description="Log-transform counts before colouring")
     colour_scale: ColourScale = Field(default="Viridis")
     balance: bool = Field(
@@ -2870,6 +2971,110 @@ class ContactMapConfig(_BaseVizConfig):
         le=5000,
         description="Guard on the matrix side length; larger requests are rejected client-side",
     )
+
+    # --- GenomeSpy renderer ---------------------------------------------------
+    # Opt-in: ``plotly`` stays the default and the fallback (no WebGL slot left,
+    # chunk failed to load, static file asked for a .hic). Everything below is
+    # read only when ``renderer`` is ``genomespy``, except ``source``.
+    renderer: Literal["plotly", "genomespy"] = Field(
+        default="plotly",
+        description=(
+            "Which renderer draws the matrix. ``genomespy`` uses GenomeSpy's raster "
+            "mark: a triangle map on a locus axis shared with 1D tracks, two "
+            "matrices mirrored, and the brush that publishes the region filter. "
+            "``plotly`` is the default and what the tile falls back to when "
+            "GenomeSpy cannot be mounted"
+        ),
+    )
+    source: Literal["table", "hic"] = Field(
+        default="table",
+        description=(
+            "Where the counts come from. ``table`` reads the bound table collection "
+            "(cooler triplets) through the windowed job, as the Plotly map does. "
+            "``hic`` binds an ``indexed_file`` collection of format ``hic``, which "
+            "the browser range-reads itself; it needs the GenomeSpy renderer and is "
+            "not available in an offline export"
+        ),
+    )
+    assembly: str | None = Field(
+        default=None,
+        description=(
+            "Genome assembly laying out the locus axis (hg38, hg19, mm10...). Null "
+            "takes the ``.hic`` collection's assembly, else hg38"
+        ),
+    )
+    normalization: str = Field(
+        default="NONE",
+        description=(
+            "``.hic`` only: the balancing the file holds to read (NONE, VC, VC_SQRT, "
+            "KR, SCALE...). A table already carries its own balancing"
+        ),
+    )
+    hic_sample: str | None = Field(
+        default=None,
+        description="``.hic`` only: which sample of the collection to show first; null takes the first",
+    )
+    raster_scheme: ContactMapRasterScheme | None = Field(
+        default=None,
+        description="GenomeSpy colour ramp; null is juiceboxred, the Juicebox look",
+    )
+    colour_domain: list[float] | None = Field(
+        default=None,
+        description=(
+            "Explicit [low, high] colour domain, shared by both matrices of a "
+            "comparison so the same colour means the same count. Null derives it "
+            "from the data on show (shared across the two matrices)"
+        ),
+    )
+    compare: ContactMapCompare | None = Field(
+        default=None,
+        description="Draw two matrices mirrored on one diagonal, on one colour scale",
+    )
+    tracks: list[ContactMapTrack] = Field(
+        default_factory=list,
+        max_length=6,
+        description="1D tracks drawn under the triangle map on the same x axis",
+    )
+
+    @field_validator("normalization")
+    @classmethod
+    def _check_normalization(cls, v: str) -> str:
+        if not _HIC_NORMALIZATION_RE.match(v):
+            raise ValueError("normalization must be a short identifier such as NONE, VC or KR")
+        return v
+
+    @field_validator("colour_domain")
+    @classmethod
+    def _check_colour_domain(cls, v: list[float] | None) -> list[float] | None:
+        if v is None:
+            return v
+        if len(v) != 2 or not all(math.isfinite(x) for x in v) or not v[0] < v[1]:
+            raise ValueError("colour_domain must be two finite numbers, low < high")
+        return v
+
+    @model_validator(mode="after")
+    def _check_genomespy_options(self) -> ContactMapConfig:
+        if self.renderer != "genomespy":
+            if self.source == "hic":
+                raise ValueError("source: hic needs renderer: genomespy (Plotly cannot read .hic)")
+            if self.compare is not None:
+                raise ValueError("compare needs renderer: genomespy")
+            if self.tracks:
+                raise ValueError("tracks need renderer: genomespy")
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("window_start and window_end go together")
+        if self.window_start is not None and self.window_end is not None:
+            if self.renderer != "genomespy":
+                raise ValueError("window_start/window_end need renderer: genomespy")
+            if not self.chrom:
+                raise ValueError("window_start/window_end need chrom")
+            if self.window_end <= self.window_start:
+                raise ValueError("window_end must be greater than window_start")
+        if self.link_group is not None and self.renderer != "genomespy":
+            raise ValueError("link_group needs renderer: genomespy")
+        if self.compare is not None and self.compare.samples[0] == self.compare.samples[1]:
+            raise ValueError("compare.samples must name two different samples")
+        return self
 
 
 class KneePlotConfig(_BaseVizConfig):
@@ -3204,6 +3409,17 @@ class GenomeViewConfig(_BaseVizConfig):
             "shrinks between 3 and 16 grid rows. A tile on the same grid row takes "
             "the tallest answer given on that row, and a tile the reader has "
             "resized by hand keeps their height."
+        ),
+    )
+    link_group: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description=(
+            "Name of a link group: tiles (a genome_view, a GenomeSpy contact_map) "
+            "that name the same group share one genomic window. Panning or "
+            "zooming one moves the others to exactly that span, with no filter "
+            "and no refetch on the dashboard. Unset (default): not linked"
         ),
     )
     follow_region_filter: bool = Field(
@@ -5409,6 +5625,66 @@ class SpatialCellsConfig(_BaseVizConfig):
         default=None, description="Column the selection values belong to; null uses `cell_id_col`"
     )
 
+    # --- GenomeSpy renderer: the section yearbook -----------------------------
+    # Opt-in: plotly stays the default and the fallback (no WebGL slot, a failed
+    # chunk). `genomespy` draws every cell the Arrow route serves (millions, not
+    # the 10 000-point sample) in ONE WebGL embed: an embedding, a gallery of
+    # sections and linked bar charts, all brushed together. Every field below
+    # is written only when set, so a saved tile keeps its dump.
+    renderer: Literal["plotly", "genomespy"] = Field(
+        default="plotly",
+        description=(
+            "Drawing engine. `genomespy` is the GPU section yearbook (embedding, "
+            "gallery of sections, linked bars) for tables of millions of cells; "
+            "`plotly` the default and the fallback when no WebGL slot is free"
+        ),
+    )
+    section_col: str | None = Field(
+        default=None,
+        description=(
+            "genomespy: column naming the section / slide / replicate of each cell. "
+            "With more than one value the sections are laid out as a gallery of "
+            "tiles; null (or one value) draws a single section"
+        ),
+    )
+    embedding_x_col: str | None = Field(
+        default=None,
+        description=(
+            "genomespy: first axis of an embedding (UMAP) drawn beside the gallery "
+            "and brushed with it. Needs `embedding_y_col`; without them the layout "
+            "is the gallery and the bars"
+        ),
+    )
+    embedding_y_col: str | None = Field(
+        default=None, description="genomespy: second axis of the embedding; see `embedding_x_col`"
+    )
+    category_cols: list[str] | None = Field(
+        default=None,
+        description=(
+            "genomespy: categorical columns charted as bars of cell counts for the "
+            "current selection, hover-linked to the cells. The first one colours "
+            "the cells; the others only get a bar chart. null falls back to "
+            "`category_col`"
+        ),
+    )
+    rank_col: str | None = Field(
+        default=None,
+        description=(
+            "genomespy: column ordering cells for semantic zoom (a zoomed-out view "
+            "keeps the lowest ranks, zooming in brings the rest). null: the server "
+            "adds a deterministic hash rank, a uniform subset at every zoom"
+        ),
+    )
+    gallery_columns: int | None = Field(
+        default=None,
+        ge=1,
+        le=64,
+        description=(
+            "genomespy: sections per gallery row; null takes about the square root "
+            "of the section count"
+        ),
+    )
+
     @field_validator("value_columns_pattern")
     @classmethod
     def _value_columns_pattern_compiles(cls, v: str | None) -> str | None:
@@ -5432,6 +5708,33 @@ class SpatialCellsConfig(_BaseVizConfig):
             )
         if self.color_by == "category" and not self.category_col:
             raise ValueError("color_by: category needs category_col")
+        if bool(self.embedding_x_col) != bool(self.embedding_y_col):
+            raise ValueError(
+                "embedding_x_col and embedding_y_col go together: an embedding needs both axes"
+            )
+        if self.renderer != "genomespy":
+            used = [
+                name
+                for name in (
+                    "section_col",
+                    "embedding_x_col",
+                    "embedding_y_col",
+                    "category_cols",
+                    "rank_col",
+                    "gallery_columns",
+                )
+                if getattr(self, name) is not None
+            ]
+            if used:
+                raise ValueError(
+                    f"{', '.join(used)} need renderer: genomespy: the plotly renderer has no "
+                    "gallery, embedding or linked bars"
+                )
+        if self.category_cols is not None:
+            if len(set(self.category_cols)) != len(self.category_cols):
+                raise ValueError("category_cols names a column twice")
+            if len(self.category_cols) > 6:
+                raise ValueError("category_cols takes at most 6 columns: each is a bar chart")
         return self
 
 

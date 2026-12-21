@@ -461,6 +461,12 @@ x alone and a `genome_view` track stacked above shares the axis; `max_separation
 apex. The pure helper `contactMapTriangle.ts` does the rotation and fills the odd-parity lattice
 gaps from horizontal neighbours.
 
+`renderer: genomespy` (opt-in, #1541) draws the same kind on GenomeSpy's `raster` mark instead
+(`contactmap/ContactMapGenomeSpyView.tsx`, own chunk): a triangle on a locus axis shared with 1D
+`tracks` (genes, bars, intervals), two matrices mirrored with `compare`, the region brush, and a
+`.hic` source (`source: hic`, an `indexed_file` collection of format `hic`) read by the browser
+itself. Plotly stays the default and the fallback. See `docs/design/genomespy-eval.md` section 9.
+
 The third lot added a protein module of three kinds, linked by residue rather than by locus, and
 a second set of five followed on the same two columns. Details, data contract and resolver
 settings are in `docs/design/protein-structure.md`.
@@ -954,6 +960,32 @@ comes from an Image collection (one preview per sample, `background_dc_tag`) or
 `scatter_selection` on `cell_id` (MCQUANT's CellID restarts per image: bind a sample-qualified
 id). Sampling is `hash`, as for `embedding`. The case for a kind is the underlay and the
 per-image frame; without them it would be `embedding` with a spatial view.
+
+`renderer: genomespy` (opt-in, #1540) turns the kind into a section yearbook on one GenomeSpy
+canvas (`spatial_cells/SpatialCellsGenomeSpyView.tsx`, own chunk): an embedding of every cell
+(`embedding_x_col`/`embedding_y_col`), a gallery with one tile per `section_col` value (slide,
+replicate; `gallery_columns` sets the width), and a linked bar chart per category in
+`category_cols` (the first colours the cells, the second is a top-N list, the others compare the
+brushed cells with all cells). A brush on the embedding or the gallery, or a hover on a bar,
+lights the same cells everywhere. With `selection_enabled`, a committed brush is published as a
+rule, never as a list of cell ids: a `RangeSlider` filter (source `scatter_selection`) carrying a
+`filter_expr`, an exact Polars expression (`col(...).is_between(...)`). An embedding brush is the
+two embedding ranges. A gallery brush is, per section it touches, that section's value and the
+brush's spatial box (back through the tile geometry), OR'd across sections, and ANDed with the
+embedding term when both brushes are set. Nothing is read back from the canvas, so the cost does not
+grow with the selection and no cap or size limit applies; a brush that reaches no section says so.
+`metadata.selection_count` keeps "Clear selection (N)" at 1. Plotly stays the default and the fallback.
+Beyond the 10k hash sample the cells come over the Arrow IPC route `POST /advanced_viz/data_arrow`
+(up to `DEPICTIO_PERFORMANCE_ADVANCED_VIZ_ARROW_MAX_ROWS`, default 5 million; 0 turns the route
+off): `rank_col` names a draw-rank column, and a table without it gets a deterministic hash rank
+so a prefix of the stream is an unbiased sample. The table is shaped for the browser:
+only the columns the view reads (no cell id), dictionary-encoded categories with the narrowest
+index width, narrow integers, float32 coordinates, rows sorted by rank (so the browser does not
+sort), `Content-Encoding: identity` (the gzip middleware would spend seconds on an incompressible
+body). The optional `head_rows` keeps the first N rows in rank order: the view asks for 400k first
+so cells appear at once, then for the rest and replaces the dataset. The offline bundle and a
+server with the route off keep the sample on screen. The spec was validated against GenomeSpy's JSON
+schema (`@genome-spy/core` `dist/schema.json`, ajv) by hand; that check is not a committed test.
 
 **Guided shapes: `sankey` and `complex_heatmap` from a plain table (#1524).** A spreadsheet export
 is rarely in the shape a kind reads, so the builder says which shape that is and offers the one

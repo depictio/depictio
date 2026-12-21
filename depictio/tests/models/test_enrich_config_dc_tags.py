@@ -101,3 +101,29 @@ def test_a_component_without_a_config_is_left_alone():
     enrich_component_config_dc_tags(comp, {}, _Projects())
 
     assert comp == {"component_type": "figure"}
+
+
+def test_a_contact_map_track_gets_its_tag_back():
+    """A track names its collection inside a list, so the export reads it there."""
+    comp = {
+        "component_type": "advanced_viz",
+        "viz_kind": "contact_map",
+        "config": {
+            "viz_kind": "contact_map",
+            "renderer": "genomespy",
+            "tracks": [
+                {"kind": "genes"},
+                {"kind": "bars", "dc_id": META_DC, "wf_id": WF_ID, "value_col": "score"},
+                {"kind": "rect", "dc_id": TREE_DC, "dc_tag": "mine"},
+            ],
+        },
+    }
+
+    enrich_component_config_dc_tags(comp, {}, _Projects())
+
+    genes, bars, rect = comp["config"]["tracks"]
+    assert "dc_tag" not in genes
+    assert bars["dc_id"] == str(META_DC)
+    assert bars["wf_id"] == str(WF_ID)
+    assert bars["dc_tag"] == "tree_meta"
+    assert rect["dc_tag"] == "mine"

@@ -51,7 +51,28 @@
   color: var(--mantine-color-dimmed);
   white-space: nowrap;
 }
-.dpx-chipbar .dpx-chip--more { margin-left: auto; }
+/* The chips wrap among themselves, in the room the title and the end group
+ * leave; "All settings" and the hide icon are one group that never wraps, so
+ * they stay right-aligned on the first row whatever the chips do. */
+.dpx-chipbar { align-items: flex-start; }
+.dpx-chipbar__title,
+.dpx-chipbar__end { min-height: 24px; }
+.dpx-chipbar__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.dpx-chipbar__end {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-left: auto;
+}
+.dpx-chipbar[data-mode='tiny'] .dpx-chipbar__chips { display: none; }
 .dpx-chipbar__hide { flex-shrink: 0; }
 
 /* Chips read as fields that open a menu (border, chevron); toggles carry a

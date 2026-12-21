@@ -119,7 +119,14 @@
         "background_opacity": 0.7,
         "show_background": true,
         "selection_enabled": true,
-        "selection_column": null
+        "selection_column": null,
+        "renderer": "plotly",
+        "section_col": null,
+        "embedding_x_col": null,
+        "embedding_y_col": null,
+        "category_cols": null,
+        "rank_col": null,
+        "gallery_columns": null
       },
       "wf_tag": "python/advanced_viz_demo"
     },
@@ -172,11 +179,11 @@
         "axis_prefix": "Centroid ",
         "show_density": false,
         "point_size": 3,
-        "marker_outline_width": 1.5,
-        "plot_style": "default",
+        "marker_outline_width": null,
+        "plot_style": "lines",
         "default_color_by": "cell_type",
         "show_centroids": false,
-        "marker_outline": false,
+        "marker_outline": null,
         "legend_pos": "bottom",
         "ncontours": 14,
         "density_opacity": 0.45,
@@ -185,6 +192,94 @@
         "hover_cols": [],
         "selection_enabled": true,
         "selection_column": null
+      },
+      "wf_tag": "python/advanced_viz_demo"
+    },
+    {
+      "index": "spatial-cells-yearbook",
+      "component_type": "advanced_viz",
+      "title": "Image yearbook (GenomeSpy)",
+      "workflow_tag": "advanced_viz_demo",
+      "data_collection_tag": "spatial_cells_demo",
+      "wf_id": {
+        "$oid": "646b0f3c1e4a2d7f8e5b8d01"
+      },
+      "dc_id": {
+        "$oid": "646b0f3c1e4a2d7f8e5b8e71"
+      },
+      "dc_config": {
+        "type": null,
+        "metatype": null,
+        "description": "mcquant single-cell table of two tonsil images (about 3,900 cells each): eight marker intensities, centroids in image pixels, regionprops morphology and a called cell type",
+        "data_collection_tag": "spatial_cells_demo",
+        "dc_specific_properties": null,
+        "_id": {
+          "$oid": "646b0f3c1e4a2d7f8e5b8e71"
+        }
+      },
+      "cols_json": {},
+      "parent_index": null,
+      "last_updated": "2026-05-12T00:00:00.000000",
+      "description": "The GenomeSpy renderer of spatial_cells. A marker plot of every cell (CD3 against CD20), a gallery with one tile per image and a bar chart per category, all linked: brush the markers or an image, or hover a bar, and the same cells light up everywhere. The brush filters the dashboard by cell id. The same configuration reads millions of cells from an Arrow stream.",
+      "title_size": "sm",
+      "title_align": "left",
+      "section": "Cells in the image",
+      "viz_kind": "spatial_cells",
+      "config": {
+        "controls_placement": "popover",
+        "viz_kind": "spatial_cells",
+        "cell_id_col": "cell_id",
+        "x_col": "X_centroid",
+        "y_col": "Y_centroid",
+        "value_col": null,
+        "category_col": null,
+        "sample_col": null,
+        "area_col": null,
+        "value_columns": null,
+        "value_columns_pattern": null,
+        "color_by": null,
+        "sample_display": "select",
+        "default_sample": null,
+        "max_facets": 4,
+        "y_axis": "image",
+        "colour_scale": "Viridis",
+        "reverse_scale": false,
+        "transform": "none",
+        "asinh_cofactor": 150.0,
+        "clip_low_pct": 1.0,
+        "clip_high_pct": 99.0,
+        "size_by_area": true,
+        "point_size": 4.0,
+        "max_point_size": 40.0,
+        "opacity": 0.9,
+        "legend_pos": "right",
+        "hover_cols": [],
+        "max_cells": 100000,
+        "background_wf_id": null,
+        "background_dc_id": null,
+        "background_dc_tag": null,
+        "background_image_col": null,
+        "background_sample_col": "sample",
+        "background_width_col": "width",
+        "background_height_col": "height",
+        "background_url": null,
+        "background_width": null,
+        "background_height": null,
+        "background_image_scale": 1.0,
+        "background_opacity": 0.7,
+        "show_background": true,
+        "selection_enabled": true,
+        "selection_column": null,
+        "renderer": "genomespy",
+        "section_col": "sample",
+        "embedding_x_col": "CD3",
+        "embedding_y_col": "CD20",
+        "category_cols": [
+          "cell_type",
+          "sample"
+        ],
+        "rank_col": null,
+        "gallery_columns": null
       },
       "wf_tag": "python/advanced_viz_demo"
     },
@@ -396,6 +491,21 @@
         "sw",
         "w"
       ]
+    },
+    {
+      "i": "box-spatial-cells-yearbook",
+      "x": 0,
+      "y": 9,
+      "w": 8,
+      "h": 8,
+      "static": false,
+      "resizeHandles": [
+        "se",
+        "s",
+        "e",
+        "sw",
+        "w"
+      ]
     }
   ],
   "buttons_data": {
@@ -499,6 +609,7 @@
   "filter_panel_default": "open",
   "content_width_default": "full",
   "show_tab_header": true,
+  "open_with_defaults": false,
   "show_guide": true,
   "guide_intro": "",
   "advanced_viz_controls": "popover",

@@ -192,7 +192,33 @@ def advanced_viz_companions(comp: dict[str, Any]) -> dict[str, tuple[str | None,
         wf = config.get("ma_wf_id")
         prev = out.get(str(ma), (None, set()))
         out[str(ma)] = (prev[0] or (str(wf) if wf else None), prev[1] | set(MA_VIEW_COLUMNS) | own)
+    for track in _table_tracks(config):
+        dc_id = track.get("dc_id")
+        if dc_id and str(dc_id) != str(comp.get("dc_id") or ""):
+            wf = track.get("wf_id")
+            prev = out.get(str(dc_id), (None, set()))
+            out[str(dc_id)] = (
+                prev[0] or (str(wf) if wf else None),
+                prev[1] | _track_columns(track),
+            )
     return out
+
+
+def _table_tracks(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """The contact map's 1D tracks that read a companion table (not the gene lane)."""
+    tracks = config.get("tracks")
+    if not isinstance(tracks, list):
+        return []
+    return [t for t in tracks if isinstance(t, dict) and t.get("kind") in ("bars", "rect")]
+
+
+def _track_columns(track: dict[str, Any]) -> set[str]:
+    """Columns one contact-map track reads off its table."""
+    # A config written by hand may leave the two coordinate columns to their
+    # model defaults, which the renderer still reads.
+    cols = {str(track.get("chrom_col") or "chrom"), str(track.get("start_col") or "start")}
+    keys = ("end_col", "value_col", "sample_col")
+    return cols | {str(track[k]) for k in keys if track.get(k)}
 
 
 def advanced_viz_companion_tags(comp: dict[str, Any]) -> dict[str, set[str]]:
@@ -219,6 +245,10 @@ def advanced_viz_companion_tags(comp: dict[str, Any]) -> dict[str, set[str]]:
         if value == comp.get("data_collection_tag"):
             continue
         out[value] = out.get(value, set()) | own | extra
+    for track in _table_tracks(config):
+        tag = track.get("dc_tag")
+        if isinstance(tag, str) and tag and tag != comp.get("data_collection_tag"):
+            out[tag] = out.get(tag, set()) | _track_columns(track)
     return out
 
 

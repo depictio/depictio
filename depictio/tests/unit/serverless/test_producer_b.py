@@ -924,3 +924,32 @@ def test_inject_escapes_script_breakouts_and_keeps_the_values() -> None:
     assert "</" not in body
     assert "<!--" not in body
     assert json.loads(body) == {"v": value}
+
+
+def test_a_contact_map_track_names_its_synthetic_ids() -> None:
+    """A track's ``dc_tag`` sits inside a list; the build writes the synthetic
+    ``dc_id`` / ``wf_id`` pair the renderer fetches by."""
+    from depictio.serverless.producer_b import _component_meta, synthetic_dc_id, synthetic_wf_id
+
+    meta = _component_meta(
+        {
+            "tag": "cm",
+            "component_type": "advanced_viz",
+            "workflow_tag": "wf",
+            "viz_kind": "contact_map",
+            "config": {
+                "viz_kind": "contact_map",
+                "renderer": "genomespy",
+                "tracks": [
+                    {"kind": "genes"},
+                    {"kind": "bars", "dc_tag": "insulation", "value_col": "score"},
+                ],
+            },
+        },
+        "cm",
+        synthetic_dc_id("wf", "hic"),
+    )
+    genes, bars = meta["config"]["tracks"]
+    assert genes == {"kind": "genes"}
+    assert bars["dc_id"] == synthetic_dc_id("wf", "insulation")
+    assert bars["wf_id"] == synthetic_wf_id("wf")

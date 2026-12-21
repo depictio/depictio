@@ -265,6 +265,7 @@ class TestRoundTrip:
             "show_junctions",
             "call_stepper",
             "follow_window",
+            "link_group",
             "auto_height",
             "read_pairs_display",
             "circular_categories",
@@ -272,6 +273,12 @@ class TestRoundTrip:
             "floating_initial_state",
         ):
             assert key not in exported
+
+    def test_link_group_is_opt_in_stored_and_exported_only_when_set(self):
+        assert _stored(_dashboard(_BROWSER).to_full())["link_group"] is None
+        lite = _dashboard({**_BROWSER, "link_group": "chr8"})
+        assert _stored(lite.to_full())["link_group"] == "chr8"
+        assert _exported({**_BROWSER, "link_group": "chr8"})["link_group"] == "chr8"
 
     def test_auto_height_is_stored_for_the_viewer_and_survives_an_export(self):
         lite = _dashboard({**_BROWSER, "auto_height": True})

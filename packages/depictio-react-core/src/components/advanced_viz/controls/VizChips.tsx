@@ -488,6 +488,21 @@ export const VizChipBar: React.FC<{
   const rest = entries.length - shownCount;
   const anchored = mode === 'wide' || mode === 'medium';
 
+  // A click outside closes the panel, except one inside a select's option list:
+  // that list is portaled out of the panel, so Mantine's own check counts a
+  // pick as an outside click, which closed the panel on every pick and threw
+  // away a half-filled form (Add track).
+  useEffect(() => {
+    if (!panelOpen || !anchored) return undefined;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (el?.closest?.('.mantine-Popover-dropdown, .mantine-Combobox-dropdown, .dpx-chipbar__end')) return;
+      onTogglePanel();
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [panelOpen, anchored, onTogglePanel]);
+
   const trigger =
     mode === 'tiny' ? (
       <Tooltip label="Settings" withinPortal portalProps={{ target: portalTarget }}>
@@ -551,7 +566,8 @@ export const VizChipBar: React.FC<{
               {changed.map((e) => `${e.label} ${e.value}`).join(' · ')}
             </Text>
           ) : null}
-          <div ref={setBarEl} style={{ display: 'contents' }} />
+          <div ref={setBarEl} className="dpx-chipbar__chips" />
+          <div className="dpx-chipbar__end">
           {entries.length > 0 ? (
             anchored ? (
               <Popover
@@ -564,7 +580,7 @@ export const VizChipBar: React.FC<{
                 width={300}
                 withinPortal
                 portalProps={{ target: portalTarget }}
-                closeOnClickOutside
+                closeOnClickOutside={false}
               >
                 <Popover.Target>{trigger}</Popover.Target>
                 <Popover.Dropdown p={0}>{panel}</Popover.Dropdown>
@@ -588,6 +604,7 @@ export const VizChipBar: React.FC<{
               </ActionIcon>
             </Tooltip>
           ) : null}
+          </div>
         </div>
       )}
     </ChipsContext.Provider>

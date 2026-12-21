@@ -35,6 +35,11 @@ export type ViewWindowEvent = {
   start: number;
   /** Inclusive. */
   end: number;
+  /** A link group (`link_group` in a tile's config): the window is for the
+   *  tiles of that group only, and every tile outside it (the genome browser,
+   *  the coverage track) ignores it. Unset, the window is the ungrouped one
+   *  they have always read. */
+  group?: string;
 };
 
 /** A publish call without the source, when the hook binds it. */
@@ -61,6 +66,7 @@ export function sameViewWindow(a: ViewWindowEvent | null, b: ViewWindowEvent | n
   if (!a || !b) return false;
   return (
     a.sourceIndex === b.sourceIndex &&
+    a.group === b.group &&
     a.entity === b.entity &&
     sameAliases(a.entityAliases, b.entityAliases) &&
     a.start === b.start &&
@@ -95,14 +101,17 @@ export function createViewWindowStore(): ViewWindowStore {
   };
 }
 
-/** The window a tile should follow: `null` when there is none or it is the
- *  tile's own. */
+/** The window a tile should follow: `null` when there is none, it is the
+ *  tile's own, or it belongs to another link group (a tile with no group reads
+ *  only ungrouped windows). */
 export function viewWindowFor(
   ev: ViewWindowEvent | null,
   ownIndex: string | undefined,
+  group?: string | null,
 ): ViewWindowEvent | null {
   if (!ev) return null;
   if (ownIndex !== undefined && ev.sourceIndex === ownIndex) return null;
+  if ((ev.group ?? null) !== (group || null)) return null;
   return ev;
 }
 
@@ -117,7 +126,11 @@ const nullSnapshot = () => null;
  * that is not on a genomic axis right now (it then does not subscribe at all).
  * Returns null outside a provider.
  */
-export function useViewWindow(ownIndex?: string, enabled = true): ViewWindowEvent | null {
+export function useViewWindow(
+  ownIndex?: string,
+  enabled = true,
+  group?: string | null,
+): ViewWindowEvent | null {
   const ctx = useContext(ViewWindowContext);
   const store = enabled ? ctx : null;
   const ev = useSyncExternalStore(
@@ -125,7 +138,7 @@ export function useViewWindow(ownIndex?: string, enabled = true): ViewWindowEven
     store ? store.get : nullSnapshot,
     nullSnapshot,
   );
-  return viewWindowFor(ev, ownIndex);
+  return viewWindowFor(ev, ownIndex, group);
 }
 
 /**
@@ -135,6 +148,7 @@ export function useViewWindow(ownIndex?: string, enabled = true): ViewWindowEven
  */
 export function usePublishViewWindow(
   sourceIndex?: string,
+  group?: string | null,
 ): (ev: ViewWindowPayload | null) => void {
   const store = useContext(ViewWindowContext);
   return useCallback(
@@ -146,8 +160,8 @@ export function usePublishViewWindow(
       }
       const src = ev.sourceIndex ?? sourceIndex;
       if (src === undefined) return;
-      store.publish({ ...ev, sourceIndex: src });
+      store.publish({ ...ev, sourceIndex: src, ...(group ? { group } : {}) });
     },
-    [store, sourceIndex],
+    [store, sourceIndex, group],
   );
 }

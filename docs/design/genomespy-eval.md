@@ -211,3 +211,117 @@ something JBrowse does not draw in one view.
   (`docs/design/jbrowse-genome-tracks.md`, "The browser follows the navigator").
 - The roles and the lints that hold them are in `depictio/projects/nf-core/RULES.md`
   section 16.
+
+## 8. GenomeSpy 1.x (run 2026-12-20, #1539)
+
+`@genome-spy/core` moves from 0.88.1 to 1.4.0. The code we call did not change: the
+`minimal` entry, the `rendering/webgl.js` and `rendering/canvas.js` renderers and the
+spec shape all hold, the existing tests pass unchanged and the `genome_view` tiles of
+the atacseq template render and brush as before. 0.89 made interval brushes half-open;
+`regionFromInterval` already floors and ceils, so the emitted `genome_selection` is the
+same. The `@gmod/bgzf-filehandle` 6.3.3 hold stays (see `pnpm-workspace.yaml`).
+
+What 1.x adds that we want: a columnar engine (Arrow and Parquet URL sources are read
+column by column, inline `values` keep the row path), the `raster` mark for regular
+grids and `projection: "triangle"`, which the Hi-C contact map (#1541) is built on.
+
+Measurement: Chrome for Testing 160 (new headless, ANGLE Metal, Apple M1 Max), viewport
+1600x1000, synthetic interval tables of 224k, 1M and 4M rows, 3 runs per cell, medians.
+The display ran at 60 Hz, so every interaction at 16.7 ms is at the floor (the 2026-09
+run was at 120 Hz).
+
+First data frame (ms) and JS heap after GC (MB):
+
+| Variant | 224k | 1M | 4M | Heap 224k / 1M / 4M | Payload MB 224k / 1M / 4M |
+| --- | --- | --- | --- | --- | --- |
+| 0.88.1, JSON, WebGL | 776 | 1,591 | 4,277 | 50 / 193 / 747 | 23.8 / 106.6 / 429.9 |
+| 1.4.0, JSON, WebGL | 848 | 1,535 | 4,426 | 63 / 246 / 952 | 23.8 / 106.6 / 429.9 |
+| 1.4.0, Arrow (plain strings), WebGL | 790 | 1,867 | 6,934 | 53 / 197 / 790 | 13.2 / 59.3 / 240.4 |
+| 1.4.0, Arrow (dictionary chrom/sample), WebGL | 812 | 891 | 1,945 | 50 / 185 / 712 | 10.4 / 46.9 / 190.9 |
+| 1.4.0, Parquet (int64 coordinates) | fails | fails | fails | | |
+| 1.4.0, Parquet (int32 coordinates), WebGL | 823 | 1,398 | 3,951 | 51 / 189 / 727 | 5.0 / 17.4 / 69.3 |
+| 1.4.0, JSON, Canvas2D | 741 | 2,903 | 10,061 | 78 / 321 / 1,261 | |
+
+- No regression on the row path: first frames overlap within noise at every size. The JS
+  heap is about 25 % higher on 1.4.0, process RSS equal.
+- The columnar path pays only if the producer writes it well. Dictionary-encoded Arrow is
+  1.7x faster than JSON at 1M and 2.3x at 4M; plain-string Arrow is slower than JSON. A
+  Parquet file with int64 coordinates (Polars' default) fails with `Cannot convert a
+  BigInt value to a number`; int32 works. The Parquet reads fetched the whole file, not
+  column ranges.
+- WebGL zoom and pan sit at the frame floor for every variant and size (CPU under 2 ms a
+  frame). Canvas2D holds at 224k, degrades at 1M (wheel p95 about 315 ms) and breaks at
+  4M (p95 about 1.3 s): it stays the fallback for a lost WebGL context, not a renderer
+  for large tables.
+- The server sends the `genome_view` tile a sample of about 10k rows (1 MB) by default;
+  the full 224k-row table is 22 MB (3.2 MB gzipped). Today's tiles never reach the sizes
+  where the columnar sources matter.
+
+Decision: keep 1.4.0. It costs nothing measurable on what ships and carries the raster
+mark and triangle projection the Hi-C tile needs. A columnar feed for large tracks is a
+later change, and if it comes it must write dictionary-encoded strings and int32
+coordinates.
+
+
+## 9. Hi-C on the raster mark (#1541)
+
+`contact_map` gains an opt-in GenomeSpy renderer (`renderer: genomespy`). Plotly stays
+the default and the fallback: a tile with no WebGL slot left, or whose GenomeSpy chunk
+fails to load, draws the Plotly matrix as before. Nothing about an existing tile changes.
+
+What it draws, on the 1.x `raster` mark with `projection: "triangle"`:
+
+- A triangle map whose x axis is the locus axis of the tile's assembly, so 1D tracks
+  stacked under it (genes from the bundled annotation, bars such as an insulation score,
+  intervals such as TADs) line up with the matrix.
+- Two matrices mirrored on one diagonal (`compare`: upper triangle up, lower down),
+  coloured on one shared domain so one colour means one count.
+- The axis brush publishes the same `genome_selection` region filter a `genome_view`
+  does, and a region another tile sends moves the view.
+
+Two sources feed the raster:
+
+| Source | Reads | Resolution |
+| --- | --- | --- |
+| `table` (default) | cooler triplets in Delta, through the windowed `contact_map_window` job | the level that fits the visible span, re-read when the zoom moves past a factor of two |
+| `hic` | a `.hic` file in an `indexed_file` collection (`format: hic`), range-read by the browser through GenomeSpy's lazy `hic` source on the presigned URL of the indexed-file manifest | planned by the source itself; the normalisation (`NONE`, `VC`, `KR`, ...) is a spec parameter changed at runtime |
+
+The table path converts window rows to raster tile records in the browser
+(`contactmap/hicRasterTiles.ts`) and hands them to GenomeSpy as a named dataset, never
+a URL. The `.hic` path needs a live server (there is no manifest in a static file) and a
+built-in assembly (hg19, hg38, mm10...); an offline bundle of a `table` tile works through
+the existing static shims.
+
+`window_start` / `window_end` (bp, optional, one chromosome, `window_end` greater than
+`window_start`) set the span a tile opens on. Without them a `.hic` tile opens on a 5 Mb
+window and a `table` tile on the span of its data. The plot is aspect-locked: a triangle's
+height is half the plot width (45 degree edges), capped at the table's widest separation,
+and the height left over goes to the 1D tracks, never to empty matrix. Contacts whose
+other end lies outside the window are still drawn by the raster mark as a speckled
+rectangle above the triangle (upstream behaviour, it cannot be masked).
+
+**Linked views (`link_group`).** Upstream has no example that sets a genome browser beside a contact map. What it has is the composition rule: children of a `vconcat` share the root `scales.x` (so one pan or zoom moves every lane), and params declared on the root, with `push: "outer"` on the children, link brushes (the MERFISH example). The mirrored Hi-C layout above is that rule, inside one tile. Across dashboard tiles there is no shared scale to lean on, so depictio adds a small opt-in: `link_group: <name>` on a GenomeSpy `contact_map` or a `genome_view`. Tiles naming the same group share one genomic window, both ways and exactly (not framed, unlike `follow_view_window`). It rides the existing in-memory view-window store (`highlight/viewWindow.ts`), so nothing is written to the filter list and no data is refetched on the dashboard; the store keeps one window in force, and a window carries its group so tiles of another group, and tiles with no group, ignore it. A tile never answers its own window (source index), and a move the tile issues itself is not published. A linked `genome_view` that is not a navigator opens on its `default_region`, so the group starts aligned. The table path of the Hi-C tile re-reads the resolution the followed span deserves. Unset, nothing changes: the key is written only when set. Not reproduced: the lens composition (`higlass-raster-lens`, two matrices layered on one rectangular map under an interval param); the mirrored layout covers the comparison use. Not benchmarked against many linked tiles.
+
+Example:
+
+```yaml
+viz_kind: contact_map
+config:
+  renderer: genomespy
+  source: table            # or hic (bind an indexed_file collection of format hic)
+  assembly: hg38
+  chrom: chr8
+  log_scale: true
+  raster_scheme: juiceboxred
+  compare: { samples: [control, treated] }   # optional, needs sample_col
+  tracks:
+    - { kind: genes }
+    - { kind: bars, dc_tag: insulation, value_col: score, label: Insulation }
+    - { kind: rect, dc_tag: tads, end_col: end, label: TADs }
+```
+
+Not verified at the time of writing: a live run against a real `.hic` (GM12878, hg19) with
+presigned range requests and CORS, the brush interval on a triangle-projected root view,
+and raster tiles fed through named datasets (the 1.x examples use URL sources). The first
+live check should be the `.hic` window budget: a window wider than the lazy source's tile
+budget throws, which is why the tile opens on a 5 Mb window when no region reaches it.

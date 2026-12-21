@@ -19,6 +19,7 @@ const FORMATS = [
   { value: 'gff3', label: 'GFF3 (bgzipped)' },
   { value: 'fasta', label: 'FASTA' },
   { value: 'tabix', label: 'Other tabix file (BED, bedGraph...)' },
+  { value: 'hic', label: 'Hi-C matrix (.hic)' },
 ];
 
 /** The index each format needs, as the server defaults it (none: self-indexed). */
@@ -30,6 +31,7 @@ const INDEX_HINT: Record<string, string> = {
   fasta: '.fai',
   bigwig: 'none (self-indexed)',
   bigbed: 'none (self-indexed)',
+  hic: 'none (self-indexed)',
 };
 
 export const IndexedFileForm: React.FC<{

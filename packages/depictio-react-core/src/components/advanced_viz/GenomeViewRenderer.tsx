@@ -122,8 +122,9 @@ import {
 } from './genomespy/useGenomeSpy';
 import { useGenomeSpyOverlays } from './genomespy/useGenomeSpyOverlays';
 import { useStarOverlay } from './genomespy/useStarOverlay';
+import { parseLocusText, resolveContig } from './genomespy/locusParse';
 import { useViewWindowPublish } from './genomespy/useViewWindowPublish';
-import { approxSameWindow, CODE_ZOOM_QUIET_MS } from './genomespy/viewWindowPublish';
+import { approxSameWindow, CODE_ZOOM_QUIET_MS, windowFromDomain } from './genomespy/viewWindowPublish';
 import {
   compactRegion,
   followWindowTarget,
@@ -247,6 +248,8 @@ const GenomeViewRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
     'interaction_mode',
     initialInteractionMode(config),
   );
+  // Tiles naming the same group share one genomic window, both ways.
+  const linkGroup = config.link_group || null;
   const [publishWindow, setPublishWindow] = usePersistedVizControl<boolean>(
     metadata,
     'publish_view_window',
@@ -1246,10 +1249,43 @@ const GenomeViewRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
     contigs,
     // Off unless the tile opts in: moving around this axis does not move a
     // browser. A brushed region still does (it is a filter, not a window).
-    enabled: publishWindow,
+    enabled: publishWindow || Boolean(linkGroup),
+    group: linkGroup,
     isCodeZoom: () =>
       zoomingFromCodeRef.current || performance.now() - codeZoomEndedRef.current < CODE_ZOOM_QUIET_MS,
   });
+
+  // ---- Linked views (`link_group`) ---------------------------------------
+  // Tiles of one group share a window exactly: a window another tile of the
+  // group publishes (a contact map, another browser) becomes this axis' span.
+  // Unlike `follow_view_window` nothing is framed or kept in the middle.
+  const linkedWindow = useViewWindow(ownIndex, Boolean(linkGroup), linkGroup);
+  useEffect(() => {
+    if (!api || !linkGroup || !linkedWindow) return;
+    const win = buildWindowRows(linkedWindow, overlayContigNames)[0];
+    if (!win) return;
+    const current = windowFromDomain(readViewDomain(api), contigs);
+    if (approxSameWindow({ entity: win.chrom, start: win.start, end: win.end }, current)) return;
+    lastPublished.current = { entity: win.chrom, start: win.start, end: win.end };
+    void zoomFromCode({ chrom: win.chrom, start: Math.max(0, win.start - 1), end: win.end }, true);
+  }, [api, linkGroup, linkedWindow, overlayContigNames, contigs, zoomFromCode, lastPublished]);
+
+  // A linked tile that is not a navigator (no region brush to emit through)
+  // opens on its `default_region` itself, exactly, so the group starts aligned.
+  const linkedOpenedRef = useRef<typeof api>(null);
+  useEffect(() => {
+    if (!api || !linkGroup || hasDefaultRegion || linkedOpenedRef.current === api) return;
+    const parsed = parseLocusText(config.default_region ?? '');
+    if (!parsed || parsed.start == null || parsed.end == null || !contigs) return;
+    const chrom = resolveContig(
+      parsed.chrom,
+      contigs.map((c) => c.name),
+    );
+    if (!chrom) return;
+    linkedOpenedRef.current = api;
+    lastPublished.current = { entity: chrom, start: parsed.start, end: parsed.end };
+    void zoomFromCode({ chrom, start: Math.max(0, parsed.start - 1), end: parsed.end }, true);
+  }, [api, linkGroup, hasDefaultRegion, config.default_region, contigs, zoomFromCode, lastPublished]);
 
   // ---- The browser leaving the axis brings the axis along -------------------
   // The link runs both ways: when the genome browser moves out of what the axis
@@ -1837,6 +1873,7 @@ const GenomeViewRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
       }
       dataRows={rows ?? undefined}
       dataColumns={requiredCols}
+      bleedPlot={Boolean(linkGroup)}
     >
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* GenomeSpy sizes its canvas to this box; the tile's flex column gives
@@ -1859,7 +1896,12 @@ const GenomeViewRenderer: React.FC<Props> = ({ metadata, filters, refreshTick, o
         {showLegend && legend && !fileMode ? (
           <div
             data-testid="genome-view-colour-key"
-            style={{ flex: 'none', padding: '3px 4px 0', minWidth: 0, overflow: 'hidden' }}
+            style={{
+              flex: 'none',
+              padding: linkGroup ? '3px 12px 0' : '3px 4px 0',
+              minWidth: 0,
+              overflow: 'hidden',
+            }}
           >
             <ColourKey
               title={legend.title}

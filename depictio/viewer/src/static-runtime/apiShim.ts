@@ -1151,6 +1151,15 @@ export async function fetchAdvancedVizData(
   );
 }
 
+/** No Arrow route offline: `null` makes the renderer keep the rows of
+ *  `fetchAdvancedVizData`, which the bundle answers itself. */
+export async function fetchAdvancedVizDataArrow(
+  _req: unknown,
+  _signal?: AbortSignal,
+): Promise<null> {
+  return null;
+}
+
 /** The DC's polars schema, straight off the DataRef the producer wrote —
  *  dtype strings pass through unchanged (they were serialised from the same
  *  `pl.DataFrame.schema` this endpoint reads server-side), companions

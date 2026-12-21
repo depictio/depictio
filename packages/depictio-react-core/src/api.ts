@@ -788,6 +788,9 @@ export interface StoredMetadata {
   call_stepper?: boolean;
   /** Follow the genomic window of the other genome tiles (default on). */
   follow_window?: boolean;
+  /** Link group: moves with the genome_view / contact_map tiles of the same
+   *  group and reads only their windows (opt-in, unset = not linked). */
+  link_group?: string;
   /** The tile's height follows its open tracks instead of the stored grid
    *  height (off by default; see `autofit.ts`). */
   auto_height?: boolean;
@@ -2247,6 +2250,9 @@ export interface InteractiveFilter {
      *  (case-insensitive regex); the server reads them with the value. */
     case_sensitive?: boolean;
     match_mode?: string;
+    /** A selection that is a rule (a range plus `filter_expr`), not a list of
+     *  values: how many selections it counts as in "Clear selection (N)". */
+    selection_count?: number;
     /** Categorical only: keep the rows the values do NOT name (a split's
      *  "Other" panel, `splitPanels.ts`); resolved through links like any set. */
     exclude?: boolean;
@@ -2752,6 +2758,62 @@ export async function fetchAdvancedVizData(
     });
     if (!res.ok) throw new Error(`Failed to fetch advanced viz data: ${res.status}`);
     return res.json();
+  });
+}
+
+/** The bounded Arrow IPC answer of `/advanced_viz/data_arrow`: the whole
+ *  table (up to the server's cap) as one binary stream a GenomeSpy dataset
+ *  reads directly, instead of the 10k-point JSON sample. */
+export interface AdvancedVizArrowResult {
+  buffer: ArrayBuffer;
+  /** Rows the table holds before any cap. */
+  totalRows: number;
+  /** Rows in `buffer`. */
+  displayed: number;
+  sampled: boolean;
+  policy: string;
+}
+
+/** Fetch a column projection as an Arrow IPC stream, for renderers that hand
+ *  the bytes to GenomeSpy. Resolves `null` when the route is switched off
+ *  (404), busy (503) or unavailable offline: the caller keeps the JSON rows
+ *  from `fetchAdvancedVizData`. Other failures throw. */
+export async function fetchAdvancedVizDataArrow(
+  req: Pick<AdvancedVizDataRequest, 'wfId' | 'dcId' | 'columns' | 'filters' | 'vizKind' | 'roles'> & {
+    rankCol?: string;
+    /** Only the first N rows of the table in rank order (the first stage of a
+     *  staged load: a uniform subset that draws before the rest arrives). */
+    headRows?: number;
+  },
+  signal?: AbortSignal,
+): Promise<AdvancedVizArrowResult | null> {
+  return enqueueFetch(async () => {
+    const res = await authFetch(`${API_BASE}/advanced_viz/data_arrow`, {
+      method: 'POST',
+      body: JSON.stringify({
+        wf_id: req.wfId,
+        dc_id: req.dcId,
+        columns: req.columns,
+        filter_metadata: req.filters,
+        viz_kind: req.vizKind,
+        roles: req.roles,
+        rank_col: req.rankCol,
+        ...(req.headRows !== undefined ? { head_rows: req.headRows } : {}),
+      }),
+      signal,
+    });
+    if (res.status === 404 || res.status === 503) return null;
+    if (!res.ok) throw new Error(`Failed to fetch advanced viz arrow data: ${res.status}`);
+    const buffer = await res.arrayBuffer();
+    const total = Number(res.headers.get('X-Total-Rows'));
+    const shown = Number(res.headers.get('X-Rows-Displayed'));
+    return {
+      buffer,
+      totalRows: Number.isFinite(total) && total > 0 ? total : shown,
+      displayed: Number.isFinite(shown) ? shown : 0,
+      sampled: res.headers.get('X-Sampled') === '1',
+      policy: res.headers.get('X-Sampling-Policy') ?? '',
+    };
   });
 }
 

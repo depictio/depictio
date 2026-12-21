@@ -2601,6 +2601,18 @@ class PerformanceConfig(BaseSettings):
             "load."
         ),
     )
+    advanced_viz_arrow_max_rows: int = Field(
+        default=5_000_000,
+        description=(
+            "Row ceiling of `POST /advanced_viz/data_arrow`, the Arrow IPC route a "
+            "GenomeSpy-rendered tile (`renderer: genomespy`) reads its cells from, "
+            "instead of the 10 000-point JSON sample. Above it the frame is "
+            "hash-sampled across the whole filtered table, so the reader is told it "
+            "is looking at a subset. Memory-bound: dictionary-encoded strings and "
+            "32-bit numbers, a few bytes per cell and column. 0 turns the route "
+            "off (404) and the tiles fall back to the sampled JSON path."
+        ),
+    )
     table_sort_max_rows: int = Field(
         default=1_000_000,
         description=(

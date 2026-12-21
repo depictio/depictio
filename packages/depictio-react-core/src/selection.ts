@@ -303,6 +303,48 @@ export function advancedVizSelectionFilter(
   };
 }
 
+/**
+ * A brush as a rule, not a list: a range on one column plus the exact
+ * predicate as a filter expression.
+ *
+ * A tile that brushes millions of cells (`spatial_cells` on GenomeSpy) cannot
+ * name them: an id list is read back from the canvas (slow), capped, and
+ * larger than the 200 KB a persisted filter state may hold. The brush is a
+ * box (or a few, one per tissue section), so it travels as the ordinary
+ * `RangeSlider` on one column (`add_filter`: `col >= lo & col <= hi`, which the
+ * Delta scan pushes down) and the server ANDs `filter_expr` onto it. Every
+ * other tile, a link into another collection and a card filter by it the way
+ * they filter by any range.
+ */
+export function advancedVizRangeSelectionFilter(
+  metadata: StoredMetadata,
+  column: string,
+  range: readonly [number, number] | null,
+  filterExpr?: string,
+): InteractiveFilter {
+  const cleared = range === null;
+  const entry: InteractiveFilter = {
+    index: metadata.index,
+    value: cleared ? [] : [range[0], range[1]],
+    source: 'scatter_selection',
+    column_name: column,
+    interactive_component_type: 'RangeSlider',
+    metadata: {
+      dc_id: metadata.dc_id,
+      column_name: column,
+      interactive_component_type: 'RangeSlider',
+      selection_column: column,
+      // One region, however many cells it holds: the "Clear selection (N)" label.
+      selection_count: 1,
+    },
+  };
+  if (!cleared && filterExpr) {
+    entry.filter_expr = filterExpr;
+    entry.metadata = { ...entry.metadata, filter_expr: filterExpr };
+  }
+  return entry;
+}
+
 /** A genomic region as a `genome_view` brush reports it. */
 export interface GenomeRegionSelection {
   /** Chromosomes the brush covers, in genome order. */
@@ -828,7 +870,10 @@ export function ownSelection(
     const v = f.value;
     if (v == null || (Array.isArray(v) && v.length === 0)) continue;
     own.push(f);
-    if (f.index === componentIndex) count += Array.isArray(v) ? v.length : 1;
+    if (f.index === componentIndex) {
+      const hinted = f.metadata?.selection_count;
+      count += typeof hinted === 'number' ? hinted : Array.isArray(v) ? v.length : 1;
+    }
     else if (f.index === resIndex || f.index === chainIndex) residueHalfOnly = true;
   }
   // A residue range on a single-entity tile has no entity half; it is still

@@ -52,3 +52,19 @@ describe('viewWindowFor / sameViewWindow', () => {
     expect(sameViewWindow(win({ entityAliases: ['a'] }), win())).toBe(false);
   });
 });
+
+describe('link groups', () => {
+  it('a grouped window reaches only its own group', () => {
+    const grouped = win({ group: 'chr8' });
+    expect(viewWindowFor(grouped, 'other', 'chr8')).toEqual(grouped);
+    expect(viewWindowFor(grouped, 'other')).toBeNull();
+    expect(viewWindowFor(grouped, 'other', 'chr7')).toBeNull();
+    expect(viewWindowFor(win(), 'other', 'chr8')).toBeNull();
+    expect(viewWindowFor(win(), 'other')).not.toBeNull();
+  });
+
+  it('the group is part of what makes two windows the same', () => {
+    expect(sameViewWindow(win(), win({ group: 'g' }))).toBe(false);
+    expect(sameViewWindow(win({ group: 'g' }), win({ group: 'g' }))).toBe(true);
+  });
+});

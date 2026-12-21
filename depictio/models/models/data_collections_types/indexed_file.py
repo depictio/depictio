@@ -35,7 +35,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 IndexedFileFormat = Literal[
-    "vcf", "bam", "bigwig", "bigbed", "gff3", "fasta", "tabix", "pdb", "mmcif", "pae"
+    "vcf", "bam", "bigwig", "bigbed", "gff3", "fasta", "tabix", "pdb", "mmcif", "pae", "hic"
 ]
 
 #: Formats GenomeSpy can read lazily, mapped to the index sidecar suffix the
@@ -56,6 +56,9 @@ DEFAULT_INDEX_SUFFIX: dict[str, str] = {
     # A predicted aligned error matrix is read whole too (a few hundred kB for
     # a protein of a thousand residues). Extensions: .pae.tsv, .pae.json (gz ok).
     "pae": "",
+    # A Juicer `.hic` contact matrix is self-contained (its own footer index),
+    # read by range through GenomeSpy's `hic` lazy source.
+    "hic": "",
 }
 
 #: Bucket-relative prefix every indexed file lands under.
@@ -98,6 +101,7 @@ _STRIPPED_SUFFIXES: tuple[str, ...] = (
     ".pae.json.gz",
     ".pae.tsv",
     ".pae.json",
+    ".hic",
     ".pdb",
     ".ent",
     ".cif",
@@ -178,7 +182,9 @@ class DCIndexedFileConfig(BaseModel):
             "allowed), one per entity, read whole by the molecule_3d viz. "
             "pae holds the predicted aligned error matrix of a structure "
             "(.pae.tsv, .pae.json, gzip allowed), one per entity, read whole by "
-            "the pae_matrix viz."
+            "the pae_matrix viz. "
+            "hic holds a Juicer .hic contact matrix, range-read by GenomeSpy's "
+            "hic source for the contact_map viz (no index sidecar)."
         )
     )
     index_suffix: str | None = Field(

@@ -50,8 +50,13 @@ LEGACY_KIND_ALIASES = {"ancombc_differentials"} | set(_KIND_ALIASES)
 # A volcano is dispatched to the router that switches it to its MA and QQ
 # views, and drawn by VolcanoRenderer; the views' own controls are mapped back
 # onto volcano keys in diffViews.ts.
+# The GenomeSpy renderer of `contact_map` is mounted by ContactMapRenderer and
+# reads the renderer, source and track keys itself. Same for the yearbook
+# renderer of `spatial_cells` (section, embedding, category and rank keys).
 COMPANION_SOURCES = {
+    "contact_map": ["contactmap/ContactMapGenomeSpyView"],
     "phylogenetic": ["PhyloSummaryRenderer"],
+    "spatial_cells": ["spatial_cells/SpatialCellsGenomeSpyView"],
     "volcano": ["VolcanoRenderer"],
 }
 

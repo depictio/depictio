@@ -970,6 +970,7 @@ function indexedFormatOf(path: string): string {
     [/\.bam$/, 'bam'],
     [/\.(bw|bigwig)$/, 'bigwig'],
     [/\.(bb|bigbed)$/, 'bigbed'],
+    [/\.hic$/, 'hic'],
     [/\.gff3?(\.gz)?$/, 'gff3'],
     [/\.(fa|fasta|fna)$/, 'fasta'],
     [/\.gz$/, 'tabix'],

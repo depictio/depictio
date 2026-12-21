@@ -615,7 +615,11 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
   // The window another genome tile has in force (a sashimi, a coverage track),
   // read before the view exists: a tile whose own opening is only a default
   // (`data`, `preset`) opens on it rather than on a place unrelated to it.
-  const windowAtBuild = useViewWindow(String(metadata.index), metadata.follow_window !== false);
+  // A browser that names a `link_group` moves with that group's tiles (a
+  // genome_view, a GenomeSpy contact map) and only theirs: its window goes out
+  // tagged with the group, and it ignores the ungrouped windows.
+  const linkGroup = metadata.link_group || null;
+  const windowAtBuild = useViewWindow(String(metadata.index), metadata.follow_window !== false, linkGroup);
   const windowAtBuildRef = useRef(windowAtBuild);
   windowAtBuildRef.current = windowAtBuild;
   const followedRegionKey = useRef('');
@@ -681,7 +685,7 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
     // the per-sample colours alone barely show on reads, and the legend then
     // reads as noise (the track names say whose track it is).
     showLegend: readToggle(`${storageKey}.legend`, Boolean(colorBy) || hasVariantColour),
-    fitTracks: readToggle(`${storageKey}.fitTracks`, false),
+    fitTracks: readToggle(`${storageKey}.fitTracks`, true),
   }));
   const toolbarRef = useRef(toolbar);
   toolbarRef.current = toolbar;
@@ -1537,7 +1541,12 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
   // screen on the view-window store (a coverage track fits its axis to it).
   // Neither is a filter: nothing any tile fetches changes.
   const publishHighlight = usePublishHighlight(ownIndex);
-  const publishViewWindow = usePublishViewWindow(ownIndex);
+  const publishViewWindow = usePublishViewWindow(ownIndex, linkGroup);
+  // The window this browser was last told to show by its link group. A window
+  // it reports back that is only that one, as far as the browser could honour
+  // it (a 5 Mb span is shown on 1 Mb), is not published: the group's other
+  // tiles would otherwise follow the narrower view and lose their own zoom.
+  const followedWindowRef = useRef<ViewWindowEvent | null>(null);
   // The canonical reference name of the assembly can differ from the one a
   // plot's rows use (NC_045512v2 against MN908947.3), so events also carry the
   // other names the assembly knows the contig by.
@@ -1654,6 +1663,16 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
       (win) => {
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
+          const told = followedWindowRef.current;
+          if (linkGroup && told && win) {
+            const session = viewState.session as unknown as {
+              assemblyManager?: {
+                get: (name: string) => { getCanonicalRefName?: (r: string) => string | undefined } | undefined;
+              };
+            };
+            const asm = session.assemblyManager?.get(String(payloadRef.current?.assembly.name ?? ''));
+            if (followTarget(told, win, (name) => canonicalRefName(asm, name)) === null) return;
+          }
           traceGenome(
             ownIndex,
             'browser view',
@@ -1669,7 +1688,7 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
       dispose();
       publishViewWindow(null);
     };
-  }, [viewState, publishViewWindow, aliasesOf]);
+  }, [viewState, publishViewWindow, aliasesOf, linkGroup]);
 
   const showTracks = useCallback(
     (ids: string[]) =>
@@ -1827,7 +1846,7 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
     toolbar.followWindow &&
     !(toolbar.bothSides && hasMate) &&
     !!viewState;
-  const followed = useViewWindow(ownIndex, followActive);
+  const followed = useViewWindow(ownIndex, followActive, linkGroup);
   const lastFollowed = useRef<ViewWindowEvent | null>(null);
   const followBaselined = useRef(false);
   useEffect(() => {
@@ -1846,6 +1865,7 @@ const JBrowseRenderer: React.FC<JBrowseRendererProps> = ({
     if (!followed) return;
     if (sameViewWindow(lastFollowed.current, followed)) return;
     lastFollowed.current = followed;
+    followedWindowRef.current = linkGroup ? followed : null;
     const view = viewRef.current;
     if (!view || !aliveNode(view)) return;
     const session = viewState!.session as unknown as {
