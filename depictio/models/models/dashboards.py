@@ -1143,6 +1143,9 @@ class DashboardDataLite(BaseModel):
                 "row_selection_enabled",
                 "row_selection_column",
                 "row_selection_mode",
+                "columns_format",
+                "format_rules",
+                "summary_row",
             ],
             "image": [
                 # mandatory
@@ -1752,6 +1755,10 @@ class DashboardDataLite(BaseModel):
                         lite_comp["row_selection_column"] = comp["row_selection_column"]
                     if comp.get("row_selection_mode") == "single":
                         lite_comp["row_selection_mode"] = "single"
+                # Column formatting: written only when set, like every default above.
+                for fmt_key in ("columns_format", "format_rules", "summary_row"):
+                    if comp.get(fmt_key):
+                        lite_comp[fmt_key] = comp[fmt_key]
 
             elif comp_type == "image":
                 lite_comp["image_column"] = comp.get("image_column", "")
@@ -2273,6 +2280,11 @@ class DashboardDataLite(BaseModel):
                         "row_selection_mode": comp_dict.get("row_selection_mode", "multiple"),
                     }
                 )
+                # Column formatting: only when set, so a plain table's stored
+                # document (and its version hash) is the one it always was.
+                for f in ["columns_format", "format_rules", "summary_row"]:
+                    if comp_dict.get(f):
+                        full_comp[f] = comp_dict[f]
                 for f in ["description", "title_size", "title_align"]:
                     if comp_dict.get(f):
                         full_comp[f] = comp_dict[f]

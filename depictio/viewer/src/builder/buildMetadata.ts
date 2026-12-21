@@ -15,6 +15,7 @@ import {
 } from 'depictio-react-core';
 import type { BuilderState } from './store/useBuilderStore';
 import { autoCardTitle } from './card/cardTitle';
+import { normalizeTableFormat, type TableFormatConfig } from './table/tableFormatConfig';
 import { buildAdvancedVizConfigBlob, mergedPresetConfig } from './advanced_viz/configBlob';
 
 /** Augment an unknown record with type-narrowing safety. */
@@ -405,10 +406,17 @@ function buildTable(
     page_size?: number;
     row_selection_enabled?: boolean;
     row_selection_column?: string;
+    columns_format?: TableFormatConfig['columns_format'];
+    format_rules?: TableFormatConfig['format_rules'];
+    summary_row?: TableFormatConfig['summary_row'];
   }>(state.config);
   return {
     ...existing,
     ...base,
+    // Column formatting: only what is complete, and the keys left out (not
+    // empty) for a tile with none, so a plain table's document is unchanged.
+    // `undefined` also drops a key the edited tile carried in `existing`.
+    ...normalizeTableFormat(c),
     cols_json: c.cols_json ?? {},
     striped: c.striped ?? true,
     compact: c.compact ?? false,

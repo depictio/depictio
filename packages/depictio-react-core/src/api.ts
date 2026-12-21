@@ -16,6 +16,7 @@ import {
 import type { AnalysisState } from './analysisState';
 import type { BrandTheme } from './brandTheme';
 import { enqueueFetch } from './fetchQueue';
+import type { ColumnFormatSpec, ColumnStat } from './components/tableFormat';
 import type { GroupStatusEntry } from './groupStatus';
 import type { GroupingDisplay, GroupRenderDef } from './selectionGroups';
 import { canonicalizeVizKinds } from './vizKindAliases';
@@ -797,6 +798,19 @@ export interface StoredMetadata {
   read_pairs_display?: 'pileup' | 'arcs' | 'cloud';
   /** Track categories the circular view draws (default `["sv"]`). */
   circular_categories?: string[];
+  /** table: per numeric column, an in-cell data bar and/or colour scale. */
+  columns_format?: Record<string, ColumnFormatSpec>;
+  /** table: conditional-formatting rules (a later rule wins). */
+  format_rules?: Array<{
+    column: string;
+    operator: '>' | '<' | '>=' | '<=' | '==' | '!=' | 'between';
+    value: number | string | [number, number];
+    color: string;
+    target: 'cell' | 'row';
+    icon?: 'up' | 'down' | 'flag' | null;
+  }>;
+  /** table: per column, the aggregate pinned at the bottom of the grid. */
+  summary_row?: Record<string, 'sum' | 'mean' | 'min' | 'max' | 'count'>;
   [key: string]: unknown;
 }
 
@@ -3305,6 +3319,29 @@ export interface TableResponse {
    *  appends but a Delta compaction reorders the scan, so a change here means
    *  cached row blocks may no longer line up and must be purged. */
   data_version?: string | number | null;
+  /** Range of each column the tile asks a bar / colour scale for, over the
+   *  filtered rows (not this page). Absent unless `columns_format` is set. */
+  column_stats?: Record<string, ColumnStat>;
+  /** One aggregate per `summary_row` column over the filtered rows. Absent
+   *  unless `summary_row` is set. */
+  summary?: Record<string, number | null>;
+  /** The formatting spec of the component as this render resolved it (the
+   *  stored version's with `definition_version`, not the live dashboard's):
+   *  only the non-empty keys, absent when the tile has none. The grid draws
+   *  bars, scale, rules and the summary row from it, falling back to its own
+   *  metadata only for a host that does not send it. */
+  format?: Pick<StoredMetadata, 'columns_format' | 'format_rules' | 'summary_row'>;
+  /** Present only when the request asked for a distribution: the filtered
+   *  rows (thinned to a cap) of the numeric `columns` + `extra` columns, the
+   *  number of filtered rows, and how many were kept. */
+  distribution?: { rows: Record<string, unknown>[]; total: number; sampled: number };
+}
+
+/** What a Distribution view asks the render for (numeric columns to draw, and
+ *  extra columns such as a group or key column to colour and find rows by). */
+export interface TableDistributionRequest {
+  columns: string[];
+  extra?: string[];
 }
 
 export async function renderTable(
@@ -3318,6 +3355,7 @@ export async function renderTable(
   signal?: AbortSignal,
   /** Data time travel pins + definition version; see `bulkComputeCards`. */
   dataVersions?: Record<string, unknown>,
+  distribution?: TableDistributionRequest,
 ): Promise<TableResponse> {
   const res = await authFetch(
     `${API_BASE}/dashboards/render_table/${dashboardId}/${componentId}`,
@@ -3329,6 +3367,7 @@ export async function renderTable(
         limit,
         sort_by: sortBy ?? null,
         sort_dir: sortDir,
+        ...(distribution ? { distribution } : {}),
         ...(dataVersions ?? {}),
       }),
       signal,

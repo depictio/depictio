@@ -86,6 +86,9 @@ import {
   scopeRegionFilters,
   type GroupingOutcome,
   type GroupingRequest,
+  distributionSample,
+  tableFormatNumbers,
+  type TableFormatSpec,
 } from 'depictio-static-core';
 
 import {
@@ -777,12 +780,16 @@ export async function fetchMapData(
   throw new Error('static bundle: the map data table is not exported');
 }
 
-/** dc_id of a table component, from the dashboard document. */
-function tableDcIdFor(componentId: string): string {
-  const meta = familyMetadata().find(
+/** The table component's document entry (its dc_id and column formatting). */
+function tableMetaFor(componentId: string): Record<string, unknown> | undefined {
+  return familyMetadata().find(
     (c) => c.component_type === 'table' && String(c.index ?? '') === componentId,
   );
-  return String(meta?.dc_id ?? '');
+}
+
+/** dc_id of a table component, from the dashboard document. */
+function tableDcIdFor(componentId: string): string {
+  return String(tableMetaFor(componentId)?.dc_id ?? '');
 }
 
 export async function renderTable(
@@ -793,16 +800,41 @@ export async function renderTable(
   limit = 100,
   sortBy?: string | null,
   sortDir: 'asc' | 'desc' = 'desc',
+  // Positions of the live signature (abort signal, time-travel pins): a
+  // bundle has neither, but the Distribution request follows them.
+  _signal?: AbortSignal,
+  _dataVersions?: Record<string, unknown>,
+  distribution?: { columns?: string[]; extra?: string[] },
 ) {
   // Live path (phase 3): a table whose data collection ships in the bundle
   // recomputes every page offline — filter, then sort, then slice — through
   // the shared sortSlice kernel, mirroring the server's
   // render_table_endpoint contract exactly (single sort key, sort_dir
   // default desc, limit clamped 1..500, total = filtered count).
-  const dcId = tableDcIdFor(componentId);
+  const meta = tableMetaFor(componentId);
+  const dcId = String(meta?.dc_id ?? '');
+  // Column formatting (bars, colour scale, summary row): the tile's own keys,
+  // answered as `column_stats` / `summary` over the filtered rows.
+  const format = {
+    columns_format: meta?.columns_format as TableFormatSpec['columns_format'],
+    summary_row: meta?.summary_row as TableFormatSpec['summary_row'],
+  };
+  // Echoed like the server's `format`: the bundle's document already holds the
+  // exported state's definition (a pinned export ships the version's), so the
+  // grid draws from the same spec the numbers were computed from. Non-empty
+  // keys only, and always present (`{}` for a plain table), as the server does.
+  const echoed = Object.fromEntries(
+    (['columns_format', 'format_rules', 'summary_row'] as const)
+      .map((k) => [k, meta?.[k]] as const)
+      .filter(([, v]) => v && Object.keys(v as object).length > 0),
+  );
+  const echo = { format: echoed as TableFormatSpec };
   if (dcId && dataRefFor(dcId)) {
     try {
-      return await renderTableLive(dcId, filters, start, limit, sortBy, sortDir);
+      return {
+        ...(await renderTableLive(dcId, filters, start, limit, sortBy, sortDir, format, distribution)),
+        ...echo,
+      };
     } catch (e) {
       // Structural degradation (RFC §4): a live page that cannot be computed
       // falls back to the frozen snapshot rather than rendering wrong data.
@@ -817,7 +849,37 @@ export async function renderTable(
     rows: Record<string, unknown>[];
     total: number;
   }>(componentId, 'table');
+  // A frozen payload is the unfiltered table: its numbers can be taken from
+  // the rows only when it holds all of them, and only when no filter applies
+  // (a filtered view would show the whole table's range and totals).
+  const frozenNumbers =
+    t.rows.length === t.total && filters.length === 0
+      ? tableFormatNumbers(
+          Object.fromEntries(t.columns.map((c) => [c.field, t.rows.map((r) => r[c.field])])),
+          null,
+          Object.fromEntries(
+            t.columns.map((c) => [c.field, c.type === 'numericColumn' ? 'Float64' : 'String']),
+          ),
+          format,
+        )
+      : {};
+  // Same condition for the Distribution view: a frozen snapshot that holds
+  // every row, unfiltered, can be sampled; otherwise the view stays empty.
+  const frozenDistribution =
+    distribution && t.rows.length === t.total && filters.length === 0
+      ? distributionSample(
+          Object.fromEntries(t.columns.map((c) => [c.field, t.rows.map((r) => r[c.field])])),
+          null,
+          Object.fromEntries(
+            t.columns.map((c) => [c.field, c.type === 'numericColumn' ? 'Float64' : 'String']),
+          ),
+          distribution,
+        )
+      : undefined;
   return {
+    ...frozenNumbers,
+    ...(frozenDistribution ? { distribution: frozenDistribution } : {}),
+    ...echo,
     columns: t.columns,
     rows: t.rows.slice(start, start + limit),
     total: t.total,

@@ -12,15 +12,21 @@ export const TABLE_DENSITIES: readonly TableDensity[] = ['compact', 'cozy', 'com
 /** Row and header heights in px at a font scale of 1. `null` leaves AG Grid's own. */
 export const DENSITY_PX: Record<TableDensity, { row: number | null; header: number | null }> = {
   compact: { row: 28, header: 32 },
-  cozy: { row: 34, header: 40 },
+  cozy: { row: 32, header: 38 },
   comfortable: { row: null, header: null },
 };
 
 /** The same heights as AG Grid would draw them, for the tile's height demand. */
 const NATURAL_PX = { row: 42, header: 48 };
 
-export function defaultDensity(compact: boolean | undefined): TableDensity {
-  return compact ? 'compact' : 'comfortable';
+export function defaultDensity(
+  compact: boolean | undefined,
+  formatted?: boolean,
+): TableDensity {
+  // A formatted table draws its bars as the cell background, so it needs no
+  // room around them: rows as dense as a MultiQC table's.
+  if (compact) return 'compact';
+  return formatted ? 'cozy' : 'comfortable';
 }
 
 export function isTableDensity(value: unknown): value is TableDensity {

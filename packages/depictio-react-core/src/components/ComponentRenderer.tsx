@@ -347,6 +347,7 @@ const ComponentRendererBody: React.FC<ComponentRendererProps> = ({
         onFilterChange={onFilterChange}
         refreshTick={refreshTick}
         activeHighlight={activeHighlight}
+        groupRender={groupRender}
         extraActions={chromeExtras}
         showDragHandle={showDragHandle}
       />
@@ -507,6 +508,7 @@ const TableBlock: React.FC<{
   onFilterChange?: (filter: InteractiveFilter) => void;
   refreshTick?: number;
   activeHighlight?: ActiveHighlight | null;
+  groupRender?: GroupRenderState;
   extraActions?: React.ReactNode;
   showDragHandle?: boolean;
 }> = ({
@@ -516,6 +518,7 @@ const TableBlock: React.FC<{
   onFilterChange,
   refreshTick,
   activeHighlight,
+  groupRender,
   extraActions,
   showDragHandle,
 }) => {
@@ -554,6 +557,7 @@ const TableBlock: React.FC<{
         onFilterChange={onFilterChange}
         refreshTick={refreshTick}
         activeHighlight={activeHighlight}
+        groupRender={groupRender}
         onLoadAllState={setLoadAllState}
       />
     </Suspense>,
