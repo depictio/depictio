@@ -10,6 +10,7 @@ import {
   fitGalleryColumns,
   galleryGeometry,
   LABEL_BAND,
+  LEGEND_VIEW,
   overviewFraction,
   tileSlot,
   TISSUE_BRUSH,
@@ -159,12 +160,15 @@ describe('buildYearbookSpec', () => {
     expect(left.encoding.color.value).toBe(COLORS.muted);
   });
 
-  it('binds the legend to a local type focus that fades the rest', () => {
+  it('binds the legend to a type focus that fades the rest', () => {
     const spec = build();
     const left = spec.hconcat[0];
+    expect(left.name).toBe(LEGEND_VIEW);
+    // pushed to the root so the flow can read it, like the brushes
     expect(left.params).toEqual([
-      { name: TYPE_FOCUS, bind: 'legend', select: { type: 'point', encodings: ['color'] }, persist: false },
+      { name: TYPE_FOCUS, push: 'outer', bind: 'legend', select: { type: 'point', encodings: ['color'] } },
     ]);
+    expect(spec.params).toContainEqual({ name: TYPE_FOCUS, persist: false });
     const tissue = views(spec).find((v) => v.name === 'tissue')!;
     const { focused } = tissue.predicates;
     // inside the selection AND a selection exists, so an empty one fades nothing
@@ -179,6 +183,22 @@ describe('buildYearbookSpec', () => {
     expect(order.condition.value).toBe(1);
     const emb = views(spec).find((v) => v.name === 'expression')!;
     expect(emb.encoding.opacity.value.expr).toContain(`${DEFAULT_EMPHASIS.dimOpacityEmbedding} :`);
+  });
+
+  it('narrows the bars and counts by the legend pick, not the brush sample', () => {
+    const spec = build();
+    const branches = (spec.transform as Json[]).filter((t) => t.type === 'branch');
+    const filterOf = (branch: Json) =>
+      (branch.transform as Json[]).filter((t) => t.type === 'filter' && t.param === TYPE_FOCUS);
+    const cells = branches.find((b) => (b.transform as Json[]).some((t) => t.dataset === 'brushedCells'))!;
+    expect(filterOf(cells)).toEqual([
+      { type: 'filter', param: TYPE_FOCUS, fields: { color: 'cellGroup' }, empty: true },
+    ]);
+    const sample = branches.find((b) => (b.transform as Json[]).some((t) => t.param === 'brushSampleHits'))!;
+    expect(filterOf(sample)).toEqual([]);
+    // the titles and cohorts read "in selection" for a legend pick too
+    const topBars = JSON.stringify(spec);
+    expect(topBars).toContain(`selectionActive(${TISSUE_BRUSH}) || selectionActive(${TYPE_FOCUS}) ? 'Top`);
   });
 
   it('has no legend focus without a colour category', () => {

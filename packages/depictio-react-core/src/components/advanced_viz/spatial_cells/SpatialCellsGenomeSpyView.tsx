@@ -35,8 +35,10 @@ import { plotOverflow, resolveCategoricalPalette, stableColorMap } from '../../.
 import { usePinnedCategoryColors } from '../../../hooks/useCategoryColors';
 import { semanticColor } from '../../../palettes';
 import {
+  advancedVizCategoryFocusFilter,
   advancedVizSelectionColumn,
   advancedVizRangeSelectionFilter,
+  categoryFocusValues,
   filtersForSelector,
   hasOwnSelection,
 } from '../../../selection';
@@ -62,10 +64,14 @@ import {
   EXPRESSION_BRUSH,
   EXPRESSION_VIEW,
   galleryGeometry,
+  LEGEND_VIEW,
   TISSUE_BRUSH,
   TISSUE_VIEW,
+  TYPE_FOCUS,
   YEARBOOK_DATASET,
 } from './yearbookSpec';
+import { legendAction, tuplesToApply } from './legendFocus';
+import type { CategorySnapshotLike } from './legendFocus';
 import type { YearbookFields } from './yearbookSpec';
 
 /** Read keys are fields of `SpatialCellsConfig`
@@ -145,6 +151,12 @@ interface SelectionLike {
   type: string;
   subscribe: (listener: (snapshot: IntervalSnapshotLike) => void, options?: { delivery?: 'change' | 'commit' }) => () => void;
   getValue?: () => IntervalSnapshotLike;
+  clear: () => void;
+}
+
+interface LegendSelectionLike {
+  subscribe: (listener: (snapshot: CategorySnapshotLike) => void) => () => void;
+  setValue: (keys: string[][]) => void;
   clear: () => void;
 }
 
@@ -531,6 +543,66 @@ const SpatialCellsGenomeSpyView: React.FC<SpatialCellsGenomeSpyViewProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, selectionColumn, hasEmbedding, embeddingX, embeddingY, xCol, yCol, sectionCol, metadata.index]);
+
+  // ---- A legend click becomes a dashboard filter ---------------------------------
+  // The colour column's picked types, both ways: a click publishes them (like
+  // the brush, through `onFilterChange`), and the dashboard's filter drives the
+  // legend back (reload with `#filters=`, chrome reset, a chip removed). The
+  // tile's own fetch ignores them: every cell stays loaded, the bars and counts
+  // narrow inside the flow, the other tiles through the filter.
+  const colourColumn = categoryCols[0] ?? null;
+  const focusWanted = useMemo(
+    () => categoryFocusValues(filters, metadata.index),
+    [filters, metadata.index],
+  );
+  const focusKey = focusWanted.join('\u0000');
+  const legendRef = useRef<LegendSelectionLike | null>(null);
+  const focusAppliedRef = useRef<string[]>([]);
+  // Notifications caused by the dashboard setting the legend arrive within this window.
+  const focusEchoUntilRef = useRef(0);
+
+  useEffect(() => {
+    if (!api || !selectionColumn || !colourColumn) return undefined;
+    let off: (() => void) | null = null;
+    try {
+      const handle = api.views.get({ scope: [], view: LEGEND_VIEW } as never);
+      const sel = handle.params.getSelection(TYPE_FOCUS) as unknown as LegendSelectionLike;
+      legendRef.current = sel;
+      focusAppliedRef.current = [];
+      off = sel.subscribe((snapshot) => {
+        const action = legendAction(focusAppliedRef.current, snapshot, Date.now() < focusEchoUntilRef.current);
+        if (action.kind === 'clear') {
+          sel.clear();
+        } else if (action.kind === 'publish') {
+          focusAppliedRef.current = action.values;
+          onFilterChangeRef.current?.(advancedVizCategoryFocusFilter(metadata, colourColumn, action.values));
+        }
+      });
+    } catch (err) {
+      console.warn(`spatial_cells: no "${TYPE_FOCUS}" legend selection`, err);
+    }
+    return () => {
+      off?.();
+      legendRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, selectionColumn, colourColumn, metadata.index]);
+
+  useEffect(() => {
+    const sel = legendRef.current;
+    if (!sel || !api || !isGenomeSpyLive(api)) return;
+    const tuples = tuplesToApply(focusAppliedRef.current, focusWanted);
+    if (!tuples) return;
+    focusAppliedRef.current = focusWanted;
+    focusEchoUntilRef.current = Date.now() + 300;
+    try {
+      if (tuples.length) sel.setValue(tuples);
+      else sel.clear();
+    } catch (err) {
+      console.warn('spatial_cells: legend selection not set', err);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, focusKey]);
 
   // The dashboard dropped this tile's selection (a clear from the chrome, a
   // reset): empty the brushes so the canvas agrees.

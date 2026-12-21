@@ -36,6 +36,8 @@ export const TISSUE_BRUSH = 'tissueBrush';
 /** Names of the two unit views a brush's cells are read back from. */
 export const EXPRESSION_VIEW = 'expression';
 export const TISSUE_VIEW = 'tissue';
+/** The view that carries the legend, where the legend selection is declared. */
+export const LEGEND_VIEW = 'cells';
 
 /** Fields the flow derives next to the table's own. */
 export const GALLERY_INDEX = 'galleryIndex';
@@ -52,8 +54,12 @@ export const TOP_BARS = 10;
 export const SHARE_BARS = 16;
 
 /** Name of the legend-bound selection: clicking a legend entry focuses that
- *  type on the canvas (others fade), shift-click adds more. Local to the tile:
- *  it never becomes a dashboard filter. */
+ *  type on the canvas (others fade), shift-click adds more. It also narrows the
+ *  tile's own bars and counts (the `brushedCells` branch), and the view
+ *  publishes it as a dashboard filter on the colour column (the view follows
+ *  the dashboard's filter back through the selection handle). Declared at the
+ *  root and pushed out of the left view, like `hoveredCategory`, so the flow
+ *  can read it. */
 export const TYPE_FOCUS = 'typeFocus';
 
 /** How the cells of a selection stand out from the ones left out. */
@@ -242,18 +248,16 @@ export function buildYearbookSpec(input: YearbookInput): Json {
   const boost = densityBoost(input.total);
   const embeddingFraction = overviewFraction(input.total, EMBEDDING_BUDGET);
   const galleryFraction = overviewFraction(input.total, GALLERY_BUDGET);
-  const active = hasEmbedding
+  const brushActive = hasEmbedding
     ? `selectionActive(${EXPRESSION_BRUSH}) || selectionActive(${TISSUE_BRUSH})`
     : `selectionActive(${TISSUE_BRUSH})`;
+  // The bars and counts follow the brushes and the legend pick alike.
+  const active = colourField ? `${brushActive} || selectionActive(${TYPE_FOCUS})` : brushActive;
   const emphasis: YearbookEmphasis = { ...DEFAULT_EMPHASIS, ...input.emphasis };
   const embeddingOpacity = densityOpacity(input.total, EMBEDDING_OPACITY);
   const galleryOpacity = densityOpacity(input.total, GALLERY_OPACITY, 0.95);
   // Something is picked, on a canvas, a bar or the legend: the rest fades.
-  const anyActive = [
-    active,
-    ...(topField ? ['selectionActive(hoveredCategory)'] : []),
-    ...(colourField ? [`selectionActive(${TYPE_FOCUS})`] : []),
-  ].join(' || ');
+  const anyActive = [active, ...(topField ? ['selectionActive(hoveredCategory)'] : [])].join(' || ');
 
   const galleryProjection = {
     param: TISSUE_BRUSH,
@@ -451,15 +455,16 @@ export function buildYearbookSpec(input: YearbookInput): Json {
   };
 
   const leftView: Json = {
+    name: LEGEND_VIEW,
     spacing: 10,
     ...(colourField
       ? {
           params: [
             {
               name: TYPE_FOCUS,
+              push: 'outer',
               bind: 'legend',
               select: { type: 'point', encodings: ['color'] },
-              persist: false,
             },
           ],
         }
@@ -722,6 +727,12 @@ export function buildYearbookSpec(input: YearbookInput): Json {
       type: 'branch',
       transform: [
         ...brushFilters(true),
+        // The legend pick narrows the bars and counts like a brush does (empty:
+        // no pick lets every cell through). Not on the sample branch above,
+        // which measures the brush alone.
+        ...(colourField
+          ? [{ type: 'filter', param: TYPE_FOCUS, fields: { color: colourField }, empty: true }]
+          : []),
         {
           type: 'branch',
           transform: [
@@ -760,6 +771,7 @@ export function buildYearbookSpec(input: YearbookInput): Json {
   const params: Json[] = [
     ...(hasEmbedding ? [{ name: EXPRESSION_BRUSH }] : []),
     { name: TISSUE_BRUSH },
+    ...(colourField ? [{ name: TYPE_FOCUS, persist: false }] : []),
     ...(topField ? [{ name: 'hoveredCategory', persist: false }] : []),
     { name: 'brushSampleSize', value: BRUSH_SAMPLE_SIZE },
     { name: 'cellTotal', value: Math.max(1, input.total) },
