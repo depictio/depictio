@@ -477,17 +477,17 @@ export function convertLegacyGroups(
       }
     }
     convertedIds.push(g.id);
-    // Every key already went to earlier groups: the label never exists, so it
-    // has no style to keep and is not a group that was converted. Its keys are
-    // reported as conflicts (and given back by the undo).
-    if (placed === 0) continue;
-    const next = { ...current, values };
-    columns = columns.map((c) => (c.id === next.id ? next : c));
-    styles[labelGroupKey(next.id, label)] = {
+    styles[labelGroupKey(current.id, label)] = {
       color: g.color,
       filterActive: g.filterActive,
       createdAt: g.createdAt,
     };
+    // Every key already went to earlier groups: the label does not exist yet,
+    // and counts as no conversion. Its style is kept all the same, for the
+    // undo, which gives it its keys back and must not draw it in a default colour.
+    if (placed === 0) continue;
+    const next = { ...current, values };
+    columns = columns.map((c) => (c.id === next.id ? next : c));
     if (!columnIds.includes(next.id)) columnIds.push(next.id);
     converted += 1;
   }

@@ -116,10 +116,18 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
     [setAnnotations],
   );
   const writeShared = useCallback(
-    (next: AnnotationColumn[]) => {
+    (next: AnnotationColumn[], rollback?: () => void) => {
+      const before = sharedRef.current;
       sharedRef.current = next;
       void saveShared(next).then((error) => {
-        if (error) errorToast(error);
+        if (!error) return;
+        // A refused save leaves the server with the labels it had: put them
+        // (and what was derived from the edit) back, or the next save would
+        // resend the edit that failed. A later edit already built on this one
+        // owns the ref by now and is left alone.
+        if (sharedRef.current === next) sharedRef.current = before;
+        rollback?.();
+        errorToast(error);
       });
     },
     [saveShared],
@@ -245,7 +253,11 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
 
   /** Apply an edit to a column wherever it lives; says so when it cannot. */
   const applyEdit = useCallback(
-    (columnId: string, edit: (c: AnnotationColumn) => AnnotationColumn): boolean => {
+    (
+      columnId: string,
+      edit: (c: AnnotationColumn) => AnnotationColumn,
+      rollback?: () => void,
+    ): boolean => {
       const done = editColumn(ownRef.current, sharedRef.current, canShare, columnId, edit);
       if (!done) {
         notifications.show({
@@ -255,7 +267,7 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
         return false;
       }
       writeOwn(done.own);
-      if (done.shared) writeShared(done.shared);
+      if (done.shared) writeShared(done.shared, rollback);
       return true;
     },
     [canShare, writeOwn, writeShared],
@@ -269,7 +281,14 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
         const renamed = renameLabel(hit.column, from, patch.name);
         if (renamed && renamed.label !== from) {
           const look = labelStyles[labelGroupKey(hit.column.id, from)];
-          if (applyEdit(hit.column.id, () => renamed.column)) {
+          const restore = () => {
+            groupsApi.setLabelStyle(hit.column.id, from, {
+              color: look?.color ?? hit.group.color,
+              filterActive: look?.filterActive ?? hit.group.filterActive,
+            });
+            groupsApi.forgetLabelStyle(hit.column.id, renamed.label);
+          };
+          if (applyEdit(hit.column.id, () => renamed.column, restore)) {
             groupsApi.setLabelStyle(hit.column.id, renamed.label, {
               color: patch.color ?? hit.group.color,
               filterActive: look?.filterActive ?? hit.group.filterActive,
@@ -289,7 +308,13 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
       const hit = groupColumn(id);
       if (hit && isMySelections(hit.column)) {
         const label = hit.group.annotationLabel ?? hit.group.name;
-        if (applyEdit(hit.column.id, (c) => removeLabel(c, label))) {
+        const look = labelStyles[labelGroupKey(hit.column.id, label)];
+        const restore = () =>
+          groupsApi.setLabelStyle(hit.column.id, label, {
+            color: look?.color ?? hit.group.color,
+            filterActive: look?.filterActive ?? hit.group.filterActive,
+          });
+        if (applyEdit(hit.column.id, (c) => removeLabel(c, label), restore)) {
           groupsApi.forgetLabelStyle(hit.column.id, label);
           // The group list follows the labels; the hook only degrades "by
           // groups" mode when the last one goes. Nothing is hidden: the label
@@ -300,7 +325,7 @@ export function useGroupingSource({ groupsApi, own, tables, view, preview = fals
       }
       groupsApi.deleteGroup(id);
     },
-    [groupColumn, applyEdit, groupsApi],
+    [groupColumn, applyEdit, groupsApi, labelStyles],
   );
 
   const pickLabelColumn = useCallback(

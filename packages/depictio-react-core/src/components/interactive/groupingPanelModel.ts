@@ -7,7 +7,7 @@
 import { describeReach, noTileReceivesGroups, type GroupReachSnapshot, type ReachTile } from '../../groupReach';
 import { isMySelections, MY_SELECTIONS } from '../../mySelections';
 import type { LabelScope } from '../../sessionAnnotations';
-import type { ColorByState, GroupingDisplay } from '../../selectionGroups';
+import { CARDS_DEFAULT, type ColorByState, type GroupingDisplay } from '../../selectionGroups';
 
 /** Who can see the source's labels. */
 export type SourceSharing = 'shared' | 'private' | 'page';
@@ -289,7 +289,7 @@ export function panelBlocks(
 }
 
 /** Whether "Reset" has anything to put back. `compareInCards` is the effective
- *  switch, on by default. */
+ *  switch; its default is `CARDS_DEFAULT` (on live, off in a static bundle). */
 export function canResetAnalysis(state: {
   colorBy: ColorByState;
   compareInCards: boolean;
@@ -300,7 +300,7 @@ export function canResetAnalysis(state: {
 }): boolean {
   return !(
     state.colorBy.kind === 'none' &&
-    state.compareInCards &&
+    state.compareInCards === CARDS_DEFAULT &&
     state.displayMode === 'color' &&
     state.showOther &&
     state.showOverall &&

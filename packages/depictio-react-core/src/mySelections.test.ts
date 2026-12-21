@@ -301,13 +301,21 @@ describe('convertLegacyGroups', () => {
     expect(again?.convertedIds).toEqual(['grp-A', 'grp-B']);
   });
 
-  it('writes no style and counts nothing for a group wholly inside an earlier one', () => {
-    const r = convertLegacyGroups(null, [legacy('A', ['S1', 'S2']), legacy('B', ['S1', 'S2'])]);
+  it('counts nothing for a group wholly inside an earlier one, but keeps its style for the undo', () => {
+    const r = convertLegacyGroups(null, [
+      legacy('A', ['S1', 'S2'], { color: '#111111' }),
+      legacy('B', ['S1', 'S2'], { color: '#222222' }),
+    ]);
     if (!r) throw new Error('conversion');
+    const id = r.own.columns[0].id;
     expect(r.converted).toBe(1);
     expect(r.convertedIds).toEqual(['grp-A', 'grp-B']);
-    expect(Object.keys(r.styles)).toEqual([labelGroupKey(r.own.columns[0].id, 'A')]);
     expect(r.conflicts).toHaveLength(1);
+    // B never exists as a label here, yet its look is kept: the undo revives it.
+    expect(r.styles[labelGroupKey(id, 'A')]?.color).toBe('#111111');
+    expect(r.styles[labelGroupKey(id, 'B')]?.color).toBe('#222222');
+    const undone = undoConflicts(r.own, r.conflicts);
+    expect(undone.columns[0].values).toEqual({ S1: 'B', S2: 'B' });
   });
 
   it('keeps the label column the reader had when nothing converts', () => {

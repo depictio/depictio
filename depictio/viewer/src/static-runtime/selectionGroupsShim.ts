@@ -32,6 +32,14 @@ import {
 
 export * from '../../../../packages/depictio-react-core/src/selectionGroups';
 
+/**
+ * "Break cards down by group" opens off in a file: the offline bulk compute
+ * ignores the group options, so a switch reading on would promise a
+ * breakdown the cards never show. A local export overrides the `export *`
+ * above, so `useSelectionGroups` and `canResetAnalysis` read this value.
+ */
+export const CARDS_DEFAULT = false;
+
 /** The state the page opens on, from the manifest; null when it carries none. */
 export function initialSelectionGroups(): SelectionGroupsPayload | null {
   const grouping = rawBundle().initial_grouping;
