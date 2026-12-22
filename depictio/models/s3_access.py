@@ -437,6 +437,29 @@ def is_instance_bucket(bucket: str, instance_s3: InstanceS3 | None) -> bool:
     return bool(instance_bucket) and bucket == instance_bucket
 
 
+# Where files copied from a lab data platform live in the instance's bucket, one
+# folder per import: the one part of that bucket a project may read, and only
+# for whoever ``services.lab_data.store.may_read_import`` accepts. Not a
+# 24-hex name, which the orphan sweep would take for a data collection.
+LAB_IMPORT_PREFIX = "lab-imports"
+_LAB_IMPORT_KEY = re.compile(rf"{LAB_IMPORT_PREFIX}/([0-9a-f]{{32}})(?:/.*)?", re.DOTALL)
+
+
+def lab_import_id(url: str, instance_s3: InstanceS3 | None) -> str | None:
+    """The import ``url`` lies in, None for any other location."""
+    try:
+        bucket, key = split_s3_url(url)
+    except S3AccessRefused:
+        return None
+    if not is_instance_bucket(bucket, instance_s3):
+        return None
+    match = _LAB_IMPORT_KEY.fullmatch(key)
+    # Dot segments are plain characters to S3, but an HTTP client may resolve them.
+    if match is None or {".", ".."} & set(key.split("/")):
+        return None
+    return match.group(1)
+
+
 # ── Targets ─────────────────────────────────────────────────────────────────
 
 

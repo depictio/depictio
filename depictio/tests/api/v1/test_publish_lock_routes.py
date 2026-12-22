@@ -149,6 +149,10 @@ EXEMPT_MODULES: dict[str, str] = {
     "backup_endpoints.routes": "admin-only instance backup and restore",
     "utils_endpoints.routes": "instance branding and admin maintenance",
     "jobs_endpoints.routes": "job bookkeeping",
+    "lab_data_endpoints.routes": (
+        "copies files next to a project, not into it: its data only changes with a data "
+        "refresh, which is guarded"
+    ),
     "celery_endpoints.routes": "worker bookkeeping",
     "events_endpoints.routes": "event stream",
     "analytics_endpoints.routes": "usage statistics (daily visit/login rollups), no project content",

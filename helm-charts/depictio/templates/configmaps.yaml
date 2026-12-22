@@ -155,6 +155,15 @@ data:
   {{- end }}
   {{- end }}
 
+  # Import from a lab data platform (LabID). Forwarded by prefix: LabDataConfig
+  # (env_prefix DEPICTIO_LAB_DATA_) owns the names. No secret among them: users
+  # give their own token at each import.
+  {{- range $key, $value := .Values.backend.env }}
+  {{- if and (hasPrefix "DEPICTIO_LAB_DATA_" $key) (ne (toString $value) "") }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+
   # Performance
   DEPICTIO_FASTAPI_WORKERS: {{ .Values.backend.env.DEPICTIO_FASTAPI_WORKERS | quote }}
   # Internal usage statistics (Admin > Activity > Usage, GET /analytics/usage)

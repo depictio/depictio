@@ -40,6 +40,7 @@ from depictio.api.v1.endpoints.groups_endpoints.routes import groups_endpoint_ro
 from depictio.api.v1.endpoints.jbrowse_endpoints.routes import jbrowse_endpoints_router
 from depictio.api.v1.endpoints.jobs_endpoints.routes import jobs_endpoint_router
 from depictio.api.v1.endpoints.joins_endpoints.routes import joins_endpoint_router
+from depictio.api.v1.endpoints.lab_data_endpoints.routes import lab_data_router
 from depictio.api.v1.endpoints.links_endpoints.routes import links_endpoint_router
 from depictio.api.v1.endpoints.migrate_endpoints.inbound_routes import inbound_router
 from depictio.api.v1.endpoints.migrate_endpoints.invites_routes import invites_router
@@ -175,6 +176,8 @@ router.include_router(
     prefix="/dashboards/filter_state",
     tags=["Dashboards"],
 )
+
+router.include_router(lab_data_router, prefix="/lab_data", tags=["Lab data"])
 
 # What changed since a reader's last visit (#1397). Own prefix, no overlap.
 router.include_router(changes_router, prefix="/changes", tags=["Changes"])

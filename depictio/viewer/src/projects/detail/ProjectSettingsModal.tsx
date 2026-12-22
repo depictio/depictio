@@ -16,6 +16,7 @@ import ManifestRefreshPanel, {
   type ManifestRefreshDc,
 } from './ManifestRefreshPanel';
 import { summarizeManifestRun } from '../manifestRun';
+import { LabPullPanel } from '../labData/LabPullPanel';
 import ExportTemplatePanel from './ExportTemplatePanel';
 import ExportZipPanel from './ExportZipPanel';
 import SendPanel from './SendPanel';
@@ -137,12 +138,15 @@ const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
       subtitle: 'Re-read the collections that come from a manifest, a URL or a bucket',
       navHint: refreshing ? <Loader size={12} /> : undefined,
       body: (
-        <ManifestRefreshPanel
-          refresh={refresh}
-          canMutate={canMutate}
-          publicModeReason={publicModeReason}
-          onReloadProject={onReloadProject}
-        />
+        <>
+          <LabPullPanel projectId={projectId} canMutate={canMutate && !publicModeReason} />
+          <ManifestRefreshPanel
+            refresh={refresh}
+            canMutate={canMutate}
+            publicModeReason={publicModeReason}
+            onReloadProject={onReloadProject}
+          />
+        </>
       ),
     },
     {

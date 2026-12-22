@@ -4092,6 +4092,8 @@ export interface ServerInfo {
   /** UI switches from the server's settings; absent on older servers. */
   features?: {
     migration?: boolean;
+    /** Projects can be made from a lab data platform (`DEPICTIO_LAB_DATA_*`). */
+    lab_data?: boolean;
     changes_since?: boolean;
     static_export?: boolean;
     /** Visitors of a public project may download a pre-built offline copy
@@ -4111,6 +4113,137 @@ export interface ServerInfo {
      *  locations it stores (`s3`, `gs`). */
     storage?: { backend: string; scheme: string };
   };
+}
+
+// ── Import from a lab data platform (LabID) ─────────────────────────────────
+// The user's token goes in the body of each request that needs one; neither
+// side keeps it.
+
+export type LabScopeKind = 'study' | 'project' | 'collection';
+
+export interface LabPlatform {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface LabScope {
+  kind: LabScopeKind;
+  id: string;
+  name: string;
+  description: string;
+  /** The project of a study. */
+  parent: string | null;
+  dataset_count: number | null;
+}
+
+export interface LabScopePage {
+  items: LabScope[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+export interface LabFile {
+  id: string;
+  /** Relative to the folder every listed file shares. */
+  path: string;
+  size: number | null;
+  modified: string;
+  datasets: string[];
+}
+
+export interface LabFileListing {
+  files: LabFile[];
+  max_file_bytes: number;
+  max_import_bytes: number;
+}
+
+export interface LabImport {
+  id: string;
+  platform: string;
+  scope_kind: LabScopeKind;
+  scope_name: string;
+  scope_description: string;
+  web_url: string | null;
+  status: 'running' | 'ready' | 'incomplete';
+  error: string | null;
+  /** The copied files, as the Project Builder opens them. */
+  location: string;
+  file_count: number;
+  copied_count: number;
+  failed_count: number;
+  unavailable_count: number;
+  total_bytes: number;
+  problems: { path: string; reason: string }[];
+}
+
+export interface LabImportChanges {
+  new: number;
+  changed: number;
+  missing: number;
+  remaining: number;
+}
+
+async function labData<T>(path: string, fallback: string, init?: RequestInit): Promise<T> {
+  const res = await authFetch(`${API_BASE}/lab_data/${path}`, init);
+  if (!res.ok) await throwHttpDetailError(res, fallback);
+  return (await res.json()) as T;
+}
+
+function postLabData<T>(
+  path: string,
+  body: unknown,
+  fallback: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  return labData(path, fallback, { method: 'POST', body: JSON.stringify(body), signal });
+}
+
+export function listLabPlatforms(): Promise<LabPlatform[]> {
+  return labData('platforms', 'Failed to load the platforms');
+}
+
+export function browseLabData(
+  query: { platform: string; token: string; kind: LabScopeKind; search: string; page: number },
+  signal?: AbortSignal,
+): Promise<LabScopePage> {
+  return postLabData('browse', query, 'Failed to read the platform', signal);
+}
+
+export function listLabFiles(
+  scope: { platform: string; token: string; kind: LabScopeKind; scope_id: string },
+  signal?: AbortSignal,
+): Promise<LabFileListing> {
+  return postLabData('files', scope, 'Failed to list the files', signal);
+}
+
+export function startLabImport(request: {
+  platform: string;
+  token: string;
+  kind: LabScopeKind;
+  scope_id: string;
+  file_ids: string[];
+}): Promise<LabImport> {
+  return postLabData('imports', request, 'Failed to start the import');
+}
+
+export function getLabImport(id: string): Promise<LabImport> {
+  return labData(`imports/${id}`, 'Failed to follow the import');
+}
+
+/** The imports a project was made from; empty for a reader who cannot edit it. */
+export function listProjectLabImports(projectId: string): Promise<LabImport[]> {
+  return labData(`imports?project_id=${encodeURIComponent(projectId)}`, 'Failed to load the imports');
+}
+
+export function checkLabImport(id: string, token: string): Promise<LabImportChanges> {
+  return postLabData(`imports/${id}/changes`, { token }, 'Failed to look for changes');
+}
+
+/** Copy what is new or changed, and what an earlier copy left. */
+export function pullLabImport(id: string, token: string): Promise<LabImport> {
+  return postLabData(`imports/${id}/pull`, { token }, 'Failed to pull the files');
 }
 
 /** Optional-auth: the bearer goes along when there is one (it is what makes

@@ -54,7 +54,15 @@ from depictio.models.logging import logger
 # Re-exported: the S3 errors and the target type are what callers of the
 # wrappers below catch and receive.
 from depictio.models.s3_access import AWS_DEFAULT_REGION as AWS_DEFAULT_REGION
-from depictio.models.s3_access import ProjectS3Config, S3Target, ensure_region, resolve_s3_target
+from depictio.models.s3_access import (
+    ProjectS3Config,
+    S3Target,
+    ensure_region,
+    instance_target,
+    lab_import_id,
+    resolve_s3_target,
+    split_s3_url,
+)
 from depictio.models.s3_access import S3AccessError as S3AccessError
 from depictio.models.s3_access import S3AccessFailed as S3AccessFailed
 from depictio.models.s3_access import S3AccessRefused as S3AccessRefused
@@ -140,6 +148,25 @@ def public_s3_storage_options(url: str, policy: RemoteConfig | None = None) -> d
     )
 
 
+def _lab_import_target(url: str, instance_s3, CLI_config) -> S3Target | None:
+    """The target of a file copied from a lab data platform, None when ``url`` is
+    not one or this reader may not use the import: the usual refusal follows."""
+    import_id = lab_import_id(url, instance_s3)
+    if import_id is None:
+        return None
+    from depictio.api.v1.services.lab_data.store import may_read_import
+
+    user = getattr(CLI_config, "user", None)
+    if not may_read_import(
+        import_id,
+        user_id=getattr(user, "id", None),
+        project_id=getattr(CLI_config, "project_id", None),
+    ):
+        return None
+    bucket, key = split_s3_url(url)
+    return instance_target(instance_s3, bucket, key, timeout_s=remote_policy().timeout_s)
+
+
 def s3_read_target(url: str, CLI_config=None) -> S3Target:
     """How ``url`` is read for ``CLI_config``. Configuration only, no request.
 
@@ -155,9 +182,17 @@ def s3_read_target(url: str, CLI_config=None) -> S3Target:
       so a read without one still knows which bucket is the instance's;
     * the policy from ``DEPICTIO_REMOTE_*``.
 
+    One location of the instance's own bucket can be read on a server: the
+    files of a lab data import, by those who may use that import. Deciding it
+    reads the database, for such a location only.
+
     Raises :class:`~depictio.models.s3_access.S3AccessRefused`.
     """
     instance_s3 = getattr(CLI_config, "s3_storage", None) or S3DepictioCLIConfig()
+    if is_server_context():
+        lab_target = _lab_import_target(url, instance_s3, CLI_config)
+        if lab_target is not None:
+            return lab_target
     project_storage = getattr(CLI_config, "remote_storage_options", None)
     if isinstance(project_storage, dict):
         project_storage = ProjectS3Config.model_validate(project_storage)

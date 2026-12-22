@@ -1,0 +1,328 @@
+"""``/lab_data/*``: browse a lab data platform and copy files out of it.
+
+The token comes in the body of each request that needs one and is dropped with
+it. A project is then made from the copy like from any run folder, through the
+Project Builder.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Literal
+
+from bson import ObjectId
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, SecretStr
+
+from depictio.api.v1 import db
+from depictio.api.v1.configs.config import settings
+from depictio.api.v1.endpoints.projects_endpoints.publish_lock import assert_project_unlocked
+from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
+from depictio.api.v1.services.lab_data import importer, store
+from depictio.api.v1.services.lab_data.source import LabDataError, ScopeKind
+
+
+async def lab_data_user(current_user=Depends(get_user_or_anonymous)):
+    """The caller, where the import is offered and they may create projects."""
+    if not store.available():
+        raise HTTPException(status_code=404, detail="Importing lab data is not enabled.")
+    is_admin = bool(getattr(current_user, "is_admin", False))
+    if not current_user or (getattr(current_user, "is_anonymous", False) and not is_admin):
+        raise HTTPException(status_code=401, detail="Sign in to import lab data.")
+    if settings.auth.is_public_mode and not is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Importing lab data is disabled in public/demo mode for non-admin users",
+        )
+    return current_user
+
+
+lab_data_router = APIRouter()
+
+
+class PlatformOut(BaseModel):
+    id: str
+    label: str
+    url: str
+
+
+class TokenIn(BaseModel):
+    token: SecretStr
+
+
+class BrowseIn(TokenIn):
+    platform: str
+    kind: ScopeKind = "study"
+    search: str = Field(default="", max_length=200)
+    page: int = Field(default=1, ge=1)
+
+
+class ScopeOut(BaseModel):
+    kind: ScopeKind
+    id: str
+    name: str
+    description: str
+    parent: str | None
+    dataset_count: int | None
+
+
+class BrowseOut(BaseModel):
+    items: list[ScopeOut]
+    total: int
+    page: int
+    pages: int
+
+
+class ScopeIn(TokenIn):
+    platform: str
+    kind: ScopeKind
+    scope_id: str
+
+
+class FileOut(BaseModel):
+    id: str
+    path: str
+    size: int | None
+    modified: str
+    datasets: list[str]
+
+
+class FilesOut(BaseModel):
+    files: list[FileOut]
+    max_file_bytes: int
+    max_import_bytes: int
+
+
+class ImportIn(ScopeIn):
+    file_ids: list[str] = Field(min_length=1, max_length=20_000)
+
+
+class ProblemOut(BaseModel):
+    path: str
+    reason: str
+
+
+class ImportOut(BaseModel):
+    id: str
+    platform: str
+    scope_kind: ScopeKind
+    scope_name: str
+    scope_description: str
+    web_url: str | None
+    status: Literal["running", "ready", "incomplete"]
+    error: str | None
+    location: str
+    file_count: int
+    copied_count: int
+    failed_count: int
+    unavailable_count: int
+    total_bytes: int
+    # The first files that were not copied, and why.
+    problems: list[ProblemOut] = Field(default_factory=list)
+
+
+class ChangesOut(BaseModel):
+    new: int
+    changed: int
+    missing: int
+    remaining: int
+
+
+_PROBLEMS_SHOWN = 20
+
+
+async def _run(fn, *args: Any, **kwargs: Any) -> Any:
+    """``fn`` off the event loop; a platform's refusal becomes ``{detail: {detail, code}}``."""
+    try:
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    except LabDataError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"detail": exc.detail, "code": exc.code}
+        ) from None
+
+
+def _import_out(doc: dict[str, Any]) -> ImportOut:
+    problems = [e for e in doc.get("files") or [] if e["state"] in ("failed", "unavailable")]
+    scope = doc["scope"]
+    return ImportOut(
+        id=doc["_id"],
+        platform=doc["platform_id"],
+        scope_kind=scope["kind"],
+        scope_name=scope["name"],
+        scope_description=scope["description"],
+        web_url=doc.get("web_url"),
+        location=store.location(doc["_id"]),
+        problems=[
+            ProblemOut(path=e["path"], reason=e["reason"] or "Not copied.")
+            for e in problems[:_PROBLEMS_SHOWN]
+        ],
+        **{
+            key: doc[key]
+            for key in (
+                "status",
+                "error",
+                "file_count",
+                "copied_count",
+                "failed_count",
+                "unavailable_count",
+                "total_bytes",
+            )
+        },
+    )
+
+
+def _readable_import(import_id: str, user) -> dict[str, Any]:
+    """The import, for those who may use it. 404 alike when it is not theirs."""
+    doc = None
+    if store.may_read_import(import_id, user_id=user.id):
+        doc = db.lab_imports_collection.find_one({"_id": import_id})
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Import not found.")
+    return store.fail_if_interrupted(doc)
+
+
+@lab_data_router.get("/platforms", response_model=list[PlatformOut])
+async def get_platforms(_user=Depends(lab_data_user)):
+    """The platforms the administrator set up."""
+    return [PlatformOut(id=p.id, label=p.label, url=p.url) for p in settings.lab_data.platforms]
+
+
+@lab_data_router.post("/browse", response_model=BrowseOut)
+async def post_browse(body: BrowseIn, _user=Depends(lab_data_user)):
+    """The studies, projects or collections the token's account can see."""
+
+    def run() -> BrowseOut:
+        with importer.connect(body.platform, body.token.get_secret_value()) as source:
+            found = source.list_scopes(body.kind, body.search, body.page)
+        return BrowseOut(
+            items=[ScopeOut(**vars(item)) for item in found.items],
+            total=found.total,
+            page=found.page,
+            pages=found.pages,
+        )
+
+    return await _run(run)
+
+
+@lab_data_router.post("/files", response_model=FilesOut)
+async def post_files(body: ScopeIn, _user=Depends(lab_data_user)):
+    """The files of one study, project or collection, with their relative paths."""
+
+    def run() -> FilesOut:
+        with importer.connect(body.platform, body.token.get_secret_value()) as source:
+            scope = source.get_scope(body.kind, body.scope_id)
+            files = source.list_files(scope, settings.lab_data.max_files)
+        folder = importer.common_folder(files)
+        listed = [
+            FileOut(
+                id=file.id,
+                path=importer.relative_path(file, folder),
+                size=file.size,
+                modified=file.modified,
+                datasets=file.datasets,
+            )
+            for file in files
+        ]
+        return FilesOut(
+            files=sorted(listed, key=lambda file: file.path),
+            max_file_bytes=settings.lab_data.max_file_bytes,
+            max_import_bytes=settings.lab_data.max_import_bytes,
+        )
+
+    return await _run(run)
+
+
+@lab_data_router.post("/imports", response_model=ImportOut, status_code=202)
+async def post_import(body: ImportIn, tasks: BackgroundTasks, user=Depends(lab_data_user)):
+    """Start copying the chosen files. Follow it with ``GET /lab_data/imports/{id}``."""
+    token = body.token.get_secret_value()
+    doc = await _run(
+        importer.create_import,
+        owner_id=ObjectId(str(user.id)),
+        platform_id=body.platform,
+        token=token,
+        kind=body.kind,
+        scope_id=body.scope_id,
+        file_ids=body.file_ids,
+    )
+    tasks.add_task(importer.copy_files, doc["_id"], token)
+    return _import_out(doc)
+
+
+@lab_data_router.get("/imports", response_model=list[ImportOut])
+async def get_project_imports(project_id: str = Query(...), user=Depends(lab_data_user)):
+    """The imports a project was made from, for those who can edit it."""
+
+    def run() -> list[ImportOut]:
+        if not ObjectId.is_valid(project_id):
+            return []
+        docs = db.lab_imports_collection.find(
+            {"project_ids": ObjectId(project_id)}, store.WITHOUT_FILES
+        )
+        return [
+            _import_out(store.fail_if_interrupted(doc))
+            for doc in docs
+            if store.may_read_import(doc["_id"], user_id=user.id)
+        ]
+
+    return await _run(run)
+
+
+@lab_data_router.get("/imports/{import_id}", response_model=ImportOut)
+async def get_import(import_id: str, user=Depends(lab_data_user)):
+    """How far a copy is."""
+    return _import_out(await _run(_readable_import, import_id, user))
+
+
+@lab_data_router.post("/imports/{import_id}/changes", response_model=ChangesOut)
+async def post_import_changes(import_id: str, body: TokenIn, user=Depends(lab_data_user)):
+    """What changed on the platform since the import. Copies nothing."""
+
+    def run() -> ChangesOut:
+        doc = _readable_import(import_id, user)
+        found = importer.look_for_changes(doc, body.token.get_secret_value())
+        return ChangesOut(
+            new=len(found.new),
+            changed=len(found.changed),
+            missing=len(found.missing),
+            remaining=found.remaining,
+        )
+
+    return await _run(run)
+
+
+@lab_data_router.post("/imports/{import_id}/pull", response_model=ImportOut, status_code=202)
+async def post_import_pull(
+    import_id: str, body: TokenIn, tasks: BackgroundTasks, user=Depends(lab_data_user)
+):
+    """Copy the new and changed files, and those a previous copy left.
+
+    Files gone from the platform are kept. The projects made from the import
+    read the result at their next data refresh.
+    """
+    token = body.token.get_secret_value()
+
+    def run() -> dict[str, Any]:
+        doc = _readable_import(import_id, user)
+        for project_id in doc["project_ids"]:
+            assert_project_unlocked(project_id)
+        return importer.start_pull(import_id, importer.look_for_changes(doc, token))
+
+    doc = await _run(run)
+    tasks.add_task(importer.copy_files, import_id, token)
+    return _import_out(doc)
+
+
+@lab_data_router.delete("/imports/{import_id}", status_code=204)
+async def delete_import(import_id: str, user=Depends(lab_data_user)):
+    """Drop an import no project was made from, with its copied files."""
+
+    def run() -> None:
+        doc = _readable_import(import_id, user)
+        if doc["project_ids"]:
+            raise LabDataError("A project uses these files.", "lab_import_used", 409)
+        if doc["status"] == "running":
+            raise LabDataError("Wait for the copy to finish.", "lab_import_running", 409)
+        store.delete_import(import_id)
+
+    await _run(run)

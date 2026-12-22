@@ -1,0 +1,68 @@
+# Import from a lab data platform (LabID)
+
+A user can copy files they can read on a lab data platform into Depictio, and build a
+project from them. LabID is the first platform supported. Depictio only reads from it.
+
+It is **off by default**.
+
+## Turn it on
+
+```bash
+DEPICTIO_LAB_DATA_ENABLED=true
+DEPICTIO_LAB_DATA_PLATFORMS='[{"id": "labid", "label": "LabID", "url": "https://labid.example.org"}]'
+```
+
+- `url` must be `https://` (plain `http://` is accepted for localhost only).
+- `download_hosts` lists other hosts the platform's download links may lead to. A LabID that
+  keeps files on S3 needs its S3 endpoint there: `"download_hosts": ["s3.example.org"]`.
+- The API pods need network access to these hosts.
+- The instance must keep its own data on S3 (`DEPICTIO_STORAGE_BACKEND=s3`).
+
+| Setting (`DEPICTIO_LAB_DATA_…`) | Default | Meaning |
+|---|---|---|
+| `MAX_FILES` | 5000 | Files listed in a study, at most |
+| `MAX_FILE_BYTES` | 1 GiB | Largest file copied |
+| `MAX_IMPORT_BYTES` | 20 GiB | Largest import |
+| `CONCURRENCY` | 6 | Downloads at once, per import |
+| `ABANDONED_AFTER_DAYS` | 7 | An import no project was made from is deleted after this |
+| `INTERRUPTED_AFTER_MINUTES` | 15 | A copy silent for this long is shown as interrupted |
+
+## Use it
+
+1. On **Projects**, open the menu next to **New project** and choose **Import from LabID**.
+2. Paste your LabID token.
+3. Choose a study, a project or a collection, tick files, and copy them.
+4. The Project Builder opens on the copy. The project it creates is private.
+
+Later, **Project settings > Data refresh** has **Look for new files**. It copies what is new
+or changed. Refresh the data afterwards to use it. Files removed from the platform are kept.
+
+## What to know
+
+- **Token.** It is sent with each request that needs it and stays in the memory of the API
+  process during a copy. It is not stored, logged or given to the Celery workers, so a
+  restart of the API interrupts a copy. The user continues it with a token.
+- **Permissions.** The platform decides what can be copied. The copy then follows Depictio's
+  permissions: losing access on the platform does not remove it.
+- **Where the copy lives.** `lab-imports/<id>/files/` in the instance's bucket, with the
+  folders the files share left out. Only the user who made the import, administrators and
+  editors of a project made from it can read it. It is deleted with its last project.
+- **Provenance.** The `lab_imports` collection keeps, for each file, its platform id,
+  datasets, checksum and date.
+- **Not copied:** folders (OME-Zarr), and files the platform does not have on line.
+- A changed file is recognised by its checksum, or by its size when there is no checksum.
+
+## In the code
+
+`depictio/api/v1/services/lab_data/`: `source.py` (what a platform must answer), `labid.py`,
+`store.py` (imports and who reads them), `importer.py` (the copy). Another platform is a
+class answering `LabDataSource`, plus its entry in `importer._CONNECTORS`.
+
+`remote_fetch.s3_read_target` is the one place that lets a server read this part of its own
+bucket, after asking `store.may_read_import`.
+
+To try it without a LabID, run the stand-in the tests use (made-up data):
+
+```bash
+python -m depictio.tests.api.v1.lab_data.fake_labid --port 18990
+```

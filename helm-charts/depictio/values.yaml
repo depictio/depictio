@@ -519,6 +519,11 @@ backend:
     # sending off.
     DEPICTIO_MIGRATION_DESTINATION_DOMAINS: '["*"]'
 
+    # Import files from a lab data platform (LabID). Off by default; see
+    # docs/lab-data-import.md. The API pods need egress to its address.
+    DEPICTIO_LAB_DATA_ENABLED: "false"
+    # DEPICTIO_LAB_DATA_PLATFORMS: '[{"id": "labid", "label": "LabID", "url": "https://labid.example.org"}]'
+
     # Offline exports: the static (serverless) dashboard file and the Quarto
     # notebook / rendered report. Both off while they are finalised; the API
     # answers 404 and the viewer hides the Export section. The combined

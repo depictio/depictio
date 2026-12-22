@@ -254,6 +254,9 @@ def start_core_indexes() -> None:
         ensure_core_indexes()
         ensure_project_storage_indexes()
         ensure_migration_indexes()
+        from depictio.api.v1.services.lab_data.store import ensure_lab_import_indexes
+
+        ensure_lab_import_indexes()
         from depictio.api.v1.services.usage_stats import ensure_usage_indexes
 
         ensure_usage_indexes()

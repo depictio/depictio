@@ -49,7 +49,7 @@ the caller polls ``GET /projects/refresh_manifest/{run_id}``.
 
 import copy
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from bson import ObjectId
@@ -79,6 +79,7 @@ from depictio.api.v1.endpoints.projects_endpoints.storage_config import (
     RunStorageIn,
     read_settings,
 )
+from depictio.api.v1.services.lab_data import store as lab_imports
 from depictio.cli.cli.utils.multiqc_state import MULTIQC_STATE_LOCK
 from depictio.cli.cli.utils.template_preview import FromRunDCPreview
 from depictio.cli.cli.utils.template_preview import report_rows as _report_rows
@@ -430,6 +431,10 @@ class _RunFolderReads:
     s3_storage: S3DepictioCLIConfig
     remote_storage_options: ProjectS3Config | None = None
     storage_only: bool = False
+    # Who reads (the caller), or for which project (its refresh): what decides
+    # whether files copied from a lab data platform may be read.
+    user: Any = None
+    project_id: Any = None
 
 
 def _run_folder_read_config(storage: ProjectS3Config | None = None) -> _RunFolderReads:
@@ -454,7 +459,7 @@ def _run_folder_read_config(storage: ProjectS3Config | None = None) -> _RunFolde
 
 
 def _request_read_config(
-    data_root: str, storage: RunStorageIn | None
+    data_root: str, storage: RunStorageIn | None, current_user=None
 ) -> tuple[ProjectStorageConfigIn | None, _RunFolderReads]:
     """The storage settings a request typed in for ``data_root``, and the reads they make.
 
@@ -468,7 +473,7 @@ def _request_read_config(
         storage.settings_for(data_root) if storage is not None and is_s3_url(data_root) else None
     )
     reads = _run_folder_read_config(read_settings(settings_in) if settings_in is not None else None)
-    return settings_in, reads
+    return settings_in, replace(reads, user=current_user)
 
 
 def _is_local_path(data_root: str) -> bool:
@@ -895,7 +900,9 @@ def _stored_run_folder(project_dict: dict[str, Any]):
         from depictio.cli.cli.utils.data_root import as_data_root
 
         reads = _RunFolderReads(
-            s3_storage=settings.s3, remote_storage_options=project_storage_for(project_dict["_id"])
+            s3_storage=settings.s3,
+            remote_storage_options=project_storage_for(project_dict["_id"]),
+            project_id=project_dict["_id"],
         )
         try:
             return as_data_root(data_root, reads)
@@ -1101,9 +1108,16 @@ def _create_project_from_run(
         parent = data_root
         data_root = os.path.join(parent, runs[0])
 
-    storage_settings, read_config = _request_read_config(data_root, storage)
+    storage_settings, read_config = _request_read_config(data_root, storage, current_user)
     root = _build_data_root(data_root, read_config, request=request, current_user=current_user)
     _assert_variables_confined(variables or {}, root)
+    if is_public and lab_imports.import_id_of(root.location):
+        raise CodedHTTPException(
+            422,
+            "A project made from lab data starts private. Create it, check what it shows, "
+            "then change its visibility.",
+            "lab_import_private",
+        )
     other_roots = [
         _build_data_root(
             os.path.join(parent, name),
@@ -1278,6 +1292,7 @@ def _create_project_from_run(
     create_payload["description"] = description
     projects_collection.insert_one(create_payload)
     project_oid = create_payload["_id"]
+    lab_imports.attach_project(root.location, project_oid)
 
     # Before the workers start: they read the run folder through
     # ``project_storage_for``, as any later refresh does.
@@ -1824,6 +1839,7 @@ def _create_project_from_inline_template(
     create_payload["description"] = description
     projects_collection.insert_one(create_payload)
     project_oid = create_payload["_id"]
+    lab_imports.attach_project(root.location, project_oid)
     if storage_settings is not None:
         _save_storage_or_roll_back(project_oid, storage_settings)
         report.storage_saved = True

@@ -66,7 +66,7 @@ def server_root_opener(request: Request, current_user=Depends(get_user_or_anonym
                 422, f"Invalid storage settings: {problems}", "storage_invalid"
             ) from None
         try:
-            _settings, read_config = _request_read_config(spec.data_root, storage)
+            _settings, read_config = _request_read_config(spec.data_root, storage, current_user)
             key = (spec.data_root, _storage_key(spec.storage), str(current_user.id))
             return _ROOTS.get(
                 key,

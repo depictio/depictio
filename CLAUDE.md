@@ -261,6 +261,14 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
   `UI_ENABLED` on; code defaults stay off. Startup marks stuck pushes/imports failed
   (`interrupted by a restart`, retryable). An admin may toggle visibility of a locked project
 
+### Lab data import (LabID)
+- Off by default (`DEPICTIO_LAB_DATA_*`, `features.lab_data`): copies files a user can read on LabID to
+  `lab-imports/<id>/files/` in the instance bucket, then the Project Builder opens on them. GET only
+  towards the platform. **Detail**: `docs/lab-data-import.md`
+- The user's token lives in the request and the copying API process only: never Mongo, a log or Celery
+- That prefix is the only part of the instance's bucket a server reads as a source, through
+  `s3_read_target` + `store.may_read_import` (owner, admin, editor of a project made from it)
+
 ### Project Builder (`depictio/project_builder/`)
 - For a folder no template fits: pick files, group data collections under workflows, get an
   ad-hoc **template** (`custom/<name>`, every location under `{DATA_ROOT}`), not a project.yaml

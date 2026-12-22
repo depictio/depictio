@@ -850,6 +850,8 @@ INHERITED_SETTINGS = (
     "DEPICTIO_NOTEBOOK_EXPORT_",
     "DEPICTIO_REPORT_EDITOR_ENABLED",
     "DEPICTIO_STATIC_EXPORT_",
+    # Importing from a lab data platform (LabID): off by default, no secret in it.
+    "DEPICTIO_LAB_DATA_",
 )
 
 
