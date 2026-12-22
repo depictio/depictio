@@ -37,6 +37,7 @@ from depictio.models.models.data_collections_types.indexed_file import (
     indexed_file_s3_key,
 )
 from depictio.models.models.files import File
+from depictio.models.s3_access import LAB_IMPORT_PREFIX
 from depictio.models.storage import StorageNotFound, instance_storage, is_object_url
 
 files_endpoint_router = APIRouter()
@@ -452,6 +453,10 @@ def _image_dc_project_candidates() -> list[tuple[list[tuple[str, str]], dict]]:
                 try:
                     dc_bucket, dc_key = _parse_s3_path(str(base))
                 except ValueError:
+                    continue
+                # A project's own document must not open files copied from a lab
+                # data platform: ``store.may_read_import`` alone decides that.
+                if dc_key.strip("/").split("/")[0] == LAB_IMPORT_PREFIX:
                     continue
                 prefixes.append((dc_bucket, dc_key.rstrip("/") + "/"))
         if prefixes:

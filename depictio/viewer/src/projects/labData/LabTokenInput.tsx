@@ -14,7 +14,7 @@ export const LabTokenInput: React.FC<{
     value={value}
     onChange={(event) => onChange(event.currentTarget.value)}
     disabled={disabled}
-    autoComplete="off"
+    autoComplete="new-password"
     data-1p-ignore
     data-lpignore="true"
     data-testid="lab-token"

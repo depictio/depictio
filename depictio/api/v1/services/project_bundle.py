@@ -43,6 +43,7 @@ from depictio.api.v1.services.mongo_json import (
 from depictio.models.models.data_collections_types.genomic_tracks import genomic_tracks_s3_prefix
 from depictio.models.models.data_collections_types.indexed_file import indexed_file_s3_prefix
 from depictio.models.models.migration import BUNDLE_FORMAT_VERSION, ImportHop
+from depictio.models.s3_access import LAB_IMPORT_PREFIX
 
 BundleMode = Literal["all", "metadata", "dashboard", "files"]
 
@@ -106,7 +107,8 @@ def image_base_prefix(location: str | None, bucket: str | None = None) -> str | 
     Image files are uploaded to the folder the project names, not under the
     collection's id. ``None`` when there is nothing to copy: not an S3 location,
     another bucket (read in place), an escape attempt, or the bucket itself,
-    which would sweep in every other project's data. Without ``bucket`` any host
+    which would sweep in every other project's data, or files copied from a lab
+    data platform, which belong to their import and not to a project. Without ``bucket`` any host
     is accepted, for a bundle that names the source bucket in its documents.
     """
     if not location or not location.startswith("s3://"):
@@ -116,6 +118,8 @@ def image_base_prefix(location: str | None, bucket: str | None = None) -> str | 
         return None
     key = key.strip("/")
     if not key or ".." in key.split("/"):
+        return None
+    if key.split("/")[0] == LAB_IMPORT_PREFIX:
         return None
     return key + "/"
 

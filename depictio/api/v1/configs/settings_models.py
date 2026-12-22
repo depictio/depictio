@@ -3278,6 +3278,10 @@ class LabDataConfig(BaseSettings):
     )
     max_file_bytes: int = Field(default=1024**3, ge=1)
     max_import_bytes: int = Field(default=20 * 1024**3, ge=1)
+    max_user_bytes: int = Field(
+        default=100 * 1024**3, ge=1, description="Copied files a user may keep, over all imports"
+    )
+    max_copies: int = Field(default=4, ge=1, le=32, description="Imports copying at once")
     concurrency: int = Field(default=6, ge=1, le=32, description="Downloads at once, per import")
     timeout_s: float = Field(default=60.0, gt=0)
     abandoned_after_days: int = Field(

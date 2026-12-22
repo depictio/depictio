@@ -32,6 +32,7 @@ import {
   browseLabData,
   listLabFiles,
   listLabPlatforms,
+  listOpenLabImports,
   pullLabImport,
   startLabImport,
   writeBuilderHandoff,
@@ -288,6 +289,7 @@ const LabImportPage: React.FC = () => {
   const [current, setCurrent] = useState<LabImport | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
+  const [open, setOpen] = useState<LabImport[]>([]);
   const onProgress = useCallback((next: LabImport) => setCurrent(next), []);
   const pollError = useLabImportPoll(current, onProgress);
 
@@ -298,6 +300,10 @@ const LabImportPage: React.FC = () => {
         setPlatformId(found[0]?.id ?? null);
       })
       .catch((err: Error) => setPlatformsError(err.message));
+    // A shortcut only: a new import works without it.
+    listOpenLabImports()
+      .then(setOpen)
+      .catch(() => undefined);
   }, []);
 
   const platform = platforms?.find((entry) => entry.id === platformId) ?? null;
@@ -384,7 +390,30 @@ const LabImportPage: React.FC = () => {
     );
   } else {
     content = (
-      <Paper withBorder p="lg" maw={520} mx="auto">
+      <Stack maw={520} mx="auto">
+        {open.length > 0 && (
+          <Paper withBorder p="lg" data-testid="lab-open-imports">
+            <Stack gap="sm">
+              <Text fw={600}>Imports without a project</Text>
+              {open.map((entry) => (
+                <Group key={entry.id} justify="space-between" wrap="nowrap">
+                  <div>
+                    <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                      {entry.scope_name}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {entry.copied_count} of {plural(entry.file_count, 'file')} copied
+                    </Text>
+                  </div>
+                  <Button size="xs" variant="default" onClick={() => setCurrent(entry)}>
+                    Continue
+                  </Button>
+                </Group>
+              ))}
+            </Stack>
+          </Paper>
+        )}
+        <Paper withBorder p="lg">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -418,7 +447,8 @@ const LabImportPage: React.FC = () => {
             </Group>
           </Stack>
         </form>
-      </Paper>
+        </Paper>
+      </Stack>
     );
   }
 

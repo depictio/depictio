@@ -29,6 +29,11 @@ _STEPS = (
         "depictio.api.v1.endpoints.comments_endpoints.indexes.ensure_comment_indexes",
     ),
     (
+        "start_lab_data_storage",
+        "depictio.api.v1.services.lab_data.store.ensure_lab_import_indexes",
+    ),
+    ("start_lab_data_storage", "depictio.api.v1.services.lab_data.store.drop_abandoned"),
+    (
         "start_migration_recovery",
         "depictio.api.v1.services.migration_push.recover_interrupted_pushes",
     ),

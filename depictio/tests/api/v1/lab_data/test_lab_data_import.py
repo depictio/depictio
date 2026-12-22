@@ -20,9 +20,11 @@ from fastapi.testclient import TestClient
 from depictio.api.v1 import db, remote_fetch
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.configs.settings_models import LabDataConfig, LabDataPlatform
+from depictio.api.v1.endpoints.files_endpoints import routes as files_routes
 from depictio.api.v1.endpoints.lab_data_endpoints.routes import lab_data_router
 from depictio.api.v1.endpoints.projects_endpoints import from_run
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
+from depictio.api.v1.services import project_bundle
 from depictio.api.v1.services.lab_data import importer, store
 from depictio.api.v1.services.lab_data.labid import LabIDSource, clean_token
 from depictio.api.v1.services.lab_data.source import LabDataError, LabFile
@@ -72,6 +74,7 @@ def world(monkeypatch):
     mongo.users.insert_many(
         [{"_id": uid, "is_admin": uid == ADMIN} for uid in (OWNER, OTHER, EDITOR, ADMIN)]
     )
+    store.ensure_lab_import_indexes()
     bucket = FakeBucket()
     monkeypatch.setattr(store, "instance_backend", bucket)
     monkeypatch.setattr(importer, "instance_backend", bucket)
@@ -202,6 +205,8 @@ def test_an_import_copies_the_chosen_files(world, caplog):
     stored = world.mongo.lab_imports.find_one({"_id": done["id"]})
     assert TOKEN not in repr(stored) and "token=" not in repr(stored)
     assert TOKEN not in caplog.text
+    # A signed link opens the file by itself: httpx logs URLs.
+    assert "HTTP Request" in caplog.text and "token=" not in caplog.text
     assert stored["files"][0]["dataset_ids"]
 
 
@@ -236,7 +241,7 @@ def test_files_over_the_limits_are_refused_before_copying(world, monkeypatch):
 
 
 def test_a_file_outside_the_study_folder_cannot_escape_the_import():
-    folder = ["g", "lab"]
+    folder = [["g", "lab"]]
     evil = LabFile(id="abc", name="../../x", location="/g/lab/../../etc/x")
     outside = LabFile(id="abc", name="x.csv", location="/elsewhere/x.csv")
     assert ".." not in importer.relative_path(evil, folder)
@@ -254,6 +259,7 @@ def test_a_pull_brings_new_and_changed_files_only(world):
         "changed": 0,
         "missing": 0,
         "remaining": 0,
+        "outside": 0,
     }
     world.lab.files += counts_unit("UNIT003")
     info = next(f for f in world.lab.files if f.path.endswith("UNIT001.info_raw"))
@@ -266,6 +272,7 @@ def test_a_pull_brings_new_and_changed_files_only(world):
         "changed": 1,
         "missing": 1,
         "remaining": 0,
+        "outside": 0,
     }
     assert post(world, f"{path}/pull").status_code == 202
     after = world.client.get(f"/lab_data/{path}").json()
@@ -417,3 +424,135 @@ def test_public_mode_visitors_cannot_import(world, monkeypatch):
     assert world.client.get("/lab_data/platforms").status_code == 403
     world.user = ADMIN
     assert world.client.get("/lab_data/platforms").status_code == 200
+
+
+# ── What the security review found ───────────────────────────────────────────
+
+
+def file_at(location: str) -> LabFile:
+    return LabFile(id="abc", name=location.rsplit("/", 1)[-1], location=location)
+
+
+def test_a_unit_added_after_a_single_one_keeps_its_folders():
+    bases = importer.base_folders([file_at("/g/lab/UNIT001/counts/a.txt")])
+    assert importer.relative_path(file_at("/g/lab/UNIT001/counts/a.txt"), bases) == "a.txt"
+    later = file_at("/g/lab/UNIT002/counts/b.txt")
+    assert importer.relative_path(later, bases) == "UNIT002/counts/b.txt"
+    assert importer._is_outside(later, bases)
+
+
+def test_files_on_two_storages_do_not_show_the_platform_paths():
+    files = [file_at(p) for p in ("/g/lab/a/1.txt", "/g/lab/b/2.txt", "/scratch/me/c/3.txt")]
+    bases = importer.base_folders(files)
+    paths = [importer.relative_path(file, bases) for file in files]
+    assert paths == ["a/1.txt", "b/2.txt", "storage-2/3.txt"]
+
+
+def test_two_requests_at_once_start_one_copy(world, monkeypatch):
+    done = do_import(world)
+    # Both requests passed the first check before either was recorded.
+    monkeypatch.setattr(importer, "_assert_can_copy", lambda _owner: None)
+    world.mongo.lab_imports.update_one({"_id": done["id"]}, {"$set": {"status": "running"}})
+    ids = [file["id"] for file in listed(world)]
+    answer = post(world, "imports", platform="labid", kind="study", scope_id=STUDY, file_ids=ids)
+    assert answer.json()["detail"]["code"] == "lab_import_running"
+    assert world.mongo.lab_imports.count_documents({}) == 1
+
+
+def test_copies_and_stored_bytes_are_bounded(world, monkeypatch):
+    done = do_import(world)
+    ids = [file["id"] for file in listed(world)]
+    scope = {"platform": "labid", "kind": "study", "scope_id": STUDY, "file_ids": ids}
+    monkeypatch.setattr(settings.lab_data, "max_user_bytes", done["total_bytes"] + 1)
+    assert post(world, "imports", **scope).json()["detail"]["code"] == "lab_quota"
+    monkeypatch.setattr(settings.lab_data, "max_copies", 1)
+    world.mongo.lab_imports.update_one({}, {"$set": {"status": "running", "owner_id": OTHER}})
+    assert post(world, "imports", **scope).json()["detail"]["code"] == "lab_busy"
+
+
+def test_deleting_the_project_during_a_copy_leaves_nothing_behind(world, monkeypatch):
+    done = do_import(world)
+    project = ObjectId()
+    store.attach_project(done["location"], project)
+    world.lab.files += counts_unit("UNIT003")
+    copy_one = importer._copy_one
+
+    def delete_meanwhile(source, import_id, entry):
+        store.detach_project(project)
+        return copy_one(source, import_id, entry)
+
+    monkeypatch.setattr(importer, "_copy_one", delete_meanwhile)
+    post(world, f"imports/{done['id']}/pull")
+    assert world.bucket.objects == {}
+    assert world.mongo.lab_imports.count_documents({}) == 0
+
+
+def test_an_import_being_deleted_takes_no_project(world):
+    done = do_import(world)
+    world.mongo.lab_imports.update_one({}, {"$set": {"status": "deleting"}})
+    assert store.attach_project(done["location"], ObjectId()) is False
+    assert not can_read(done["location"], user_id=OWNER)
+    assert world.client.get(f"/lab_data/imports/{done['id']}").status_code == 404
+
+
+def test_a_refused_pull_leaves_the_import_as_it_was(world, monkeypatch):
+    done = do_import(world)
+    world.lab.files += counts_unit("UNIT003")
+    monkeypatch.setattr(settings.lab_data, "max_import_bytes", done["total_bytes"])
+    answer = post(world, f"imports/{done['id']}/pull")
+    assert answer.json()["detail"]["code"] == "lab_import_too_large"
+    after = world.client.get(f"/lab_data/imports/{done['id']}").json()
+    assert (after["status"], after["file_count"]) == ("ready", 4)
+
+
+def test_a_file_refused_once_is_asked_for_again(world):
+    world.lab.files[0].refused = True
+    done = do_import(world)
+    world.lab.files[0].refused = False
+    assert post(world, f"imports/{done['id']}/changes").json()["remaining"] == 1
+    post(world, f"imports/{done['id']}/pull")
+    after = world.client.get(f"/lab_data/imports/{done['id']}").json()
+    assert (after["copied_count"], after["unavailable_count"]) == (4, 0)
+
+
+def test_an_editor_of_one_project_cannot_change_what_another_reads(world):
+    done = do_import(world)
+    mine, other = ObjectId(), ObjectId()
+    editors = {"owners": [], "editors": [{"_id": EDITOR}]}
+    world.mongo.projects.insert_one({"_id": mine, "permissions": editors})
+    store.attach_project(done["location"], mine)
+    world.user = EDITOR
+    assert post(world, f"imports/{done['id']}/pull").status_code == 202
+    assert not store.may_make_project(done["location"], EDITOR)
+    world.mongo.projects.insert_one({"_id": other, "permissions": {"owners": [{"_id": OWNER}]}})
+    store.attach_project(done["location"], other)
+    answer = post(world, f"imports/{done['id']}/pull")
+    assert answer.json()["detail"]["code"] == "lab_import_shared"
+
+
+def test_an_unattached_import_can_be_found_again_by_its_owner_only(world):
+    done = do_import(world)
+    assert [i["id"] for i in world.client.get("/lab_data/imports").json()] == [done["id"]]
+    world.user = ADMIN
+    assert world.client.get("/lab_data/imports").json() == []
+
+
+@pytest.mark.parametrize(
+    "folder", ["lab-imports", "lab-imports/", f"/lab-imports/{'a' * 32}/files"]
+)
+def test_an_image_collection_cannot_claim_the_copies(world, folder):
+    """Its folder is deleted, exported and served with its project."""
+    url = f"s3://{settings.s3.bucket}/{folder}"
+    assert project_bundle.image_base_prefix(url, settings.s3.bucket) is None
+    props = {"s3_base_folder": url}
+    collection = {"config": {"type": "image", "dc_specific_properties": props}}
+    world.mongo.projects.insert_one({"workflows": [{"data_collections": [collection]}]})
+    assert files_routes._image_dc_project_candidates() == []
+
+
+def test_projects_know_when_their_files_are_being_replaced(world):
+    done, project = do_import(world), ObjectId()
+    store.attach_project(done["location"], project)
+    assert not store.is_copying(str(project))
+    world.mongo.lab_imports.update_one({}, {"$set": {"status": "running"}})
+    assert store.is_copying(str(project))

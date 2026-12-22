@@ -861,6 +861,13 @@ async def refresh_manifest(
     if not current_user:
         raise HTTPException(status_code=401, detail="User not found.")
     _reject_non_admin_in_public_mode(current_user, "Manifest refresh")
+    if not payload.dry_run and await asyncio.to_thread(
+        lab_imports.is_copying, str(payload.project_id)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="New files are being copied for this project. Refresh once the copy ends.",
+        )
     await _ensure_cli_token_unless_dry_run(current_user, payload.dry_run)
     return await _run_ingest_off_loop(
         _refresh_manifest_in_project,

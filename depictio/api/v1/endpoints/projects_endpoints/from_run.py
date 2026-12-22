@@ -1029,6 +1029,15 @@ def _save_storage_or_roll_back(project_oid: ObjectId, settings_in: ProjectStorag
         ) from None
 
 
+def _attach_lab_import_or_roll_back(location: str, project_oid: ObjectId) -> None:
+    if lab_imports.attach_project(location, project_oid):
+        return
+    projects_collection.delete_one({"_id": project_oid})
+    raise CodedHTTPException(
+        409, "The imported files were deleted. Import them again.", "lab_import_gone"
+    )
+
+
 def _create_project_from_run(
     *,
     data_root: str,
@@ -1111,6 +1120,12 @@ def _create_project_from_run(
     storage_settings, read_config = _request_read_config(data_root, storage, current_user)
     root = _build_data_root(data_root, read_config, request=request, current_user=current_user)
     _assert_variables_confined(variables or {}, root)
+    if not lab_imports.may_make_project(root.location, getattr(current_user, "id", None)):
+        raise CodedHTTPException(
+            403,
+            "Only the person who imported these files can make another project from them.",
+            "lab_import_not_yours",
+        )
     if is_public and lab_imports.import_id_of(root.location):
         raise CodedHTTPException(
             422,
@@ -1292,7 +1307,7 @@ def _create_project_from_run(
     create_payload["description"] = description
     projects_collection.insert_one(create_payload)
     project_oid = create_payload["_id"]
-    lab_imports.attach_project(root.location, project_oid)
+    _attach_lab_import_or_roll_back(root.location, project_oid)
 
     # Before the workers start: they read the run folder through
     # ``project_storage_for``, as any later refresh does.
@@ -1839,7 +1854,7 @@ def _create_project_from_inline_template(
     create_payload["description"] = description
     projects_collection.insert_one(create_payload)
     project_oid = create_payload["_id"]
-    lab_imports.attach_project(root.location, project_oid)
+    _attach_lab_import_or_roll_back(root.location, project_oid)
     if storage_settings is not None:
         _save_storage_or_roll_back(project_oid, storage_settings)
         report.storage_saved = True

@@ -16,9 +16,12 @@ function changesText(changes: LabImportChanges): string {
     changes.remaining && `${changes.remaining} not copied last time`,
   ].filter(Boolean);
   const found = parts.length ? `Files to copy: ${parts.join(', ')}.` : 'Nothing new.';
-  return changes.missing
-    ? `${found} ${plural(changes.missing, 'file')} no longer there: the copy is kept.`
-    : found;
+  const notes = [
+    changes.missing && `${plural(changes.missing, 'file')} no longer there: the copy is kept.`,
+    changes.outside &&
+      `${plural(changes.outside, 'new file')} in other folders: after the refresh, check that your collections include them.`,
+  ].filter(Boolean);
+  return [found, ...notes].join(' ');
 }
 
 const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {

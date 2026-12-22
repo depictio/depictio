@@ -126,6 +126,8 @@ class ChangesOut(BaseModel):
     changed: int
     missing: int
     remaining: int
+    # New files next to the folders of the import, not in them.
+    outside: int
 
 
 _PROBLEMS_SHOWN = 20
@@ -212,11 +214,11 @@ async def post_files(body: ScopeIn, _user=Depends(lab_data_user)):
         with importer.connect(body.platform, body.token.get_secret_value()) as source:
             scope = source.get_scope(body.kind, body.scope_id)
             files = source.list_files(scope, settings.lab_data.max_files)
-        folder = importer.common_folder(files)
+        bases = importer.base_folders(files)
         listed = [
             FileOut(
                 id=file.id,
-                path=importer.relative_path(file, folder),
+                path=importer.relative_path(file, bases),
                 size=file.size,
                 modified=file.modified,
                 datasets=file.datasets,
@@ -245,20 +247,25 @@ async def post_import(body: ImportIn, tasks: BackgroundTasks, user=Depends(lab_d
         scope_id=body.scope_id,
         file_ids=body.file_ids,
     )
-    tasks.add_task(importer.copy_files, doc["_id"], token)
+    tasks.add_task(importer.copy_in_background, doc["_id"], doc["copy_id"], token)
     return _import_out(doc)
 
 
 @lab_data_router.get("/imports", response_model=list[ImportOut])
-async def get_project_imports(project_id: str = Query(...), user=Depends(lab_data_user)):
-    """The imports a project was made from, for those who can edit it."""
+async def get_imports(project_id: str | None = Query(None), user=Depends(lab_data_user)):
+    """The imports a project was made from, for those who can edit it.
+
+    Without ``project_id``, the caller's own that no project was made from yet.
+    """
 
     def run() -> list[ImportOut]:
-        if not ObjectId.is_valid(project_id):
+        if project_id is None:
+            query: dict[str, Any] = {"owner_id": ObjectId(str(user.id)), "project_ids": []}
+        elif ObjectId.is_valid(project_id):
+            query = {"project_ids": ObjectId(project_id)}
+        else:
             return []
-        docs = db.lab_imports_collection.find(
-            {"project_ids": ObjectId(project_id)}, store.WITHOUT_FILES
-        )
+        docs = db.lab_imports_collection.find(query, store.WITHOUT_FILES).sort("created_at", -1)
         return [
             _import_out(store.fail_if_interrupted(doc))
             for doc in docs
@@ -286,6 +293,7 @@ async def post_import_changes(import_id: str, body: TokenIn, user=Depends(lab_da
             changed=len(found.changed),
             missing=len(found.missing),
             remaining=found.remaining,
+            outside=found.outside,
         )
 
     return await _run(run)
@@ -304,12 +312,19 @@ async def post_import_pull(
 
     def run() -> dict[str, Any]:
         doc = _readable_import(import_id, user)
+        if not store.may_change_import(doc, user.id):
+            raise LabDataError(
+                "Other projects use these files too. Ask the person who imported them to "
+                "pull the new ones.",
+                "lab_import_shared",
+                403,
+            )
         for project_id in doc["project_ids"]:
             assert_project_unlocked(project_id)
         return importer.start_pull(import_id, importer.look_for_changes(doc, token))
 
     doc = await _run(run)
-    tasks.add_task(importer.copy_files, import_id, token)
+    tasks.add_task(importer.copy_in_background, import_id, doc["copy_id"], token)
     return _import_out(doc)
 
 
@@ -323,6 +338,7 @@ async def delete_import(import_id: str, user=Depends(lab_data_user)):
             raise LabDataError("A project uses these files.", "lab_import_used", 409)
         if doc["status"] == "running":
             raise LabDataError("Wait for the copy to finish.", "lab_import_running", 409)
-        store.delete_import(import_id)
+        if not store.delete_unused(import_id, status={"$ne": "running"}):
+            raise LabDataError("These files are in use.", "lab_import_used", 409)
 
     await _run(run)

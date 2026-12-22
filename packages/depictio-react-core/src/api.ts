@@ -4183,6 +4183,8 @@ export interface LabImportChanges {
   changed: number;
   missing: number;
   remaining: number;
+  /** New files next to the import's folders: a collection may not match them. */
+  outside: number;
 }
 
 async function labData<T>(path: string, fallback: string, init?: RequestInit): Promise<T> {
@@ -4235,6 +4237,11 @@ export function getLabImport(id: string): Promise<LabImport> {
 /** The imports a project was made from; empty for a reader who cannot edit it. */
 export function listProjectLabImports(projectId: string): Promise<LabImport[]> {
   return labData(`imports?project_id=${encodeURIComponent(projectId)}`, 'Failed to load the imports');
+}
+
+/** The caller's imports no project was made from yet. */
+export function listOpenLabImports(): Promise<LabImport[]> {
+  return labData('imports', 'Failed to load your imports');
 }
 
 export function checkLabImport(id: string, token: string): Promise<LabImportChanges> {

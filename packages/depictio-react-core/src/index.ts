@@ -685,6 +685,7 @@ export {
   startLabImport,
   getLabImport,
   listProjectLabImports,
+  listOpenLabImports,
   checkLabImport,
   pullLabImport,
   builderCapabilities,

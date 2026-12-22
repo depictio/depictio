@@ -8,6 +8,7 @@ for right before the download, so none is ever stored.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,6 +43,23 @@ _FILES = "data_management/datafilecopies/"
 SCOPES_PER_PAGE = 50
 FILES_PER_PAGE = 500
 _CHUNK = 1024 * 1024
+
+
+class _HideQueries(logging.Filter):
+    """Cut the query out of the URLs httpx logs: a signed link is an access by itself."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                f"{str(arg).split('?', 1)[0]}?..."
+                if isinstance(arg, httpx.URL) and arg.query
+                else arg
+                for arg in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_HideQueries())
 
 
 def clean_token(token: str) -> str:
@@ -95,7 +113,13 @@ class LabIDSource:
             transport=transport,
         )
         # Apart from the API client: the token never goes with a signed link.
-        self._files = httpx.Client(timeout=timeout_s, follow_redirects=False, transport=transport)
+        # The bytes as they are stored: a ``.gz`` must not arrive unpacked.
+        self._files = httpx.Client(
+            headers={"Accept-Encoding": "identity"},
+            timeout=timeout_s,
+            follow_redirects=False,
+            transport=transport,
+        )
 
     def __enter__(self) -> LabIDSource:
         return self
@@ -264,7 +288,7 @@ class LabIDSource:
                     raise LabDataError(
                         f"The download was refused (HTTP {response.status_code}).", "lab_failed"
                     )
-                yield response.iter_bytes(_CHUNK)
+                yield response.iter_raw(_CHUNK)
         except httpx.HTTPError as exc:
             raise LabDataError(
                 f"The download was cut short ({type(exc).__name__}).", "lab_unreachable"

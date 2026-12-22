@@ -23,6 +23,8 @@ DEPICTIO_LAB_DATA_PLATFORMS='[{"id": "labid", "label": "LabID", "url": "https://
 | `MAX_FILES` | 5000 | Files listed in a study, at most |
 | `MAX_FILE_BYTES` | 1 GiB | Largest file copied |
 | `MAX_IMPORT_BYTES` | 20 GiB | Largest import |
+| `MAX_USER_BYTES` | 100 GiB | Copied files one user may keep, over all imports |
+| `MAX_COPIES` | 4 | Imports copying at once; one per user |
 | `CONCURRENCY` | 6 | Downloads at once, per import |
 | `ABANDONED_AFTER_DAYS` | 7 | An import no project was made from is deleted after this |
 | `INTERRUPTED_AFTER_MINUTES` | 15 | A copy silent for this long is shown as interrupted |
@@ -30,7 +32,7 @@ DEPICTIO_LAB_DATA_PLATFORMS='[{"id": "labid", "label": "LabID", "url": "https://
 ## Use it
 
 1. On **Projects**, open the menu next to **New project** and choose **Import from LabID**.
-2. Paste your LabID token.
+2. Paste your LabID token. Imports you have not made a project from are listed above it.
 3. Choose a study, a project or a collection, tick files, and copy them.
 4. The Project Builder opens on the copy. The project it creates is private.
 
@@ -46,9 +48,12 @@ or changed. Refresh the data afterwards to use it. Files removed from the platfo
   permissions: losing access on the platform does not remove it.
 - **Where the copy lives.** `lab-imports/<id>/files/` in the instance's bucket, with the
   folders the files share left out. Only the user who made the import, administrators and
-  editors of a project made from it can read it. It is deleted with its last project.
+  editors of a project made from it can read it. Only the first two can make another project
+  from it, and an editor can pull into it only if they can edit every project that uses it. It is deleted with its last project.
 - **Provenance.** The `lab_imports` collection keeps, for each file, its platform id,
   datasets, checksum and date.
+- **Refresh.** Refused while a copy runs, so a table never mixes two versions of the files.
+- **Not supported:** adding a run to an existing project from an import.
 - **Not copied:** folders (OME-Zarr), and files the platform does not have on line.
 - A changed file is recognised by its checksum, or by its size when there is no checksum.
 

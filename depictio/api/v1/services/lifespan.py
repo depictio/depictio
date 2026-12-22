@@ -254,9 +254,6 @@ def start_core_indexes() -> None:
         ensure_core_indexes()
         ensure_project_storage_indexes()
         ensure_migration_indexes()
-        from depictio.api.v1.services.lab_data.store import ensure_lab_import_indexes
-
-        ensure_lab_import_indexes()
         from depictio.api.v1.services.usage_stats import ensure_usage_indexes
 
         ensure_usage_indexes()
@@ -268,6 +265,21 @@ def start_core_indexes() -> None:
         logger.info(f"Worker {WORKER_ID}: Core indexes ready")
     except Exception as exc:
         logger.warning(f"Worker {WORKER_ID}: Core index setup failed: {exc}")
+
+
+def start_lab_data_storage() -> None:
+    """Indexes of the lab data imports, and clean-up of the abandoned ones. Never fails boot.
+
+    Runs on every boot (#1482). Concurrent workers need no lock: an import is
+    marked in one step before it is deleted.
+    """
+    try:
+        from depictio.api.v1.services.lab_data import store
+
+        store.ensure_lab_import_indexes()
+        store.drop_abandoned()
+    except Exception as exc:
+        logger.warning(f"Worker {WORKER_ID}: Lab data setup failed: {exc}")
 
 
 def start_migration_recovery() -> None:
@@ -513,6 +525,7 @@ async def lifespan(_app: FastAPI):
     await start_event_services(should_initialize)
     start_core_indexes()
     start_migration_recovery()
+    start_lab_data_storage()
     start_dashboard_version_storage()
     start_reader_marks_storage()
     start_monitoring_storage(should_initialize)
