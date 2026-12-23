@@ -2084,3 +2084,5 @@ export type {
   LabScopeKind,
   LabScopePage,
 } from './api';
+
+export { forgetLabToken, keepLabToken, keptLabToken } from './labToken';

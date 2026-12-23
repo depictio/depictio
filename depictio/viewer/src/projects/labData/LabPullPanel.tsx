@@ -8,7 +8,7 @@ import { useServerInfo } from '../../hooks/useServerInfo';
 import { plural } from '../fromRun/plural';
 import { CardHead, IconLine, LabIDLogo, SCOPE_KINDS } from './LabIcons';
 import { LabImportProgress } from './LabImportProgress';
-import { LabTokenInput } from './LabTokenInput';
+import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
 
 /** What a look at the platform found, one line per kind of change. */
@@ -52,7 +52,8 @@ const Changes: React.FC<{ changes: LabImportChanges }> = ({ changes }) => {
 
 const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
   const [current, setCurrent] = useState(initial);
-  const [token, setToken] = useState('');
+  const access = useLabToken(current.platform);
+  const { token } = access;
   const [changes, setChanges] = useState<LabImportChanges | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +66,9 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
     setError(null);
     try {
       await action();
+      access.accepted();
     } catch (err) {
+      if (tokenRefused(err)) access.forget();
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -114,7 +117,7 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
       {pulled && current.status === 'ready' && (
         <Alert variant="light" color="green" icon={<Icon icon="mdi:check-circle-outline" width={18} />}>The files are copied. Refresh the data below to use them.</Alert>
       )}
-      <LabTokenInput label="LabID" value={token} onChange={setToken} disabled={running} />
+      <LabTokenInput label="LabID" access={access} disabled={running} />
       {error && (
         <Alert variant="light" color="red" role="alert" icon={<Icon icon="mdi:alert-circle-outline" width={18} />}>
           {error}

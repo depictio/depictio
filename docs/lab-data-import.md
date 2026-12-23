@@ -49,9 +49,11 @@ or changed. Refresh the data afterwards to use it. Files removed from the platfo
 
 ## What to know
 
-- **Token.** It is sent with each request that needs it and stays in the memory of the API
-  process during a copy. It is not stored, logged or given to the Celery workers, so a
-  restart of the API interrupts a copy. The user continues it with a token.
+- **Token.** Asked once per browser tab. The tab keeps it (`sessionStorage`) for at most 8 hours
+  and forgets it when it closes, on sign-out, or when the platform refuses it. The server
+  receives it with each request that needs it and holds it in the memory of the API process
+  during a copy. It does not store it, log it or give it to the Celery workers, so a restart
+  of the API interrupts a copy, and the user continues it.
 - **Permissions.** The platform decides what can be copied. The copy then follows Depictio's
   permissions: losing access on the platform does not remove it.
 - **Where the copy lives.** `lab-imports/<id>/files/` in the instance's bucket, with the

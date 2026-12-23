@@ -1,7 +1,7 @@
 /**
- * How LabID looks here: its own mark, and its own glyph for each kind of
- * object (a microscope for a study, a diagram for a project, a database for
- * data), as light icons in the blue of its interface. The page's actions keep
+ * How LabID looks here: its own mark, and the very glyphs of its interface
+ * (Font Awesome solid: `getModelIconClasses` and `matchFileExtensionToIconClasses`
+ * in labid-ui), as light icons in its blue. The page's actions keep
  * Depictio's colours.
  */
 import React from 'react';
@@ -13,10 +13,12 @@ import type { LabScopeKind } from 'depictio-react-core';
 
 export const LAB_COLOR = 'blue';
 
+export const DATASET_ICON = 'fa6-solid:database';
+
 export const SCOPE_KINDS: Record<LabScopeKind, { icon: string; one: string; many: string }> = {
-  study: { icon: 'mdi:microscope', one: 'Study', many: 'Studies' },
-  project: { icon: 'mdi:graph-outline', one: 'Project', many: 'Projects' },
-  collection: { icon: 'mdi:database-outline', one: 'Collection', many: 'Collections' },
+  study: { icon: 'fa6-solid:microscope', one: 'Study', many: 'Studies' },
+  project: { icon: 'fa6-solid:diagram-project', one: 'Project', many: 'Projects' },
+  collection: { icon: 'fa6-solid:layer-group', one: 'Collection', many: 'Collections' },
 };
 
 /** LabID's mark: one blue that reads on light and dark alike. */
@@ -49,10 +51,10 @@ export const ScopeIcon: React.FC<{ kind: LabScopeKind; size?: MantineSize | numb
 }) => <LightIcon icon={SCOPE_KINDS[kind].icon} color={LAB_COLOR} {...rest} />;
 
 const FILE_LOOKS: [RegExp, string, string | undefined][] = [
-  [/\.(tsv|csv|txt|tab)(\.|$)/i, 'mdi:file-delimited-outline', undefined],
-  [/\.(png|jpe?g|svg|gif|tiff?)$/i, 'mdi:file-image-outline', 'grape'],
-  [/\.(html?|json|ya?ml|xml)$/i, 'mdi:file-code-outline', 'orange'],
-  [/\.(gz|zip|tar|bz2|xz)$/i, 'mdi:folder-zip-outline', 'yellow'],
+  [/\.(tsv|csv|txt|tab)(\.|$)/i, 'fa6-solid:file-csv', undefined],
+  [/\.(png|jpe?g|svg|gif|tiff?)$/i, 'fa6-solid:file-image', 'grape'],
+  [/\.(html?|json|ya?ml|xml)$/i, 'fa6-solid:file-code', 'orange'],
+  [/\.(gz|zip|tar|bz2|xz)$/i, 'fa6-solid:file-zipper', 'yellow'],
 ];
 
 /** The icon and palette of a file, from its name; a table takes the page's own colour. */
@@ -60,7 +62,7 @@ export function fileLook(path: string): { icon: string; color?: string } {
   const found = FILE_LOOKS.find(([pattern]) => pattern.test(path));
   return found
     ? { icon: found[1], color: found[2] }
-    : { icon: 'mdi:file-document-outline', color: 'gray' };
+    : { icon: 'fa6-solid:file-lines', color: 'gray' };
 }
 
 /** A light icon, a line of text and what it means. */

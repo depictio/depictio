@@ -77,7 +77,7 @@ export const LabFilesPicker: React.FC<{
               key={name}
               size="compact-xs"
               variant={kind === name ? 'light' : 'default'}
-              leftSection={<Icon icon={fileLook(name).icon} width={14} />}
+              leftSection={<Icon icon={fileLook(name).icon} width={11} />}
               onClick={() => setKind(kind === name ? null : name)}
               aria-pressed={kind === name}
             >
@@ -117,7 +117,7 @@ export const LabFilesPicker: React.FC<{
                 </Table.Td>
                 <Table.Td>
                   <Group gap="xs" wrap="nowrap">
-                    <LightIcon {...fileLook(file.path)} size="sm" width={14} />
+                    <LightIcon {...fileLook(file.path)} size="sm" width={11} />
                     <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
                       {file.path}
                     </Text>

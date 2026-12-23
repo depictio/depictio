@@ -7,6 +7,7 @@
  * recovery. Do not attach the bearer by hand — see its docstring for why.
  */
 
+import { forgetLabToken } from './labToken';
 import {
   type AnnotationColumn,
   type DashboardAnnotations,
@@ -5755,6 +5756,7 @@ function revokeSessionServerSide(): void {
 export function clearSession(): void {
   sessionEpoch += 1;
   revokeSessionServerSide();
+  forgetLabToken();
   try {
     localStorage.removeItem(SESSION_KEY);
   } catch {

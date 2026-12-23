@@ -56,10 +56,10 @@ import { BuilderStepper } from '../builder/BuilderStepper';
 import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { PROJECT_BUILDER_ROUTE } from '../builder/mode';
-import { CardHead, EmptyNote, IconLine, LabIDLogo, LAB_COLOR, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
+import { CardHead, DATASET_ICON, EmptyNote, IconLine, LabIDLogo, LAB_COLOR, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
 import { LabFilesPicker } from './LabFilesPicker';
 import { LabImportProgress } from './LabImportProgress';
-import { LabTokenInput } from './LabTokenInput';
+import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
 
 const STEPS = [
@@ -85,9 +85,11 @@ const ErrorNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 const Browser: React.FC<{
   platform: LabPlatform;
   token: string;
+  onAccepted: () => void;
+  onRefused: (message: string) => void;
   onStarted: (started: LabImport) => void;
   onDisconnect: () => void;
-}> = ({ platform, token, onStarted, onDisconnect }) => {
+}> = ({ platform, token, onAccepted, onRefused, onStarted, onDisconnect }) => {
   const [kind, setKind] = useState<LabScopeKind>('study');
   const [search, setSearch] = useState('');
   const [query] = useDebouncedValue(search, 300);
@@ -106,11 +108,18 @@ const Browser: React.FC<{
     setScopes(null);
     setScopesError(null);
     browseLabData({ platform: platform.id, token, kind, search: query, page }, abort.signal)
-      .then(setScopes)
+      .then((found) => {
+        setScopes(found);
+        onAccepted();
+      })
       .catch((err: Error) => {
-        if (!abort.signal.aborted) setScopesError(err.message);
+        if (abort.signal.aborted) return;
+        setScopesError(err.message);
+        if (tokenRefused(err)) onRefused(err.message);
       });
     return () => abort.abort();
+    // The two callbacks only write the token down: they never ask for a new read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platform.id, token, kind, query, page]);
 
   useEffect(() => {
@@ -245,7 +254,7 @@ const Browser: React.FC<{
                           variant="light"
                           color="gray"
                           tt="none"
-                          leftSection={<Icon icon="mdi:database-outline" width={12} />}
+                          leftSection={<Icon icon={DATASET_ICON} width={10} />}
                           style={{ flexShrink: 0 }}
                         >
                           {plural(item.dataset_count, 'dataset')}
@@ -327,9 +336,11 @@ const LabImportPage: React.FC = () => {
   const [platforms, setPlatforms] = useState<LabPlatform[] | null>(null);
   const [platformsError, setPlatformsError] = useState<string | null>(null);
   const [platformId, setPlatformId] = useState<string | null>(null);
-  const [token, setToken] = useState('');
-  const [connected, setConnected] = useState(false);
   const [current, setCurrent] = useState<LabImport | null>(null);
+  const access = useLabToken(current?.platform ?? platformId);
+  const { token } = access;
+  const [connected, setConnected] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [open, setOpen] = useState<LabImport[]>([]);
@@ -357,7 +368,9 @@ const LabImportPage: React.FC = () => {
     setResumeError(null);
     try {
       setCurrent(await pullLabImport(current.id, token));
+      access.accepted();
     } catch (err) {
+      if (tokenRefused(err)) access.forget();
       setResumeError((err as Error).message);
     } finally {
       setResuming(false);
@@ -400,7 +413,7 @@ const LabImportPage: React.FC = () => {
           <LabImportProgress current={current} pollError={pollError} />
           {resumeError && <ErrorNote>{resumeError}</ErrorNote>}
           {current.status === 'incomplete' && (
-            <LabTokenInput label={platform?.label ?? 'LabID'} value={token} onChange={setToken} />
+            <LabTokenInput label={platform?.label ?? 'LabID'} access={access} />
           )}
           <Group justify="flex-end">
             {current.status === 'incomplete' && (
@@ -432,10 +445,16 @@ const LabImportPage: React.FC = () => {
         key={platform.id}
         platform={platform}
         token={token}
+        onAccepted={access.accepted}
+        onRefused={(message) => {
+          access.forget();
+          setRefused(message);
+          setConnected(false);
+        }}
         onStarted={setCurrent}
         onDisconnect={() => {
           setConnected(false);
-          setToken('');
+          access.forget();
         }}
       />
     );
@@ -471,7 +490,9 @@ const LabImportPage: React.FC = () => {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (token.trim() && platform) setConnected(true);
+            if (!token.trim() || !platform) return;
+            setRefused(null);
+            setConnected(true);
           }}
         >
           <Stack>
@@ -515,7 +536,8 @@ const LabImportPage: React.FC = () => {
                 data={platforms.map((entry) => ({ value: entry.id, label: entry.label }))}
               />
             )}
-            <LabTokenInput label={platform?.label ?? 'Access'} value={token} onChange={setToken} />
+            {refused && <ErrorNote>{refused}</ErrorNote>}
+            <LabTokenInput label={platform?.label ?? 'the platform'} access={access} />
             <Group justify="flex-end">
               <Button
                 type="submit"
