@@ -159,6 +159,7 @@ class ImportOut(BaseModel):
     scope_kind: ScopeKind
     scope_name: str
     scope_description: str
+    scope_id: str
     scope_lab: str | None
     scope_parent: str | None
     created_at: datetime
@@ -230,6 +231,7 @@ def _import_out(doc: dict[str, Any]) -> ImportOut:
         scope_kind=scope["kind"],
         scope_name=scope["name"],
         scope_description=scope["description"],
+        scope_id=scope["id"],
         scope_lab=scope.get("lab"),
         scope_parent=scope.get("parent"),
         created_at=doc["created_at"],

@@ -4195,6 +4195,7 @@ export interface LabImport {
   scope_kind: LabScopeKind;
   scope_name: string;
   scope_description: string;
+  scope_id: string;
   scope_lab: string | null;
   scope_parent: string | null;
   created_at: string;

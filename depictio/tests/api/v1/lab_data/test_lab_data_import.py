@@ -606,6 +606,7 @@ def test_datasets_describe_their_files(world):
     assert first["format"] in ("TSV", "TXT")
     said = by_id[first["dataset_ids"][0]]
     assert said["Sample"] == "Sample A"
+    assert len(said["Sample ID"]) == len(said["Assay ID"]) == 36
     assert said["Cell line"] == "LINE-1"
     assert "Workflow" not in said and "QC" not in said  # nothing said of them
     assert post(world, "datasets", **{**scope, "scope_id": EMPTY_STUDY}).json() == []

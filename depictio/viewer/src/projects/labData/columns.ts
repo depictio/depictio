@@ -8,6 +8,8 @@ export interface FileColumn {
   rank?: (file: LabFile) => number;
   right?: boolean;
   date?: boolean;
+  /** Identifiers of the platform, to copy. */
+  ids?: (file: LabFile) => string[];
 }
 
 export interface FileSort {
@@ -27,14 +29,20 @@ export function fileColumns(files: LabFile[], datasets: LabDataset[]): FileColum
 
   const own: FileColumn[] = [
     { name: 'Dataset', text: (file) => file.datasets.join(', ') },
-    ...[...names].map((name) => ({
-      name: OWN.has(name) ? `${name} (dataset)` : name,
-      date: name === 'Created',
-      text: (file: LabFile) => {
-        const values = file.dataset_ids.map((id) => said.get(id)?.get(name) ?? '');
-        return [...new Set(values.filter(Boolean))].join(', ');
-      },
-    })),
+    idColumn('Dataset ID', (file) => file.dataset_ids),
+    ...[...names].map((name) => {
+      const values = (file: LabFile) => {
+        const found = file.dataset_ids.map((id) => said.get(id)?.get(name) ?? '');
+        return [...new Set(found.filter(Boolean))];
+      };
+      if (LINKED_IDS.has(name)) return idColumn(name, (file) => values(file).flatMap((text) => text.split(', ')));
+      return {
+        name: OWN.has(name) ? `${name} (dataset)` : name,
+        date: name === 'Created',
+        text: (file: LabFile) => values(file).join(', '),
+      };
+    }),
+    idColumn('File ID', (file) => [file.id]),
     { name: 'Format', text: (file) => file.format },
     { name: 'Modified', text: (file) => file.modified, date: true },
     { name: 'Size', text: () => '', rank: (file) => file.size ?? -1, right: true },
@@ -42,8 +50,15 @@ export function fileColumns(files: LabFile[], datasets: LabDataset[]): FileColum
   return own.filter((column) => column.rank || files.some((file) => column.text(file)));
 }
 
+function idColumn(name: string, ids: (file: LabFile) => string[]): FileColumn {
+  return { name, ids, text: (file) => ids(file).join(', ') };
+}
+
+/** What a dataset says of the ids of its sample and its assay. */
+const LINKED_IDS = new Set(['Sample ID', 'Assay ID']);
+
 /** Names an annotation cannot take over. */
-const OWN = new Set(['File', 'Dataset', 'Format', 'Modified', 'Size']);
+const OWN = new Set(['File', 'Dataset', 'Dataset ID', 'File ID', 'Format', 'Modified', 'Size']);
 
 export function sortFiles(files: LabFile[], columns: FileColumn[], sort: FileSort | null): LabFile[] {
   if (!sort) return files;

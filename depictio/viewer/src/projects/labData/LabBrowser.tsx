@@ -273,6 +273,9 @@ export const LabBrowser: React.FC<{
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
                           {[item.owner, item.lab].filter(Boolean).join(' · ')}
                         </Text>
+                        <Text size="xs" c="dimmed" ff="monospace" truncate title={item.id}>
+                          {item.id}
+                        </Text>
                       </div>
                       {item.projects.length > 0 && (
                         <Tooltip label="Already in Depictio" withArrow>

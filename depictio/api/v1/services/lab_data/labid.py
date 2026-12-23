@@ -134,6 +134,18 @@ def _details(record: dict[str, Any], fields: dict[str, str]) -> list[tuple[str, 
     return [(name, text) for name, text in found if name and text]
 
 
+def _linked_ids(record: dict[str, Any]) -> list[tuple[str, str]]:
+    """The ids of the sample and the assay a dataset names."""
+    found = []
+    for key, label in (("parent_samples", "Sample ID"), ("assay", "Assay ID")):
+        linked = _value(record, key) or []
+        items = linked if isinstance(linked, list) else [linked]
+        ids = [str(item["id"]) for item in items if isinstance(item, dict) and item.get("id")]
+        if ids:
+            found.append((label, ", ".join(ids)))
+    return found
+
+
 def _uuid(value: str) -> str:
     try:
         return str(UUID(str(value)))
@@ -366,7 +378,9 @@ class LabIDSource:
             for record in body.get("results") or []:
                 dataset_id = str(_value(record, "id", ""))
                 datasets[dataset_id] = LabDataset(
-                    dataset_id, _name(record), _details(record, _DATASET_DETAILS)
+                    dataset_id,
+                    _name(record),
+                    _details(record, _DATASET_DETAILS) + _linked_ids(record),
                 )
             if page >= int(body.get("total_pages") or 1) or len(datasets) >= limit:
                 return list(datasets.values())[:limit]

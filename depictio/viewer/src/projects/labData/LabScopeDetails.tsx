@@ -1,11 +1,9 @@
 import React from 'react';
 import {
-  ActionIcon,
   Anchor,
   Badge,
   Button,
   Collapse,
-  CopyButton,
   Group,
   SimpleGrid,
   Spoiler,
@@ -21,6 +19,7 @@ import type { LabScope } from 'depictio-react-core';
 import { formatDate } from '../../lib/datetime';
 import { plural } from '../fromRun/plural';
 import { CardHead, DATASET_ICON, SCOPE_KINDS, ScopeIcon } from './LabIcons';
+import { LabId } from './LabId';
 
 /** The page's own colour: Mantine's links are blue in the dark scheme. */
 const LINK = 'var(--mantine-primary-color-light-color)';
@@ -90,6 +89,7 @@ export const LabScopeDetails: React.FC<{
           )
         }
       />
+      <LabId id={scope.id} label={`${kind.one} ID`} />
       {scope.projects.length > 0 && <MadeProjects projects={scope.projects} />}
       <Button
         variant="subtle"
@@ -143,6 +143,11 @@ export const LabScopeDetails: React.FC<{
                 )}
               </Fact>
             )}
+            {parentId && (
+              <Fact icon="mdi:identifier" name="Project ID">
+                <LabId id={parentId} />
+              </Fact>
+            )}
             {scope.kind === 'project' && scope.study_count != null && (
               <Fact icon={SCOPE_KINDS.study.icon} name="Studies">
                 <Anchor c={LINK}
@@ -177,29 +182,6 @@ export const LabScopeDetails: React.FC<{
               </Fact>
             ))}
           </SimpleGrid>
-          <Group gap={6} wrap="nowrap">
-            <Text size="xs" c="dimmed">
-              {kind.one} ID
-            </Text>
-            <Text size="xs" ff="monospace" style={{ overflowWrap: 'anywhere' }}>
-              {scope.id}
-            </Text>
-            <CopyButton value={scope.id} timeout={1500}>
-              {({ copied, copy }) => (
-                <Tooltip label={copied ? 'Copied' : 'Copy the ID'} withArrow>
-                  <ActionIcon
-                    size="sm"
-                    variant="subtle"
-                    color={copied ? 'green' : 'gray'}
-                    onClick={copy}
-                    aria-label="Copy the ID"
-                  >
-                    <Icon icon={copied ? 'mdi:check' : 'mdi:content-copy'} width={14} />
-                  </ActionIcon>
-                </Tooltip>
-              )}
-            </CopyButton>
-          </Group>
         </Stack>
       </Collapse>
     </Stack>

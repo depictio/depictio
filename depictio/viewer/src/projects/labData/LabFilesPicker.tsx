@@ -22,10 +22,11 @@ import { plural } from '../fromRun/plural';
 import { fileColumns, sortFiles } from './columns';
 import type { FileColumn, FileSort } from './columns';
 import { fileKind } from './format';
+import { LabId } from './LabId';
 import { DATASET_ICON, EmptyNote, LightIcon, fileLook } from './LabIcons';
 
 const SHOWN = 200;
-const DEFAULT_COLUMNS = ['Dataset', 'Sample', 'Assay', 'Size'];
+const DEFAULT_COLUMNS = ['Dataset', 'Dataset ID', 'Sample', 'Assay', 'Size'];
 
 const SortHead: React.FC<{
   column: FileColumn;
@@ -69,7 +70,7 @@ export const LabFilesPicker: React.FC<{
   const [kind, setKind] = useState<string | null>(null);
   const [sort, setSort] = useState<FileSort | null>(null);
   const [shownNames, setShownNames] = useLocalStorage({
-    key: 'depictio-lab-file-columns',
+    key: 'depictio-lab-columns',
     defaultValue: DEFAULT_COLUMNS,
   });
 
@@ -114,6 +115,15 @@ export const LabFilesPicker: React.FC<{
         <Badge color="orange" variant="light" tt="none">
           {fileSize(file.size)}: too large
         </Badge>
+      );
+    }
+    if (column.ids) {
+      return (
+        <Stack gap={0}>
+          {column.ids(file).map((id) => (
+            <LabId key={id} id={id} />
+          ))}
+        </Stack>
       );
     }
     const text = column.name === 'Size' ? (fileSize(file.size) ?? 'unknown') : column.text(file);

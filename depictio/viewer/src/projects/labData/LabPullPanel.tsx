@@ -10,6 +10,7 @@ import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { CardHead, IconLine, LabIDLogo, SCOPE_KINDS } from './LabIcons';
 import { LabImportProgress } from './LabImportProgress';
+import { LabId } from './LabId';
 import { Fact } from './LabScopeDetails';
 import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
@@ -117,6 +118,7 @@ const OneImport: React.FC<{ initial: LabImport; platform: LabPlatform | null }> 
           )
         }
       />
+      <LabId id={current.scope_id} label={`${SCOPE_KINDS[current.scope_kind].one} ID`} />
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md" data-testid="lab-pull-facts">
         {current.scope_parent && (
           <Fact icon={SCOPE_KINDS.project.icon} name="Project">
