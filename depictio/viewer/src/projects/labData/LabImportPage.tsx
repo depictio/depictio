@@ -5,8 +5,8 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActionIcon,
   Alert,
-  Anchor,
   AppShell,
   Badge,
   Button,
@@ -23,6 +23,7 @@ import {
   Text,
   TextInput,
   Title,
+  Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
@@ -35,6 +36,7 @@ import {
   listOpenLabImports,
   pullLabImport,
   startLabImport,
+  useBrandAccents,
   writeBuilderHandoff,
 } from 'depictio-react-core';
 import type {
@@ -48,16 +50,33 @@ import type {
 
 import { usePageTitle } from '../../branding';
 import { AppSidebar, ThemeToggle } from '../../chrome';
+import { GlassPage, useGlassPages } from '../../chrome/variants/glass/pages';
+import { useSectionPalettes } from '../../chrome/variants/glass/pages/GlassPage';
+import { BuilderStepper } from '../builder/BuilderStepper';
+import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { PROJECT_BUILDER_ROUTE } from '../builder/mode';
-import { formatSize } from './format';
+import { CardHead, EmptyNote, IconLine, LabIDLogo, LAB_COLOR, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
 import { LabFilesPicker } from './LabFilesPicker';
 import { LabImportProgress } from './LabImportProgress';
 import { LabTokenInput } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
 
+const STEPS = [
+  { name: 'Connect', hint: 'With your own token' },
+  { name: 'Choose files', hint: 'From a study or a project' },
+  { name: 'Copy', hint: 'Then build the project' },
+] as const;
+
+/** Why the step after each one cannot be opened from the bar. */
+const NEXT_REASONS = [
+  'Connect first.',
+  'Choose files, then copy them.',
+  'Use the button below to build the project.',
+];
+
 const ErrorNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Alert color="red" icon={<Icon icon="mdi:alert-circle-outline" width={18} />} role="alert">
+  <Alert variant="light" color="red" icon={<Icon icon="mdi:alert-circle-outline" width={18} />} role="alert">
     {children}
   </Alert>
 );
@@ -135,15 +154,27 @@ const Browser: React.FC<{
 
   return (
     <Grid gutter="md">
-      <Grid.Col span={{ base: 12, md: 4 }}>
+      <Grid.Col span={{ base: 12, md: 5, xl: 4 }}>
         <Paper withBorder p="md">
           <Stack gap="sm">
-            <Group justify="space-between">
-              <Text fw={600}>{platform.label}</Text>
-              <Button size="compact-sm" variant="subtle" color="gray" onClick={onDisconnect}>
-                Change token
-              </Button>
-            </Group>
+            <CardHead
+              mark={<LabIDLogo size={30} />}
+              title={platform.label}
+              subtitle="What your account can read"
+              right={
+                <Tooltip label="Change token" withArrow>
+                  <ActionIcon
+                    variant="light"
+                    color="gray"
+                    size="lg"
+                    onClick={onDisconnect}
+                    aria-label="Change token"
+                  >
+                    <Icon icon="mdi:key-change" width={18} />
+                  </ActionIcon>
+                </Tooltip>
+              }
+            />
             <SegmentedControl
               fullWidth
               size="xs"
@@ -152,11 +183,15 @@ const Browser: React.FC<{
                 setKind(value as LabScopeKind);
                 setPage(1);
               }}
-              data={[
-                { value: 'study', label: 'Studies' },
-                { value: 'project', label: 'Projects' },
-                { value: 'collection', label: 'Collections' },
-              ]}
+              data={(Object.keys(SCOPE_KINDS) as LabScopeKind[]).map((value) => ({
+                value,
+                label: (
+                  <Center style={{ gap: 4 }}>
+                    <Icon icon={SCOPE_KINDS[value].icon} width={14} />
+                    <span>{SCOPE_KINDS[value].many}</span>
+                  </Center>
+                ),
+              }))}
             />
             <TextInput
               placeholder="Search"
@@ -175,9 +210,9 @@ const Browser: React.FC<{
               </Center>
             )}
             {scopes?.items.length === 0 && (
-              <Text size="sm" c="dimmed">
+              <EmptyNote icon={SCOPE_KINDS[kind].icon} color={LAB_COLOR}>
                 Nothing found that your account can read.
-              </Text>
+              </EmptyNote>
             )}
             <Stack gap={4} data-testid="lab-scopes">
               {scopes?.items.map((item) => {
@@ -193,21 +228,30 @@ const Browser: React.FC<{
                       background: active ? 'var(--mantine-primary-color-light)' : undefined,
                     }}
                   >
-                    <Group justify="space-between" wrap="nowrap" gap="xs">
-                      <Text size="sm" fw={active ? 600 : 500} style={{ overflowWrap: 'anywhere' }}>
-                        {item.name}
-                      </Text>
+                    <Group wrap="nowrap" gap="sm">
+                      <ScopeIcon kind={item.kind} size="lg" width={19} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Text size="sm" fw={active ? 600 : 500} style={{ overflowWrap: 'anywhere' }}>
+                          {item.name}
+                        </Text>
+                        {item.parent && (
+                          <Text size="xs" c="dimmed">
+                            {item.parent}
+                          </Text>
+                        )}
+                      </div>
                       {item.dataset_count != null && (
-                        <Badge variant="light" color="gray" tt="none" style={{ flexShrink: 0 }}>
+                        <Badge
+                          variant="light"
+                          color="gray"
+                          tt="none"
+                          leftSection={<Icon icon="mdi:database-outline" width={12} />}
+                          style={{ flexShrink: 0 }}
+                        >
                           {plural(item.dataset_count, 'dataset')}
                         </Badge>
                       )}
                     </Group>
-                    {item.parent && (
-                      <Text size="xs" c="dimmed">
-                        {item.parent}
-                      </Text>
-                    )}
                   </UnstyledButton>
                 );
               })}
@@ -218,22 +262,19 @@ const Browser: React.FC<{
           </Stack>
         </Paper>
       </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 8 }}>
+      <Grid.Col span={{ base: 12, md: 7, xl: 8 }}>
         <Paper withBorder p="md">
           {!scope ? (
-            <Text c="dimmed" ta="center" py="xl">
+            <EmptyNote icon="mdi:cursor-default-click-outline" color={LAB_COLOR}>
               Choose a study, a project or a collection to see its files.
-            </Text>
+            </EmptyNote>
           ) : (
             <Stack gap="sm">
-              <div>
-                <Title order={4}>{scope.name}</Title>
-                {scope.description && (
-                  <Text size="sm" c="dimmed" lineClamp={2}>
-                    {scope.description}
-                  </Text>
-                )}
-              </div>
+              <CardHead
+                mark={<ScopeIcon kind={scope.kind} size={40} width={22} />}
+                title={scope.name}
+                subtitle={scope.description || SCOPE_KINDS[scope.kind].one}
+              />
               {filesError && <ErrorNote>{filesError}</ErrorNote>}
               {!listing && !filesError && (
                 <Center py="xl">
@@ -241,9 +282,7 @@ const Browser: React.FC<{
                 </Center>
               )}
               {listing?.files.length === 0 && (
-                <Text c="dimmed" py="md">
-                  No file here can be read.
-                </Text>
+                <EmptyNote icon="mdi:file-hidden">No file here can be read.</EmptyNote>
               )}
               {listing && listing.files.length > 0 && (
                 <>
@@ -257,10 +296,11 @@ const Browser: React.FC<{
                   {startError && <ErrorNote>{startError}</ErrorNote>}
                   <Group justify="space-between">
                     <Text size="sm" c={tooMuch ? 'red' : undefined} data-testid="lab-selection">
-                      {plural(chosen.length, 'file')} selected, {formatSize(bytes)}
-                      {tooMuch && ` (at most ${formatSize(listing.max_import_bytes)})`}
+                      {plural(chosen.length, 'file')} selected, {fileSize(bytes)}
+                      {tooMuch && ` (at most ${fileSize(listing.max_import_bytes)})`}
                     </Text>
                     <Button
+                      leftSection={<Icon icon="mdi:tray-arrow-down" width={16} />}
                       onClick={start}
                       loading={starting}
                       disabled={chosen.length === 0 || tooMuch}
@@ -281,6 +321,9 @@ const Browser: React.FC<{
 
 const LabImportPage: React.FC = () => {
   usePageTitle('Import from LabID');
+  const glass = useGlassPages();
+  const palettes = useSectionPalettes();
+  const accent = useBrandAccents();
   const [platforms, setPlatforms] = useState<LabPlatform[] | null>(null);
   const [platformsError, setPlatformsError] = useState<string | null>(null);
   const [platformId, setPlatformId] = useState<string | null>(null);
@@ -348,7 +391,12 @@ const LabImportPage: React.FC = () => {
     content = (
       <Paper withBorder p="lg" maw={680} mx="auto">
         <Stack>
-          <Title order={4}>{current.scope_name}</Title>
+          <CardHead
+            mark={<ScopeIcon kind={current.scope_kind} size={40} width={22} />}
+            title={current.scope_name}
+            subtitle={`${SCOPE_KINDS[current.scope_kind].one} on ${platform?.label ?? 'LabID'}`}
+            right={<LabIDLogo size={30} />}
+          />
           <LabImportProgress current={current} pollError={pollError} />
           {resumeError && <ErrorNote>{resumeError}</ErrorNote>}
           {current.status === 'incomplete' && (
@@ -356,11 +404,15 @@ const LabImportPage: React.FC = () => {
           )}
           <Group justify="flex-end">
             {current.status === 'incomplete' && (
-              <Button variant="default" onClick={resume} loading={resuming} disabled={!token.trim()}>
+              <Button
+                variant="default"
+                leftSection={<Icon icon="mdi:refresh" width={16} />}
+                onClick={resume} loading={resuming} disabled={!token.trim()}>
                 Try again
               </Button>
             )}
             <Button
+              rightSection={<Icon icon="mdi:arrow-right" width={16} />}
               onClick={openBuilder}
               disabled={current.status === 'running' || current.copied_count === 0}
               data-testid="lab-open-builder"
@@ -368,10 +420,9 @@ const LabImportPage: React.FC = () => {
               {current.status === 'incomplete' ? 'Continue with the copied files' : 'Build the project'}
             </Button>
           </Group>
-          <Text size="xs" c="dimmed">
-            The project will be private. The copy then follows Depictio&apos;s permissions, not those
-            of {platform?.label ?? 'LabID'}.
-          </Text>
+          <IconLine icon="mdi:lock-outline" color="gray" title="The project will be private">
+            The copy then follows Depictio&apos;s permissions, not those of {platform?.label ?? 'LabID'}.
+          </IconLine>
         </Stack>
       </Paper>
     );
@@ -394,17 +445,20 @@ const LabImportPage: React.FC = () => {
         {open.length > 0 && (
           <Paper withBorder p="lg" data-testid="lab-open-imports">
             <Stack gap="sm">
-              <Text fw={600}>Imports without a project</Text>
+              <CardHead
+                mark={<LightIcon icon="mdi:progress-clock" color="gray" size="lg" width={19} />}
+                title="Imports without a project"
+                subtitle="Files already copied, ready to build from"
+              />
               {open.map((entry) => (
                 <Group key={entry.id} justify="space-between" wrap="nowrap">
-                  <div>
-                    <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                      {entry.scope_name}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      {entry.copied_count} of {plural(entry.file_count, 'file')} copied
-                    </Text>
-                  </div>
+                  <IconLine
+                    icon={SCOPE_KINDS[entry.scope_kind].icon}
+                    color={LAB_COLOR}
+                    title={entry.scope_name}
+                  >
+                    {entry.copied_count} of {plural(entry.file_count, 'file')} copied
+                  </IconLine>
                   <Button size="xs" variant="default" onClick={() => setCurrent(entry)}>
                     Continue
                   </Button>
@@ -421,10 +475,37 @@ const LabImportPage: React.FC = () => {
           }}
         >
           <Stack>
-            <Text>
-              Copy files you can read on {platform?.label ?? 'the platform'} and make a project from
-              them. Nothing is changed there.
-            </Text>
+            <CardHead
+              mark={<LabIDLogo size={44} />}
+              title={`Connect to ${platform?.label ?? 'the platform'}`}
+              subtitle="Copy files you can read there and make a project from them."
+              right={
+                platform && (
+                  <Button
+                    component="a"
+                    href={platform.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    rightSection={<Icon icon="mdi:open-in-new" width={14} />}
+                    style={{ flexShrink: 0 }}
+                  >
+                    Open
+                  </Button>
+                )
+              }
+            />
+            <IconLine icon="mdi:eye-outline" color={LAB_COLOR} title="Read only">
+              Nothing is changed on {platform?.label ?? 'the platform'}.
+            </IconLine>
+            <IconLine icon="mdi:shield-key-outline" color={LAB_COLOR} title="Your own access">
+              You only see what your account can read.
+            </IconLine>
+            <IconLine icon="mdi:lock-outline" color={LAB_COLOR} title="A private project">
+              You choose later who can see it.
+            </IconLine>
             {platforms.length > 1 && (
               <Select
                 label="Platform"
@@ -435,13 +516,10 @@ const LabImportPage: React.FC = () => {
               />
             )}
             <LabTokenInput label={platform?.label ?? 'Access'} value={token} onChange={setToken} />
-            {platform && (
-              <Anchor href={platform.url} target="_blank" rel="noreferrer" size="sm">
-                Open {platform.label}
-              </Anchor>
-            )}
             <Group justify="flex-end">
-              <Button type="submit" disabled={!token.trim()} data-testid="lab-connect">
+              <Button
+                type="submit"
+                rightSection={<Icon icon="mdi:arrow-right" width={16} />} disabled={!token.trim()} data-testid="lab-connect">
                 Connect
               </Button>
             </Group>
@@ -449,6 +527,60 @@ const LabImportPage: React.FC = () => {
         </form>
         </Paper>
       </Stack>
+    );
+  }
+
+  const label = platform?.label ?? 'LabID';
+  const step = current ? 2 : connected ? 1 : 0;
+  const body = (
+    <Stack gap="lg">
+      <BuilderStepper
+        steps={STEPS}
+        color={glass ? palettes.projects : undefined}
+        active={step}
+        reasonFor={(target) => {
+          if (target === step) return null;
+          if (target > step) return NEXT_REASONS[step];
+          return current?.status === 'running' ? 'Wait for the copy to finish.' : null;
+        }}
+        onSelect={(target) => {
+          setCurrent(null);
+          // Without a token (an import continued after a reload) there is
+          // nothing to choose from: back to the first step.
+          setConnected(target === 1 && token.trim() !== '');
+        }}
+      />
+      {content}
+    </Stack>
+  );
+  const back = (variant: 'default' | 'subtle') => (
+    <Button
+      component="a"
+      href={appUrl('/projects')}
+      variant={variant}
+      color="gray"
+      leftSection={<Icon icon="mdi:arrow-left" width={16} />}
+    >
+      Back to Projects
+    </Button>
+  );
+
+  if (glass) {
+    return (
+      <GlassPage
+        section="projects"
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            Import from {label}
+            <LabIDLogo size={30} />
+          </span>
+        }
+        description="Choose files on the lab platform, copy them, then build a project from the copy."
+        crumbs={[{ label: `Import from ${label}` }]}
+        actions={back('default')}
+      >
+        {body}
+      </GlassPage>
     );
   }
 
@@ -462,20 +594,14 @@ const LabImportPage: React.FC = () => {
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Icon icon="mdi:flask-outline" width={22} />
-            <Title order={3}>Import from {platform?.label ?? 'LabID'}</Title>
+            <LabIDLogo size={26} />
+            <Title order={3} c={accent.secondary}>
+              Import from {label}
+            </Title>
           </Group>
           <Group gap="sm" wrap="nowrap">
             <ThemeToggle />
-            <Button
-              component="a"
-              href={appUrl('/projects')}
-              variant="subtle"
-              color="gray"
-              leftSection={<Icon icon="mdi:arrow-left" width={16} />}
-            >
-              Back to Projects
-            </Button>
+            {back('subtle')}
           </Group>
         </Group>
       </AppShell.Header>
@@ -484,7 +610,7 @@ const LabImportPage: React.FC = () => {
       </AppShell.Navbar>
       <AppShell.Main>
         <Container size="xl" px={0}>
-          {content}
+          {body}
         </Container>
       </AppShell.Main>
     </AppShell>

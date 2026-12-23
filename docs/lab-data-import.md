@@ -32,12 +32,20 @@ DEPICTIO_LAB_DATA_PLATFORMS='[{"id": "labid", "label": "LabID", "url": "https://
 ## Use it
 
 1. On **Projects**, open the menu next to **New project** and choose **Import from LabID**.
+
+   ![The menu next to New project](images/lab-data-import/menu.webp)
 2. Paste your LabID token. Imports you have not made a project from are listed above it.
+
+   ![Connecting with a token](images/lab-data-import/connect.webp)
 3. Choose a study, a project or a collection, tick files, and copy them.
+
+   ![Choosing the files of a study](images/lab-data-import/files.webp)
 4. The Project Builder opens on the copy. The project it creates is private.
 
 Later, **Project settings > Data refresh** has **Look for new files**. It copies what is new
 or changed. Refresh the data afterwards to use it. Files removed from the platform are kept.
+
+![Pulling new files into a project](images/lab-data-import/pull.webp)
 
 ## What to know
 
@@ -58,6 +66,9 @@ or changed. Refresh the data afterwards to use it. Files removed from the platfo
 - A changed file is recognised by its checksum, or by its size when there is no checksum.
 
 ## In the code
+
+The page uses LabID's own mark (`viewer/public/logos/labid.png`, from the MIT-licensed LabID UI) and its
+glyph for each kind of object: `viewer/src/projects/labData/LabIcons.tsx`.
 
 `depictio/api/v1/services/lab_data/`: `source.py` (what a platform must answer), `labid.py`,
 `store.py` (imports and who reads them), `importer.py` (the copy). Another platform is a

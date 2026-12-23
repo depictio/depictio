@@ -1,5 +1,6 @@
 import React from 'react';
 import { PasswordInput } from '@mantine/core';
+import { Icon } from '@iconify/react';
 
 /** The user's own token. Held by the page while it is open, stored nowhere. */
 export const LabTokenInput: React.FC<{
@@ -11,6 +12,7 @@ export const LabTokenInput: React.FC<{
   <PasswordInput
     label={`${label} token`}
     description="Used for this import only. Depictio does not keep it."
+    leftSection={<Icon icon="mdi:key-outline" width={16} />}
     value={value}
     onChange={(event) => onChange(event.currentTarget.value)}
     disabled={disabled}

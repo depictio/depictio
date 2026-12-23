@@ -1,28 +1,54 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Anchor, Button, Divider, Group, Stack, Text } from '@mantine/core';
+import { Alert, Button, Divider, Group, Stack } from '@mantine/core';
+import { Icon } from '@iconify/react';
 import { checkLabImport, listProjectLabImports, pullLabImport } from 'depictio-react-core';
 import type { LabImport, LabImportChanges } from 'depictio-react-core';
 
 import { useServerInfo } from '../../hooks/useServerInfo';
 import { plural } from '../fromRun/plural';
+import { CardHead, IconLine, LabIDLogo, SCOPE_KINDS } from './LabIcons';
 import { LabImportProgress } from './LabImportProgress';
 import { LabTokenInput } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
 
-function changesText(changes: LabImportChanges): string {
-  const parts = [
-    changes.new && `${changes.new} new`,
-    changes.changed && `${changes.changed} changed`,
-    changes.remaining && `${changes.remaining} not copied last time`,
-  ].filter(Boolean);
-  const found = parts.length ? `Files to copy: ${parts.join(', ')}.` : 'Nothing new.';
-  const notes = [
-    changes.missing && `${plural(changes.missing, 'file')} no longer there: the copy is kept.`,
-    changes.outside &&
-      `${plural(changes.outside, 'new file')} in other folders: after the refresh, check that your collections include them.`,
-  ].filter(Boolean);
-  return [found, ...notes].join(' ');
-}
+/** What a look at the platform found, one line per kind of change. */
+const Changes: React.FC<{ changes: LabImportChanges }> = ({ changes }) => {
+  const { new: added, changed, remaining, missing, outside } = changes;
+  return (
+    <Stack gap="xs" data-testid="lab-pull-changes">
+      {added + changed + remaining === 0 && (
+        <IconLine icon="mdi:check-circle-outline" color="green" title="Nothing new" />
+      )}
+      {added > 0 && (
+        <IconLine icon="mdi:file-plus-outline" title={plural(added, 'new file')}>
+          {outside > 0 &&
+            `${outside} in other folders: after the refresh, check that your collections include them.`}
+        </IconLine>
+      )}
+      {changed > 0 && (
+        <IconLine icon="mdi:file-sync-outline" color="blue" title={plural(changed, 'changed file')}>
+          The new version replaces the copy.
+        </IconLine>
+      )}
+      {remaining > 0 && (
+        <IconLine
+          icon="mdi:file-clock-outline"
+          color="orange"
+          title={`${plural(remaining, 'file')} not copied last time`}
+        />
+      )}
+      {missing > 0 && (
+        <IconLine
+          icon="mdi:file-remove-outline"
+          color="gray"
+          title={`${plural(missing, 'file')} no longer there`}
+        >
+          The copy is kept.
+        </IconLine>
+      )}
+    </Stack>
+  );
+};
 
 const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
   const [current, setCurrent] = useState(initial);
@@ -61,30 +87,44 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
 
   return (
     <Stack gap="sm" data-testid="lab-pull">
-      <div>
-        <Text fw={600}>Imported from {current.scope_name}</Text>
-        {current.web_url && (
-          <Anchor href={current.web_url} target="_blank" rel="noreferrer" size="sm">
-            Open the source
-          </Anchor>
-        )}
-      </div>
+      <CardHead
+        mark={<LabIDLogo size={30} />}
+        title="Pull from LabID"
+        subtitle={`${SCOPE_KINDS[current.scope_kind].one}: ${current.scope_name}`}
+        right={
+          current.web_url && (
+            <Button
+              component="a"
+              href={current.web_url}
+              target="_blank"
+              rel="noreferrer"
+              size="xs"
+              variant="subtle"
+              color="gray"
+              rightSection={<Icon icon="mdi:open-in-new" width={14} />}
+            >
+              Open in LabID
+            </Button>
+          )
+        }
+      />
       {(running || pulled || current.status === 'incomplete') && (
         <LabImportProgress current={current} pollError={pollError} />
       )}
       {pulled && current.status === 'ready' && (
-        <Alert color="teal">The files are copied. Refresh the data below to use them.</Alert>
+        <Alert variant="light" color="green" icon={<Icon icon="mdi:check-circle-outline" width={18} />}>The files are copied. Refresh the data below to use them.</Alert>
       )}
       <LabTokenInput label="LabID" value={token} onChange={setToken} disabled={running} />
       {error && (
-        <Alert color="red" role="alert">
+        <Alert variant="light" color="red" role="alert" icon={<Icon icon="mdi:alert-circle-outline" width={18} />}>
           {error}
         </Alert>
       )}
-      {changes && <Text size="sm">{changesText(changes)}</Text>}
+      {changes && <Changes changes={changes} />}
       <Group>
         <Button
           variant="default"
+          leftSection={<Icon icon="mdi:magnify" width={16} />}
           onClick={check}
           loading={busy && !changes}
           disabled={!token.trim() || running}
@@ -93,7 +133,7 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
           Look for new files
         </Button>
         {toCopy > 0 && (
-          <Button onClick={pull} loading={busy} disabled={running} data-testid="lab-pull-run">
+          <Button leftSection={<Icon icon="mdi:tray-arrow-down" width={16} />} onClick={pull} loading={busy} disabled={running} data-testid="lab-pull-run">
             Copy {plural(toCopy, 'file')}
           </Button>
         )}

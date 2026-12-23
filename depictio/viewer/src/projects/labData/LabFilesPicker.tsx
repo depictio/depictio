@@ -3,8 +3,10 @@ import { Badge, Button, Checkbox, Group, ScrollArea, Stack, Table, Text, TextInp
 import { Icon } from '@iconify/react';
 import type { LabFile } from 'depictio-react-core';
 
+import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
-import { fileKind, formatSize } from './format';
+import { fileKind } from './format';
+import { EmptyNote, LightIcon, fileLook } from './LabIcons';
 
 const SHOWN = 200;
 
@@ -63,7 +65,8 @@ export const LabFilesPicker: React.FC<{
         <Group gap={6} data-testid="lab-file-kinds">
           <Button
             size="compact-xs"
-            variant={kind === null ? 'filled' : 'default'}
+            variant={kind === null ? 'light' : 'default'}
+            leftSection={<Icon icon="mdi:file-multiple-outline" width={14} />}
             onClick={() => setKind(null)}
             aria-pressed={kind === null}
           >
@@ -73,7 +76,8 @@ export const LabFilesPicker: React.FC<{
             <Button
               key={name}
               size="compact-xs"
-              variant={kind === name ? 'filled' : 'default'}
+              variant={kind === name ? 'light' : 'default'}
+              leftSection={<Icon icon={fileLook(name).icon} width={14} />}
               onClick={() => setKind(kind === name ? null : name)}
               aria-pressed={kind === name}
             >
@@ -90,7 +94,7 @@ export const LabFilesPicker: React.FC<{
         label={`Select ${matching.length === files.length ? 'all' : 'the matching'} files (${selectable.length})`}
         data-testid="lab-select-all"
       />
-      <ScrollArea.Autosize mah="calc(100dvh - 440px)" mih={160}>
+      <ScrollArea.Autosize mah="calc(100dvh - 520px)" mih={220}>
         <Table highlightOnHover verticalSpacing={6} stickyHeader>
           <Table.Thead>
             <Table.Tr>
@@ -112,9 +116,12 @@ export const LabFilesPicker: React.FC<{
                   />
                 </Table.Td>
                 <Table.Td>
-                  <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                    {file.path}
-                  </Text>
+                  <Group gap="xs" wrap="nowrap">
+                    <LightIcon {...fileLook(file.path)} size="sm" width={14} />
+                    <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                      {file.path}
+                    </Text>
+                  </Group>
                 </Table.Td>
                 <Table.Td>
                   <Text size="sm" c="dimmed">
@@ -124,10 +131,10 @@ export const LabFilesPicker: React.FC<{
                 <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
                   {tooLarge(file) ? (
                     <Badge color="orange" variant="light" tt="none">
-                      {formatSize(file.size)}: too large
+                      {fileSize(file.size)}: too large
                     </Badge>
                   ) : (
-                    <Text size="sm">{formatSize(file.size)}</Text>
+                    <Text size="sm">{fileSize(file.size) ?? 'unknown'}</Text>
                   )}
                 </Table.Td>
               </Table.Tr>
@@ -135,9 +142,7 @@ export const LabFilesPicker: React.FC<{
           </Table.Tbody>
         </Table>
         {matching.length === 0 && (
-          <Text size="sm" c="dimmed" p="md" ta="center">
-            No file matches.
-          </Text>
+          <EmptyNote icon="mdi:file-search-outline">No file matches.</EmptyNote>
         )}
       </ScrollArea.Autosize>
       {matching.length > SHOWN && (

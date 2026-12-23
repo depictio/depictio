@@ -1,9 +1,10 @@
 import React from 'react';
-import { ActionIcon, Menu } from '@mantine/core';
+import { ActionIcon, Menu, Text } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { appUrl } from 'depictio-react-core';
 
 import { useServerInfo } from '../../hooks/useServerInfo';
+import { LabIDLogo } from './LabIcons';
 import { LAB_IMPORT_ROUTE } from './route';
 
 /** The other ways to start a project, next to "New project". Only shown where
@@ -33,10 +34,13 @@ export const LabImportMenu: React.FC<{
         <Menu.Item
           component="a"
           href={appUrl(LAB_IMPORT_ROUTE)}
-          leftSection={<Icon icon="mdi:flask-outline" width={18} />}
+          leftSection={<LabIDLogo size={26} />}
           data-testid="projects-lab-import"
         >
           Import from LabID
+          <Text size="xs" c="dimmed">
+            Copy files from a study or a project
+          </Text>
         </Menu.Item>
       </Menu.Dropdown>
     </Menu>
