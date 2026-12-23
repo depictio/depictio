@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Divider, Group, Stack } from '@mantine/core';
+import { Alert, Button, Divider, Group, SimpleGrid, Stack } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { checkLabImport, listLabPlatforms, listProjectLabImports, pullLabImport } from 'depictio-react-core';
 import type { LabImport, LabImportChanges, LabPlatform } from 'depictio-react-core';
 
 import { useServerInfo } from '../../hooks/useServerInfo';
+import { formatDate } from '../../lib/datetime';
+import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { CardHead, IconLine, LabIDLogo, SCOPE_KINDS } from './LabIcons';
 import { LabImportProgress } from './LabImportProgress';
+import { Fact } from './LabScopeDetails';
 import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
 
@@ -114,6 +117,24 @@ const OneImport: React.FC<{ initial: LabImport; platform: LabPlatform | null }> 
           )
         }
       />
+      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md" data-testid="lab-pull-facts">
+        {current.scope_parent && (
+          <Fact icon={SCOPE_KINDS.project.icon} name="Project">
+            {current.scope_parent}
+          </Fact>
+        )}
+        {current.scope_lab && (
+          <Fact icon="mdi:account-group-outline" name="Lab">
+            {current.scope_lab}
+          </Fact>
+        )}
+        <Fact icon="mdi:calendar-import-outline" name="Imported">
+          {formatDate(current.created_at)}
+        </Fact>
+        <Fact icon="mdi:file-multiple-outline" name="Files">
+          {current.copied_count} ({fileSize(current.total_bytes)})
+        </Fact>
+      </SimpleGrid>
       {(running || pulled || current.status === 'incomplete') && (
         <LabImportProgress current={current} pollError={pollError} />
       )}

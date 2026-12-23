@@ -598,6 +598,19 @@ def test_the_studies_of_a_project_leave_out_its_namesake(world):
     assert {i["id"] for i in browse(world, project_id=OTHER_PROJECT)} == {OTHER_STUDY}
 
 
+def test_datasets_describe_their_files(world):
+    scope = {"platform": "labid", "kind": "study", "scope_id": STUDY}
+    datasets = post(world, "datasets", **scope).json()
+    by_id = {d["id"]: {x["name"]: x["value"] for x in d["details"]} for d in datasets}
+    first = next(file for file in listed(world) if file["path"].startswith("UNIT001"))
+    assert first["format"] in ("TSV", "TXT")
+    said = by_id[first["dataset_ids"][0]]
+    assert said["Sample"] == "Sample A"
+    assert said["Cell line"] == "LINE-1"
+    assert "Workflow" not in said and "QC" not in said  # nothing said of them
+    assert post(world, "datasets", **{**scope, "scope_id": EMPTY_STUDY}).json() == []
+
+
 def test_an_address_or_an_id_finds_its_record_whatever_the_tab(world):
     pasted = f"https://labid.example.org/core/study/{OTHER_STUDY}"
     # Neither the tab nor the "mine" filter hides what was asked for by name.

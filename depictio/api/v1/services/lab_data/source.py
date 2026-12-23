@@ -79,8 +79,18 @@ class LabFile:
     size: int | None = None
     checksum: str = ""
     modified: str = ""
+    format: str = ""
     datasets: list[str] = field(default_factory=list)
     dataset_ids: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class LabDataset:
+    """What the platform says of a dataset, as (name, value) to show in columns."""
+
+    id: str
+    name: str
+    details: list[tuple[str, str]] = field(default_factory=list)
 
 
 class LabDataSource(Protocol):
@@ -109,6 +119,10 @@ class LabDataSource(Protocol):
         """Every readable file of ``scope``; refuses past ``limit`` rather than cutting."""
         ...
 
+    def list_datasets(self, scope: LabScope, limit: int) -> list[LabDataset]:
+        """The datasets of ``scope``, ``limit`` at most: they only describe its files."""
+        ...
+
     def open_file(self, file_id: str) -> AbstractContextManager[Iterator[bytes]]: ...
 
     def web_url(self, scope: LabScope) -> str | None: ...
@@ -118,6 +132,7 @@ __all__ = [
     "LabAccount",
     "LabDataError",
     "LabDataSource",
+    "LabDataset",
     "LabFile",
     "LabFileUnavailable",
     "LabScope",

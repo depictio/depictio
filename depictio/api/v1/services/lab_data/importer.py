@@ -236,6 +236,7 @@ def create_import(
             "name": scope.name,
             "description": scope.description,
             "lab": scope.lab,
+            "parent": scope.parent,
         },
         # Whether the projects made from it are shown to the scope's lab.
         "share_with_lab": False,

@@ -39,7 +39,9 @@ DEPICTIO_LAB_DATA_PLATFORMS='[{"id": "labid", "label": "LabID", "url": "https://
 
    ![Connecting with a token](images/lab-data-import/connect.webp)
 3. Choose a study, a project or a collection, tick files, and copy them. Its owner, lab, project,
-   dates, ID and LabID annotations are shown above the files.
+   dates, ID and LabID annotations are shown above the files, and **Metadata** folds them away.
+   **Columns** adds what LabID says of each file's dataset (sample, assay, QC, annotations) to the
+   table. Every column sorts, and the search covers them all, shown or not.
 
    ![Choosing the files of a study](images/lab-data-import/files.webp)
 4. The Project Builder opens on the copy. The project it creates is private. If you are in a

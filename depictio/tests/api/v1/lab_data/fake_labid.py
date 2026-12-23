@@ -179,12 +179,43 @@ def build_app(lab: FakeLabID) -> FastAPI:
                 status={"value": f.status, "label": f.status},
                 removed_date=None,
                 filesize=len(f.content),
+                readtype="",
+                contenttype="TSV" if ".txt" in f.path else "TXT",
                 checksum=hashlib.md5(f.content).hexdigest() if f.checksum is None else f.checksum,
                 modified="2026-12-22T21:55:15.368616+01:00",
                 datasets=[_ref(f.dataset, "dataset")],
                 download_url="https://x/download/" if lab.downloads_on else "disabled",
             )
             for f in sorted(lab.files, key=lambda f: f.id)
+        ]
+        return page_of(request, records)
+
+    @app.get(api + "/data_management/datasets/")
+    def datasets(request: Request):
+        if request.query_params.get("study_id") == EMPTY_STUDY:
+            return page_of(request, [])
+        names = sorted({f.dataset for f in lab.files})
+        records = [
+            {
+                **wrap(
+                    id=make_id(name),
+                    name={"id": make_id(name), "name": name, "model_type": "DEFAULT"},
+                    description="",
+                    qc={"value": "PASS", "label": "Pass"} if i % 5 else {"value": "", "label": ""},
+                    dataset_type={"value": "RAW", "label": "Raw"},
+                    assay=_ref(f"Strand-seq run {i // 6 + 1}", "assay"),
+                    parent_samples=[_ref(f"Sample {chr(65 + i % 3)}", "sample")],
+                    workflow={},
+                    owner=ME if i % 2 else COLLEAGUE,
+                    owned_by=MY_LAB,
+                    created=f"2026-11-{i % 28 + 1:02d}T10:00:00.000000+01:00",
+                ),
+                **annotate(
+                    "Cell line", {"value": f"LINE-{i % 4 + 1}", "label": f"LINE-{i % 4 + 1}"}
+                ),
+                **annotate("Passage", i % 9 + 3),
+            }
+            for i, name in enumerate(names)
         ]
         return page_of(request, records)
 
@@ -219,7 +250,7 @@ def build_app(lab: FakeLabID) -> FastAPI:
         def kept(record: dict[str, Any]) -> bool:
             value = {key: entry["value"] for key, entry in record.items()}
             return (
-                asked.get("search", "").lower() in value["name"]["name"].lower()
+                asked.get("query", "").lower() in value["name"]["name"].lower()
                 and asked.get("owner") in (None, value["owner"]["username"])
                 and ("owned_by" not in asked or value["owned_by"]["name"] in asked["owned_by"])
                 and asked.get("project") in (None, (value.get("project") or {}).get("name"))

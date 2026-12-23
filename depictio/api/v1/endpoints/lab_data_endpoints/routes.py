@@ -127,7 +127,15 @@ class FileOut(BaseModel):
     path: str
     size: int | None
     modified: str
+    format: str
     datasets: list[str]
+    dataset_ids: list[str]
+
+
+class DatasetOut(BaseModel):
+    id: str
+    name: str
+    details: list[DetailOut]
 
 
 class FilesOut(BaseModel):
@@ -151,6 +159,9 @@ class ImportOut(BaseModel):
     scope_kind: ScopeKind
     scope_name: str
     scope_description: str
+    scope_lab: str | None
+    scope_parent: str | None
+    created_at: datetime
     web_url: str | None
     status: Literal["running", "ready", "incomplete"]
     error: str | None
@@ -219,6 +230,9 @@ def _import_out(doc: dict[str, Any]) -> ImportOut:
         scope_kind=scope["kind"],
         scope_name=scope["name"],
         scope_description=scope["description"],
+        scope_lab=scope.get("lab"),
+        scope_parent=scope.get("parent"),
+        created_at=doc["created_at"],
         web_url=doc.get("web_url"),
         lab_group=group["name"] if group else None,
         share_with_lab=bool(doc.get("share_with_lab")),
@@ -347,7 +361,9 @@ async def post_files(body: ScopeIn, user=Depends(lab_data_user)):
                 path=importer.relative_path(file, bases),
                 size=file.size,
                 modified=file.modified,
+                format=file.format,
                 datasets=file.datasets,
+                dataset_ids=file.dataset_ids,
             )
             for file in files
         ]
@@ -356,6 +372,32 @@ async def post_files(body: ScopeIn, user=Depends(lab_data_user)):
             max_file_bytes=settings.lab_data.max_file_bytes,
             max_import_bytes=settings.lab_data.max_import_bytes,
         )
+
+    return await _run(run)
+
+
+@lab_data_router.post("/datasets", response_model=list[DatasetOut])
+async def post_datasets(body: ScopeIn, user=Depends(lab_data_user)):
+    """What the platform says of the datasets the files belong to.
+
+    Apart from ``/files``, which does not wait for it.
+    """
+
+    def run() -> list[DatasetOut]:
+        with (
+            _token(body, body.platform, user) as token,
+            importer.connect(body.platform, token) as source,
+        ):
+            scope = source.get_scope(body.kind, body.scope_id)
+            datasets = source.list_datasets(scope, settings.lab_data.max_files)
+        return [
+            DatasetOut(
+                id=dataset.id,
+                name=dataset.name,
+                details=[DetailOut(name=n, value=v) for n, v in dataset.details],
+            )
+            for dataset in datasets
+        ]
 
     return await _run(run)
 

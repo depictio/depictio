@@ -4171,7 +4171,16 @@ export interface LabFile {
   path: string;
   size: number | null;
   modified: string;
+  format: string;
   datasets: string[];
+  dataset_ids: string[];
+}
+
+export interface LabDataset {
+  id: string;
+  name: string;
+  /** Sample, assay, QC, annotations: what the platform says of it. */
+  details: { name: string; value: string }[];
 }
 
 export interface LabFileListing {
@@ -4186,6 +4195,9 @@ export interface LabImport {
   scope_kind: LabScopeKind;
   scope_name: string;
   scope_description: string;
+  scope_lab: string | null;
+  scope_parent: string | null;
+  created_at: string;
   web_url: string | null;
   status: 'running' | 'ready' | 'incomplete';
   error: string | null;
@@ -4252,6 +4264,13 @@ export function listLabFiles(
   signal?: AbortSignal,
 ): Promise<LabFileListing> {
   return postLabData('files', scope, 'Failed to list the files', signal);
+}
+
+export function listLabDatasets(
+  scope: { platform: string; token: string; kind: LabScopeKind; scope_id: string },
+  signal?: AbortSignal,
+): Promise<LabDataset[]> {
+  return postLabData('datasets', scope, 'Failed to read the datasets', signal);
 }
 
 export function startLabImport(request: {

@@ -682,6 +682,7 @@ export {
   listLabPlatforms,
   browseLabData,
   listLabFiles,
+  listLabDatasets,
   startLabImport,
   getLabImport,
   listProjectLabImports,
@@ -2085,6 +2086,7 @@ export type {
   LabPlatform,
   LabScope,
   LabScopeKind,
+  LabDataset,
   LabScopePage,
   LabWhose,
 } from './api';

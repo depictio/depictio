@@ -21,8 +21,9 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
-import { browseLabData, listLabFiles, startLabImport } from 'depictio-react-core';
+import { browseLabData, listLabDatasets, listLabFiles, startLabImport } from 'depictio-react-core';
 import type {
+  LabDataset,
   LabFileListing,
   LabImport,
   LabPlatform,
@@ -65,6 +66,7 @@ export const LabBrowser: React.FC<{
   const [scopesError, setScopesError] = useState<string | null>(null);
   const [scope, setScope] = useState<LabScope | null>(null);
   const [listing, setListing] = useState<LabFileListing | null>(null);
+  const [datasets, setDatasets] = useState<LabDataset[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
@@ -91,13 +93,21 @@ export const LabBrowser: React.FC<{
 
   useEffect(() => {
     setListing(null);
+    setDatasets(null);
     setFilesError(null);
     setStartError(null);
     setSelected(new Set());
     if (!scope) return undefined;
     const abort = new AbortController();
-    listLabFiles({ platform: platform.id, token, kind: scope.kind, scope_id: scope.id }, abort.signal)
-      .then(setListing)
+    const asked = { platform: platform.id, token, kind: scope.kind, scope_id: scope.id };
+    listLabFiles(asked, abort.signal)
+      .then((files) => {
+        setListing(files);
+        // Only for files that can be listed: more columns, once they are there.
+        listLabDatasets(asked, abort.signal)
+          .then(setDatasets)
+          .catch(() => !abort.signal.aborted && setDatasets([]));
+      })
       .catch((err: Error) => {
         if (!abort.signal.aborted) setFilesError(err.message);
       });
@@ -330,6 +340,7 @@ export const LabBrowser: React.FC<{
                   <LabFilesPicker
                     key={scope.id}
                     files={listing.files}
+                    datasets={datasets}
                     selected={selected}
                     onChange={setSelected}
                     maxFileBytes={listing.max_file_bytes}

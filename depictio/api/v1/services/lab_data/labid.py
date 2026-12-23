@@ -23,6 +23,7 @@ from depictio.api.v1.configs.settings_models import LabDataPlatform
 from .source import (
     LabAccount,
     LabDataError,
+    LabDataset,
     LabFile,
     LabFileUnavailable,
     LabScope,
@@ -42,12 +43,26 @@ _SCOPE_FILTERS: dict[ScopeKind, str] = {
     "collection": "datasetcollection_id",
 }
 _FILES = "data_management/datafilecopies/"
+_DATASETS = "data_management/datasets/"
 #: Fields shown under a name of ours; annotations keep the name LabID gives them.
 _DETAILS = {"design": "Design", "pubmed_id": "PubMed", "contributors": "Contributors"}
+_DATASET_DETAILS = {
+    "parent_samples": "Sample",
+    "assay": "Assay",
+    "dataset_type": "Dataset type",
+    "qc": "QC",
+    "workflow": "Workflow",
+    "workflowrun": "Workflow run",
+    "owner": "Owner",
+    "owned_by": "Lab",
+    "created": "Created",
+    "description": "Description",
+}
 _ANNOTATIONS = ("annotationtype", "custompropertytype")
 _ANY_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SCOPES_PER_PAGE = 50
 FILES_PER_PAGE = 500
+DATASETS_PER_PAGE = 200
 _CHUNK = 1024 * 1024
 
 
@@ -110,9 +125,9 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _details(record: dict[str, Any]) -> list[tuple[str, str]]:
-    """The fields of ``_DETAILS`` and the annotations that hold something."""
-    found = [(label, _text(_value(record, key))) for key, label in _DETAILS.items()]
+def _details(record: dict[str, Any], fields: dict[str, str]) -> list[tuple[str, str]]:
+    """The named ``fields`` and the annotations that hold something."""
+    found = [(label, _text(_value(record, key))) for key, label in fields.items()]
     for raw in record.values():
         if isinstance(raw, dict) and raw.get("category") in _ANNOTATIONS:
             found.append((str(raw.get("name") or ""), _text(raw.get("value"))))
@@ -217,7 +232,7 @@ class LabIDSource:
                 if isinstance(studies, list)
                 else None
             ),
-            details=_details(record),
+            details=_details(record, _DETAILS),
         )
 
     def account(self) -> LabAccount:
@@ -267,7 +282,8 @@ class LabIDSource:
             "ordering": "-modified",
         }
         if search.strip():
-            params["search"] = search.strip()
+            # LabID ignores "search" and "name__icontains" without an error.
+            params["query"] = search.strip()
         if project_id and kind == "study":
             # LabID filters studies by the project's name, which two labs can share.
             params["project"] = self.get_scope("project", project_id).name
@@ -333,6 +349,29 @@ class LabIDSource:
                 return list(files.values())
             page += 1
 
+    def list_datasets(self, scope: LabScope, limit: int) -> list[LabDataset]:
+        datasets: dict[str, LabDataset] = {}
+        page = 1
+        while True:
+            body = self._get(
+                _DATASETS,
+                {
+                    _SCOPE_FILTERS[scope.kind]: _uuid(scope.id),
+                    "deleted": "false",
+                    "ordering": "id",
+                    "page": page,
+                    "page_size": DATASETS_PER_PAGE,
+                },
+            )
+            for record in body.get("results") or []:
+                dataset_id = str(_value(record, "id", ""))
+                datasets[dataset_id] = LabDataset(
+                    dataset_id, _name(record), _details(record, _DATASET_DETAILS)
+                )
+            if page >= int(body.get("total_pages") or 1) or len(datasets) >= limit:
+                return list(datasets.values())[:limit]
+            page += 1
+
     @staticmethod
     def _file(record: dict[str, Any]) -> LabFile | None:
         """The file of a record, or None for one that is not on line now."""
@@ -350,6 +389,7 @@ class LabIDSource:
             size=size if isinstance(size, int) else None,
             checksum=str(_value(record, "checksum", "")),
             modified=str(_value(record, "modified", "")),
+            format=_text(_value(record, "readtype")) or _text(_value(record, "contenttype")),
             datasets=[str(d.get("name") or "") for d in datasets],
             dataset_ids=[str(d.get("id") or "") for d in datasets],
         )
