@@ -271,17 +271,21 @@ def start_lab_data_storage() -> None:
     """Indexes of the lab data imports, and clean-up of the abandoned ones. Never fails boot.
 
     Runs on every boot (#1482). Concurrent workers need no lock: an import is
-    marked in one step before it is deleted.
+    marked in one step before it is deleted. Each step runs whatever became of
+    the others.
     """
-    try:
-        from depictio.api.v1.services.lab_data import connections, store
+    from depictio.api.v1.services.lab_data import connections, store
 
-        connections.clean_up()
-        connections.ensure_indexes()
-        store.ensure_lab_import_indexes()
-        store.drop_abandoned()
-    except Exception as exc:
-        logger.warning(f"Worker {WORKER_ID}: Lab data setup failed: {exc}")
+    for step in (
+        connections.clean_up,
+        connections.ensure_indexes,
+        store.ensure_lab_import_indexes,
+        store.drop_abandoned,
+    ):
+        try:
+            step()
+        except Exception as exc:
+            logger.warning(f"Worker {WORKER_ID}: Lab data setup failed: {exc}")
 
 
 def start_migration_recovery() -> None:
