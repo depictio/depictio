@@ -91,6 +91,8 @@ Where the instance allows it, **Profile > Connected platforms** keeps the token,
   from it, and an editor can pull into it only if they can edit every project that uses it. It is deleted with its last project.
 - **Provenance.** The `lab_imports` collection keeps, for each file, its platform id,
   datasets, checksum and date.
+- **Backups.** An instance backup holds the `lab_imports` records, not the copied files (they stay
+  in the bucket) and never the tokens.
 - **Refresh.** Refused while a copy runs, so a table never mixes two versions of the files.
 - **Not supported:** adding a run to an existing project from an import.
 - **Not copied:** folders (OME-Zarr), and files the platform does not have on line.

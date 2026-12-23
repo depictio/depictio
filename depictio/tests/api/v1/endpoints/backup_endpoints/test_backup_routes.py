@@ -10,6 +10,7 @@ import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
+from depictio.api.v1.endpoints.backup_endpoints import routes as backup_routes
 from depictio.api.v1.endpoints.backup_endpoints.routes import (
     _compute_file_sha256,
     _subtract_months,
@@ -47,6 +48,14 @@ def _write_backup(backup_dir, backup_id, data, with_sidecar=True, metadata=None)
         digest = _compute_file_sha256(str(backup_path))
         (backup_dir / f"{filename}.sha256").write_text(f"{digest}  {filename}\n")
     return backup_path
+
+
+@pytest.fixture(autouse=True)
+def lab_imports():
+    """No lab data import, and no MongoDB to read them from."""
+    with patch.object(backup_routes, "lab_imports_collection") as collection:
+        collection.find.return_value = []
+        yield collection
 
 
 @pytest.fixture
@@ -286,6 +295,8 @@ class TestBackupEndpoints:
             assert "collections_backed_up" in response_data
             # Per-project storage credentials travel with the project data.
             assert "project_storage_configs" in response_data["collections_backed_up"]
+            assert "lab_imports" in response_data["collections_backed_up"]
+            assert "lab_connections" not in response_data["collections_backed_up"]
             assert "backup_id" in response_data
             assert response_data["total_documents"] >= 0
 
@@ -941,6 +952,25 @@ class TestRestoreDashboardVersions:
         stamp = doc["data_collections"][0]
         assert stamp["dc_id"] == self.DC
         assert stamp["delta_commit_timestamp"] == datetime(2026, 2, 28, 9, tzinfo=timezone.utc)
+
+
+class TestRestoreLabImports:
+    """An import finds its owner and its projects by ObjectId, and ages by its dates."""
+
+    def test_the_types_of_an_import_survive_a_round_trip(self):
+        doc = {
+            "_id": "0123456789abcdef01234567",
+            "owner_id": ObjectId(),
+            "project_ids": [ObjectId()],
+            "scope": {"kind": "study", "id": "aaaaaaaaaaaaaaaaaaaaaaaa"},
+            "files": [{"id": "bbbbbbbbbbbbbbbbbbbbbbbb"}],
+            "created_at": datetime(2026, 12, 22, 10, tzinfo=timezone.utc),
+            "updated_at": datetime(2026, 12, 22, 11, 0, 0, 123000, tzinfo=timezone.utc),
+        }
+        stored = json.loads(
+            json.dumps(backup_routes._convert_complex_objects_to_strings(doc), default=str)
+        )
+        assert backup_routes._STRING_ID_RESTORERS["lab_imports"](stored) == doc
 
 
 class TestBackupKeepsOnlyVersionsWorthKeeping:

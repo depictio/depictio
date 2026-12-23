@@ -27,6 +27,7 @@ from depictio.api.v1.db import (
     groups_collection,
     initialization_collection,
     instance_settings_collection,
+    lab_imports_collection,
     project_storage_collection,
     projects_collection,
     runs_collection,
@@ -623,6 +624,11 @@ async def _create_mongodb_backup(created_by: str, *, automatic: bool = False) ->
         # Ciphertext plus that key equals the plaintext, so treat backup files as
         # credential-bearing.
         "project_storage_configs": {"collection": project_storage_collection, "exclude_filter": {}},
+        # Where the files of a project imported from a lab platform come from,
+        # and who may read them: without it, that project can no longer be
+        # refreshed. The copied files stay in the bucket. The tokens
+        # ('lab_connections') are left out on purpose.
+        "lab_imports": {"collection": lab_imports_collection, "exclude_filter": {}},
     }
 
     # First, get list of temporary user IDs to exclude their resources
@@ -1396,6 +1402,21 @@ def _restore_user_avatar(doc: dict) -> dict:
     return _with_parsed_datetimes(_restore_own_id(doc), ("updated_at",))
 
 
+def _restore_lab_import(doc: dict) -> dict:
+    """Re-hydrate a lab data import: its owner, its projects and its dates.
+
+    Its own ``_id`` and the platform's identifiers are strings, whatever they
+    look like.
+    """
+    restored = _with_parsed_datetimes(doc, ("created_at", "updated_at"))
+    if ObjectId.is_valid(str(doc.get("owner_id"))):
+        restored["owner_id"] = ObjectId(str(doc["owner_id"]))
+    restored["project_ids"] = [
+        ObjectId(str(pid)) for pid in doc.get("project_ids") or [] if ObjectId.is_valid(str(pid))
+    ]
+    return restored
+
+
 def _with_parsed_datetimes(doc: dict, keys: tuple[str, ...]) -> dict:
     """``doc`` with each of ``keys`` it holds parsed back into a datetime."""
     return {**doc, **{key: _parse_backup_datetime(doc[key]) for key in keys if key in doc}}
@@ -1410,6 +1431,7 @@ _STRING_ID_RESTORERS: dict[str, Callable[[dict], dict]] = {
     "dashboard_versions": _restore_dashboard_version,
     "dashboard_version_counters": _restore_own_id,
     "user_avatars": _restore_user_avatar,
+    "lab_imports": _restore_lab_import,
 }
 
 
@@ -1489,6 +1511,7 @@ async def restore_backup(
             # See the note in _create_mongodb_backup: the encrypted secret is
             # tied to the source instance's secrets key.
             "project_storage_configs": project_storage_collection,
+            "lab_imports": lab_imports_collection,
         }
 
         collections_to_restore = request.collections or list(data_section.keys())

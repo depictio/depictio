@@ -108,6 +108,19 @@ class ProjectStorageConfigBackupDoc(BaseModel):
     updated_at: str | None = None
 
 
+class LabImportBackupDoc(BaseModel):
+    """Files copied from a lab platform, as written by `services.lab_data.importer`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    owner_id: Any
+    project_ids: list[Any]
+    platform_id: str
+    scope: dict[str, Any]
+    files: list[dict[str, Any]]
+    status: str
+
+
 def validate_backup_file(backup_path: str) -> Dict[str, Any]:
     """
     Validate a backup file against Pydantic models.
@@ -167,6 +180,7 @@ def validate_backup_file(backup_path: str) -> Dict[str, Any]:
             "dashboard_versions": DashboardVersionBackupDoc,
             "dashboard_version_counters": DashboardVersionCounterBackupDoc,
             "project_storage_configs": ProjectStorageConfigBackupDoc,
+            "lab_imports": LabImportBackupDoc,
         }
 
         # Validate each collection
@@ -290,6 +304,7 @@ EXPECTED_BACKUP_COLLECTIONS = [
     "dashboard_versions",
     "dashboard_version_counters",
     "project_storage_configs",
+    "lab_imports",
 ]
 
 
@@ -333,6 +348,7 @@ def check_backup_collections_coverage() -> Dict[str, Any]:
             "dashboard_versions": DashboardVersionBackupDoc,
             "dashboard_version_counters": DashboardVersionCounterBackupDoc,
             "project_storage_configs": ProjectStorageConfigBackupDoc,
+            "lab_imports": LabImportBackupDoc,
         }
 
         # Check against expected collections
@@ -385,6 +401,9 @@ def check_backup_collections_coverage() -> Dict[str, Any]:
             # bundle in S3, which a MongoDB backup does not hold; a restored row
             # would only offer a download that no longer exists.
             "static_exports",
+            # Tokens of lab platforms kept in profiles: they can write there, so
+            # they never leave the instance. Their owners connect again.
+            "lab_connections",
         ]
         core_collections = {
             col
