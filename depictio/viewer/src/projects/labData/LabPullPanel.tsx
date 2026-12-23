@@ -26,7 +26,7 @@ const Changes: React.FC<{ changes: LabImportChanges }> = ({ changes }) => {
         </IconLine>
       )}
       {changed > 0 && (
-        <IconLine icon="mdi:file-sync-outline" color="blue" title={plural(changed, 'changed file')}>
+        <IconLine icon="mdi:file-sync-outline" title={plural(changed, 'changed file')}>
           The new version replaces the copy.
         </IconLine>
       )}

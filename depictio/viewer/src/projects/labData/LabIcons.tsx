@@ -1,8 +1,8 @@
 /**
  * How LabID looks here: its own mark, and the very glyphs of its interface
  * (Font Awesome solid: `getModelIconClasses` and `matchFileExtensionToIconClasses`
- * in labid-ui), as light icons in its blue. The page's actions keep
- * Depictio's colours.
+ * in labid-ui). An icon without a colour takes the page's own, teal on Projects;
+ * only the mark keeps LabID's blue.
  */
 import React from 'react';
 import { Group, Image, Stack, Text, ThemeIcon } from '@mantine/core';
@@ -10,8 +10,6 @@ import type { MantineSize } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { appUrl } from 'depictio-react-core';
 import type { LabScopeKind } from 'depictio-react-core';
-
-export const LAB_COLOR = 'blue';
 
 export const DATASET_ICON = 'fa6-solid:database';
 
@@ -48,7 +46,7 @@ export const LightIcon: React.FC<{
 export const ScopeIcon: React.FC<{ kind: LabScopeKind; size?: MantineSize | number; width?: number }> = ({
   kind,
   ...rest
-}) => <LightIcon icon={SCOPE_KINDS[kind].icon} color={LAB_COLOR} {...rest} />;
+}) => <LightIcon icon={SCOPE_KINDS[kind].icon} {...rest} />;
 
 const FILE_LOOKS: [RegExp, string, string | undefined][] = [
   [/\.(tsv|csv|txt|tab)(\.|$)/i, 'fa6-solid:file-csv', undefined],
@@ -116,7 +114,7 @@ export const CardHead: React.FC<{
 /** Nothing to show yet, and why. */
 export const EmptyNote: React.FC<{ icon: string; color?: string; children: React.ReactNode }> = ({
   icon,
-  color = 'gray',
+  color,
   children,
 }) => (
   <Stack align="center" gap="sm" py="xl">

@@ -56,7 +56,7 @@ import { BuilderStepper } from '../builder/BuilderStepper';
 import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { PROJECT_BUILDER_ROUTE } from '../builder/mode';
-import { CardHead, DATASET_ICON, EmptyNote, IconLine, LabIDLogo, LAB_COLOR, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
+import { CardHead, DATASET_ICON, EmptyNote, IconLine, LabIDLogo, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
 import { LabFilesPicker } from './LabFilesPicker';
 import { LabImportProgress } from './LabImportProgress';
 import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
@@ -219,7 +219,7 @@ const Browser: React.FC<{
               </Center>
             )}
             {scopes?.items.length === 0 && (
-              <EmptyNote icon={SCOPE_KINDS[kind].icon} color={LAB_COLOR}>
+              <EmptyNote icon={SCOPE_KINDS[kind].icon}>
                 Nothing found that your account can read.
               </EmptyNote>
             )}
@@ -274,7 +274,7 @@ const Browser: React.FC<{
       <Grid.Col span={{ base: 12, md: 7, xl: 8 }}>
         <Paper withBorder p="md">
           {!scope ? (
-            <EmptyNote icon="mdi:cursor-default-click-outline" color={LAB_COLOR}>
+            <EmptyNote icon="mdi:cursor-default-click-outline">
               Choose a study, a project or a collection to see its files.
             </EmptyNote>
           ) : (
@@ -473,7 +473,6 @@ const LabImportPage: React.FC = () => {
                 <Group key={entry.id} justify="space-between" wrap="nowrap">
                   <IconLine
                     icon={SCOPE_KINDS[entry.scope_kind].icon}
-                    color={LAB_COLOR}
                     title={entry.scope_name}
                   >
                     {entry.copied_count} of {plural(entry.file_count, 'file')} copied
@@ -518,13 +517,13 @@ const LabImportPage: React.FC = () => {
                 )
               }
             />
-            <IconLine icon="mdi:eye-outline" color={LAB_COLOR} title="Read only">
+            <IconLine icon="mdi:eye-outline" title="Read only">
               Nothing is changed on {platform?.label ?? 'the platform'}.
             </IconLine>
-            <IconLine icon="mdi:shield-key-outline" color={LAB_COLOR} title="Your own access">
+            <IconLine icon="mdi:shield-key-outline" title="Your own access">
               You only see what your account can read.
             </IconLine>
-            <IconLine icon="mdi:lock-outline" color={LAB_COLOR} title="A private project">
+            <IconLine icon="mdi:lock-outline" title="A private project">
               You choose later who can see it.
             </IconLine>
             {platforms.length > 1 && (
