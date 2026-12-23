@@ -679,6 +679,19 @@ export {
   previewRemoteUrl,
   findRunFolders,
   testRunStorage,
+  listLabPlatforms,
+  browseLabData,
+  listLabFiles,
+  listLabDatasets,
+  startLabImport,
+  getLabImport,
+  listProjectLabImports,
+  listOpenLabImports,
+  checkLabImport,
+  pullLabImport,
+  shareLabImport,
+  saveLabConnection,
+  deleteLabConnection,
   builderCapabilities,
   builderTracksManifest,
   builderWriteManifest,
@@ -2064,3 +2077,18 @@ export { COMPARE_TYPES, compareGroups, numericMeasures } from './compareFigure';
 export type { CompareGroup } from './compareFigure';
 export { fetchCompareFigure } from './api';
 export type { CompareFigureResponse, CompareType } from './api';
+
+export type {
+  LabFile,
+  LabFileListing,
+  LabImport,
+  LabImportChanges,
+  LabPlatform,
+  LabScope,
+  LabScopeKind,
+  LabDataset,
+  LabScopePage,
+  LabWhose,
+} from './api';
+
+export { forgetLabToken, keepLabToken, keptLabToken } from './labToken';

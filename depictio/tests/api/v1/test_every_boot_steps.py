@@ -28,6 +28,13 @@ _STEPS = (
         "start_comment_indexes",
         "depictio.api.v1.endpoints.comments_endpoints.indexes.ensure_comment_indexes",
     ),
+    ("start_lab_data_storage", "depictio.api.v1.services.lab_data.connections.clean_up"),
+    ("start_lab_data_storage", "depictio.api.v1.services.lab_data.connections.ensure_indexes"),
+    (
+        "start_lab_data_storage",
+        "depictio.api.v1.services.lab_data.store.ensure_lab_import_indexes",
+    ),
+    ("start_lab_data_storage", "depictio.api.v1.services.lab_data.store.drop_abandoned"),
     (
         "start_migration_recovery",
         "depictio.api.v1.services.migration_push.recover_interrupted_pushes",
@@ -51,6 +58,14 @@ def test_step_runs_on_an_already_initialized_boot(step):
         getattr(lifespan, step)()
     for target, mock in zip(targets, mocks):
         assert mock.call_count == 1, target
+
+
+def test_a_failed_lab_data_step_does_not_stop_the_others():
+    targets = [t for s, t in _STEPS if s == "start_lab_data_storage"]
+    with ExitStack() as stack:
+        mocks = [stack.enter_context(patch(t, side_effect=RuntimeError)) for t in targets]
+        lifespan.start_lab_data_storage()
+    assert [mock.call_count for mock in mocks] == [1] * len(targets)
 
 
 def test_stuck_push_is_failed_on_an_initialized_boot():

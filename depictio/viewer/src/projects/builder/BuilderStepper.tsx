@@ -21,13 +21,22 @@ interface BuilderStepperProps {
   /** Why this step cannot be opened now; null when it can (or already is). */
   reasonFor: (target: number) => string | null;
   onSelect: (target: number) => void;
+  /** Mantine palette of the bar; the brand's secondary colour by default. */
+  color?: string;
 }
 
-export const BuilderStepper: React.FC<BuilderStepperProps> = ({ steps, active, reasonFor, onSelect }) => {
+export const BuilderStepper: React.FC<BuilderStepperProps> = ({
+  steps,
+  active,
+  reasonFor,
+  onSelect,
+  color,
+}) => {
   const accent = useBrandAccents();
+  const palette = color ?? accent.secondary;
   const last = steps.length - 1;
   const nextReason = active < last ? reasonFor(active + 1) : null;
-  const colour = (n: number) => `var(--mantine-color-${accent.secondary}-${n})`;
+  const colour = (n: number) => `var(--mantine-color-${palette}-${n})`;
 
   return (
     <Group gap="sm" wrap="nowrap" align="center" data-testid="builder-stepper" data-active={active}>
@@ -97,7 +106,7 @@ export const BuilderStepper: React.FC<BuilderStepperProps> = ({ steps, active, r
                 >
                   <ThemeIcon
                     variant={current ? 'filled' : 'light'}
-                    color={done ? 'green' : accent.secondary}
+                    color={done ? 'green' : palette}
                     size={28}
                     radius="xl"
                   >

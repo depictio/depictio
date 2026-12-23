@@ -140,6 +140,7 @@ from depictio.api.v1.permissions import (
     get_user_group_ids,
     has_permission,
 )
+from depictio.api.v1.services.lab_data import store as lab_imports
 from depictio.models.models.base import PyObjectId, convert_objectid_to_str
 from depictio.models.models.migration import PublishedLock
 from depictio.models.models.projects import Project, ProjectPermissionRequest, ProjectResponse
@@ -240,6 +241,7 @@ def _cascade_delete_project(project_id: PyObjectId, project_name: str) -> None:
     # secret around for a project that no longer exists.
     project_storage_collection.delete_one({"project_id": ObjectId(project_id)})
     projects_collection.delete_one({"_id": ObjectId(project_id)})
+    lab_imports.detach_project(project_id)
     logger.info(f"Project '{project_name}' ({project_id}) deleted with cascade.")
 
 
@@ -859,6 +861,13 @@ async def refresh_manifest(
     if not current_user:
         raise HTTPException(status_code=401, detail="User not found.")
     _reject_non_admin_in_public_mode(current_user, "Manifest refresh")
+    if not payload.dry_run and await asyncio.to_thread(
+        lab_imports.is_copying, str(payload.project_id)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="New files are being copied for this project. Refresh once the copy ends.",
+        )
     await _ensure_cli_token_unless_dry_run(current_user, payload.dry_run)
     return await _run_ingest_off_loop(
         _refresh_manifest_in_project,

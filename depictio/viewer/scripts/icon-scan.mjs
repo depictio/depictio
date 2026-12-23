@@ -22,6 +22,7 @@ export const COLLECTIONS = [
   'ic',
   'carbon',
   'formkit',
+  'fa6-solid',
 ];
 
 // Shipped dashboard data. Seeded dashboards name their icons in YAML and in the

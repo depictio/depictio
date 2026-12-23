@@ -386,6 +386,10 @@ class MongoDBConfig(ServiceConfig):
         # Target side: invite codes an admin issued so a source can push without
         # a pre-shared pairing key. Only the sha256 of each code is stored.
         migration_invites_collection: str = Field(default="migration_invites")
+        # Files copied from a lab data platform, and the projects made from them.
+        lab_imports_collection: str = Field(default="lab_imports")
+        # Encrypted platform tokens users keep in their profile. Never backed up.
+        lab_connections_collection: str = Field(default="lab_connections")
         static_exports_collection: str = Field(default="static_exports")
         # One document per dashboard family whose project lets visitors download
         # the offline bundle (#1480): `_id` is the main tab's id, so no index.
@@ -3235,6 +3239,77 @@ class ProfilingConfig(BaseSettings):
         return Path(self.profile_dir).resolve()
 
 
+class LabDataPlatform(BaseModel):
+    """A lab data platform files may be imported from, named by the administrator."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    label: str = Field(min_length=1, max_length=60)
+    kind: Literal["labid"] = "labid"
+    url: str
+    #: Other https hosts the platform's signed links may lead to (its S3 endpoint).
+    download_hosts: list[str] = Field(default_factory=list)
+
+    @field_validator("url")
+    @classmethod
+    def _https_root(cls, v: str) -> str:
+        parts = urlsplit(v.strip())
+        local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+        # The user's token travels on every request.
+        if parts.scheme != "https" and not (parts.scheme == "http" and local):
+            raise ValueError("url must be https:// (http:// for localhost only)")
+        if not parts.hostname or parts.username or parts.query or parts.fragment:
+            raise ValueError("url must be the platform's address alone")
+        return v.strip().rstrip("/")
+
+
+class LabDataConfig(BaseSettings):
+    """Importing files from a lab data platform (LabID) into a new project.
+
+    ``DEPICTIO_LAB_DATA_PLATFORMS`` is a JSON list, e.g.
+    ``'[{"id": "labid", "label": "LabID", "url": "https://labid.example.org"}]'``.
+    Users give their own token; it is only stored with ``remember_tokens``.
+    """
+
+    enabled: bool = Field(default=False, description="Offer the import, page and API alike")
+    platforms: list[LabDataPlatform] = Field(default_factory=list)
+    remember_tokens: bool = Field(
+        default=False,
+        description=(
+            "Let users keep their platform token in their profile, encrypted. A LabID token "
+            "can also write: turning this off erases the kept ones at the next start"
+        ),
+    )
+    max_files: int = Field(
+        default=5000,
+        ge=1,
+        le=20_000,
+        description="Files listed in a study and copied by an import, at most",
+    )
+    max_file_bytes: int = Field(default=1024**3, ge=1)
+    max_import_bytes: int = Field(default=20 * 1024**3, ge=1)
+    max_user_bytes: int = Field(
+        default=100 * 1024**3, ge=1, description="Copied files a user may keep, over all imports"
+    )
+    max_copies: int = Field(default=4, ge=1, le=32, description="Imports copying at once")
+    concurrency: int = Field(default=6, ge=1, le=32, description="Downloads at once, per import")
+    timeout_s: float = Field(default=60.0, gt=0)
+    abandoned_after_days: int = Field(
+        default=7, ge=1, description="An import no project was made from is deleted after this"
+    )
+    interrupted_after_minutes: int = Field(
+        default=15, ge=2, description="A copy silent for this long was cut short by a restart"
+    )
+
+    model_config = SettingsConfigDict(env_prefix="DEPICTIO_LAB_DATA_")
+
+    @field_validator("platforms")
+    @classmethod
+    def _distinct_ids(cls, v: list[LabDataPlatform]) -> list[LabDataPlatform]:
+        if len({p.id for p in v}) != len(v):
+            raise ValueError("platforms: two entries share an id")
+        return v
+
+
 class NotebookExportConfig(BaseSettings):
     """Dashboard → notebook export and the per-component Python import.
 
@@ -3496,6 +3571,7 @@ class Settings(BaseSettings):
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     jobs: JobsConfig = Field(default_factory=JobsConfig)
     migration: MigrationConfig = Field(default_factory=MigrationConfig)
+    lab_data: LabDataConfig = Field(default_factory=LabDataConfig)
     dashboard_yaml: DashboardYAMLConfig = Field(default_factory=DashboardYAMLConfig)
     structure_resolver: StructureResolverSettings = Field(default_factory=StructureResolverSettings)
 

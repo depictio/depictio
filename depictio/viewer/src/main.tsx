@@ -74,7 +74,9 @@ const GroupsApp = React.lazy(() => import('./groups/GroupsApp'));
 const ComponentFrameApp = React.lazy(() => import('./component-frame/ComponentFrameApp'));
 const CreateComponentPage = React.lazy(() => import('./builder/CreateComponentPage'));
 const EditComponentPage = React.lazy(() => import('./builder/EditComponentPage'));
+const LabImportPage = React.lazy(() => import('./projects/labData/LabImportPage'));
 const ProjectBuilderPage = React.lazy(() => import('./projects/builder/ProjectBuilderPage'));
+import { isLabImportPath } from './projects/labData/route';
 import { matchEditorRoute } from './builder/routeMatch';
 import { isProjectBuilderPath, isStandaloneBuilder } from './projects/builder/mode';
 import {
@@ -138,10 +140,14 @@ function resolveTree(): React.ReactElement {
   if (appPathname().startsWith('/projects')) {
     // /projects                  → list page
     // /projects/build            → project builder (before the detail match)
+    // /projects/import-lab-data  → import from LabID (before the detail match)
     // /projects/{id}             → data-collections detail
     // /projects/{id}/permissions → permissions editor
     if (isProjectBuilderPath(appPathname())) {
       return <ProjectBuilderPage mode="server" />;
+    }
+    if (isLabImportPath(appPathname())) {
+      return <LabImportPage />;
     }
     if (
       /\/projects\/[^/]+\/permissions(\/|$)/.test(appPathname())

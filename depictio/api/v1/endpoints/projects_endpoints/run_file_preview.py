@@ -79,7 +79,7 @@ def preview_run_file(payload: RunFilePreviewRequest, *, request, current_user) -
     policy's own code for a file the policy does not let the server read. An
     S3 refusal or failure keeps its own code.
     """
-    _settings, read_config = _request_read_config(payload.data_root, payload.storage)
+    _settings, read_config = _request_read_config(payload.data_root, payload.storage, current_user)
     # One bounded read of one file: the file count that keeps a scan off a
     # whole disk does not apply, so any folder the browser lists can show its
     # files, a home folder included.

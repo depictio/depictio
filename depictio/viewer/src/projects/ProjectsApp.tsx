@@ -51,6 +51,7 @@ import CreateProjectModal from './CreateProjectModal';
 import { RunCreatedModal } from './fromRun';
 import type { RunCreatedContext } from './fromRun';
 import EditProjectModal from './EditProjectModal';
+import { LabImportMenu } from './labData/LabImportMenu';
 import DeleteProjectModal from './DeleteProjectModal';
 import { usePageTitle } from '../branding';
 
@@ -387,6 +388,7 @@ const ProjectsApp: React.FC = () => {
                   New project
                 </Button>
               </Tooltip>
+              <LabImportMenu disabled={createDisabled} />
             </>
           }
         >
@@ -469,6 +471,7 @@ const ProjectsApp: React.FC = () => {
                 + New Project
               </Button>
             </Tooltip>
+            <LabImportMenu disabled={createDisabled} size="md" color={accent.secondary} />
           </Group>
         </Group>
       </AppShell.Header>
