@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Divider, Group, Stack } from '@mantine/core';
 import { Icon } from '@iconify/react';
-import { checkLabImport, listProjectLabImports, pullLabImport } from 'depictio-react-core';
-import type { LabImport, LabImportChanges } from 'depictio-react-core';
+import { checkLabImport, listLabPlatforms, listProjectLabImports, pullLabImport } from 'depictio-react-core';
+import type { LabImport, LabImportChanges, LabPlatform } from 'depictio-react-core';
 
 import { useServerInfo } from '../../hooks/useServerInfo';
 import { plural } from '../fromRun/plural';
@@ -50,9 +50,12 @@ const Changes: React.FC<{ changes: LabImportChanges }> = ({ changes }) => {
   );
 };
 
-const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
+const OneImport: React.FC<{ initial: LabImport; platform: LabPlatform | null }> = ({
+  initial,
+  platform,
+}) => {
   const [current, setCurrent] = useState(initial);
-  const access = useLabToken(current.platform);
+  const access = useLabToken(platform);
   const { token } = access;
   const [changes, setChanges] = useState<LabImportChanges | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,7 +120,7 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
       {pulled && current.status === 'ready' && (
         <Alert variant="light" color="green" icon={<Icon icon="mdi:check-circle-outline" width={18} />}>The files are copied. Refresh the data below to use them.</Alert>
       )}
-      <LabTokenInput label="LabID" access={access} disabled={running} />
+      <LabTokenInput platform={platform} access={access} disabled={running} />
       {error && (
         <Alert variant="light" color="red" role="alert" icon={<Icon icon="mdi:alert-circle-outline" width={18} />}>
           {error}
@@ -130,7 +133,7 @@ const OneImport: React.FC<{ initial: LabImport }> = ({ initial }) => {
           leftSection={<Icon icon="mdi:magnify" width={16} />}
           onClick={check}
           loading={busy && !changes}
-          disabled={!token.trim() || running}
+          disabled={!access.ready || running}
           data-testid="lab-pull-check"
         >
           Look for new files
@@ -155,12 +158,18 @@ export const LabPullPanel: React.FC<{ projectId: string; canMutate: boolean }> =
   const { info } = useServerInfo();
   const offered = canMutate && info?.features?.lab_data === true;
   const [imports, setImports] = useState<LabImport[]>([]);
+  const [platforms, setPlatforms] = useState<LabPlatform[]>([]);
   useEffect(() => {
     setImports([]);
     if (!offered) return undefined;
     let live = true;
     listProjectLabImports(projectId)
-      .then((found) => live && setImports(found))
+      .then(async (found) => {
+        const known = found.length ? await listLabPlatforms() : [];
+        if (!live) return;
+        setPlatforms(known);
+        setImports(found);
+      })
       // The project's own refresh below does not depend on it.
       .catch(() => undefined);
     return () => {
@@ -170,7 +179,11 @@ export const LabPullPanel: React.FC<{ projectId: string; canMutate: boolean }> =
   return (
     <>
       {imports.map((entry) => (
-        <OneImport key={entry.id} initial={entry} />
+        <OneImport
+          key={entry.id}
+          initial={entry}
+          platform={platforms.find((known) => known.id === entry.platform) ?? null}
+        />
       ))}
     </>
   );

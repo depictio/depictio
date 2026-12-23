@@ -235,7 +235,10 @@ def create_import(
             "id": scope.id,
             "name": scope.name,
             "description": scope.description,
+            "lab": scope.lab,
         },
+        # Whether the projects made from it are shown to the scope's lab.
+        "share_with_lab": False,
         "web_url": web_url,
         "bases": bases,
         "files": entries,

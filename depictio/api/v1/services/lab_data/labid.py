@@ -21,12 +21,14 @@ import httpx
 from depictio.api.v1.configs.settings_models import LabDataPlatform
 
 from .source import (
+    LabAccount,
     LabDataError,
     LabFile,
     LabFileUnavailable,
     LabScope,
     LabScopePage,
     ScopeKind,
+    Whose,
 )
 
 _SCOPE_PATHS: dict[ScopeKind, str] = {
@@ -40,6 +42,10 @@ _SCOPE_FILTERS: dict[ScopeKind, str] = {
     "collection": "datasetcollection_id",
 }
 _FILES = "data_management/datafilecopies/"
+#: Fields shown under a name of ours; annotations keep the name LabID gives them.
+_DETAILS = {"design": "Design", "pubmed_id": "PubMed", "contributors": "Contributors"}
+_ANNOTATIONS = ("annotationtype", "custompropertytype")
+_ANY_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SCOPES_PER_PAGE = 50
 FILES_PER_PAGE = 500
 _CHUNK = 1024 * 1024
@@ -85,6 +91,32 @@ def _value(record: dict[str, Any], key: str, default: Any = None) -> Any:
 def _name(record: dict[str, Any]) -> str:
     raw = _value(record, "name", "")
     return str(raw.get("name", "") if isinstance(raw, dict) else raw)
+
+
+def _text(value: Any) -> str:
+    """A LabID value as one line: a person, a term, a number with its unit, a list."""
+    if isinstance(value, list):
+        return ", ".join(text for text in map(_text, value) if text)
+    if isinstance(value, dict):
+        if value.get("number") is not None:
+            return f"{_text(value['number'])} {_text(value.get('unit'))}".strip()
+        for key in ("full_name", "label", "name", "value", "username"):
+            if value.get(key):
+                return _text(value[key])
+        parts = (value.get(key) for key in ("first_name", "middle_name", "last_name"))
+        return " ".join(str(part) for part in parts if part)
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return "" if value is None else str(value).strip()
+
+
+def _details(record: dict[str, Any]) -> list[tuple[str, str]]:
+    """The fields of ``_DETAILS`` and the annotations that hold something."""
+    found = [(label, _text(_value(record, key))) for key, label in _DETAILS.items()]
+    for raw in record.values():
+        if isinstance(raw, dict) and raw.get("category") in _ANNOTATIONS:
+            found.append((str(raw.get("name") or ""), _text(raw.get("value"))))
+    return [(name, text) for name, text in found if name and text]
 
 
 def _uuid(value: str) -> str:
@@ -165,17 +197,69 @@ class LabIDSource:
 
     def _scope(self, kind: ScopeKind, record: dict[str, Any]) -> LabScope:
         parent = _value(record, "project")
+        parent = parent if isinstance(parent, dict) else {}
         count = _value(record, "number_of_datasets")
+        studies = _value(record, "studies")
         return LabScope(
             kind=kind,
             id=str(_value(record, "id", "")),
             name=_name(record),
             description=str(_value(record, "description", "")),
-            parent=str(parent.get("name") or "") or None if isinstance(parent, dict) else None,
+            parent=str(parent.get("name") or "") or None,
+            parent_id=str(parent.get("id") or "") or None,
+            owner=_text(_value(record, "owner")) or None,
+            lab=_text(_value(record, "owned_by")) or None,
+            created=str(_value(record, "created", "")),
+            modified=str(_value(record, "modified", "")),
             dataset_count=count if isinstance(count, int) else None,
+            study_count=(
+                sum(not (isinstance(s, dict) and s.get("deleted")) for s in studies)
+                if isinstance(studies, list)
+                else None
+            ),
+            details=_details(record),
         )
 
-    def list_scopes(self, kind: ScopeKind, search: str, page: int) -> LabScopePage:
+    def account(self) -> LabAccount:
+        body = self._get("users/me/")
+        record = body.get("results")
+        record = record if isinstance(record, dict) else body
+        username = _text(_value(record, "username"))
+        if not username:
+            raise LabDataError(
+                f"{self._platform.label} did not say whose token this is.", "lab_failed"
+            )
+        groups = [_text(group) for group in _value(record, "groups", [])]
+        return LabAccount(
+            username=username,
+            name=_text(_value(record, "full_name")) or username,
+            lab=_text(_value(record, "primary_group")) or None,
+            groups=[group for group in groups if group],
+        )
+
+    def _find(self, kind: ScopeKind, scope_id: str) -> LabScopePage:
+        """The one record with this id, whichever kind it is; an empty page without one."""
+        items: list[LabScope] = []
+        for candidate in sorted(_SCOPE_PATHS, key=lambda other: other != kind):
+            try:
+                items = [self.get_scope(candidate, scope_id)]
+                break
+            except LabDataError as exc:
+                if exc.code not in ("lab_not_found", "lab_forbidden"):
+                    raise
+        return LabScopePage(items=items, total=len(items), page=1, pages=1)
+
+    def list_scopes(
+        self,
+        kind: ScopeKind,
+        search: str,
+        page: int,
+        whose: Whose = "all",
+        project_id: str | None = None,
+    ) -> LabScopePage:
+        named = _ANY_UUID.search(search)
+        if named:
+            return self._find(kind, named.group())
         params: dict[str, Any] = {
             "page": page,
             "page_size": SCOPES_PER_PAGE,
@@ -184,8 +268,21 @@ class LabIDSource:
         }
         if search.strip():
             params["search"] = search.strip()
+        if project_id and kind == "study":
+            # LabID filters studies by the project's name, which two labs can share.
+            params["project"] = self.get_scope("project", project_id).name
+        if whose != "all":
+            account = self.account()
+            if whose == "mine":
+                params["owner"] = account.username
+            else:
+                params["owned_by"] = account.lab or ",".join(account.groups)
+                if not params["owned_by"]:
+                    return LabScopePage(items=[], total=0, page=1, pages=1)
         body = self._get(_SCOPE_PATHS[kind], params)
         items = [self._scope(kind, record) for record in body.get("results") or []]
+        if "project" in params:
+            items = [item for item in items if item.parent_id == _uuid(project_id or "")]
         return LabScopePage(
             items=items,
             total=int(body.get("total") or len(items)),

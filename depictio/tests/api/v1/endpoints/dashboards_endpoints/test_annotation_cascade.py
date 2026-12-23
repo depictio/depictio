@@ -104,9 +104,14 @@ def test_delete_user_from_db_drops_the_users_annotations(monkeypatch):
     called = []
     monkeypatch.setattr(db_module, "users_collection", users)
     monkeypatch.setattr(cascade, "delete_annotations_for_user", called.append)
+    connections = mongomock.MongoClient().db.lab_connections
+    connections.insert_many([{"owner_id": USER_A}, {"owner_id": USER_B}])
+    monkeypatch.setattr(db_module, "lab_connections_collection", connections)
 
     assert delete_user_from_db(email="a@example.com")["success"] is True
     assert called == [USER_A]
+    # So does the token of a lab data platform they kept.
+    assert [doc["owner_id"] for doc in connections.find()] == [USER_B]
 
 
 @pytest.mark.asyncio

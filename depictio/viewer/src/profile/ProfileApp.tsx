@@ -23,6 +23,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import SignInProviders from '../auth/components/SignInProviders';
 import { useGuestSignIn } from '../hooks/useGuestSignIn';
+import { useServerInfo } from '../hooks/useServerInfo';
 import { Camera, Compass, Crown, ShieldCheck } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import { GlassPage, STROKE, useGlassPages } from '../chrome/variants/glass/pages';
@@ -61,6 +62,7 @@ import { usePageTitle } from '../branding';
 import { resetCoach, setTipsOff, useCoachState, useTourLauncher } from '../coach';
 import { squareDownscale } from './avatarImage';
 import AdminCredentialsForm from './AdminCredentialsForm';
+import LabConnections from './LabConnections';
 import PasswordForm from './PasswordForm';
 
 const SIDEBAR_KEY = 'profile-sidebar-collapsed';
@@ -96,6 +98,7 @@ const SECTION_IDS = [
   'account',
   'password',
   'cli-agents',
+  'platforms',
   'preferences',
   'getting-started',
   'server',
@@ -203,6 +206,7 @@ const GettingStarted: React.FC = () => {
 const ProfileApp: React.FC = () => {
   const [user, setUser] = useState<ProfileUser | null>(null);
   const guest = useGuestSignIn();
+  const { info } = useServerInfo();
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
   const [myGroups, setMyGroups] = useState<MyGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -422,6 +426,18 @@ const ProfileApp: React.FC = () => {
               public-mode visitor who never opens it should not trigger it. */}
           {visibleSections.includes('cli-agents') && <CliAgentsPanel />}
         </SettingsSection>
+
+        {info?.features?.lab_connections && !user.is_anonymous && !user.is_temporary && (
+          <SettingsSection
+            value="platforms"
+            icon="mdi:link-variant"
+            title="Connected platforms"
+            subtitle="Lab data platforms Depictio reads for you"
+            testId={sectionTestId('platforms')}
+          >
+            {visibleSections.includes('platforms') && <LabConnections />}
+          </SettingsSection>
+        )}
 
         <SettingsSection
           value="preferences"

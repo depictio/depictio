@@ -29,6 +29,14 @@ def make_id(name: str) -> str:
 STUDY = make_id("study")
 EMPTY_STUDY = make_id("empty-study")
 PROJECT = make_id("project")
+# Another lab's, with the same name.
+OTHER_PROJECT = make_id("other-project")
+OTHER_STUDY = make_id("other-study")
+ME = {"id": 1, "username": "ada", "full_name": "Ada Example"}
+COLLEAGUE = {"id": 2, "username": "grace", "full_name": "Grace Sample"}
+STRANGER = {"id": 3, "username": "alan", "full_name": "Alan Specimen"}
+MY_LAB = {"id": 1, "name": "Example lab"}
+OTHER_LAB = {"id": 2, "name": "Other lab"}
 
 
 @dataclass
@@ -66,18 +74,68 @@ def _ref(name: str, model: str) -> dict[str, Any]:
     return {"id": make_id(name), "name": name, "model_name": model, "deleted": False}
 
 
+def annotate(name: str, value: Any) -> dict[str, Any]:
+    type_id = make_id(f"annotation/{name}")
+    entry = {"id": make_id(f"value/{name}"), "name": name, "annotation_type_id": type_id}
+    return {type_id: {**entry, "category": "annotationtype", "value": value}}
+
+
 def scopes() -> dict[str, list[dict[str, Any]]]:
-    def record(scope_id: str, name: str, **more: Any) -> dict[str, Any]:
+    def record(
+        scope_id: str, name: str, owner: dict = ME, lab: dict = MY_LAB, **more: Any
+    ) -> dict[str, Any]:
         named = {"id": scope_id, "name": name, "model_type": "DEFAULT"}
-        return wrap(id=scope_id, name=named, description=f"About {name}", **more)
+        return wrap(
+            id=scope_id,
+            name=named,
+            description=f"About {name}",
+            owner=owner,
+            owned_by=lab,
+            created="2026-11-03T09:12:00.000000+01:00",
+            modified="2026-12-21T17:40:00.000000+01:00",
+            **more,
+        )
 
     project = {"id": PROJECT, "name": "Example project"}
+    elsewhere = {"id": OTHER_PROJECT, "name": "Example project"}
+    described = {
+        **wrap(
+            design=[{"id": "1", "name": "cell type comparison design"}],
+            pubmed_id="",
+            contributors=[{"first_name": "Grace", "middle_name": "", "last_name": "Sample"}],
+        ),
+        **annotate("Organism", {"value": "Homo sapiens", "label": "Homo sapiens"}),
+        **annotate("Bin size", {"number": "200", "unit": {"id": "2", "name": "kb"}}),
+        **annotate("Comment", ""),
+    }
     return {
         "core/studies": [
-            record(STUDY, "Strand-seq counts", project=project, number_of_datasets=4),
-            record(EMPTY_STUDY, "Empty study", project=project, number_of_datasets=0),
+            {
+                **record(STUDY, "Strand-seq counts", project=project, number_of_datasets=4),
+                **described,
+            },
+            record(EMPTY_STUDY, "Empty study", COLLEAGUE, project=project, number_of_datasets=0),
+            record(
+                OTHER_STUDY,
+                "Imaging pilot",
+                STRANGER,
+                OTHER_LAB,
+                project=elsewhere,
+                number_of_datasets=2,
+            ),
         ],
-        "core/projects": [record(PROJECT, "Example project")],
+        "core/projects": [
+            record(
+                PROJECT,
+                "Example project",
+                studies=[
+                    {"id": STUDY, "name": "Strand-seq counts", "deleted": False},
+                    {"id": EMPTY_STUDY, "name": "Empty study", "deleted": False},
+                    {"id": make_id("gone"), "name": "Removed", "deleted": True},
+                ],
+            ),
+            record(OTHER_PROJECT, "Example project", STRANGER, OTHER_LAB, studies=[]),
+        ],
         "data_management/datasetcollections": [record(make_id("coll"), "Counts batch 1")],
     }
 
@@ -150,13 +208,24 @@ def build_app(lab: FakeLabID) -> FastAPI:
         content = next(f for f in lab.files if f.id == file_id).content
         return Response(content, media_type="application/octet-stream")
 
+    @app.get(api + "/users/me/")
+    def me():
+        return wrap(**ME, primary_group=MY_LAB, groups=[MY_LAB])
+
     @app.get(api + "/{app_name}/{model}/")
     def listing(app_name: str, model: str, request: Request):
-        search = request.query_params.get("search", "").lower()
-        records = scopes()[f"{app_name}/{model}"]
-        return page_of(
-            request, [r for r in records if search in r["name"]["value"]["name"].lower()]
-        )
+        asked = request.query_params
+
+        def kept(record: dict[str, Any]) -> bool:
+            value = {key: entry["value"] for key, entry in record.items()}
+            return (
+                asked.get("search", "").lower() in value["name"]["name"].lower()
+                and asked.get("owner") in (None, value["owner"]["username"])
+                and ("owned_by" not in asked or value["owned_by"]["name"] in asked["owned_by"])
+                and asked.get("project") in (None, (value.get("project") or {}).get("name"))
+            )
+
+        return page_of(request, [r for r in scopes()[f"{app_name}/{model}"] if kept(r)])
 
     @app.get(api + "/{app_name}/{model}/{scope_id}/")
     def detail(app_name: str, model: str, scope_id: str):

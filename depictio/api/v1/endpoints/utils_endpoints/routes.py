@@ -42,6 +42,7 @@ from depictio.api.v1.endpoints.utils_endpoints.process_data_collections import (
     process_initial_data_collections,
 )
 from depictio.api.v1.s3 import instance_backend
+from depictio.api.v1.services.lab_data.connections import available as lab_connections_available
 from depictio.api.v1.services.lab_data.store import available as lab_data_available
 from depictio.models.models.branding import BrandTheme, InstanceLook, resolve_brand_theme
 from depictio.models.models.users import UserBeanie
@@ -170,6 +171,8 @@ async def server_info(
             "migration": settings.migration.ui_enabled,
             # Import from a lab data platform: on, and a platform to import from.
             "lab_data": lab_data_available(),
+            # Keeping one's platform token in the profile.
+            "lab_connections": lab_connections_available(),
             "changes_since": settings.dashboard_versions.changes_since_enabled,
             "static_export": settings.static_export.enabled,
             # Visitors' download of a pre-built bundle (#1480): both switches.

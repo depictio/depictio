@@ -274,8 +274,10 @@ def start_lab_data_storage() -> None:
     marked in one step before it is deleted.
     """
     try:
-        from depictio.api.v1.services.lab_data import store
+        from depictio.api.v1.services.lab_data import connections, store
 
+        connections.clean_up()
+        connections.ensure_indexes()
         store.ensure_lab_import_indexes()
         store.drop_abandoned()
     except Exception as exc:

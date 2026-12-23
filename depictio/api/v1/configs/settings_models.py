@@ -388,6 +388,8 @@ class MongoDBConfig(ServiceConfig):
         migration_invites_collection: str = Field(default="migration_invites")
         # Files copied from a lab data platform, and the projects made from them.
         lab_imports_collection: str = Field(default="lab_imports")
+        # Encrypted platform tokens users keep in their profile. Never backed up.
+        lab_connections_collection: str = Field(default="lab_connections")
         static_exports_collection: str = Field(default="static_exports")
         # One document per dashboard family whose project lets visitors download
         # the offline bundle (#1480): `_id` is the main tab's id, so no index.
@@ -3265,11 +3267,18 @@ class LabDataConfig(BaseSettings):
 
     ``DEPICTIO_LAB_DATA_PLATFORMS`` is a JSON list, e.g.
     ``'[{"id": "labid", "label": "LabID", "url": "https://labid.example.org"}]'``.
-    Users give their own token at each import; it is never stored.
+    Users give their own token; it is only stored with ``remember_tokens``.
     """
 
     enabled: bool = Field(default=False, description="Offer the import, page and API alike")
     platforms: list[LabDataPlatform] = Field(default_factory=list)
+    remember_tokens: bool = Field(
+        default=False,
+        description=(
+            "Let users keep their platform token in their profile, encrypted. A LabID token "
+            "can also write: turning this off erases the kept ones at the next start"
+        ),
+    )
     max_files: int = Field(
         default=5000,
         ge=1,

@@ -5,7 +5,7 @@
  * only the mark keeps LabID's blue.
  */
 import React from 'react';
-import { Group, Image, Stack, Text, ThemeIcon } from '@mantine/core';
+import { Alert, Group, Image, Stack, Text, ThemeIcon } from '@mantine/core';
 import type { MantineSize } from '@mantine/core';
 import { Icon } from '@iconify/react';
 import { appUrl } from 'depictio-react-core';
@@ -123,4 +123,11 @@ export const EmptyNote: React.FC<{ icon: string; color?: string; children: React
       {children}
     </Text>
   </Stack>
+);
+
+/** What went wrong. */
+export const ErrorNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <Alert variant="light" color="red" icon={<Icon icon="mdi:alert-circle-outline" width={18} />} role="alert">
+    {children}
+  </Alert>
 );

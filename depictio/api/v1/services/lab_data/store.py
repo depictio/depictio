@@ -50,6 +50,7 @@ def ensure_lab_import_indexes() -> None:
         unique=True,
         partialFilterExpression={"status": "running"},
     )
+    db.safe_create_index(db.lab_imports_collection, [("scope.id", 1)], name="scope")
 
 
 def files_key(import_id: str, path: str = "") -> str:
@@ -134,6 +135,45 @@ def may_make_project(data_root: str, user_id: Any) -> bool:
     return doc is not None and uid is not None and _is_owner_or_admin(doc, uid)
 
 
+def lab_group(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The Depictio group named like the lab an import comes from.
+
+    Only when the person who made the import is in it: they cannot open a
+    project to a group they are not part of.
+    """
+    lab = (doc.get("scope") or {}).get("lab")
+    if not lab:
+        return None
+    return db.groups_collection.find_one(
+        {"name": lab, "users_ids": doc["owner_id"]}, {"_id": 1, "name": 1}
+    )
+
+
+def projects_from(
+    platform_id: str, scope_ids: list[str], user: Any
+) -> dict[str, list[dict[str, str]]]:
+    """For each scope, the projects already made from it that ``user`` can open."""
+    scopes: dict[Any, set[str]] = {}
+    query = {
+        "platform_id": platform_id,
+        "scope.id": {"$in": scope_ids},
+        "project_ids": {"$ne": []},
+    }
+    for doc in db.lab_imports_collection.find(query, {"scope.id": 1, "project_ids": 1}):
+        for project_id in doc["project_ids"]:
+            scopes.setdefault(project_id, set()).add(doc["scope"]["id"])
+    found: dict[str, list[dict[str, str]]] = {}
+    if not scopes:
+        return found
+    groups = get_user_group_ids(user.id)
+    for project in db.projects_collection.find({"_id": {"$in": list(scopes)}}, {"workflows": 0}):
+        if has_permission(project, user, "viewer", groups):
+            entry = {"id": str(project["_id"]), "name": str(project.get("name") or "")}
+            for scope_id in scopes[project["_id"]]:
+                found.setdefault(scope_id, []).append(entry)
+    return found
+
+
 def attach_project(data_root: str, project_id: ObjectId) -> bool:
     """Record that a project was made from ``data_root``, when that is an import.
 
@@ -153,6 +193,11 @@ def attach_project(data_root: str, project_id: ObjectId) -> bool:
         db.projects_collection.update_one(
             {"_id": project_id, "data_management_platform_project_url": {"$in": [None, ""]}},
             {"$set": {"data_management_platform_project_url": doc["web_url"]}},
+        )
+    group = lab_group(doc) if doc.get("share_with_lab") else None
+    if group:
+        db.projects_collection.update_one(
+            {"_id": project_id}, {"$addToSet": {"permissions.group_viewers": group}}
         )
     return True
 

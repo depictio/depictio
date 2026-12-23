@@ -688,6 +688,9 @@ export {
   listOpenLabImports,
   checkLabImport,
   pullLabImport,
+  shareLabImport,
+  saveLabConnection,
+  deleteLabConnection,
   builderCapabilities,
   builderTracksManifest,
   builderWriteManifest,
@@ -2083,6 +2086,7 @@ export type {
   LabScope,
   LabScopeKind,
   LabScopePage,
+  LabWhose,
 } from './api';
 
 export { forgetLabToken, keepLabToken, keptLabToken } from './labToken';

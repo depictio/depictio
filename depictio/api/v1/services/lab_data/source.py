@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 ScopeKind = Literal["study", "project", "collection"]
+#: Whose records to list: the account's own, its lab's, or all it can read.
+Whose = Literal["mine", "lab", "all"]
 
 
 class LabDataError(Exception):
@@ -36,7 +38,26 @@ class LabScope:
     name: str
     description: str = ""
     parent: str | None = None
+    parent_id: str | None = None
+    owner: str | None = None
+    lab: str | None = None
+    created: str = ""
+    modified: str = ""
     dataset_count: int | None = None
+    study_count: int | None = None
+    #: What else the platform says of it, as (name, value) to show.
+    details: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class LabAccount:
+    """Who a token belongs to on the platform."""
+
+    username: str
+    name: str
+    #: The group a study made by this person belongs to unless they say otherwise.
+    lab: str | None
+    groups: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -69,7 +90,18 @@ class LabDataSource(Protocol):
 
     def __exit__(self, *exc: object) -> None: ...
 
-    def list_scopes(self, kind: ScopeKind, search: str, page: int) -> LabScopePage: ...
+    def account(self) -> LabAccount: ...
+
+    def list_scopes(
+        self,
+        kind: ScopeKind,
+        search: str,
+        page: int,
+        whose: Whose = "all",
+        project_id: str | None = None,
+    ) -> LabScopePage:
+        """``search`` may also be the id or the address of one record."""
+        ...
 
     def get_scope(self, kind: ScopeKind, scope_id: str) -> LabScope: ...
 
@@ -83,6 +115,7 @@ class LabDataSource(Protocol):
 
 
 __all__ = [
+    "LabAccount",
     "LabDataError",
     "LabDataSource",
     "LabFile",
@@ -90,4 +123,5 @@ __all__ = [
     "LabScope",
     "LabScopePage",
     "ScopeKind",
+    "Whose",
 ]

@@ -186,6 +186,9 @@ def delete_user_from_db(
         from depictio.api.v1.services.usage_stats import erase_user_usage
 
         erase_user_usage(str(user_id))
+        from depictio.api.v1.services.lab_data.connections import forget_user
+
+        forget_user(user_id)
         return {"success": True, "message": "User deleted successfully"}
     return {"success": False, "message": "Error deleting user"}
 

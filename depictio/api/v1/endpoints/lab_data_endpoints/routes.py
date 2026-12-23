@@ -1,13 +1,16 @@
 """``/lab_data/*``: browse a lab data platform and copy files out of it.
 
 The token comes in the body of each request that needs one and is dropped with
-it. A project is then made from the copy like from any run folder, through the
+it, unless the user keeps it in their profile (``connections``). A project is then made from the copy like from any run folder, through the
 Project Builder.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, Literal
 
 from bson import ObjectId
@@ -18,8 +21,9 @@ from depictio.api.v1 import db
 from depictio.api.v1.configs.config import settings
 from depictio.api.v1.endpoints.projects_endpoints.publish_lock import assert_project_unlocked
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
-from depictio.api.v1.services.lab_data import importer, store
-from depictio.api.v1.services.lab_data.source import LabDataError, ScopeKind
+from depictio.api.v1.services.lab_data import connections, importer, store
+from depictio.api.v1.services.lab_data.labid import clean_token
+from depictio.api.v1.services.lab_data.source import LabDataError, ScopeKind, Whose
 
 
 async def lab_data_user(current_user=Depends(get_user_or_anonymous)):
@@ -40,13 +44,29 @@ async def lab_data_user(current_user=Depends(get_user_or_anonymous)):
 lab_data_router = APIRouter()
 
 
+class ConnectionOut(BaseModel):
+    """A token kept in the profile: whose it is, never the token."""
+
+    username: str
+    connected_at: datetime
+    expires_at: datetime | None
+
+
 class PlatformOut(BaseModel):
     id: str
     label: str
     url: str
+    can_remember: bool
+    connection: ConnectionOut | None
 
 
 class TokenIn(BaseModel):
+    #: Empty: the one kept in the profile.
+    token: SecretStr = SecretStr("")
+
+
+class ConnectIn(BaseModel):
+    platform: str
     token: SecretStr
 
 
@@ -55,6 +75,19 @@ class BrowseIn(TokenIn):
     kind: ScopeKind = "study"
     search: str = Field(default="", max_length=200)
     page: int = Field(default=1, ge=1)
+    whose: Whose = "all"
+    # Only the studies of this project.
+    project_id: str | None = None
+
+
+class ProjectRef(BaseModel):
+    id: str
+    name: str
+
+
+class DetailOut(BaseModel):
+    name: str
+    value: str
 
 
 class ScopeOut(BaseModel):
@@ -63,7 +96,17 @@ class ScopeOut(BaseModel):
     name: str
     description: str
     parent: str | None
+    parent_id: str | None
+    owner: str | None
+    lab: str | None
+    created: str
+    modified: str
     dataset_count: int | None
+    study_count: int | None
+    details: list[DetailOut]
+    web_url: str | None
+    # The Depictio projects already made from it that the caller can open.
+    projects: list[ProjectRef]
 
 
 class BrowseOut(BaseModel):
@@ -117,6 +160,9 @@ class ImportOut(BaseModel):
     failed_count: int
     unavailable_count: int
     total_bytes: int
+    # The group of the scope's lab here, when the owner of the import is in it.
+    lab_group: str | None = None
+    share_with_lab: bool
     # The first files that were not copied, and why.
     problems: list[ProblemOut] = Field(default_factory=list)
 
@@ -143,9 +189,30 @@ async def _run(fn, *args: Any, **kwargs: Any) -> Any:
         ) from None
 
 
+@contextmanager
+def _token(body: TokenIn, platform_id: str, user) -> Iterator[str]:
+    """The token of the request, else the one of the profile, forgotten once refused."""
+    given = body.token.get_secret_value().strip()
+    if given:
+        yield given
+        return
+    platform = importer.platform(platform_id)
+    kept = connections.token_of(user.id, platform)
+    if kept is None:
+        raise LabDataError(f"Give your {platform.label} token.", "lab_token_missing", 422)
+    try:
+        yield kept
+    except LabDataError as exc:
+        if exc.code == "lab_token_refused":
+            connections.forget(user.id, platform_id)
+        raise
+
+
 def _import_out(doc: dict[str, Any]) -> ImportOut:
     problems = [e for e in doc.get("files") or [] if e["state"] in ("failed", "unavailable")]
     scope = doc["scope"]
+    # Only asked before a project is made from it.
+    group = None if doc["project_ids"] else store.lab_group(doc)
     return ImportOut(
         id=doc["_id"],
         platform=doc["platform_id"],
@@ -153,6 +220,8 @@ def _import_out(doc: dict[str, Any]) -> ImportOut:
         scope_name=scope["name"],
         scope_description=scope["description"],
         web_url=doc.get("web_url"),
+        lab_group=group["name"] if group else None,
+        share_with_lab=bool(doc.get("share_with_lab")),
         location=store.location(doc["_id"]),
         problems=[
             ProblemOut(path=e["path"], reason=e["reason"] or "Not copied.")
@@ -184,20 +253,74 @@ def _readable_import(import_id: str, user) -> dict[str, Any]:
 
 
 @lab_data_router.get("/platforms", response_model=list[PlatformOut])
-async def get_platforms(_user=Depends(lab_data_user)):
-    """The platforms the administrator set up."""
-    return [PlatformOut(id=p.id, label=p.label, url=p.url) for p in settings.lab_data.platforms]
+async def get_platforms(user=Depends(lab_data_user)):
+    """The platforms the administrator set up, and the caller's kept connections."""
+
+    def run() -> list[PlatformOut]:
+        listed = []
+        for platform in settings.lab_data.platforms:
+            kept = connections.find(user.id, platform)
+            listed.append(
+                PlatformOut(
+                    id=platform.id,
+                    label=platform.label,
+                    url=platform.url,
+                    can_remember=connections.available(),
+                    connection=ConnectionOut(**kept) if kept else None,
+                )
+            )
+        return listed
+
+    return await _run(run)
+
+
+@lab_data_router.post("/connections", status_code=204)
+async def post_connection(body: ConnectIn, user=Depends(lab_data_user)):
+    """Keep a token in the profile, encrypted, once the platform accepted it."""
+
+    def run() -> None:
+        if not connections.available():
+            raise LabDataError("Tokens are not kept here.", "lab_connections_off", 404)
+        platform = importer.platform(body.platform)
+        token = clean_token(body.token.get_secret_value())
+        with importer.connect(platform.id, token) as source:
+            connections.save(user.id, platform, token, source.account())
+
+    await _run(run)
+
+
+@lab_data_router.delete("/connections/{platform_id}", status_code=204)
+async def delete_connection(platform_id: str, user=Depends(lab_data_user)):
+    """Forget the token kept for a platform."""
+    await _run(connections.forget, user.id, platform_id)
 
 
 @lab_data_router.post("/browse", response_model=BrowseOut)
-async def post_browse(body: BrowseIn, _user=Depends(lab_data_user)):
+async def post_browse(body: BrowseIn, user=Depends(lab_data_user)):
     """The studies, projects or collections the token's account can see."""
 
     def run() -> BrowseOut:
-        with importer.connect(body.platform, body.token.get_secret_value()) as source:
-            found = source.list_scopes(body.kind, body.search, body.page)
+        with (
+            _token(body, body.platform, user) as token,
+            importer.connect(body.platform, token) as source,
+        ):
+            found = source.list_scopes(
+                body.kind, body.search, body.page, body.whose, body.project_id
+            )
+            links = {item.id: source.web_url(item) for item in found.items}
+        made = store.projects_from(body.platform, list(links), user)
         return BrowseOut(
-            items=[ScopeOut(**vars(item)) for item in found.items],
+            items=[
+                ScopeOut(
+                    **{
+                        **vars(item),
+                        "details": [DetailOut(name=n, value=v) for n, v in item.details],
+                        "web_url": links[item.id],
+                        "projects": made.get(item.id, []),
+                    }
+                )
+                for item in found.items
+            ],
             total=found.total,
             page=found.page,
             pages=found.pages,
@@ -207,11 +330,14 @@ async def post_browse(body: BrowseIn, _user=Depends(lab_data_user)):
 
 
 @lab_data_router.post("/files", response_model=FilesOut)
-async def post_files(body: ScopeIn, _user=Depends(lab_data_user)):
+async def post_files(body: ScopeIn, user=Depends(lab_data_user)):
     """The files of one study, project or collection, with their relative paths."""
 
     def run() -> FilesOut:
-        with importer.connect(body.platform, body.token.get_secret_value()) as source:
+        with (
+            _token(body, body.platform, user) as token,
+            importer.connect(body.platform, token) as source,
+        ):
             scope = source.get_scope(body.kind, body.scope_id)
             files = source.list_files(scope, settings.lab_data.max_files)
         bases = importer.base_folders(files)
@@ -237,16 +363,20 @@ async def post_files(body: ScopeIn, _user=Depends(lab_data_user)):
 @lab_data_router.post("/imports", response_model=ImportOut, status_code=202)
 async def post_import(body: ImportIn, tasks: BackgroundTasks, user=Depends(lab_data_user)):
     """Start copying the chosen files. Follow it with ``GET /lab_data/imports/{id}``."""
-    token = body.token.get_secret_value()
-    doc = await _run(
-        importer.create_import,
-        owner_id=ObjectId(str(user.id)),
-        platform_id=body.platform,
-        token=token,
-        kind=body.kind,
-        scope_id=body.scope_id,
-        file_ids=body.file_ids,
-    )
+
+    def run() -> tuple[dict[str, Any], str]:
+        with _token(body, body.platform, user) as token:
+            doc = importer.create_import(
+                owner_id=ObjectId(str(user.id)),
+                platform_id=body.platform,
+                token=token,
+                kind=body.kind,
+                scope_id=body.scope_id,
+                file_ids=body.file_ids,
+            )
+        return doc, token
+
+    doc, token = await _run(run)
     tasks.add_task(importer.copy_in_background, doc["_id"], doc["copy_id"], token)
     return _import_out(doc)
 
@@ -287,7 +417,8 @@ async def post_import_changes(import_id: str, body: TokenIn, user=Depends(lab_da
 
     def run() -> ChangesOut:
         doc = _readable_import(import_id, user)
-        found = importer.look_for_changes(doc, body.token.get_secret_value())
+        with _token(body, doc["platform_id"], user) as token:
+            found = importer.look_for_changes(doc, token)
         return ChangesOut(
             new=len(found.new),
             changed=len(found.changed),
@@ -308,9 +439,8 @@ async def post_import_pull(
     Files gone from the platform are kept. The projects made from the import
     read the result at their next data refresh.
     """
-    token = body.token.get_secret_value()
 
-    def run() -> dict[str, Any]:
+    def run() -> tuple[dict[str, Any], str]:
         doc = _readable_import(import_id, user)
         if not store.may_change_import(doc, user.id):
             raise LabDataError(
@@ -321,11 +451,36 @@ async def post_import_pull(
             )
         for project_id in doc["project_ids"]:
             assert_project_unlocked(project_id)
-        return importer.start_pull(import_id, importer.look_for_changes(doc, token))
+        with _token(body, doc["platform_id"], user) as token:
+            changes = importer.look_for_changes(doc, token)
+        return importer.start_pull(import_id, changes), token
 
-    doc = await _run(run)
+    doc, token = await _run(run)
     tasks.add_task(importer.copy_in_background, import_id, doc["copy_id"], token)
     return _import_out(doc)
+
+
+class ShareIn(BaseModel):
+    share: bool
+
+
+@lab_data_router.put("/imports/{import_id}/share", response_model=ImportOut)
+async def put_import_share(import_id: str, body: ShareIn, user=Depends(lab_data_user)):
+    """Whether the project made from an import is opened, to read, to the scope's lab."""
+
+    def run() -> ImportOut:
+        doc = _readable_import(import_id, user)
+        if str(doc["owner_id"]) != str(user.id):
+            raise LabDataError(
+                "Only the person who imported the files decides this.", "lab_import_not_yours", 403
+            )
+        if body.share and store.lab_group(doc) is None:
+            raise LabDataError("You are not in a group of this lab here.", "lab_no_group", 422)
+        changed = {"share_with_lab": body.share}
+        db.lab_imports_collection.update_one({"_id": import_id}, {"$set": changed})
+        return _import_out({**doc, **changed})
+
+    return await _run(run)
 
 
 @lab_data_router.delete("/imports/{import_id}", status_code=204)

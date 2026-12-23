@@ -265,7 +265,9 @@ Route dispatch is plain regex in `depictio/viewer/src/main.tsx` +
 - Off by default (`DEPICTIO_LAB_DATA_*`, `features.lab_data`): copies files a user can read on LabID to
   `lab-imports/<id>/files/` in the instance bucket, then the Project Builder opens on them. GET only
   towards the platform. **Detail**: `docs/lab-data-import.md`
-- The user's token lives in the request and the copying API process only: never Mongo, a log or Celery
+- The user's token lives in the request and the copying API process only: never a log or Celery, and Mongo
+  only encrypted (`lab_connections`) when `REMEMBER_TOKENS` is on and the user asks. LabID tokens can write.
+  A route takes it through `_token` (an empty token means the kept one), never from the body directly
   On the browser side one tab keeps it (`labToken.ts`, `sessionStorage`, 8 h; `clearSession` forgets it)
 - That prefix is the only part of the instance's bucket a server reads as a source, through
   `s3_read_target` + `store.may_read_import` (owner, admin, editor of a project made from it)

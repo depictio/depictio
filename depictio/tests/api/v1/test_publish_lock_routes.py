@@ -151,7 +151,7 @@ EXEMPT_MODULES: dict[str, str] = {
     "jobs_endpoints.routes": "job bookkeeping",
     "lab_data_endpoints.routes": (
         "copies files next to a project, not into it: its data only changes with a data "
-        "refresh, which is guarded"
+        "refresh, which is guarded; keeps a user's own platform token"
     ),
     "celery_endpoints.routes": "worker bookkeeping",
     "events_endpoints.routes": "event stream",

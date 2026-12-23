@@ -5,47 +5,32 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActionIcon,
-  Alert,
   AppShell,
-  Badge,
   Button,
+  Checkbox,
   Center,
   Container,
-  Grid,
   Group,
   Loader,
-  Pagination,
   Paper,
-  SegmentedControl,
   Select,
   Stack,
   Text,
-  TextInput,
   Title,
-  Tooltip,
-  UnstyledButton,
 } from '@mantine/core';
-import { useDebouncedValue } from '@mantine/hooks';
 import { Icon } from '@iconify/react';
 import {
   appUrl,
-  browseLabData,
-  listLabFiles,
   listLabPlatforms,
   listOpenLabImports,
   pullLabImport,
-  startLabImport,
+  shareLabImport,
   useBrandAccents,
   writeBuilderHandoff,
 } from 'depictio-react-core';
 import type {
-  LabFileListing,
   LabImport,
   LabPlatform,
-  LabScope,
-  LabScopeKind,
-  LabScopePage,
 } from 'depictio-react-core';
 
 import { usePageTitle } from '../../branding';
@@ -53,11 +38,10 @@ import { AppSidebar, ThemeToggle } from '../../chrome';
 import { GlassPage, useGlassPages } from '../../chrome/variants/glass/pages';
 import { useSectionPalettes } from '../../chrome/variants/glass/pages/GlassPage';
 import { BuilderStepper } from '../builder/BuilderStepper';
-import { fileSize } from '../fromRun/fileSize';
 import { plural } from '../fromRun/plural';
 import { PROJECT_BUILDER_ROUTE } from '../builder/mode';
-import { CardHead, DATASET_ICON, EmptyNote, IconLine, LabIDLogo, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
-import { LabFilesPicker } from './LabFilesPicker';
+import { LabBrowser } from './LabBrowser';
+import { CardHead, ErrorNote, IconLine, LabIDLogo, LightIcon, SCOPE_KINDS, ScopeIcon } from './LabIcons';
 import { LabImportProgress } from './LabImportProgress';
 import { LabTokenInput, tokenRefused, useLabToken } from './LabTokenInput';
 import { useLabImportPoll } from './useLabImportPoll';
@@ -75,259 +59,6 @@ const NEXT_REASONS = [
   'Use the button below to build the project.',
 ];
 
-const ErrorNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Alert variant="light" color="red" icon={<Icon icon="mdi:alert-circle-outline" width={18} />} role="alert">
-    {children}
-  </Alert>
-);
-
-/** The studies, projects or collections, and the files of the chosen one. */
-const Browser: React.FC<{
-  platform: LabPlatform;
-  token: string;
-  onAccepted: () => void;
-  onRefused: (message: string) => void;
-  onStarted: (started: LabImport) => void;
-  onDisconnect: () => void;
-}> = ({ platform, token, onAccepted, onRefused, onStarted, onDisconnect }) => {
-  const [kind, setKind] = useState<LabScopeKind>('study');
-  const [search, setSearch] = useState('');
-  const [query] = useDebouncedValue(search, 300);
-  const [page, setPage] = useState(1);
-  const [scopes, setScopes] = useState<LabScopePage | null>(null);
-  const [scopesError, setScopesError] = useState<string | null>(null);
-  const [scope, setScope] = useState<LabScope | null>(null);
-  const [listing, setListing] = useState<LabFileListing | null>(null);
-  const [filesError, setFilesError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setScopes(null);
-    setScopesError(null);
-    browseLabData({ platform: platform.id, token, kind, search: query, page }, abort.signal)
-      .then((found) => {
-        setScopes(found);
-        onAccepted();
-      })
-      .catch((err: Error) => {
-        if (abort.signal.aborted) return;
-        setScopesError(err.message);
-        if (tokenRefused(err)) onRefused(err.message);
-      });
-    return () => abort.abort();
-    // The two callbacks only write the token down: they never ask for a new read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [platform.id, token, kind, query, page]);
-
-  useEffect(() => {
-    setListing(null);
-    setFilesError(null);
-    setStartError(null);
-    setSelected(new Set());
-    if (!scope) return undefined;
-    const abort = new AbortController();
-    listLabFiles({ platform: platform.id, token, kind: scope.kind, scope_id: scope.id }, abort.signal)
-      .then(setListing)
-      .catch((err: Error) => {
-        if (!abort.signal.aborted) setFilesError(err.message);
-      });
-    return () => abort.abort();
-  }, [platform.id, token, scope]);
-
-  const chosen = listing?.files.filter((file) => selected.has(file.id)) ?? [];
-  const bytes = chosen.reduce((sum, file) => sum + (file.size ?? 0), 0);
-  const tooMuch = listing !== null && bytes > listing.max_import_bytes;
-
-  const start = async () => {
-    if (!scope) return;
-    setStarting(true);
-    setStartError(null);
-    try {
-      onStarted(
-        await startLabImport({
-          platform: platform.id,
-          token,
-          kind: scope.kind,
-          scope_id: scope.id,
-          file_ids: chosen.map((file) => file.id),
-        }),
-      );
-    } catch (err) {
-      setStartError((err as Error).message);
-      setStarting(false);
-    }
-  };
-
-  return (
-    <Grid gutter="md">
-      <Grid.Col span={{ base: 12, md: 5, xl: 4 }}>
-        <Paper withBorder p="md">
-          <Stack gap="sm">
-            <CardHead
-              mark={<LabIDLogo size={30} />}
-              title={platform.label}
-              subtitle="What your account can read"
-              right={
-                <Tooltip label="Change token" withArrow>
-                  <ActionIcon
-                    variant="light"
-                    color="gray"
-                    size="lg"
-                    onClick={onDisconnect}
-                    aria-label="Change token"
-                  >
-                    <Icon icon="mdi:key-change" width={18} />
-                  </ActionIcon>
-                </Tooltip>
-              }
-            />
-            <SegmentedControl
-              fullWidth
-              size="xs"
-              value={kind}
-              onChange={(value) => {
-                setKind(value as LabScopeKind);
-                setPage(1);
-              }}
-              data={(Object.keys(SCOPE_KINDS) as LabScopeKind[]).map((value) => ({
-                value,
-                label: (
-                  <Center style={{ gap: 4 }}>
-                    <Icon icon={SCOPE_KINDS[value].icon} width={14} />
-                    <span>{SCOPE_KINDS[value].many}</span>
-                  </Center>
-                ),
-              }))}
-            />
-            <TextInput
-              placeholder="Search"
-              aria-label="Search by name"
-              leftSection={<Icon icon="mdi:magnify" width={18} />}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.currentTarget.value);
-                setPage(1);
-              }}
-            />
-            {scopesError && <ErrorNote>{scopesError}</ErrorNote>}
-            {!scopes && !scopesError && (
-              <Center py="lg">
-                <Loader size="sm" />
-              </Center>
-            )}
-            {scopes?.items.length === 0 && (
-              <EmptyNote icon={SCOPE_KINDS[kind].icon}>
-                Nothing found that your account can read.
-              </EmptyNote>
-            )}
-            <Stack gap={4} data-testid="lab-scopes">
-              {scopes?.items.map((item) => {
-                const active = scope?.id === item.id;
-                return (
-                  <UnstyledButton
-                    key={item.id}
-                    onClick={() => setScope(item)}
-                    aria-pressed={active}
-                    p="xs"
-                    style={{
-                      borderRadius: 'var(--mantine-radius-sm)',
-                      background: active ? 'var(--mantine-primary-color-light)' : undefined,
-                    }}
-                  >
-                    <Group wrap="nowrap" gap="sm">
-                      <ScopeIcon kind={item.kind} size="lg" width={19} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <Text size="sm" fw={active ? 600 : 500} style={{ overflowWrap: 'anywhere' }}>
-                          {item.name}
-                        </Text>
-                        {item.parent && (
-                          <Text size="xs" c="dimmed">
-                            {item.parent}
-                          </Text>
-                        )}
-                      </div>
-                      {item.dataset_count != null && (
-                        <Badge
-                          variant="light"
-                          color="gray"
-                          tt="none"
-                          leftSection={<Icon icon={DATASET_ICON} width={10} />}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {plural(item.dataset_count, 'dataset')}
-                        </Badge>
-                      )}
-                    </Group>
-                  </UnstyledButton>
-                );
-              })}
-            </Stack>
-            {scopes && scopes.pages > 1 && (
-              <Pagination size="sm" total={scopes.pages} value={page} onChange={setPage} />
-            )}
-          </Stack>
-        </Paper>
-      </Grid.Col>
-      <Grid.Col span={{ base: 12, md: 7, xl: 8 }}>
-        <Paper withBorder p="md">
-          {!scope ? (
-            <EmptyNote icon="mdi:cursor-default-click-outline">
-              Choose a study, a project or a collection to see its files.
-            </EmptyNote>
-          ) : (
-            <Stack gap="sm">
-              <CardHead
-                mark={<ScopeIcon kind={scope.kind} size={40} width={22} />}
-                title={scope.name}
-                subtitle={scope.description || SCOPE_KINDS[scope.kind].one}
-              />
-              {filesError && <ErrorNote>{filesError}</ErrorNote>}
-              {!listing && !filesError && (
-                <Center py="xl">
-                  <Loader />
-                </Center>
-              )}
-              {listing?.files.length === 0 && (
-                <EmptyNote icon="mdi:file-hidden">No file here can be read.</EmptyNote>
-              )}
-              {listing && listing.files.length > 0 && (
-                <>
-                  <LabFilesPicker
-                    key={scope.id}
-                    files={listing.files}
-                    selected={selected}
-                    onChange={setSelected}
-                    maxFileBytes={listing.max_file_bytes}
-                  />
-                  {startError && <ErrorNote>{startError}</ErrorNote>}
-                  <Group justify="space-between">
-                    <Text size="sm" c={tooMuch ? 'red' : undefined} data-testid="lab-selection">
-                      {plural(chosen.length, 'file')} selected, {fileSize(bytes)}
-                      {tooMuch && ` (at most ${fileSize(listing.max_import_bytes)})`}
-                    </Text>
-                    <Button
-                      leftSection={<Icon icon="mdi:tray-arrow-down" width={16} />}
-                      onClick={start}
-                      loading={starting}
-                      disabled={chosen.length === 0 || tooMuch}
-                      data-testid="lab-copy"
-                    >
-                      Copy files
-                    </Button>
-                  </Group>
-                </>
-              )}
-            </Stack>
-          )}
-        </Paper>
-      </Grid.Col>
-    </Grid>
-  );
-};
-
 const LabImportPage: React.FC = () => {
   usePageTitle('Import from LabID');
   const glass = useGlassPages();
@@ -337,12 +68,16 @@ const LabImportPage: React.FC = () => {
   const [platformsError, setPlatformsError] = useState<string | null>(null);
   const [platformId, setPlatformId] = useState<string | null>(null);
   const [current, setCurrent] = useState<LabImport | null>(null);
-  const access = useLabToken(current?.platform ?? platformId);
+  const platform =
+    platforms?.find((entry) => entry.id === (current?.platform ?? platformId)) ?? null;
+  const access = useLabToken(platform);
   const { token } = access;
   const [connected, setConnected] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [open, setOpen] = useState<LabImport[]>([]);
   const onProgress = useCallback((next: LabImport) => setCurrent(next), []);
   const pollError = useLabImportPoll(current, onProgress);
@@ -360,8 +95,6 @@ const LabImportPage: React.FC = () => {
       .catch(() => undefined);
   }, []);
 
-  const platform = platforms?.find((entry) => entry.id === platformId) ?? null;
-
   const resume = async () => {
     if (!current) return;
     setResuming(true);
@@ -374,6 +107,21 @@ const LabImportPage: React.FC = () => {
       setResumeError((err as Error).message);
     } finally {
       setResuming(false);
+    }
+  };
+
+  const share = async (on: boolean) => {
+    if (!current) return;
+    setSharing(true);
+    setShareError(null);
+    try {
+      const { share_with_lab } = await shareLabImport(current.id, on);
+      // The copy may have moved on meanwhile: only take the choice.
+      setCurrent((now) => now && { ...now, share_with_lab });
+    } catch (err) {
+      setShareError((err as Error).message);
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -413,35 +161,46 @@ const LabImportPage: React.FC = () => {
           <LabImportProgress current={current} pollError={pollError} />
           {resumeError && <ErrorNote>{resumeError}</ErrorNote>}
           {current.status === 'incomplete' && (
-            <LabTokenInput label={platform?.label ?? 'LabID'} access={access} />
+            <LabTokenInput platform={platform} access={access} />
           )}
+          <IconLine icon="mdi:lock-outline" color="gray" title="The project will be private">
+            The copy then follows Depictio&apos;s permissions, not those of {platform?.label ?? 'LabID'}.
+          </IconLine>
+          {current.lab_group && (
+            <Checkbox
+              label={`Let ${current.lab_group} see it`}
+              description="Its members can open the project, not change it."
+              checked={current.share_with_lab}
+              onChange={(event) => share(event.currentTarget.checked)}
+              disabled={sharing}
+              data-testid="lab-share"
+            />
+          )}
+          {shareError && <ErrorNote>{shareError}</ErrorNote>}
           <Group justify="flex-end">
             {current.status === 'incomplete' && (
               <Button
                 variant="default"
                 leftSection={<Icon icon="mdi:refresh" width={16} />}
-                onClick={resume} loading={resuming} disabled={!token.trim()}>
+                onClick={resume} loading={resuming} disabled={!access.ready}>
                 Try again
               </Button>
             )}
             <Button
               rightSection={<Icon icon="mdi:arrow-right" width={16} />}
               onClick={openBuilder}
-              disabled={current.status === 'running' || current.copied_count === 0}
+              disabled={current.status === 'running' || current.copied_count === 0 || sharing}
               data-testid="lab-open-builder"
             >
               {current.status === 'incomplete' ? 'Continue with the copied files' : 'Build the project'}
             </Button>
           </Group>
-          <IconLine icon="mdi:lock-outline" color="gray" title="The project will be private">
-            The copy then follows Depictio&apos;s permissions, not those of {platform?.label ?? 'LabID'}.
-          </IconLine>
         </Stack>
       </Paper>
     );
   } else if (connected && platform) {
     content = (
-      <Browser
+      <LabBrowser
         key={platform.id}
         platform={platform}
         token={token}
@@ -489,7 +248,7 @@ const LabImportPage: React.FC = () => {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!token.trim() || !platform) return;
+            if (!access.ready || !platform) return;
             setRefused(null);
             setConnected(true);
           }}
@@ -536,11 +295,11 @@ const LabImportPage: React.FC = () => {
               />
             )}
             {refused && <ErrorNote>{refused}</ErrorNote>}
-            <LabTokenInput label={platform?.label ?? 'the platform'} access={access} />
+            <LabTokenInput platform={platform} access={access} />
             <Group justify="flex-end">
               <Button
                 type="submit"
-                rightSection={<Icon icon="mdi:arrow-right" width={16} />} disabled={!token.trim()} data-testid="lab-connect">
+                rightSection={<Icon icon="mdi:arrow-right" width={16} />} disabled={!access.ready} data-testid="lab-connect">
                 Connect
               </Button>
             </Group>
@@ -568,7 +327,7 @@ const LabImportPage: React.FC = () => {
           setCurrent(null);
           // Without a token (an import continued after a reload) there is
           // nothing to choose from: back to the first step.
-          setConnected(target === 1 && token.trim() !== '');
+          setConnected(target === 1 && access.ready);
         }}
       />
       {content}

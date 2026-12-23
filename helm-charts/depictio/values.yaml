@@ -522,6 +522,8 @@ backend:
     # Import files from a lab data platform (LabID). Off by default; see
     # docs/lab-data-import.md. The API pods need egress to its address.
     DEPICTIO_LAB_DATA_ENABLED: "false"
+    # Let users keep their token in their profile, encrypted. A LabID token can also write.
+    # DEPICTIO_LAB_DATA_REMEMBER_TOKENS: "true"
     # DEPICTIO_LAB_DATA_PLATFORMS: '[{"id": "labid", "label": "LabID", "url": "https://labid.example.org"}]'
 
     # Offline exports: the static (serverless) dashboard file and the Quarto

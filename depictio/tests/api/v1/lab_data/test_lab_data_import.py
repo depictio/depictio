@@ -25,13 +25,15 @@ from depictio.api.v1.endpoints.lab_data_endpoints.routes import lab_data_router
 from depictio.api.v1.endpoints.projects_endpoints import from_run
 from depictio.api.v1.endpoints.user_endpoints.routes import get_user_or_anonymous
 from depictio.api.v1.services import project_bundle
-from depictio.api.v1.services.lab_data import importer, store
+from depictio.api.v1.services.lab_data import connections, importer, store
 from depictio.api.v1.services.lab_data.labid import LabIDSource, clean_token
 from depictio.api.v1.services.lab_data.source import LabDataError, LabFile
 from depictio.models.s3_access import S3AccessRefused, lab_import_id
 from depictio.models.timestamps import utc_now_naive
 from depictio.tests.api.v1.lab_data.fake_labid import (
     EMPTY_STUDY,
+    OTHER_PROJECT,
+    OTHER_STUDY,
     PROJECT,
     ROOT,
     STUDY,
@@ -68,7 +70,7 @@ class FakeBucket:
 def world(monkeypatch):
     lab = demo_lab()
     mongo = mongomock.MongoClient()["lab"]
-    for name in ("lab_imports", "projects", "users", "groups"):
+    for name in ("lab_imports", "lab_connections", "projects", "users", "groups"):
         monkeypatch.setattr(db, f"{name}_collection", mongo[name])
     monkeypatch.setattr(store, "get_user_group_ids", lambda _uid: [])
     mongo.users.insert_many(
@@ -135,17 +137,12 @@ def test_what_cannot_be_a_token_is_refused(pasted):
 
 def test_studies_projects_and_collections_are_listed(world):
     studies = post(world, "browse", platform="labid").json()
-    assert studies["total"] == 2
-    assert studies["items"][0] == {
-        "kind": "study",
-        "id": STUDY,
-        "name": "Strand-seq counts",
-        "description": "About Strand-seq counts",
-        "parent": "Example project",
-        "dataset_count": 4,
-    }
+    assert studies["total"] == 3
+    first = studies["items"][0]
+    assert (first["kind"], first["id"], first["name"]) == ("study", STUDY, "Strand-seq counts")
+    assert (first["description"], first["dataset_count"]) == ("About Strand-seq counts", 4)
     projects = post(world, "browse", platform="labid", kind="project").json()
-    assert [item["id"] for item in projects["items"]] == [PROJECT]
+    assert [item["id"] for item in projects["items"]] == [PROJECT, OTHER_PROJECT]
     assert post(world, "browse", platform="labid", kind="collection").json()["total"] == 1
     found = post(world, "browse", platform="labid", search="empty").json()
     assert [item["id"] for item in found["items"]] == [EMPTY_STUDY]
@@ -556,3 +553,230 @@ def test_projects_know_when_their_files_are_being_replaced(world):
     assert not store.is_copying(str(project))
     world.mongo.lab_imports.update_one({}, {"$set": {"status": "running"}})
     assert store.is_copying(str(project))
+
+
+# ── Finding a study among many ───────────────────────────────────────────────
+
+
+def browse(world, **query) -> list[dict]:
+    answer = post(world, "browse", platform="labid", **query)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["items"]
+
+
+def test_a_study_says_whose_it_is_and_what_it_holds(world):
+    study = next(item for item in browse(world) if item["id"] == STUDY)
+    assert (study["owner"], study["lab"]) == ("Ada Example", "Example lab")
+    assert (study["parent"], study["parent_id"]) == ("Example project", PROJECT)
+    assert study["created"] and study["modified"]
+    assert study["web_url"] == f"https://labid.example.org/{STUDY}"
+    # An empty field or annotation is not shown.
+    assert {d["name"]: d["value"] for d in study["details"]} == {
+        "Design": "cell type comparison design",
+        "Contributors": "Grace Sample",
+        "Organism": "Homo sapiens",
+        "Bin size": "200 kb",
+    }
+    project = next(p for p in browse(world, kind="project") if p["id"] == PROJECT)
+    assert project["study_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("whose", "found"),
+    [
+        ("mine", {STUDY}),
+        ("lab", {STUDY, EMPTY_STUDY}),
+        ("all", {STUDY, EMPTY_STUDY, OTHER_STUDY}),
+    ],
+)
+def test_studies_are_narrowed_to_mine_or_my_lab(world, whose, found):
+    assert {item["id"] for item in browse(world, whose=whose)} == found
+
+
+def test_the_studies_of_a_project_leave_out_its_namesake(world):
+    assert {i["id"] for i in browse(world, project_id=PROJECT)} == {STUDY, EMPTY_STUDY}
+    assert {i["id"] for i in browse(world, project_id=OTHER_PROJECT)} == {OTHER_STUDY}
+
+
+def test_an_address_or_an_id_finds_its_record_whatever_the_tab(world):
+    pasted = f"https://labid.example.org/core/study/{OTHER_STUDY}"
+    # Neither the tab nor the "mine" filter hides what was asked for by name.
+    found = browse(world, kind="collection", whose="mine", search=pasted)
+    assert [(item["kind"], item["id"]) for item in found] == [("study", OTHER_STUDY)]
+    assert browse(world, search="00000000-0000-4000-8000-000000000000") == []
+
+
+def make_project(world, imported: dict, owner=OWNER) -> ObjectId:
+    project_id = ObjectId()
+    world.mongo.projects.insert_one(
+        {"_id": project_id, "name": "Counts", "permissions": {"owners": [{"_id": owner}]}}
+    )
+    assert store.attach_project(imported["location"], project_id)
+    return project_id
+
+
+def test_a_study_already_imported_links_to_the_projects_the_reader_can_open(world):
+    project_id = make_project(world, do_import(world))
+    made = {item["id"]: item["projects"] for item in browse(world)}
+    assert made[STUDY] == [{"id": str(project_id), "name": "Counts"}]
+    assert made[EMPTY_STUDY] == []
+    world.user = OTHER
+    assert all(item["projects"] == [] for item in browse(world))
+
+
+# ── Sharing with the lab ─────────────────────────────────────────────────────
+
+
+def share(world, imported: dict, on: bool = True):
+    return world.client.put(f"/lab_data/imports/{imported['id']}/share", json={"share": on})
+
+
+def viewers(world, project_id: ObjectId) -> list[dict]:
+    project = world.mongo.projects.find_one({"_id": project_id})
+    return project["permissions"].get("group_viewers", [])
+
+
+def test_a_project_is_opened_to_the_lab_only_when_asked(world):
+    group_id = world.mongo.groups.insert_one(
+        {"name": "Example lab", "users_ids": [OWNER, OTHER]}
+    ).inserted_id
+    imported = do_import(world)
+    assert (imported["lab_group"], imported["share_with_lab"]) == ("Example lab", False)
+    assert viewers(world, make_project(world, imported)) == []
+    assert share(world, imported).json()["share_with_lab"] is True
+    project_id = make_project(world, imported)
+    assert viewers(world, project_id) == [{"_id": group_id, "name": "Example lab"}]
+    project = world.mongo.projects.find_one({"_id": project_id})
+    reader = SimpleNamespace(id=OTHER, is_admin=False, is_anonymous=False)
+    assert store.has_permission(project, reader, "viewer", [group_id])
+    assert not store.has_permission(project, reader, "editor", [group_id])
+
+
+def test_a_lab_the_owner_is_not_in_here_cannot_be_given_access(world):
+    world.mongo.groups.insert_one({"name": "Example lab", "users_ids": [OTHER]})
+    imported = do_import(world)
+    assert imported["lab_group"] is None
+    assert share(world, imported).status_code == 422
+
+
+def test_leaving_the_lab_before_the_project_is_made_shares_nothing(world):
+    world.mongo.groups.insert_one({"name": "Example lab", "users_ids": [OWNER]})
+    imported = do_import(world)
+    share(world, imported)
+    world.mongo.groups.update_one({}, {"$set": {"users_ids": []}})
+    assert viewers(world, make_project(world, imported)) == []
+
+
+def test_only_the_owner_of_an_import_decides_to_share_it(world):
+    world.mongo.groups.insert_one({"name": "Example lab", "users_ids": [OWNER, ADMIN]})
+    imported = do_import(world)
+    world.user = ADMIN
+    assert share(world, imported).status_code == 403
+
+
+# ── A token kept in the profile ──────────────────────────────────────────────
+
+
+@pytest.fixture
+def remembering(world, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings.lab_data, "remember_tokens", True)
+    monkeypatch.setattr(settings.auth, "keys_dir", tmp_path)
+    return world
+
+
+def keep(world, token: str = TOKEN):
+    return post(world, "connections", platform="labid", token=token)
+
+
+def platform_out(world) -> dict:
+    return world.client.get("/lab_data/platforms").json()[0]
+
+
+def test_tokens_are_not_kept_unless_the_instance_says_so(world):
+    assert keep(world).status_code == 404
+    assert platform_out(world)["can_remember"] is False
+    assert post(world, "browse", platform="labid", token="").status_code == 422
+
+
+def test_a_kept_token_is_used_and_never_shown(remembering):
+    world = remembering
+    assert keep(world).status_code == 204
+    shown = platform_out(world)["connection"]
+    assert shown["username"] == "ada"
+    assert TOKEN not in str(shown)
+    assert TOKEN not in str(world.mongo.lab_connections.find_one())
+    assert len(browse(world, token="")) == 3
+    files = post(world, "files", platform="labid", kind="study", scope_id=STUDY, token="").json()
+    ids = [file["id"] for file in files["files"]]
+    started = post(
+        world, "imports", platform="labid", kind="study", scope_id=STUDY, file_ids=ids, token=""
+    )
+    path = f"imports/{started.json()['id']}"
+    assert world.client.get(f"/lab_data/{path}").json()["status"] == "ready"
+    assert post(world, f"{path}/changes", token="").status_code == 200
+    assert post(world, f"{path}/pull", token="").status_code == 202
+    assert world.lab.methods == {"GET"}
+
+
+def test_a_kept_token_serves_its_owner_only(remembering):
+    world = remembering
+    keep(world)
+    world.user = OTHER
+    assert platform_out(world)["connection"] is None
+    refused = post(world, "browse", platform="labid", token="")
+    assert refused.json()["detail"]["code"] == "lab_token_missing"
+
+
+def test_a_token_the_platform_refuses_is_not_kept(remembering):
+    world = remembering
+    assert keep(world, "f" * 40).status_code == 422
+    assert world.mongo.lab_connections.count_documents({}) == 0
+    keep(world)
+    world.lab.token = "e" * 40  # revoked on the platform
+    refused = post(world, "browse", platform="labid", token="")
+    assert refused.json()["detail"]["code"] == "lab_token_refused"
+    assert world.mongo.lab_connections.count_documents({}) == 0
+
+
+def test_a_wrong_token_typed_leaves_the_kept_one(remembering):
+    world = remembering
+    keep(world)
+    assert post(world, "browse", platform="labid", token="f" * 40).status_code == 422
+    assert platform_out(world)["connection"]
+
+
+def test_a_kept_token_does_not_follow_the_platform_to_another_address(remembering, monkeypatch):
+    world = remembering
+    keep(world)
+    moved = PLATFORM.model_copy(update={"url": "https://elsewhere.example.org"})
+    monkeypatch.setattr(settings.lab_data, "platforms", [moved])
+    sent = len(world.lab.authorizations)
+    assert post(world, "browse", platform="labid", token="").status_code == 422
+    assert len(world.lab.authorizations) == sent
+
+
+def test_a_connection_ends_with_its_token_its_user_or_the_setting(remembering, monkeypatch):
+    world = remembering
+    assert connections._expiry("e30.eyJleHAiOjE3MDAwMDAwMDB9.x").year == 2023
+    assert connections._expiry(TOKEN) is None
+    keep(world)
+    world.mongo.lab_connections.update_one(
+        {}, {"$set": {"expires_at": utc_now_naive() - timedelta(seconds=1)}}
+    )
+    assert platform_out(world)["connection"] is None
+    keep(world)
+    assert world.client.delete("/lab_data/connections/labid").status_code == 204
+    assert platform_out(world)["connection"] is None
+    keep(world)
+    connections.forget_user(OWNER)
+    assert world.mongo.lab_connections.count_documents({}) == 0
+    keep(world)
+    connections.clean_up()
+    assert platform_out(world)["connection"]
+    world.mongo.users.delete_one({"_id": OWNER})
+    connections.clean_up()
+    assert world.mongo.lab_connections.count_documents({}) == 0
+    keep(world)
+    monkeypatch.setattr(settings.lab_data, "remember_tokens", False)
+    connections.clean_up()
+    assert world.mongo.lab_connections.count_documents({}) == 0

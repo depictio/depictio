@@ -4095,6 +4095,8 @@ export interface ServerInfo {
     migration?: boolean;
     /** Projects can be made from a lab data platform (`DEPICTIO_LAB_DATA_*`). */
     lab_data?: boolean;
+    /** Users may keep their platform token in their profile, encrypted. */
+    lab_connections?: boolean;
     changes_since?: boolean;
     static_export?: boolean;
     /** Visitors of a public project may download a pre-built offline copy
@@ -4117,8 +4119,8 @@ export interface ServerInfo {
 }
 
 // ── Import from a lab data platform (LabID) ─────────────────────────────────
-// The user's token goes in the body of each request that needs one; neither
-// side keeps it.
+// The user's token goes in the body of each request that needs one. An empty
+// one stands for the token kept in the profile, which is never sent back here.
 
 export type LabScopeKind = 'study' | 'project' | 'collection';
 
@@ -4126,7 +4128,12 @@ export interface LabPlatform {
   id: string;
   label: string;
   url: string;
+  can_remember: boolean;
+  /** The token kept in the profile: whose it is, never the token. */
+  connection: { username: string; connected_at: string; expires_at: string | null } | null;
 }
+
+export type LabWhose = 'mine' | 'lab' | 'all';
 
 export interface LabScope {
   kind: LabScopeKind;
@@ -4135,7 +4142,20 @@ export interface LabScope {
   description: string;
   /** The project of a study. */
   parent: string | null;
+  parent_id: string | null;
+  owner: string | null;
+  /** The group it belongs to. */
+  lab: string | null;
+  created: string;
+  modified: string;
   dataset_count: number | null;
+  /** Of a project. */
+  study_count: number | null;
+  /** Everything else the platform says of it. */
+  details: { name: string; value: string }[];
+  web_url: string | null;
+  /** The Depictio projects already made from it that the user can open. */
+  projects: { id: string; name: string }[];
 }
 
 export interface LabScopePage {
@@ -4176,6 +4196,9 @@ export interface LabImport {
   failed_count: number;
   unavailable_count: number;
   total_bytes: number;
+  /** The scope's lab as a group here, when the user is in it. */
+  lab_group: string | null;
+  share_with_lab: boolean;
   problems: { path: string; reason: string }[];
 }
 
@@ -4208,7 +4231,17 @@ export function listLabPlatforms(): Promise<LabPlatform[]> {
 }
 
 export function browseLabData(
-  query: { platform: string; token: string; kind: LabScopeKind; search: string; page: number },
+  query: {
+    platform: string;
+    token: string;
+    kind: LabScopeKind;
+    /** A name, or the id or address of one record. */
+    search: string;
+    page: number;
+    whose: LabWhose;
+    /** Only the studies of this project. */
+    project_id: string | null;
+  },
   signal?: AbortSignal,
 ): Promise<LabScopePage> {
   return postLabData('browse', query, 'Failed to read the platform', signal);
@@ -4247,6 +4280,33 @@ export function listOpenLabImports(): Promise<LabImport[]> {
 
 export function checkLabImport(id: string, token: string): Promise<LabImportChanges> {
   return postLabData(`imports/${id}/changes`, { token }, 'Failed to look for changes');
+}
+
+/** Whether the project made from an import is opened, to read, to the scope's lab. */
+export function shareLabImport(id: string, share: boolean): Promise<LabImport> {
+  return labData(`imports/${id}/share`, 'Failed to save the choice', {
+    method: 'PUT',
+    body: JSON.stringify({ share }),
+  });
+}
+
+async function changeLabConnection(path: string, fallback: string, init: RequestInit) {
+  const res = await authFetch(`${API_BASE}/lab_data/connections${path}`, init);
+  if (!res.ok) await throwHttpDetailError(res, fallback);
+}
+
+/** Keep a token in the profile, encrypted, once the platform accepted it. */
+export function saveLabConnection(platform: string, token: string): Promise<void> {
+  return changeLabConnection('', 'Failed to save the token', {
+    method: 'POST',
+    body: JSON.stringify({ platform, token }),
+  });
+}
+
+export function deleteLabConnection(platform: string): Promise<void> {
+  return changeLabConnection(`/${encodeURIComponent(platform)}`, 'Failed to disconnect', {
+    method: 'DELETE',
+  });
 }
 
 /** Copy what is new or changed, and what an earlier copy left. */
